@@ -8,6 +8,7 @@ export const DEFAULTS: Settings = {
   autoStockWeapon: false,
   hideRobotItems: true,
   cameraSmoothing: true,
+  orbitInertia: false,
   restoreViewportOnCameraExit: false,
   playHitReactions:true,
   scrollStrength: 1,
