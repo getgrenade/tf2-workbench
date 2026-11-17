@@ -50,7 +50,8 @@ const TOGGLES: ToggleDef[] = [
   { key: "spellPaints", section: "general", label: "Halloween spell paints", description: "The paint picker also offers the Halloween spells (Die Job, Chromatic Corruption, Putrescent Pigmentation, Spectral Spectrum, Sinister Staining), whose colour moves as in the game. Scenes that already use one still show it.", needsRestart: false },
   { key: "itemTooltips", section: "interface", label: "Item tooltips", description: "Pointing at an item in the browsers shows its name in its quality's colour, level and type, paint and description, as the game's backpack does. Off: the plain hover text. With the Team Fortress 2 style, it is drawn in the game's panel.", needsRestart: false },
   { key: "matchHlmvColors", section: "interface", label: "Match hlmv.exe colours", description: "Turns off the web view's colour management so saturated colours reach the screen unconverted, as hlmv.exe draws them. Removes the orange cast on pure reds on wide-gamut displays; the interface gets a little more saturated.", needsRestart: true },
-  { key: "cameraSmoothing", section: "viewport", label: "Camera smoothing", description: "Eases camera movement and navigation-axis transitions. Off: immediate movement.", needsRestart: false },
+  { key: "cameraSmoothing", section: "viewport", label: "Camera smoothing", description: "Eases the view to where it is sent (focusing, the navigation axes). Off: it jumps there at once.", needsRestart: false },
+  { key: "orbitInertia", section: "viewport", label: "Spin with inertia", description: "The view carries on turning for a moment after you let go of a drag, like an elastic band. Off: it turns exactly with the mouse and stops at once.", needsRestart: false },
   { key: "restoreViewportOnCameraExit", section: "viewport", label: "Return to the viewport when leaving a camera", description: "Leaving a camera's view puts the viewport back where it was before you entered it (position, rotation, field of view).", needsRestart: false },
   { key: "screenshotTransparent", section: "viewport", label: "Transparent screenshots", description: "Leaves the background and the ground plane out of screenshots of the free view (the ground shadow keeps its soft edge). A shot through a camera follows that camera's Capture background setting.", needsRestart: false },
 ];
@@ -277,7 +278,7 @@ export async function createSettingsUi(root: HTMLElement) {
   const builders: Record<SectionId, () => HTMLElement[]> = {
     general: () => [aboutGroup(), group("", ...toggles("general"))],
     interface: () => [group("Size", scaleRow()), group("Style", templateRow(), fontRow()), createThemeSection(), group("Display", ...toggles("interface"))],
-    viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 2), scrollRow()), group("Follow from behind", ...behindRows()), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(2))],
+    viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 3), scrollRow()), group("Follow from behind", ...behindRows()), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(3))],
     hotkeys: () => [createHotkeysSection()],
     rigs: () => [createRigSettings()],
     storage: () => [cacheGroup()],
