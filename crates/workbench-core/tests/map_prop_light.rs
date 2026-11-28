@@ -17,7 +17,7 @@ fn itemtests_props_have_their_baked_light() {
         }
     }
     for (model, indices) in models {
-        let out = map::load_map_prop_light(&state, "itemtest", model, &indices).unwrap();
+        let out = map::load_map_prop_light(&state, "itemtest", model, &indices, &[]).unwrap();
         let per = out.len() / indices.len().max(1);
         for k in 0..indices.len() {
             total += 1;

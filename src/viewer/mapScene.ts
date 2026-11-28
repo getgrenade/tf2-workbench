@@ -175,7 +175,9 @@ const vertexShader = /* glsl */ `
       vKeyDir = keyDir; vKeyColor = keyColor;
       vTangent = vec4(normalize(src * objectTangent), propTangent.w);
       #ifdef STATIC_LIGHT
-        vStatic = 2.0 * pow(vlight.rgb, vec3(2.2));
+        // as the game's shader reads it (common_vs_fxc.h DoLighting: GammaToLinear(color * cOverbright)), VRAD having written
+        // 0.5 * light^(1/2.2) (ConvertLinearToRGBA8888, overbright 2)
+        vStatic = pow(2.0 * vlight.rgb, vec3(2.2));
       #endif
     #else
       vLm = lightmapUv;
@@ -394,7 +396,8 @@ const fragmentShader = /* glsl */ `
         color += vKeyColor * spec * uPhongBoost * fresnel * mask * uPhongTint;
       }
       // the rim light: the light behind it, at its edges, from above
-      if (uRim) {
+      // (only with phong, as the game's shader does: a prop whose material asks for it without phong has none)
+      if (uRim && uPhong) {
         float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimExponent) * uRimBoost * clamp(N.z, 0.0, 1.0);
         if (uRimMask) rim *= expTexel.a;
         color += ambientCube(V) * rim;
@@ -1054,7 +1057,7 @@ export class MapScene {
       let baked: Uint8Array | null = null;
       try {
         data = parsePayload(await loadMapModel(path));
-        if (statics.length && !this.disposed) baked = new Uint8Array(await loadMapPropLight(this.name, path, statics.map((n) => props[n].index!)).catch(() => new ArrayBuffer(0)));
+        if (statics.length && !this.disposed) baked = new Uint8Array(await loadMapPropLight(this.name, path, statics.map((n) => props[n].index!), statics.map((n) => props[n].skin)).catch(() => new ArrayBuffer(0)));
       } finally {
         progress(`${this.name}: props ${++done}/${models.length}`);
       }
@@ -1070,7 +1073,8 @@ export class MapScene {
       if (baked && baked.length === statics.length * per * 4) {
         statics.forEach((n, k) => {
           const block = baked!.subarray(k * per * 4, (k + 1) * per * 4);
-          if (block.length && block[3] === 255) lightOf.set(n, block);
+          // (any of its meshes: one the game lights by its cube instead has none)
+          if (vertexStart.some((s) => block[s * 4 + 3] === 255)) lightOf.set(n, block);
         });
       }
       const skinOf = (n: number) => (props[n].skin >= 0 && props[n].skin < Math.max(1, data.skinCount) ? props[n].skin : 0);
@@ -1097,7 +1101,10 @@ export class MapScene {
         const tangent = new THREE.BufferAttribute(md.tangents.length ? md.tangents : new Float32Array(md.positions.length / 3 * 4), 4);
         const index = new THREE.BufferAttribute(md.indices, 1);
         const count = md.positions.length / 3;
-        for (const { skin, placed, light, sky } of batches) {
+        for (const batch of batches) {
+          const { skin, placed, sky } = batch;
+          // (its baked light for this mesh; none when the game lights its material by the cube: a bump-mapped one)
+          const light = batch.light && batch.light[vertexStart[mi] * 4 + 3] === 255 ? batch.light : null;
           const geo = new THREE.InstancedBufferGeometry();
           geo.setAttribute("position", position);
           geo.setAttribute("normal", normal);

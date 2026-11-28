@@ -216,8 +216,8 @@ pub async fn map_sounds(state: State<'_, AppState>, name: String) -> Result<serd
 
 /// The lighting a map baked into its static props (see `workbench_core::map::load_map_prop_light`).
 #[tauri::command]
-pub async fn load_map_prop_light(state: State<'_, AppState>, map: String, path: String, indices: Vec<u32>) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(workbench_core::map::load_map_prop_light(&state, &map, &path, &indices)?))
+pub async fn load_map_prop_light(state: State<'_, AppState>, map: String, path: String, indices: Vec<u32>, skins: Option<Vec<i32>>) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(workbench_core::map::load_map_prop_light(&state, &map, &path, &indices, &skins.unwrap_or_default())?))
 }
 
 /// A model as a map places it: posed by its first sequence (see `workbench_core::map::load_map_model`).

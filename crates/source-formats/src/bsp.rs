@@ -266,6 +266,8 @@ pub struct MapLight {
     samples: Vec<([f32; 3], [[f32; 3]; 6])>,
     lights: Vec<WorldLight>,
     pub sun: Option<MapSun>,
+    /// The solid displacements (the terrain, which blocks light as brushes do): their bounds and triangles.
+    disps: Vec<([f32; 3], [f32; 3], Vec<[[f32; 3]; 3]>)>,
 }
 
 /// A light of the map, as the game lights models with it (`dworldlight_t`).
@@ -354,38 +356,118 @@ impl MapLight {
         self.sunlit_toward(p, sun.dir)
     }
 
+    /// Whether the sun reaches a point from a direction, as the game asks it of a model's lighting origin: a ray from the point that
+    /// first hits the sky (else something opaque, or nothing: out of the world).
     fn sunlit_toward(&self, p: [f32; 3], dir: [f32; 3]) -> bool {
-        let sun = MapSun { dir, color: [0.0; 3] };
-        // (from a little above the point, so the floor it stands on does not block it)
-        let start = [p[0], p[1], p[2] + 8.0];
-        let mut t = 0.0;
-        while t < 32768.0 {
-            let q = [start[0] + sun.dir[0] * t, start[1] + sun.dir[1] * t, start[2] + sun.dir[2] * t];
-            if self.leaf_at(q).is_none() {
-                return true;
-            }
-            if let Some(sky) = self.solid_at(q) {
-                return sky;
-            }
-            t += 6.0;
-        }
-        true
+        let end = [p[0] + dir[0] * 32768.0, p[1] + dir[1] * 32768.0, p[2] + dir[2] * 32768.0];
+        self.trace(p, end).map_or(true, |(_, sky)| sky)
     }
 
-    /// Whether nothing solid is between two points.
+    /// Whether nothing opaque is between two points.
     fn clear_between(&self, a: [f32; 3], b: [f32; 3]) -> bool {
-        let d = sub(b, a);
-        let len = dot(d, d).sqrt();
-        let step = 6.0;
-        let mut t = step;
-        while t < len - step {
-            let q = [a[0] + d[0] * t / len, a[1] + d[1] * t / len, a[2] + d[2] * t / len];
-            if self.solid_at(q).is_some() {
-                return false;
+        self.trace(a, b).is_none()
+    }
+
+    /// The first opaque brush a ray from `a` to `b` hits (exactly: its leaves in order down the tree, each one's brushes clipped by
+    /// their planes, as the engine traces): where along it (0..1) and whether the brush is sky. A ray that starts in one hits it at 0.
+    fn trace(&self, a: [f32; 3], b: [f32; 3]) -> Option<(f32, bool)> {
+        // (what blocks light: MASK_OPAQUE, not grates or windows)
+        const OPAQUE: i32 = CONTENTS_SOLID | 0x80 | 0x4000;
+        let mut leaves = Vec::new();
+        self.leaves_along(self.head, a, b, &mut leaves, 0);
+        let mut seen = std::collections::HashSet::new();
+        let mut best: Option<(f32, bool)> = None;
+        for leaf in leaves {
+            let Some(leaf) = self.leaves.get(leaf) else { continue };
+            for &bi in self.leaf_brushes.get(leaf.first_brush..leaf.first_brush + leaf.brush_count).unwrap_or(&[]) {
+                if !seen.insert(bi) {
+                    continue;
+                }
+                let Some(&(contents, first, count, sky)) = self.brushes.get(bi as usize) else { continue };
+                if contents & OPAQUE == 0 {
+                    continue;
+                }
+                let (mut enter, mut exit) = (0.0f32, 1.0f32);
+                let mut hit = true;
+                for &(plane, bevel) in self.sides.get(first..first + count).unwrap_or(&[]) {
+                    if bevel {
+                        continue;
+                    }
+                    let Some(&(n, d)) = self.planes.get(plane) else { continue };
+                    let (d0, d1) = (dot(n, a) - d, dot(n, b) - d);
+                    if d0 > 0.0 && d1 > 0.0 {
+                        hit = false;
+                        break;
+                    }
+                    if d0 <= 0.0 && d1 <= 0.0 {
+                        continue;
+                    }
+                    let f = d0 / (d0 - d1);
+                    if d0 > d1 { enter = enter.max(f) } else { exit = exit.min(f) }
+                    if enter > exit {
+                        hit = false;
+                        break;
+                    }
+                }
+                if hit && best.map_or(true, |(t, _)| enter < t) {
+                    best = Some((enter, sky));
+                }
             }
-            t += step;
         }
-        true
+        // the displacements (the engine traces them too)
+        let d = sub(b, a);
+        for (lo, hi, tris) in &self.disps {
+            // (its bounds first)
+            let (mut t0, mut t1) = (0.0f32, best.map_or(1.0, |(t, _)| t));
+            for k in 0..3 {
+                if d[k].abs() < 1e-9 {
+                    if a[k] < lo[k] || a[k] > hi[k] {
+                        t0 = 2.0;
+                    }
+                    continue;
+                }
+                let (ta, tb) = ((lo[k] - a[k]) / d[k], (hi[k] - a[k]) / d[k]);
+                t0 = t0.max(ta.min(tb));
+                t1 = t1.min(ta.max(tb));
+            }
+            if t0 > t1 {
+                continue;
+            }
+            for tri in tris {
+                if let Some(t) = ray_triangle(a, d, tri) {
+                    if best.map_or(true, |(bt, _)| t < bt) {
+                        best = Some((t, false));
+                    }
+                }
+            }
+        }
+        // (the nearest of all: a brush listed in an earlier leaf may be hit beyond a later one's)
+        best
+    }
+
+    /// The leaves a segment passes through, in order from `a` (as the engine walks the tree to trace).
+    fn leaves_along(&self, node: i32, a: [f32; 3], b: [f32; 3], out: &mut Vec<usize>, depth: u32) {
+        if depth > 256 {
+            return;
+        }
+        if node < 0 {
+            out.push((-1 - node) as usize);
+            return;
+        }
+        let Some(&(plane, children)) = self.nodes.get(node as usize) else { return };
+        let Some(&(n, d)) = self.planes.get(plane) else { return };
+        let (d0, d1) = (dot(n, a) - d, dot(n, b) - d);
+        if d0 >= 0.0 && d1 >= 0.0 {
+            self.leaves_along(children[0], a, b, out, depth + 1);
+        } else if d0 < 0.0 && d1 < 0.0 {
+            self.leaves_along(children[1], a, b, out, depth + 1);
+        } else {
+            let f = d0 / (d0 - d1);
+            let m = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+            let (near, far) = if d0 >= 0.0 { (children[0], children[1]) } else { (children[1], children[0]) };
+            self.leaves_along(near, a, m, out, depth + 1);
+            self.leaves_along(far, m, b, out, depth + 1);
+        }
     }
 
     /// The light the game would give a model at a point (see [`LightAt`]): the leaf's ambient cube, and the map's lights that reach it.
@@ -472,7 +554,9 @@ impl MapLight {
         cube
     }
 
-    /// The ambient cube of the map at a point (+X -X +Y -Y +Z -Z, linear): the nearest light sample of its leaf, else of the map.
+    /// The ambient cube of the map at a point (+X -X +Y -Y +Z -Z, linear), as the game reconstructs it (Mod_LeafAmbientColorAtPos,
+    /// leaf_ambient_lighting.cpp): its leaf's samples weighed by 1 / (distance² + 1); a leaf without any refers to a lit one near it
+    /// (VRAD stores that leaf in place of its first sample). Else the nearest sample of the map.
     pub fn ambient_at(&self, p: [f32; 3]) -> [[f32; 3]; 6] {
         let near = |range: &mut dyn Iterator<Item = ([f32; 3], [[f32; 3]; 6])>| {
             range.min_by(|a, b| {
@@ -481,13 +565,25 @@ impl MapLight {
                 dot(da, da).total_cmp(&dot(db, db))
             })
         };
-        if let Some(leaf) = self.leaf_at(p).map(|l| self.leaves[l]) {
+        if let Some(mut leaf) = self.leaf_at(p).map(|l| self.leaves[l]) {
+            if leaf.sample_count == 0 && leaf.first_sample != 0 {
+                leaf = self.leaves.get(leaf.first_sample).copied().unwrap_or(leaf);
+            }
             let size = sub(leaf.maxs, leaf.mins);
-            let mut own = self.samples.get(leaf.first_sample..leaf.first_sample + leaf.sample_count).unwrap_or(&[]).iter().map(|(f, c)| {
-                ([leaf.mins[0] + f[0] * size[0], leaf.mins[1] + f[1] * size[1], leaf.mins[2] + f[2] * size[2]], *c)
-            });
-            if let Some((_, cube)) = near(&mut own) {
-                return cube;
+            let mut out = [[0.0f32; 3]; 6];
+            let mut total = 0.0f32;
+            for (f, cube) in self.samples.get(leaf.first_sample..leaf.first_sample + leaf.sample_count).unwrap_or(&[]) {
+                let d = sub([leaf.mins[0] + f[0] * size[0], leaf.mins[1] + f[1] * size[1], leaf.mins[2] + f[2] * size[2]], p);
+                let w = 1.0 / (dot(d, d) + 1.0);
+                total += w;
+                for (o, c) in out.iter_mut().zip(cube) {
+                    for k in 0..3 {
+                        o[k] += c[k] * w;
+                    }
+                }
+            }
+            if total > 0.0 {
+                return out.map(|o| o.map(|v| v / total));
             }
         }
         // a point in no lit leaf (in a wall, under the floor): the nearest sample of any leaf
@@ -502,13 +598,38 @@ impl MapLight {
     }
 }
 
+/// Where along a segment (from `a`, `d` long; 0..1) it crosses a triangle from its front (wound counter-clockwise seen from there).
+fn ray_triangle(a: [f32; 3], d: [f32; 3], tri: &[[f32; 3]; 3]) -> Option<f32> {
+    let e1 = sub(tri[1], tri[0]);
+    let e2 = sub(tri[2], tri[0]);
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    // (det > 0: the segment runs against the triangle's normal, into its front)
+    if det < 1e-9 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = sub(a, tri[0]);
+    let u = dot(s, p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = dot(d, q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = dot(e2, q) * inv;
+    (0.0..=1.0).contains(&t).then_some(t)
+}
+
 fn rgbe(s: &[u8]) -> [f32; 3] {
     let scale = 2f32.powi(s[3] as i8 as i32) / 255.0;
     [s[0] as f32 * scale, s[1] as f32 * scale, s[2] as f32 * scale]
 }
 
 /// The light of a map: its tree, brushes, ambient samples and sun.
-fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32]) -> MapLight {
+fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32], disps: Vec<([f32; 3], [f32; 3], Vec<[[f32; 3]; 3]>)>) -> MapLight {
     let planes: Vec<([f32; 3], f32)> = bsp.lump(LUMP_PLANES).data.chunks_exact(20).map(|p| (vec3(p, 0), f32_at(p, 12).unwrap_or(0.0))).collect();
     let nodes = bsp.lump(LUMP_NODES).data.chunks_exact(32).map(|n| (i32_at(n, 0).unwrap_or(0).max(0) as usize, [i32_at(n, 4).unwrap_or(-1), i32_at(n, 8).unwrap_or(-1)])).collect();
     let head = bsp.lump(LUMP_MODELS).data.get(..48).and_then(|m| i32_at(m, 36)).unwrap_or(0);
@@ -540,7 +661,9 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32]) -> MapLight 
         .data
         .chunks_exact(28)
         .map(|s| {
-            let cube = std::array::from_fn(|k| rgbe(&s[k * 4..k * 4 + 4]));
+            // (255 times the lightmaps' scale: VRAD lights these with its lights' intensity / 255, lightmap.cpp, and the game reads them
+            // with ColorRGBExp32ToVector, 255 times the lightmaps' TexLightToLinear)
+            let cube = std::array::from_fn(|k| rgbe(&s[k * 4..k * 4 + 4]).map(|v| v * 255.0));
             ([s[24] as f32 / 255.0, s[25] as f32 / 255.0, s[26] as f32 / 255.0], cube)
         })
         .collect();
@@ -589,7 +712,7 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32]) -> MapLight 
         .collect();
     // the sun: the map's sky light (its colour as the compile made it), else light_environment's
     let sun = lights.iter().find(|l| l.kind == EMIT_SKYLIGHT).map(|l| MapSun { dir: normalize(l.normal.map(|v| -v)), color: l.intensity }).or(sun);
-    MapLight { planes, nodes, head, leaves, leaf_brushes, brushes, sides, samples, lights, sun }
+    MapLight { planes, nodes, head, leaves, leaf_brushes, brushes, sides, samples, lights, sun, disps }
 }
 
 /// The brightest light the lightmap atlas keeps (linear; 1 is a surface lit to its own colour).
@@ -720,8 +843,9 @@ pub fn read(file: &[u8]) -> Result<Map> {
     read_with(file, &|_| None)
 }
 
-/// [`read`], with where each model is lit from (`illum`: a model's illumination position, its own units, by its path): a prop entity is
-/// lit there, as the game lights it, rather than a little up from its origin (a gate whose origin is at the floor of a dark doorway).
+/// [`read`], with where each model is lit from (`illum`: a model's illumination position, its own units, by its path): a prop is lit
+/// there, as the game lights it, rather than a little up from its origin (a gate whose origin is at the floor of a dark doorway, a boulder
+/// sunk in the ground).
 pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Result<Map> {
     let bsp = Bsp::new(file)?;
     let planes = bsp.lump(LUMP_PLANES);
@@ -929,7 +1053,52 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
     }
     props.extend(static_props(&bsp));
     let texinfo_flags: Vec<i32> = texinfos.iter().map(|t| t.flags).collect();
-    let light = map_light(&bsp, sun, &texinfo_flags);
+    // the solid displacements' triangles (their grids over their faces, as drawn below), for the light's rays
+    let mut disps = Vec::new();
+    for d in dispinfo.chunks_exact(176) {
+        if i32_at(d, 32).unwrap_or(0) & CONTENTS_SOLID == 0 {
+            continue;
+        }
+        let Some(f) = faces.get(u16_at(d, 36).unwrap_or(u16::MAX) as usize) else { continue };
+        let corners = face_vertices(f);
+        if corners.len() != 4 {
+            continue;
+        }
+        let start = vec3(d, 0);
+        let first_vert = i32_at(d, 12).unwrap_or(0).max(0) as usize;
+        let n = (1usize << i32_at(d, 20).unwrap_or(2).clamp(1, 4)) + 1;
+        let k = (0..4).min_by(|&a, &b| dot(sub(corners[a], start), sub(corners[a], start)).total_cmp(&dot(sub(corners[b], start), sub(corners[b], start)))).unwrap_or(0);
+        let c: Vec<[f32; 3]> = (0..4).map(|j| corners[(k + j) % 4]).collect();
+        let mut grid = Vec::with_capacity(n * n);
+        for y in 0..n {
+            let ty = y as f32 / (n - 1) as f32;
+            let (left, right) = (lerp3(c[0], c[1], ty), lerp3(c[3], c[2], ty));
+            for x in 0..n {
+                let flat = lerp3(left, right, x as f32 / (n - 1) as f32);
+                let dv = dispverts.get((first_vert + y * n + x) * 20..(first_vert + y * n + x) * 20 + 20);
+                let (offset, dist) = dv.map_or(([0.0; 3], 0.0), |v| (vec3(v, 0), f32_at(v, 12).unwrap_or(0.0)));
+                grid.push([flat[0] + offset[0] * dist, flat[1] + offset[1] * dist, flat[2] + offset[2] * dist]);
+            }
+        }
+        // (each wound to face the way its face does: only its front blocks a ray, as a ray from under the ground goes through it)
+        let up = { let n = vec3(planes, f.plane * 20); if f.side { n.map(|v| -v) } else { n } };
+        let mut tris = Vec::with_capacity((n - 1) * (n - 1) * 2);
+        for y in 0..n - 1 {
+            for x in 0..n - 1 {
+                let (a, b, c2, d2) = (y * n + x, (y + 1) * n + x, (y + 1) * n + x + 1, y * n + x + 1);
+                let pair = if (x + y) % 2 == 0 { [[a, b, c2], [a, c2, d2]] } else { [[a, b, d2], [b, c2, d2]] };
+                for t in pair {
+                    let t = t.map(|v| grid[v]);
+                    let facing = dot(cross(sub(t[1], t[0]), sub(t[2], t[0])), up) >= 0.0;
+                    tris.push(if facing { t } else { [t[0], t[2], t[1]] });
+                }
+            }
+        }
+        let lo = grid.iter().fold([f32::MAX; 3], |m, p| [m[0].min(p[0]), m[1].min(p[1]), m[2].min(p[2])]);
+        let hi = grid.iter().fold([f32::MIN; 3], |m, p| [m[0].max(p[0]), m[1].max(p[1]), m[2].max(p[2])]);
+        disps.push((lo, hi, tris));
+    }
+    let light = map_light(&bsp, sun, &texinfo_flags, disps);
     let sun = light.sun;
     // the 3D skybox (the small copy of the scenery around the map that the game draws far away): what is in its area is marked
     let sky_area = sky_camera.and_then(|c| light.area_at(c.origin)).filter(|&a| a != 0);
@@ -939,7 +1108,9 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
         p.sky = in_sky(p.origin);
     }
     let mut illum_of: HashMap<String, Option<[f32; 3]>> = HashMap::new();
-    for p in props.iter_mut().filter(|p| p.static_index.is_none() && p.lighting_origin.is_none()) {
+    // (static props too: the game lights one without its own lighting origin there, CStaticProp's lighting origin; a boulder sunk in the
+    // ground was lit from under it, black)
+    for p in props.iter_mut().filter(|p| p.lighting_origin.is_none()) {
         let Some(at) = *illum_of.entry(p.model.clone()).or_insert_with(|| illum(&p.model)) else { continue };
         let rot = rotation(p.angles);
         let s = p.scale;
@@ -1636,9 +1807,12 @@ fn static_props(bsp: &Bsp) -> Vec<MapProp> {
             let Some(model) = names.get(u16_at(p, 24).unwrap_or(0) as usize) else { continue };
             // version 11 ends with a uniform scale
             let scale = if version >= 11 { f32_at(p, stride - 4).filter(|s| *s > 0.0 && s.is_finite()).unwrap_or(1.0) } else { 1.0 };
+            // its flags: a byte after m_Solid, but in version 10 as Source 2013 writes it (TF2, 72 bytes) a u32 after the DX levels, the
+            // byte being padding (gamebspfile.h StaticPropLump_t)
+            let flags = if version == 10 && stride == 72 { u32_at(p, 64).unwrap_or(0) } else { p[31] as u32 };
             out.push(MapProp { static_index: Some(k as u32), model: model.clone(), origin: vec3(p, 0), angles: vec3(p, 12), skin: i32_at(p, 32).unwrap_or(0), scale, ambient: [[0.0; 3]; 6], sunlit: false, key: None, door: None, name: None,
                 // (flag 2: STATIC_PROP_USE_LIGHTING_ORIGIN)
-                lighting_origin: (p[31] & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false });
+                lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false });
         }
     }
     out
@@ -1916,3 +2090,4 @@ mod shadow_control_tests {
         assert!(map.props.iter().any(|p| p.animation.as_deref() == Some("ref")));
     }
 }
+

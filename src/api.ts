@@ -309,7 +309,7 @@ export interface MapSoundsJson {
   soundscapes: Record<string, { looping: { wave: string; volume: number; pitch: number }[]; random: { waves: string[]; time: [number, number]; volume: [number, number]; pitch: [number, number] }[] }>;
 }
 export const mapSounds = (name: string) => invoke<MapSoundsJson>("map_sounds", { name });
-export const loadMapPropLight = (map: string, path: string, indices: number[]) => invoke<ArrayBuffer>("load_map_prop_light", { map, path, indices });
+export const loadMapPropLight = (map: string, path: string, indices: number[], skins: number[]) => invoke<ArrayBuffer>("load_map_prop_light", { map, path, indices, skins });
 /** A map material's shader, parameters and base textures no bigger than `maxSize` (binary; see mapScene.ts). */
 export const loadMapMaterial = (name: string, maxSize: number) => invoke<ArrayBuffer>("load_map_material", { name, maxSize });
 /** Mounts the files a map packs (`tf/maps/<map>.bsp`), for the models only a map has. */

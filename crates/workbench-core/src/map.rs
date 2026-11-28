@@ -220,8 +220,10 @@ fn mul34(a: &M34, b: &M34) -> M34 {
 /// The lighting the map baked into its static props' vertices (`sp_hdr_<n>.vhv`, else `sp_<n>.vhv`, in its own files), as the game
 /// draws them by: for each of `indices` (the props' static numbers), RGBA bytes (gamma, half the light: the game doubles it) for
 /// every vertex of the model's meshes as `load_map_model` gives them (each body part's first model). A prop the map baked nothing
-/// for (or whose list doesn't fit its model) has all zero there.
-pub fn load_map_prop_light(state: &AppState, map: &str, path: &str, indices: &[u32]) -> Result<Vec<u8>, String> {
+/// for (or whose list doesn't fit its model) has all zero there, and so does a mesh the game doesn't draw by it: one whose material
+/// (in the prop's skin, `skins` by `indices`) is VertexLitGeneric with a bump map or a light warp, which the game's shader lights
+/// with the prop's ambient cube and lights instead (vertexlitgeneric_dx9_helper.cpp: the bump path takes no static vertex light).
+pub fn load_map_prop_light(state: &AppState, map: &str, path: &str, indices: &[u32], skins: &[i32]) -> Result<Vec<u8>, String> {
     let vpk = state.vpk()?;
     vpk.mount_map(map).map_err(|e| e.to_string())?;
     let model = source_formats::model::load(&vpk, &path.to_ascii_lowercase()).map_err(|e| e.to_string())?;
@@ -233,6 +235,15 @@ pub fn load_map_prop_light(state: &AppState, map: &str, path: &str, indices: &[u
         }
     }
     let drawn: usize = all.iter().filter(|(_, d)| *d).map(|(m, _)| m.vertex_ids.len()).sum();
+    // whether a material takes the baked light (by its path)
+    let mut takes: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut takes_light = |material: &str| -> bool {
+        *takes.entry(material.to_string()).or_insert_with(|| {
+            let Ok(vmt) = source_formats::vmt::load(&vpk, material) else { return true };
+            let set = |k: &str| vmt.get(k).is_some_and(|v| !v.trim().is_empty());
+            !(vmt.shader == "vertexlitgeneric" && (set("$bumpmap") || set("$lightwarptexture")))
+        })
+    };
     let mut out = vec![0u8; indices.len() * drawn * 4];
     for (k, &index) in indices.iter().enumerate() {
         let Some(file) = vpk.map_file(map, &format!("sp_hdr_{index}.vhv")).or_else(|| vpk.map_file(map, &format!("sp_{index}.vhv"))) else { continue };
@@ -243,8 +254,13 @@ pub fn load_map_prop_light(state: &AppState, map: &str, path: &str, indices: &[u
             continue;
         }
         let mut at = k * drawn * 4;
+        let skin = skins.get(k).copied().unwrap_or(0).max(0) as usize;
         for ((mesh, shown), list) in all.iter().zip(&lod0) {
             if !shown {
+                continue;
+            }
+            if !takes_light(mesh.materials.get(skin).unwrap_or(&mesh.material)) {
+                at += mesh.vertex_ids.len() * 4;
                 continue;
             }
             for &v in &mesh.vertex_ids {
