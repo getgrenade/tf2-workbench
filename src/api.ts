@@ -64,6 +64,8 @@ export interface Settings {
   /** Screenshots: size relative to the view (1, 2 or 4) and whether the background is left out. */
   screenshotScale: number;
   screenshotTransparent: boolean;
+  /** With a map in the scene, the studio lights light the characters and props too (off: the map's light alone). */
+  studioLightsOnMap: boolean;
   /** The bindings the user changed, by action id (see hotkeys.ts); the others have their default. */
   hotkeys: Record<string, string>;
 }
