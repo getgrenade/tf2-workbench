@@ -1,11 +1,43 @@
 import type { WarPaint } from "./warPaintCompositor";
 import { randomSeed, WEARS } from "./warPaints";
+import { addGrouped, createSortSelect } from "./browserView";
+
+/** A war paint offered for a weapon: its grade on it, and its collection (the case it came in) and that collection's update. */
+export interface WarPaintChoice {
+  id: number;
+  name: string;
+  grade?: { name: string; color: string; rank: number } | null;
+  collection?: { name: string; update: string; order: number } | null;
+}
+
+/**
+ * The war paints in an order: A–Z; the newest first (by their update, then their number: paint kits are numbered as they were made); in
+ * groups by their update or by their case (the newest first), or by their grade (Elite first), each group A–Z.
+ */
+export type WarPaintOrder = "alpha" | "newest" | "update" | "case" | "grade";
+export function orderWarPaints(kits: WarPaintChoice[], order: WarPaintOrder): [label: string, kits: WarPaintChoice[]][] {
+  const byName = (a: WarPaintChoice, b: WarPaintChoice) => a.name.localeCompare(b.name) || a.id - b.id;
+  const when = (k: WarPaintChoice) => k.collection?.order ?? 0;
+  if (order === "alpha") return [["", [...kits].sort(byName)]];
+  if (order === "newest") return [["", [...kits].sort((a, b) => when(b) - when(a) || b.id - a.id)]];
+  const groupOf = (k: WarPaintChoice) =>
+    order === "grade" ? (k.grade ? `${k.grade.name} grade` : "No grade") : order === "update" ? k.collection?.update ?? "Other" : k.collection?.name ?? "No case";
+  const rankOf = (k: WarPaintChoice) => (order === "grade" ? (k.grade ? k.grade.rank : -1) : when(k) * 10000 + k.id);
+  const groups = new Map<string, WarPaintChoice[]>();
+  const rank = new Map<string, number>();
+  for (const k of kits) {
+    const g = groupOf(k);
+    groups.set(g, [...(groups.get(g) ?? []), k]);
+    rank.set(g, Math.max(rank.get(g) ?? -Infinity, rankOf(k)));
+  }
+  return [...groups].sort((a, b) => rank.get(b[0])! - rank.get(a[0])!).map(([g, list]) => [g, list.sort(byName)]);
+}
 
 export interface WarPaintHooks {
   /** The held weapon's war paint key (`sniperrifle`, null when it can't be painted) and its war paint. */
   current(): { weapon: string | null; paint: WarPaint | null };
   /** The war paints made for a weapon, by name (they are read from the game's files the first time). */
-  kits(weapon: string): Promise<{ id: number; name: string; grade?: { name: string; color: string } | null }[]>;
+  kits(weapon: string): Promise<WarPaintChoice[]>;
   /** A war paint chosen (null: none). */
   set(paint: WarPaint | null): void;
 }
@@ -41,7 +73,14 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
   const seedRow = document.createElement("div");
   seedRow.className = "warPaintSeed";
   seedRow.append(seed, random);
-  host.append(label("Paint", kit), label("Wear", wear), label("Seed", seedRow));
+  // the paints' order (A–Z, newest, by update, by case, by grade)
+  const sortRow = document.createElement("div");
+  sortRow.className = "warPaintSort";
+  const sort = createSortSelect(sortRow, "warPaints", [["alpha", "A–Z"], ["newest", "Date added"], ["update", "Update added"], ["case", "Case"], ["grade", "Grade"]] as const, "alpha", () => {
+    shownWeapon = null;
+    void refresh();
+  });
+  host.append(label("Paint", kit), label("Sort", sortRow), label("Wear", wear), label("Seed", seedRow));
 
   let shownWeapon: string | null = null;
   let token = 0;
@@ -87,12 +126,13 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
         return;
       }
       if (mine !== token) return;
-      // each in the colour of its grade, as the game shows it
-      for (const k of kits) {
+      // each in the colour of its grade, as the game shows it, in the order chosen
+      addGrouped(kit, orderWarPaints(kits, sort.order()).map(([group, list]) => [group, list.map((k) => {
         const option = new Option(k.name, String(k.id));
-        if (k.grade) { option.style.color = k.grade.color; option.dataset.color = k.grade.color; option.title = `${k.grade.name} grade`; }
-        kit.add(option);
-      }
+        if (k.grade) { option.style.color = k.grade.color; option.dataset.color = k.grade.color; }
+        option.title = [k.grade && `${k.grade.name} grade`, k.collection && `${k.collection.name} (${k.collection.update})`].filter(Boolean).join(" · ");
+        return option;
+      })]));
       kit.disabled = false;
       shownWeapon = weapon;
     }
