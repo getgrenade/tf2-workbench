@@ -661,37 +661,37 @@ impl VpkSet {
         added
     }
 
-    /// Mounts another Source game's content (`dir`: the folder of its gameinfo.txt, such as `Team Fortress 2 Classified/tf2classified`): its
-    /// archives (`*_dir.vpk`) and its loose models and materials, under the game's title (gameinfo's `game`, else the folder's name). Its
-    /// files never replace this game's: they fill what it lacks. Mounting it again reads it again. None when it has no content.
-    pub fn mount_game(&self, dir: &Path, title: Option<&str>) -> Option<CustomInfo> {
-        let mut vpks: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path())
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().ends_with("_dir.vpk")))
-            .collect();
-        vpks.sort();
+    /// Mounts another Source game's content under `name`: its archives (`vpks`, in the order its gameinfo searches them) and the models and
+    /// materials of its folders of loose files (`loose`; `root` is the folder it is known by: its gameinfo's). Its files never replace this
+    /// game's: they fill what it lacks. Mounting it again reads it again. None when it has no models.
+    pub fn mount_game(&self, root: &Path, name: &str, vpks: &[PathBuf], loose: &[PathBuf]) -> Option<CustomInfo> {
         // (an archive that cannot be read, such as a newer engine's, is left out)
-        let readable: Vec<PathBuf> = vpks.into_iter().filter(|p| Self::open_dirs(std::slice::from_ref(p)).is_ok()).collect();
+        let readable: Vec<PathBuf> = vpks.iter().filter(|p| Self::open_dirs(std::slice::from_ref(*p)).is_ok()).cloned().collect();
         let set = if readable.is_empty() { None } else { Self::open_dirs(&readable).ok().map(std::sync::Arc::new) };
         let mut files = HashMap::new();
-        for sub in ["models", "materials"] {
-            let d = dir.join(sub);
-            if d.is_dir() { walk_custom(&d, dir, 0, &mut files); }
+        for dir in loose {
+            let mut own = HashMap::new();
+            for sub in ["models", "materials"] {
+                let d = dir.join(sub);
+                if d.is_dir() { walk_custom(&d, dir, 0, &mut own); }
+            }
+            // (the first folder searched has a file: a later one's of the same path is not read)
+            for (k, v) in own { files.entry(k).or_insert(v); }
         }
         let has_models = files.keys().any(|k| k.ends_with(".mdl")) || set.as_ref().is_some_and(|v| v.files.keys().any(|k| k.starts_with("models/") && k.ends_with(".mdl")));
         if !has_models { return None; }
-        let root = std::fs::canonicalize(dir).unwrap_or(dir.to_path_buf());
+        let root = std::fs::canonicalize(root).unwrap_or(root.to_path_buf());
         let mut mounts = self.custom.write().unwrap();
         if let Some(m) = mounts.iter_mut().find(|m| m.root == root) {
             m.files = files;
             m.set = set;
             return Some(m.info());
         }
-        let base = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
-            .unwrap_or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Source game".into()));
-        let mut name = base.clone();
+        let base = if name.trim().is_empty() { "Source game".to_string() } else { name.trim().to_string() };
+        let mut unique = base.clone();
         let mut n = 2;
-        while mounts.iter().any(|m| m.name == name) { name = format!("{base} {n}"); n += 1; }
-        let mount = CustomMount { name, root, auto: true, files, set, game: true };
+        while mounts.iter().any(|m| m.name == unique) { unique = format!("{base} {n}"); n += 1; }
+        let mount = CustomMount { name: unique, root, auto: true, files, set, game: true };
         let info = mount.info();
         mounts.push(mount);
         Some(info)

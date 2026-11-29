@@ -410,14 +410,20 @@ pub async fn game_icon(state: State<'_, AppState>, game: String) -> Result<tauri
     bytes.map(tauri::ipc::Response::new).ok_or_else(|| "no icon".to_string())
 }
 
-/// Mounts the other Source games' content (see `steam::source_games`). Garry's Mod's own is listed with its addons.
+/// Mounts the other Source games' content (see `steam::source_games`), each under its title; the games of one install that has
+/// several (the Source SDK Base's Half-Life 2 games) as `<install> · <title>`, listed together. Garry's Mod's own is listed with its addons.
 fn mount_source_games(vpk: &source_formats::VpkSet, tf: &std::path::Path) {
-    for (dir, title) in source_formats::steam::source_games(tf) {
-        let title = match title.as_deref() {
-            Some(t) if t.eq_ignore_ascii_case(GMOD_LABEL) => Some(format!("{GMOD_LABEL} · Base game")),
-            _ => title,
+    let games = source_formats::steam::source_games(tf);
+    for g in &games {
+        let title = g.title.clone().unwrap_or_else(|| g.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        let name = if title.eq_ignore_ascii_case(GMOD_LABEL) {
+            format!("{GMOD_LABEL} · Base game")
+        } else if games.iter().filter(|o| o.install == g.install).count() > 1 {
+            format!("{} · {title}", g.install)
+        } else {
+            title
         };
-        let _ = vpk.mount_game(&dir, title.as_deref());
+        let _ = vpk.mount_game(&g.dir, &name, &g.vpks, &g.loose);
     }
 }
 
