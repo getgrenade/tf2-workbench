@@ -1720,6 +1720,28 @@ export function createViewTab(els: Els) {
     return modelMaterials(data).some((path) => (materials.get(path)?.proxies ?? []).some((x) => x.name === "itemtintcolor" || x.name === "playercolor"));
   }
   const tintRgb = (e: Entity) => (e.tint === undefined ? null : unpackRgb(e.tint));
+  /**
+   * The colour a tintable model has unpainted (0xRRGGBB): its material's $colortint_base, as "{r g b}" (0-255) or "[r g b]" (0-1); Garry's
+   * Mod's default player colour for a PlayerColor material. Null when it names none.
+   */
+  function defaultTint(data: ModelData | undefined): number | null {
+    if (!data) return null;
+    for (const path of modelMaterials(data)) {
+      const m = materials.get(path);
+      if (!m) continue;
+      const raw = m.params["$colortint_base"];
+      if (raw) {
+        const nums = raw.replace(/[[\]{}]/g, " ").trim().split(/\s+/).map(Number).filter((n) => Number.isFinite(n));
+        if (nums.length >= 3) {
+          const unit = raw.trim().startsWith("[");
+          const c = nums.slice(0, 3).map((n) => Math.max(0, Math.min(255, Math.round(unit ? n * 255 : n))));
+          return (c[0] << 16) | (c[1] << 8) | c[2];
+        }
+      }
+      if ((m.proxies ?? []).some((x) => x.name === "playercolor")) return (Math.round(0.24 * 255) << 16) | (Math.round(0.34 * 255) << 8) | Math.round(0.41 * 255);
+    }
+    return null;
+  }
   /** The bones two models share by name (a port of a TF2 cosmetic has the class's). */
   function sharedBones(a: ModelData | undefined, b: ModelData | undefined): number {
     if (!a || !b) return 0;
@@ -1735,7 +1757,10 @@ export function createViewTab(els: Els) {
   const paintColor = document.createElement("input");
   paintColor.type = "color";
   paintColor.title = "A colour of your own";
-  paintRow.append("Paint ", paintSelect, paintColor);
+  const paintReset = document.createElement("button");
+  paintReset.textContent = "Reset";
+  paintReset.title = "Back to the model's own colour (its $colortint_base)";
+  paintRow.append("Paint ", paintSelect, paintColor, paintReset);
   const attachRow = document.createElement("div");
   attachRow.className = "propExtra";
   attachRow.title = "Attach this prop to a character: its bones follow the character's bones of the same names, as a worn item's do (Garry's Mod and SFM ports of TF2 cosmetics have the class's bones)";
@@ -1747,7 +1772,9 @@ export function createViewTab(els: Els) {
   propSkinsBox?.after(paintRow, attachRow);
   let paintNames: { name: string; rgb: number }[] = [];
   void loadItemDb().then((db) => {
-    paintNames = [...db.paints.values()].filter((p) => p.rgb > 0).map((p) => ({ name: p.name, rgb: p.rgb })).sort((a, b) => a.name.localeCompare(b.name));
+    // (the paints as the backpack names them, once each: a team paint's RED colour is the one a prop takes)
+    const seen = new Set<number>();
+    paintNames = [...db.paints.values()].filter((p) => p.rgb > 0 && !p.spell && !seen.has(p.rgb) && seen.add(p.rgb)).map((p) => ({ name: p.displayName || p.name, rgb: p.rgb })).sort((a, b) => a.name.localeCompare(b.name));
     syncPropExtras();
   }).catch(() => undefined);
 
@@ -1760,9 +1787,12 @@ export function createViewTab(els: Els) {
     if (prop && !paintRow.hidden) {
       const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
       const named = paintNames.find((p) => p.rgb === prop.tint);
-      paintSelect.replaceChildren(new Option("No paint", ""), ...paintNames.map((p) => new Option(p.name, String(p.rgb))), new Option("Custom colour", "custom"));
+      const base = defaultTint(data);
+      const custom = prop.tint !== undefined && !named ? `Custom colour (${hex(prop.tint).toUpperCase()})` : "Custom colour";
+      paintSelect.replaceChildren(new Option(`Default (${base === null ? "none" : hex(base).toUpperCase()})`, ""), ...paintNames.map((p) => new Option(p.name, String(p.rgb))), new Option(custom, "custom"));
       paintSelect.value = prop.tint === undefined ? "" : named ? String(named.rgb) : "custom";
-      paintColor.value = hex(prop.tint ?? 0x7d4071);
+      paintColor.value = hex(prop.tint ?? base ?? 0x7d4071);
+      paintReset.disabled = prop.tint === undefined;
     }
     // the characters it can go on: those that share bones with it (none: the row says so)
     const hosts = prop ? entities.filter((h) => h !== prop && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0) : [];
@@ -1785,12 +1815,19 @@ export function createViewTab(els: Els) {
     if (!e || !isPropEntity(e)) return;
     if (paintSelect.value === "custom") { paintColor.click(); return; }
     setPropTint(e, paintSelect.value === "" ? undefined : Number(paintSelect.value));
+    syncPropExtras();
+  };
+  paintReset.onclick = () => {
+    const e = selected;
+    if (!e || !isPropEntity(e)) return;
+    setPropTint(e, undefined);
+    syncPropExtras();
   };
   paintColor.oninput = () => {
     const e = selected;
     if (!e || !isPropEntity(e)) return;
     setPropTint(e, parseInt(paintColor.value.slice(1), 16));
-    paintSelect.value = paintNames.some((p) => p.rgb === e.tint) ? String(e.tint) : "custom";
+    syncPropExtras();
   };
   attachSelect.onchange = () => {
     const e = selected;
