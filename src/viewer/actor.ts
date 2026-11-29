@@ -97,6 +97,11 @@ export interface CosmeticSpec {
   material?: string;
   /** A Halloween spell paint: the paint follows its colour cycle (`paint` is where it starts). */
   spell?: { index: number; blu: boolean };
+  /**
+   * A model none of whose root bones are the class's (a prop held in a hand, the Demoman's grenade pill): it follows the class's bone
+   * `bone`, `offset` (a column-major 4x4) taking the model's space into that bone's.
+   */
+  follow?: { bone: string; offset: number[] };
 }
 
 /** What an entity needs from the viewer it lives in. */
@@ -216,7 +221,7 @@ export class Actor {
   private flexGlobals: FlexGlobals = new Map();
   private flexClass: FlexMesh[] = [];
   private flexCosmetic: FlexMesh[] = [];
-  private cosmetics: { rig: Rig; bones: THREE.Bone[]; bindLocal: THREE.Matrix4[]; map: number[]; jiggles: (JiggleBone | null)[]; own: Playback | null; idle: boolean; loop: boolean; clock: number; taunt: Playback | null; build: Playback | null }[] = [];
+  private cosmetics: { rig: Rig; bones: THREE.Bone[]; bindLocal: THREE.Matrix4[]; map: number[]; jiggles: (JiggleBone | null)[]; own: Playback | null; idle: boolean; loop: boolean; clock: number; taunt: Playback | null; build: Playback | null; follow: { index: number; offset: THREE.Matrix4 } | null }[] = [];
   /** The character plays a taunt: worn items with a taunt animation of their own play it (see CosmeticSpec.tauntClip). */
   private taunting = false;
   /** A manual aim (a turn about the bone's own axes, clamped to the bone's limits) on an overridden jiggle bone, keyed by lowercase name. */
@@ -1038,7 +1043,7 @@ export class Actor {
     this.boneAims.clear(); // the worn items changed; any hand-aim/override no longer refers to a bone that is on
     this.boneOverride.clear();
     const classIndex = new Map(this.classData.bones.map((b, i) => [b.name.toLowerCase(), i]));
-    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose }] of list.entries()) {
+    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose, follow }] of list.entries()) {
       let weaponFrame: ReturnType<typeof sheenFrame> | undefined;
       const rig = new Rig(data.bones);
       const bones = data.bones.map((info) => {
@@ -1071,7 +1076,9 @@ export class Actor {
         build = new Playback();
         build.clip = buildClip;
       }
-      this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build });
+      const followIndex = follow ? classIndex.get(follow.bone.toLowerCase()) : undefined;
+      const followed = follow && followIndex !== undefined && follow.offset.length === 16 ? { index: followIndex, offset: new THREE.Matrix4().fromArray(follow.offset) } : null;
+      this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build, follow: followed });
       for (const [partIndex, bp] of data.bodyParts.entries()) {
         const sub = (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0];
         if (!sub) continue;
@@ -2168,6 +2175,9 @@ export class Actor {
           _cosLocal.makeRotationZ(this.weaponBarrelAngle).setPosition(bind[12], bind[13], bind[14]);
           if (c.rig.parents[i] >= 0) world[i].multiplyMatrices(world[c.rig.parents[i]], _cosLocal);
           else world[i].copy(_cosLocal);
+        } else if (c.follow && j < 0 && c.rig.parents[i] < 0 && classWorld[c.follow.index]) {
+          // a root bone of a model held by a bone of the class (a prop in a hand): where that bone holds the model, as it was made
+          world[i].multiplyMatrices(classWorld[c.follow.index], c.follow.offset).multiply(c.rig.bindWorld[i]);
         } else if (j >= 0 && j < classWorld.length) {
           world[i].copy(classWorld[j]); // merged bone: identical transform
           if (correction && lock!.follow.has(j)) world[i].premultiply(correction);
