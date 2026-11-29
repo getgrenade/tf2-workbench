@@ -19,14 +19,14 @@ pub fn bake_sequence(state: &AppState, path: &str, sequence: usize, params: &[f3
     // an unofficial pose listed on its own (after the sequences): a frame of its sequence, held
     if sequence >= set.num_sequences() {
         let holds = set.pose_holds();
-        let Some(&(_, seq, frame)) = holds.get(sequence - set.num_sequences()) else {
+        let Some(&(hold, seq)) = holds.get(sequence - set.num_sequences()) else {
             return Err(format!("sequence {sequence} out of range ({})", set.num_sequences() + holds.len()));
         };
         let clip = match target_path {
             Some(target) => set.bake_for_bones_with(seq, params, &state.model(target)?.bones, None, blend),
             None => set.bake_with(seq, params, None, blend),
         };
-        return Ok(payload::encode_clip(&clip.hold(frame)));
+        return Ok(payload::encode_clip(&clip.hold(hold.frame)));
     }
     if on_clock.unwrap_or(false) {
         return Ok(payload::encode_clip(&set.bake_on_clock(sequence, params)));

@@ -549,14 +549,14 @@ impl AnimSet {
         self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.contains(&g))
     }
 
-    /// The unofficial poses of this model listed on their own: (name, sequence, frame held).
-    pub fn pose_holds(&self) -> Vec<(String, usize, usize)> {
+    /// The unofficial poses of this model listed on their own, with the sequence each holds a frame of.
+    pub fn pose_holds(&self) -> Vec<(&'static crate::unofficial_poses::Hold, usize)> {
         let seqs = self.sequences();
         crate::unofficial_poses::HOLDS
             .iter()
-            .filter_map(|&(name, frame, label)| {
-                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(name) && self.is_unofficial(s.index))?;
-                Some((label.to_string(), s.index, frame))
+            .filter_map(|h| {
+                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(h.sequence) && self.is_unofficial(s.index))?;
+                Some((h, s.index))
             })
             .collect()
     }

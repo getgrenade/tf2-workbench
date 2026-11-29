@@ -32,6 +32,8 @@ export interface WeaponsHooks {
    * false for a refresh caused by something else such as a class switch.
    */
   changed: (held: ItemInfo | null, picked: boolean) => void;
+  /** The worn weapons (a shield, the Razorback: on besides the held one, one a slot) were changed by the user. */
+  wornChanged?: (worn: ItemInfo[]) => void;
   /** Opens just this weapon, alone, in a scene of its own. */
   inspect: (weapon: ItemInfo) => void;
   /** Its card was clicked: its options (war paint, killstreak, Festivizer) open under the card, or close. */
@@ -70,11 +72,14 @@ export const isMultiClass = (item: ItemInfo) => item.classes.length !== 1;
 /**
  * Weapon browser: the weapons the displayed class can use, as an icon grid filtered by slot and text. A character
  * holds a single weapon, so picking one replaces the previous one whatever its slot; picking the held one again
- * puts it away. A weapon the new class cannot use is hidden but remembered, like cosmetics.
+ * puts it away. A weapon that is worn (a shield, the Razorback, the Gunboats) goes on besides the held one instead, one a slot (another
+ * of its slot takes its place; picked again, it comes off). A weapon the new class cannot use is hidden but remembered, like cosmetics.
  */
 export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
   let db: ItemDb | null = null;
   let held: ItemInfo | null = null;
+  /** The worn weapons, one a slot (as picked, whatever the class). */
+  let worn: ItemInfo[] = [];
   let iconObserver: IntersectionObserver | null = null;
   /** Selected category button: a weapon category or "taunt". */
   let category = "primary";
@@ -89,6 +94,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
   // (the robots' own weapons come and go with their setting)
   onSettingsChange(() => { if (db) render(); });
   const shownHeld = () => (held && itemUsableBy(held, hooks.gameClass()) ? held : null);
+  const shownWorn = () => worn.filter((w) => itemUsableBy(w, hooks.gameClass()));
 
   function render() {
     els.list.innerHTML = "";
@@ -122,13 +128,14 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       { root: els.list, rootMargin: "200px" },
     );
     const current = shownHeld();
+    const wornNow = shownWorn();
     for (const w of matches) {
       const tile = makeTile({
         title: `${w.displayName}\n${w.name} (#${w.id}) · ${slotForClass(w, cls)}${w.workshop ? " · Workshop import" : ""}`,
         quality: w.workshop ? "#70b04a" : QUALITY_COLOR[w.quality] ?? QUALITY_COLOR.unique,
-        on: current?.id === w.id,
+        on: current?.id === w.id || wornNow.some((x) => x.id === w.id),
         name: w.displayName,
-        sub: category === "taunt" ? "taunt" : slotForClass(w, cls),
+        sub: category === "taunt" ? "taunt" : w.worn ? `${slotForClass(w, cls)} · worn` : slotForClass(w, cls),
         edited: editedItems.has(w.id),
       });
       if (category === "taunt") tile.classList.add("tauntTile");
@@ -154,6 +161,24 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
   /** The held weapon or taunt at the top, as the worn cosmetics are shown: a card with its icon, its ✕ takes it away. */
   function renderEquipped() {
     els.equipped.innerHTML = "";
+    // the worn weapons, each a card with its ✕
+    for (const w of shownWorn()) {
+      const card = document.createElement("div");
+      card.className = "equip held worn";
+      card.innerHTML = `<div class="equipIcon"><b class="x" title="Take it off">✕</b></div><div class="equipName">${escapeText(w.displayName)}</div>`;
+      card.title = `${w.displayName} (${slotForClass(w, hooks.gameClass())}, worn)`;
+      const image = itemImageFor(w);
+      if (image) {
+        const icon = card.querySelector<HTMLElement>(".equipIcon")!;
+        void itemIcon(image).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
+      }
+      card.onclick = (ev) => { if ((ev.target as HTMLElement).classList.contains("x")) pick(w); };
+      card.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        showContextMenu(ev.clientX, ev.clientY, [{ label: "Inspect", run: () => hooks.inspect(w) }]);
+      };
+      els.equipped.appendChild(card);
+    }
     const current = shownHeld();
     if (!current) return;
     const card = document.createElement("div");
@@ -187,6 +212,16 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
   }
 
   function pick(w: ItemInfo) {
+    if (w.worn) {
+      // worn besides the held weapon: one a slot (picked again, it comes off)
+      const cls = hooks.gameClass();
+      const on = worn.some((x) => x.id === w.id);
+      worn = worn.filter((x) => x.id !== w.id && !(itemUsableBy(x, cls) && slotForClass(x, cls) === slotForClass(w, cls)));
+      if (!on) worn.push(w);
+      render();
+      hooks.wornChanged?.(shownWorn());
+      return;
+    }
     held = held?.id === w.id ? null : w;
     render();
     hooks.changed(shownHeld(), true);
@@ -244,6 +279,13 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     },
     /** The held weapon if the displayed class can use it, else null. */
     held: shownHeld,
+    /** The worn weapons as picked, whatever the class. */
+    getWorn: () => worn.slice(),
+    /** Shows another character's worn weapons (nothing is applied). */
+    loadWorn(items: ItemInfo[]) {
+      worn = items.slice();
+      render();
+    },
     /** Call when the displayed class changes (or first shows). */
     async onClassChanged() {
       if (!db) {

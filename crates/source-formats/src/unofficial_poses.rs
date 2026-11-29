@@ -22,13 +22,31 @@ poses!(
     "demo" => "demo_war.mdl",
 );
 
-/// The poses listed on their own: a frame of an unofficial sequence held, with the name it is listed by. (The item preview cycle holds
-/// its three poses at its start, about frame 6 and about frame 14.)
-pub const HOLDS: &[(&str, usize, &str)] = &[
-    ("item_preview_soldier", 0, "Soldier WAR pose 1"),
-    ("item_preview_soldier", 6, "Soldier WAR pose 2"),
-    ("item_preview_soldier", 14, "Soldier WAR pose 3"),
-    ("item_preview_demo", 0, "Demoman WAR pose 1"),
-    ("item_preview_demo", 6, "Demoman WAR pose 2"),
-    ("item_preview_demo", 14, "Demoman WAR pose 3"),
+/// A pose listed on its own: a frame of an unofficial sequence held, the name it is listed by, and what the character holds in it (a
+/// weapon's item id) and wears with it (the Demoman's Chargin' Targe, a shield, is worn).
+pub struct Hold {
+    pub sequence: &'static str,
+    pub frame: usize,
+    pub name: &'static str,
+    pub weapon: Option<u32>,
+    pub worn: &'static [u32],
+}
+
+const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
+    Hold { sequence, frame, name, weapon, worn }
+}
+
+/// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
+/// Launcher (205), the Buff Banner (129), the Shovel (196); the Eyelander (132) and the Chargin' Targe (131), the Stickybomb Launcher (207).
+pub const HOLDS: &[Hold] = &[
+    hold("item_preview_soldier", 5, "Soldier WAR pose 1", None, &[]),
+    hold("item_preview_soldier", 9, "Soldier WAR pose 2", None, &[]),
+    hold("item_preview_soldier", 10, "Soldier WAR pose 3", None, &[]),
+    hold("item_preview_soldier", 11, "Soldier WAR pose 4", Some(205), &[]),
+    hold("item_preview_soldier", 12, "Soldier WAR pose 5", Some(129), &[]),
+    hold("item_preview_soldier", 14, "Soldier WAR pose 6", Some(196), &[]),
+    hold("item_preview_demo", 6, "Demoman WAR pose 1", Some(132), &[131]),
+    hold("item_preview_demo", 9, "Demoman WAR pose 2", Some(207), &[]),
+    hold("item_preview_demo", 10, "Demoman WAR pose 3", None, &[]),
+    hold("item_preview_demo", 11, "Demoman WAR pose 4", None, &[]),
 ];

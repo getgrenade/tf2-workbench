@@ -103,7 +103,7 @@ import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
-import { newestFirst, itemMaterialOverride, itemModelFor, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData } from "./payload";
+import { newestFirst, itemMaterialOverride, itemModelFor, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -376,6 +376,8 @@ interface Entity {
   applied: Equipped[];
   /** The picked weapon or taunt, as picked. */
   held: ItemInfo | null;
+  /** The weapons worn besides it (a shield, the Razorback, the Gunboats: one a slot), as picked. */
+  wornWeapons: ItemInfo[];
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
@@ -767,6 +769,9 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
+    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
+    if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
     if (!settings().autoStockWeapon || isBuildingCls(e.cls) || (e.held && !e.autoHeld)) return;
     const game = gameClassOf(e.cls);
     const db = await loadItemDb();
@@ -777,6 +782,33 @@ export function createViewTab(els: Els) {
     e.autoHeld = !!stock;
     if (e === selected) weapons.load(stock);
     await applyLoadout(e, e.applied); // (the sequence picked stays: no idle is switched to)
+  }
+  /**
+   * Puts an unofficial pose's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
+   * puts away) and the ones it wears (in place of the worn weapons of their slots). A pose of none empties the hands of a stand-in.
+   */
+  async function holdPoseWeapons(e: Entity, pose: SequenceInfo) {
+    const db = await loadItemDb();
+    const game = gameClassOf(e.cls);
+    const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
+    const weapon = pose.weapon !== undefined ? byId(pose.weapon) : null;
+    const worn = (pose.worn ?? []).map(byId).filter((w): w is ItemInfo => !!w);
+    if (weapon) {
+      e.held = weapon;
+      e.autoHeld = true;
+    } else if (e.autoHeld) {
+      e.held = null;
+      e.autoHeld = false;
+    }
+    if (worn.length) {
+      const slots = new Set(worn.map((w) => slotForClass(w, game)));
+      e.wornWeapons = [...e.wornWeapons.filter((w) => !(itemUsableBy(w, game) && slots.has(slotForClass(w, game)))), ...worn];
+    }
+    if (e === selected) {
+      weapons.loadWorn(e.wornWeapons);
+      weapons.load(e.held);
+    }
+    await applyLoadout(e, e.applied); // (the pose picked stays: no idle is switched to)
   }
   const flex = createFlexUi(els.flex, (globals) => {
     selected?.actor.setFlexControllers(globals);
@@ -877,6 +909,7 @@ export function createViewTab(els: Els) {
       items: { loadout: [], activeId: null },
       applied: [],
       held: null,
+      wornWeapons: [],
       anim: newAnimState(),
       fx: defaultFx(),
       flex: new Map(),
@@ -1188,7 +1221,9 @@ export function createViewTab(els: Els) {
       }
     }
     // (a promo shot's weapon can be held for its pose and not drawn: see ShotSpec.weaponHidden)
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : loadout;
+    // (and the weapons worn besides the held one: a shield, the Razorback, worn as the cosmetics are)
+    const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: 0 }));
+    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : [...loadout, ...wornWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null) => {
       let data = models.get(path);
@@ -1576,6 +1611,12 @@ export function createViewTab(els: Els) {
     options: (weapon, card) => {
       if (weaponPopFor === weapon.id && !weaponPop?.hidden) closeWeaponPop();
       else openWeaponOptions(weapon, { under: card });
+    },
+    wornChanged: () => {
+      const e = selected;
+      if (!e) return;
+      e.wornWeapons = weapons.getWorn();
+      void applyLoadout(e, e.applied);
     },
     changed: (weapon, picked) => {
       const e = selected;
@@ -2969,6 +3010,7 @@ export function createViewTab(els: Els) {
     if (uiStale && e === selected) return;
     e.items = itemsUi.getState();
     e.held = weapons.getHeld();
+    e.wornWeapons = weapons.getWorn();
     e.flex = e.face?.showing() && e.heldFlex ? e.heldFlex : flex.state();
   }
 
@@ -3757,6 +3799,7 @@ export function createViewTab(els: Els) {
     bodyPicker?.sync();
     void warPaintUi.refresh();
     itemsUi.load(e.items);
+    weapons.loadWorn(e.wornWeapons);
     weapons.load(e.held);
     flex.restore(e.flex, models.get(modelPath(e)) ?? null);
     e.heldFlex = undefined;
@@ -4755,6 +4798,7 @@ export function createViewTab(els: Els) {
       e.unusuals = { ...source.unusuals };
       e.items = { loadout: source.items.loadout.map((x) => ({ ...x })), activeId: source.items.activeId };
       e.held = source.held;
+      e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
       if (source.killstreaks) e.killstreaks = new Map(source.killstreaks);
@@ -8918,6 +8962,7 @@ export function createViewTab(els: Els) {
         loadout: e.items.loadout.map((l) => ({ item: l.item.id, paint: l.paint?.id ?? null, style: l.style, ...(l.hidden ? { hidden: true } : {}), ...(l.skin !== undefined ? { skin: l.skin } : {}), ...(l.pose ? { pose: l.pose } : {}) })),
         activeItem: e.items.activeId,
         held: e.held?.id ?? null,
+        ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].map(([id, p]) => [id, { ...p }])) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
@@ -9007,6 +9052,7 @@ export function createViewTab(els: Els) {
       });
       e.items = { loadout, activeId: loadout.some((x) => x.item.id === s.activeItem) ? s.activeItem : loadout.at(-1)?.item.id ?? null };
       e.held = s.held !== null ? byId.get(s.held) ?? null : null;
+      e.wornWeapons = (s.wornWeapons ?? []).map((id) => byId.get(id)).filter((w): w is ItemInfo => !!w);
       e.killstreaks = s.killstreaks ? new Map(Object.entries(s.killstreaks).map(([id, k]) => [Number(id), k])) : undefined;
       e.spyMask = s.spyMask ?? null;
       e.warPaints = new Map(Object.entries(s.warPaints ?? {}).map(([id, p]) => [Number(id), { ...p }]));
