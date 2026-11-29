@@ -221,6 +221,8 @@ export interface SequenceInfo {
   window?: [number, number];
   /** The game runs it on its own clock (an autoplay or real-time sequence): a worn item's idle that never stops. */
   onClock?: boolean;
+  /** How fast the sequence carries the character over the ground at its fastest (units / s): absent for one that stays put. */
+  groundSpeed?: number;
 }
 
 export interface PoseParamInfo {

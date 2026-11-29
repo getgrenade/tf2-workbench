@@ -373,6 +373,9 @@ struct SeqJson {
     /// The game runs the sequence on its own clock (autoplay or real time): a worn item's idle that never stops.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     on_clock: bool,
+    /// How fast it carries the character over the ground at its fastest (units / s; see `AnimSet::ground_speed`), 0 when it stays put.
+    #[serde(skip_serializing_if = "speed_is_zero")]
+    ground_speed: f32,
 }
 
 #[derive(Serialize)]
@@ -394,13 +397,17 @@ pub struct AnimInfoJson<'a> {
 }
 
 /// Sequence list and pose parameters of an animation set, as JSON.
+fn speed_is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
 pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
     let defaults = set.default_pose_params();
     let info = AnimInfoJson {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index) } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index) } })
             .collect(),
         pose_params: set
             .pose_params

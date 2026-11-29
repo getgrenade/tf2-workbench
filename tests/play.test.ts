@@ -181,3 +181,44 @@ test("an item that rewrites the attack activity plays the sequence of the new on
   assert.equal(findReplacedAttack(acts, names, undefined, ["melee"], false, false, 0), null);
   assert.equal(findReplacedAttack(acts, names, banner, ["primary"], false, false, 0), null);
 });
+
+test("movement follows the game's rules: class speed, backpedal, friction, jump height, the Scout's double jump, air control", async () => {
+  const { stepMotion, newMotion, movementPlaybackRate, moveParams } = await import("../src/viewer/playLogic.ts");
+  const none = { forward: 0, right: 0, crouch: false, jump: false };
+  const run = (m: ReturnType<typeof newMotion>, input: typeof none, seconds: number, speed: number, traits = {}) => { for (let t = 0; t < seconds; t += 1 / 66) stepMotion(m, input, 1 / 66, speed, 1, traits); };
+  // a Soldier reaches his 240 quickly and no more; backwards 90% of it; ducked a third
+  const s = newMotion(); run(s, { ...none, forward: 1 }, 0.5, 240);
+  assert.ok(Math.abs(Math.hypot(s.vx, s.vz) - 240) < 0.5, `forward ${Math.hypot(s.vx, s.vz)}`);
+  const b = newMotion(); run(b, { ...none, forward: -1 }, 0.5, 240);
+  assert.ok(Math.abs(Math.hypot(b.vx, b.vz) - 216) < 0.5, `back ${Math.hypot(b.vx, b.vz)}`);
+  const c = newMotion(); run(c, { ...none, forward: 1, crouch: true }, 0.5, 240);
+  assert.ok(Math.abs(Math.hypot(c.vx, c.vz) - 80) < 0.5, `ducked ${Math.hypot(c.vx, c.vz)}`);
+  // let go: friction stops him in about half a second, within a few dozen units
+  const z0 = s.z; run(s, none, 1, 240);
+  assert.equal(Math.hypot(s.vx, s.vz), 0);
+  assert.ok(s.z - z0 > 20 && s.z - z0 < 80, `slid ${s.z - z0}`);
+  // a jump rises about 45 units; holding it does not jump again on landing
+  const j = newMotion(); let top = 0;
+  stepMotion(j, { ...none, jump: true }, 1 / 66, 240);
+  for (let t = 0; t < 1.5; t += 1 / 66) { stepMotion(j, none, 1 / 66, 240); top = Math.max(top, j.h); }
+  assert.ok(top > 43 && top < 47, `apex ${top}`);
+  assert.equal(j.h, 0);
+  // the Scout jumps again in the air (and only once); a Soldier does not
+  const sc = newMotion(); stepMotion(sc, { ...none, jump: true }, 1 / 66, 400, 1, { airJumps: 1 });
+  run(sc, none, 0.2, 400, { airJumps: 1 });
+  const before = sc.vy; stepMotion(sc, { ...none, jump: true }, 1 / 66, 400, 1, { airJumps: 1 });
+  assert.ok(sc.vy > before + 100, "double jump");
+  const again = sc.vy; stepMotion(sc, { ...none, jump: true }, 1 / 66, 400, 1, { airJumps: 1 });
+  assert.ok(sc.vy < again, "only once");
+  const so = newMotion(); stepMotion(so, { ...none, jump: true }, 1 / 66, 240); run(so, none, 0.2, 240);
+  const v0 = so.vy; stepMotion(so, { ...none, jump: true }, 1 / 66, 240);
+  assert.ok(so.vy < v0, "no double jump for the Soldier");
+  // in the air the keys add little speed (capped at 30 in the wished direction)
+  const air = newMotion(); stepMotion(air, { ...none, jump: true }, 1 / 66, 240); run(air, { ...none, right: 1 }, 0.4, 240);
+  assert.ok(Math.hypot(air.vx, air.vz) <= 30.5, `air ${Math.hypot(air.vx, air.vz)}`);
+  // the run plays at its own pace unless outrun; its blend is the speed over its ground speed
+  const r = newMotion(); run(r, { ...none, forward: 1 }, 0.5, 240);
+  assert.equal(movementPlaybackRate(r, 240), 1);
+  assert.ok(Math.abs(movementPlaybackRate(r, 120) - 2) < 0.01);
+  assert.ok(Math.abs(moveParams(r, 240, 1, 240).moveX - 1) < 0.01);
+});

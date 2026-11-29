@@ -21,8 +21,21 @@ export const CROUCH_SPEED_SCALE = 1 / 3;
 /** The game's jump (CTFGameMovement::CheckJumpButton: 268.33 = sqrt(2 * 800 * 45), a 45 unit jump) under its sv_gravity of 800. */
 const JUMP_SPEED = 268.3281573;
 const GRAVITY = 800;
-const GROUND_ACCEL = 14;
-const AIR_ACCEL = 1.5;
+/** CGameMovement's ground rules at TF2's settings: sv_friction 4, sv_stopspeed 100, sv_accelerate 10. */
+const FRICTION = 4;
+const STOP_SPEED = 100;
+const ACCELERATE = 10;
+/** In the air: sv_airaccelerate 10, its wish speed capped at 30 units / s (CGameMovement::GetAirSpeedCap). */
+const AIR_ACCELERATE = 10;
+const AIR_SPEED_CAP = 30;
+/** Running backwards is at 90% of the speed (TF2's tf_clamp_back_speed). */
+const BACKPEDAL_SCALE = 0.9;
+/** cl_forwardspeed / cl_sidespeed: what a key asks for before the class's speed limits it. */
+const KEY_SPEED = 450;
+/** Ducking in the air pulls the legs up: the hull is 20 units shorter (82 standing, 62 ducked), and the feet rise by that. */
+const DUCK_HULL_DROP = 20;
+/** Below this ground speed (units / s) the movement animation stands (CMultiPlayerAnimState's MOVING_MINIMUM_SPEED). */
+const MOVING_MINIMUM_SPEED = 0.5;
 /** Below this speed (a fraction of the limit) the character counts as standing. */
 const MOVING_FRACTION = 0.08;
 
@@ -139,9 +152,11 @@ export interface Motion {
   h: number;
   vy: number;
   crouching: boolean;
+  /** Jumps left before landing (the Scout's double jump). */
+  airJumps: number;
 }
 
-export const newMotion = (x = 0, z = 0, yaw = 0): Motion => ({ x, z, yaw, pitch: 0, feetYaw: yaw, goalFeetYaw: yaw, sinceTurn: 0, vx: 0, vz: 0, h: 0, vy: 0, crouching: false });
+export const newMotion = (x = 0, z = 0, yaw = 0): Motion => ({ x, z, yaw, pitch: 0, feetYaw: yaw, goalFeetYaw: yaw, sinceTurn: 0, vx: 0, vz: 0, h: 0, vy: 0, crouching: false, airJumps: 0 });
 
 export interface MoveInput {
   /** W (+1) and S (-1). */
@@ -149,46 +164,96 @@ export interface MoveInput {
   /** D (+1) and A (-1). */
   right: number;
   crouch: boolean;
-  /** A jump was requested (held counts; the character jumps again once it lands, like bunny hopping). */
+  /** Jump was pressed (as in the game, holding it does not jump again: it has to be pressed again). */
   jump: boolean;
+}
+
+/** What a class can do besides moving: jumps it has in the air (the Scout's 1). */
+export interface MoveTraits {
+  airJumps?: number;
 }
 
 export const grounded = (m: Motion) => m.h <= 0 && m.vy <= 0;
 
-/** Advances the motion by `dt` seconds: steering, a scripted jump arc, crouching, and staying inside the circle of `radius` around the origin. */
-export function stepMotion(m: Motion, input: MoveInput, dt: number, runSpeed: number, unitsPerSource = 1): void {
+/**
+ * Advances the motion by `dt` seconds as the game's player movement does (CGameMovement and CTFGameMovement at TF2's settings): on the
+ * ground friction (with its stop speed) and then acceleration toward where the keys ask, at most the class's speed (a third of it ducked,
+ * 90% of it backwards); in the air a capped acceleration (air strafing), gravity in two halves around the move, a jump only from the ground
+ * and not ducked (or the Scout's second one in the air, which sets his speed along the keys), and ducking in the air lifting the legs.
+ */
+export function stepMotion(m: Motion, input: MoveInput, dt: number, runSpeed: number, unitsPerSource = 1, traits: MoveTraits = {}): void {
+  const u = unitsPerSource;
+  dt = Math.min(dt, 0.1);
   const onGround = grounded(m);
+  // ducking: on the ground at once; in the air the hull shrinks from below, so the feet come up (and go down again on letting go)
   if (onGround) m.crouching = input.crouch;
-  const limit = runSpeed * (m.crouching ? CROUCH_SPEED_SCALE : 1) * unitsPerSource;
+  else if (input.crouch !== m.crouching) {
+    m.crouching = input.crouch;
+    m.h = Math.max(0, m.h + (input.crouch ? DUCK_HULL_DROP : -DUCK_HULL_DROP) * u);
+  }
+  const maxSpeed = runSpeed * u * (m.crouching ? CROUCH_SPEED_SCALE : 1) * (input.forward < 0 ? BACKPEDAL_SCALE : 1);
 
-  // wish direction in the floor plane: forward is (sin yaw, cos yaw), the character's left is (cos yaw, -sin yaw)
+  // the wish: forward is (sin yaw, cos yaw), the character's right (-cos yaw, sin yaw); each key asks for cl_forwardspeed / cl_sidespeed
   const fx = Math.sin(m.yaw);
   const fz = Math.cos(m.yaw);
-  let wx = fx * input.forward - fz * input.right;
-  let wz = fz * input.forward + fx * input.right;
-  const wl = Math.hypot(wx, wz);
-  if (wl > 1) {
-    wx /= wl;
-    wz /= wl;
-  }
-  const accel = (onGround ? GROUND_ACCEL : AIR_ACCEL) * Math.min(dt, 0.1);
-  const k = Math.min(accel, 1);
+  const wvx = (fx * input.forward - fz * input.right) * KEY_SPEED * u;
+  const wvz = (fz * input.forward + fx * input.right) * KEY_SPEED * u;
+  let wishSpeed = Math.hypot(wvx, wvz);
+  const wishX = wishSpeed > 0 ? wvx / wishSpeed : 0;
+  const wishZ = wishSpeed > 0 ? wvz / wishSpeed : 0;
+  wishSpeed = Math.min(wishSpeed, maxSpeed);
+
+  const accelerate = (rate: number, cap: number) => {
+    const current = m.vx * wishX + m.vz * wishZ;
+    const add = Math.min(wishSpeed, cap) - current;
+    if (add <= 0) return;
+    const step = Math.min(rate * dt * wishSpeed, add);
+    m.vx += step * wishX;
+    m.vz += step * wishZ;
+  };
+
   if (onGround) {
-    m.vx += (wx * limit - m.vx) * k;
-    m.vz += (wz * limit - m.vz) * k;
+    // CGameMovement::Friction
+    const speed = Math.hypot(m.vx, m.vz);
+    if (speed < 0.1 * u) {
+      m.vx = 0;
+      m.vz = 0;
+    } else {
+      const drop = Math.max(speed, STOP_SPEED * u) * FRICTION * dt;
+      const scale = Math.max(speed - drop, 0) / speed;
+      m.vx *= scale;
+      m.vz *= scale;
+    }
+    accelerate(ACCELERATE, Infinity);
+    // (WalkMove: never faster than the limit on the ground)
+    const after = Math.hypot(m.vx, m.vz);
+    if (after > maxSpeed && after > 0) {
+      m.vx *= maxSpeed / after;
+      m.vz *= maxSpeed / after;
+    }
+    m.airJumps = traits.airJumps ?? 0;
   } else {
-    // little air control: the speed from the take-off stays
-    m.vx += (wx * limit - m.vx) * k * 0.5;
-    m.vz += (wz * limit - m.vz) * k * 0.5;
+    accelerate(AIR_ACCELERATE, AIR_SPEED_CAP * u);
   }
 
-  if (onGround && input.jump && !m.crouching) {
-    m.vy = JUMP_SPEED * unitsPerSource;
-    m.h = 1e-3;
+  if (input.jump) {
+    if (onGround && !m.crouching) {
+      m.vy = JUMP_SPEED * u;
+      m.h = Math.max(m.h, 1e-3);
+    } else if (!onGround && m.airJumps > 0) {
+      // the Scout's air dash: up again, and his speed along the keys (still, he goes straight up)
+      m.airJumps--;
+      m.vy = JUMP_SPEED * u;
+      m.vx = wishX * wishSpeed;
+      m.vz = wishZ * wishSpeed;
+    }
   }
+
   if (!onGround || m.vy > 0) {
-    m.vy -= GRAVITY * unitsPerSource * dt;
+    // gravity in halves before and after the move, as the game does
+    m.vy -= GRAVITY * u * dt * 0.5;
     m.h += m.vy * dt;
+    m.vy -= GRAVITY * u * dt * 0.5;
     if (m.h <= 0) {
       m.h = 0;
       m.vy = 0;
@@ -197,6 +262,16 @@ export function stepMotion(m: Motion, input: MoveInput, dt: number, runSpeed: nu
 
   m.x += m.vx * dt;
   m.z += m.vz * dt;
+}
+
+/**
+ * How fast a movement animation plays (CMultiPlayerAnimState::CalcMovementPlaybackRate): its 9-way blend carries the speed (see
+ * moveParams); the clock only runs faster when the character outruns the animation's own ground speed, so the feet never slide.
+ */
+export function movementPlaybackRate(m: Motion, groundSpeed: number): number {
+  const speed = Math.hypot(m.vx, m.vz);
+  if (groundSpeed <= 0 || speed <= MOVING_MINIMUM_SPEED) return 1;
+  return Math.max(1, speed / groundSpeed);
 }
 
 /** The speed on the floor, as a fraction of the speed the current stance allows (about 0..1). */
@@ -211,8 +286,10 @@ export const isMoving = (m: Motion, runSpeed: number, unitsPerSource = 1) => spe
  * The 9-way blend parameters of the move animations (the engine's `move_x` is forward, `move_y` is to the right), each -1..1:
  * the velocity in the character's own frame, in units of the speed the stance allows.
  */
-export function moveParams(m: Motion, runSpeed: number, unitsPerSource = 1): { moveX: number; moveY: number } {
-  const limit = runSpeed * (m.crouching ? CROUCH_SPEED_SCALE : 1) * unitsPerSource;
+export function moveParams(m: Motion, runSpeed: number, unitsPerSource = 1, groundSpeed = 0): { moveX: number; moveY: number } {
+  // (in units of the animation's own ground speed, as the game's animation state sets them: the speed it is drawn at is the speed it moves)
+  const limit = groundSpeed > 0 ? groundSpeed * unitsPerSource : runSpeed * (m.crouching ? CROUCH_SPEED_SCALE : 1) * unitsPerSource;
+  if (Math.hypot(m.vx, m.vz) <= MOVING_MINIMUM_SPEED * unitsPerSource) return { moveX: 0, moveY: 0 };
   if (limit <= 0) return { moveX: 0, moveY: 0 };
   const fx = Math.sin(m.yaw);
   const fz = Math.cos(m.yaw);
