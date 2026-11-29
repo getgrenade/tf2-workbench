@@ -122,9 +122,11 @@ export function addonName(game: string): string {
   return dot < 0 ? name : name.slice(dot + 3);
 }
 
-/** Whether props of `game` are among what `chosen` lists: one source, a whole program's addons (`group:gmod`), or everything (`*`). */
+/** Whether props of `game` are among what `chosen` lists: one source, a whole program's addons (`group:gmod`), the games of one install (`install:<its name>`), or everything (`*`). */
 export function gameMatches(game: string, chosen: string): boolean {
   if (chosen === "*" || game === chosen) return true;
+  // (the games of one install, `install:Source SDK Base 2013 Singleplayer`: mounted as `<install> · <game>`)
+  if (chosen.startsWith("install:")) return game.startsWith(`custom:${chosen.slice(8)} · `);
   return chosen.startsWith("group:") && familyOf(game) === chosen.slice(6);
 }
 
