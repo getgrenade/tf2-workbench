@@ -20,6 +20,7 @@ pub mod peicon;
 pub mod phy;
 pub mod steam;
 pub mod tga;
+pub mod unofficial_poses;
 pub mod vfe;
 pub mod vmt;
 pub mod vpk;

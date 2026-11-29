@@ -376,6 +376,9 @@ struct SeqJson {
     /// How fast it carries the character over the ground at its fastest (units / s; see `AnimSet::ground_speed`), 0 when it stays put.
     #[serde(skip_serializing_if = "speed_is_zero")]
     ground_speed: f32,
+    /// Not the game's: an unofficial pose shipped with the program (see `source_formats::unofficial_poses`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unofficial: bool,
 }
 
 #[derive(Serialize)]
@@ -407,7 +410,12 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index) } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), unofficial: set.is_unofficial(s.index) } })
+            // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
+            .chain(set.pose_holds().into_iter().enumerate().map(|(k, (name, seq, _))| {
+                let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
+                SeqJson { index: set.num_sequences() + k, name, frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, unofficial: true }
+            }))
             .collect(),
         pose_params: set
             .pose_params

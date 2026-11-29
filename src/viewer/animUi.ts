@@ -119,7 +119,13 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       // the junk is left out, but the sequence that is playing stays in the list
       if (els.junk.checked && s.index !== seq && isJunkSequence(s.name)) continue;
       const label = `${s.name}${s.looping ? " ↻" : ""}  ·  ${s.frames}f`;
-      els.list.add(new Option(label, String(s.index)));
+      const option = new Option(label, String(s.index));
+      // (an unofficial pose, not the game's, stands out)
+      if (s.unofficial) {
+        option.className = "unofficial";
+        option.title = "Unofficial: not in the game (AndyO's revival of the WAR! update's item preview poses)";
+      }
+      els.list.add(option);
     }
     const idx = [...els.list.options].findIndex((o) => Number(o.value) === seq);
     els.list.selectedIndex = idx >= 0 ? idx : 0;
