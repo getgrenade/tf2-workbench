@@ -1983,7 +1983,15 @@ pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32) -> std::resu
             }
         }
     }
-    let params = MAP_MATERIAL_PARAMS.iter().filter_map(|k| vmt.get(k).map(|v| (k.to_string(), v.to_string()))).collect();
+    let mut params: HashMap<String, String> = MAP_MATERIAL_PARAMS.iter().filter_map(|k| vmt.get(k).map(|v| (k.to_string(), v.to_string()))).collect();
+    // and the material's own variables its proxies read (pd_galleria's ice: an Equals proxy copies its "$aTo" 0 into $alpha)
+    for proxy in &vmt.proxies {
+        for v in proxy.params.values() {
+            let v = v.trim().to_ascii_lowercase();
+            if !v.starts_with('$') || params.contains_key(&v) { continue }
+            if let Some(value) = vmt.get(&v) { params.insert(v, value.to_string()); }
+        }
+    }
     Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, proxies: vmt.proxies.clone() })
 }
 
