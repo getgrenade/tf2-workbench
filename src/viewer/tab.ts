@@ -111,7 +111,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { bakeClip, blendingTaunts, createAnimUi, newAnimState, type AnimEls, type AnimState } from "./animUi";
+import { WEBSITE_POSE_NAME, bakeClip, blendingTaunts, createAnimUi, newAnimState, websitePoseOf, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
@@ -772,6 +772,17 @@ export function createViewTab(els: Els) {
     // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
     const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
     if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
+    // the TF2 website pose comes with the class's weapon of the picture
+    const website = sequence === WEBSITE_POSE_NAME ? websitePoseOf(modelPath(e)) : null;
+    if (website && !isBuildingCls(e.cls)) {
+      const db = await loadItemDb();
+      const weapon = website.weapon !== null ? db.weapons.find((w) => w.id === website.weapon && itemUsableBy(w, gameClassOf(e.cls))) ?? null : null;
+      e.held = weapon;
+      e.autoHeld = !!weapon;
+      if (e === selected) weapons.load(weapon);
+      await applyLoadout(e, e.applied); // (the pose picked stays)
+      return;
+    }
     if (!settings().autoStockWeapon || isBuildingCls(e.cls) || (e.held && !e.autoHeld)) return;
     const game = gameClassOf(e.cls);
     const db = await loadItemDb();

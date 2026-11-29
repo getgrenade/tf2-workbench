@@ -228,6 +228,8 @@ export interface SequenceInfo {
   /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
   weapon?: number;
   worn?: number[];
+  /** A pose the program adds to the list, not one of the model's (the TF2 website pose): what it is, for its tooltip. */
+  special?: string;
 }
 
 export interface PoseParamInfo {
