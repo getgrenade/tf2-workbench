@@ -822,7 +822,7 @@ export class Actor {
         }
         const eye = sub.eyeballs.find((e) => e.material === m.material);
         const path = this.skinMaterial(m);
-        let material = this.ctx.mats.material(this.materials.get(path) ?? null, eye);
+        let material = this.ctx.mats.material(this.materials.get(path) ?? null, eye, this.bodyPaint);
         if (this.maskClass && usesBodyAtlas(path)) {
           const bits = hiddenBodyBits(this.maskClass, this.shownRegions);
           if (bits) {
@@ -836,7 +836,7 @@ export class Actor {
         if (eye && material.fragmentShader === eyeFragmentShader) this.eyes.push({ material, data: eye });
         const mesh = this.makeSkinnedMesh(m, material, this.skeleton, data, this.flexClass);
         // what the condition materials are made from (a body mask or an eyeball has a material of its own, which they leave alone)
-        if (!eye && material.userData.shared) mesh.userData.source = { data: this.materials.get(path) ?? null, paint: null };
+        if (!eye && material.userData.shared) mesh.userData.source = { data: this.materials.get(path) ?? null, paint: this.bodyPaint };
         if (material.uniforms.uBodyHideBits?.value) mesh.userData.bodyMask = { texture: material.uniforms.tBodyMask.value, bits: material.uniforms.uBodyHideBits.value };
         const group = materialBodyGroup(path);
         // (only a class model has these groups: on any other one, an MvM robot's or a prop's, a material named like the head's is no group,
@@ -1025,6 +1025,9 @@ export class Actor {
       if (slot && this.cosmeticList[slot - 1]?.weapon) child.visible = !this.heldHidden;
     }
   }
+
+  /** How many models the character wears or holds besides its own. */
+  get cosmeticCount(): number { return this.cosmeticList.length; }
 
   setCosmetics(list: CosmeticSpec[]) {
     if (!this.cosmeticGroup || !this.classData) return;
@@ -1234,6 +1237,14 @@ export class Actor {
   }
 
   /** Switches the team skin (0 RED, 1 BLU). The materials for it must already be in the material map. */
+  /** The paint of the model's own tintable materials (a prop's, as a worn item's paint: ItemTintColor, Garry's Mod's PlayerColor). */
+  private bodyPaint: Rgb | null = null;
+  setBodyPaint(paint: Rgb | null) {
+    if (paint === this.bodyPaint || (paint && this.bodyPaint && paint.every((c, i) => c === this.bodyPaint![i]))) return;
+    this.bodyPaint = paint;
+    if (this.hasModel) this.buildClassMeshes();
+  }
+
   setSkin(skin: number) {
     if (skin === this.skin) return;
     this.skin = skin;
