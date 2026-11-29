@@ -170,7 +170,8 @@ function halton(i: number, base: number): number {
 export interface WorldLight { cube: THREE.Vector3[]; keyDir: THREE.Vector3 | null; keyColor: THREE.Vector3 }
 
 /** How the view follows a character: `static` keeps the camera as it is turned, moved along; `behind` is a third-person camera behind its spine. */
-export type FollowMode = "static" | "behind";
+/** How the view follows a character: turned as it is (static), from behind it (third person), or from its own eyes (first person). */
+export type FollowMode = "static" | "behind" | "first";
 
 /**
  * The character the view follows, where it was a frame ago, how, the height of its spine over its feet (what the camera behind it looks at),
@@ -3581,7 +3582,7 @@ void main() {
     this.resize();
   }
   /** The horizontal field of view in use: the view's, or the camera behind a followed character's own. */
-  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.fovX; }
+  get fovSetting(): number { return this.followState?.mode === "behind" || this.followState?.mode === "first" ? this.behindFovX : this.fovX; }
   /** The view's own horizontal field of view (not the one behind a followed character). */
   get viewFov(): number { return this.fovX; }
   /** The field of view of the camera behind a followed character (horizontal degrees; TF2's own is 90). */
@@ -3736,7 +3737,9 @@ void main() {
   private set followed(f: FollowState | null) {
     const was = this.followState;
     this.followState = f;
-    if (was?.mode === "behind" || f?.mode === "behind") this.resize(); // (the field of view: behind it has its own)
+    // (seen from its eyes, a character is not drawn: from any other view it is again)
+    if (was && (was.actor !== f?.actor || f?.mode !== "first")) was.actor.setFirstPersonHidden(false);
+    if (was?.mode === "behind" || f?.mode === "behind" || was?.mode === "first" || f?.mode === "first") this.resize(); // (the field of view: behind it and from its eyes, the game's own)
     if ((f?.actor ?? null) !== (was?.actor ?? null)) this.onFollowChange(f?.actor ?? null, f?.mode ?? null);
   }
   /**
@@ -3766,13 +3769,19 @@ void main() {
     const f = this.followState;
     if (!f || f.mode === mode) return;
     f.t = performance.now();
-    if (mode === "behind") {
+    if (mode === "first") {
+      // (from static, its view is kept for going back to it; the camera goes to its eyes as it is next drawn)
+      if (f.mode === "static") f.staticView = { position: this.camera.position.clone().sub(f.actor.offset), target: this.controls.target.clone().sub(f.actor.offset) };
+      f.mode = mode;
+      this.resize();
+    } else if (mode === "behind") {
       // (the static view is kept, where it is from the character, for going back to it)
-      f.staticView = { position: this.camera.position.clone().sub(f.actor.offset), target: this.controls.target.clone().sub(f.actor.offset) };
+      if (f.mode === "static") f.staticView = { position: this.camera.position.clone().sub(f.actor.offset), target: this.controls.target.clone().sub(f.actor.offset) };
       f.mode = mode;
       this.resize();
       this.startBehind(f);
     } else {
+      if (f.mode === "first") f.actor.setFirstPersonHidden(false);
       f.mode = mode;
       this.resize();
       const v = f.staticView;
@@ -3834,6 +3843,20 @@ void main() {
     const now = performance.now();
     const dt = Math.min(0.1, Math.max(0, (now - f.t) / 1000));
     f.t = now;
+    if (f.mode === "first") {
+      // from its eyes (the middle of them, else its head), looking where it aims in Play mode (else where it faces)
+      f.at.copy(f.actor.offset);
+      const eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
+      const aim = f.actor.aimView;
+      const yaw = aim?.yaw ?? f.actor.yaw;
+      const pitch = ((aim?.pitch ?? 0) * Math.PI) / 180;
+      const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+      f.actor.setFirstPersonHidden(true);
+      this.camera.position.copy(eye);
+      this.controls.target.copy(eye).addScaledVector(dir, 64);
+      return;
+    }
+    f.actor.setFirstPersonHidden(false);
     if (f.mode === "behind") {
       f.at.copy(f.actor.offset);
       const target = f.actor.offset.clone().add(new THREE.Vector3(0, f.spine + this.behindView.height, 0));

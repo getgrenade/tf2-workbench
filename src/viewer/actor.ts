@@ -1800,12 +1800,17 @@ export class Actor {
 
   private reactionHidden = false;
   private listHidden = false;
+  /** Seen from its own eyes (the first-person camera): its model is not drawn, so the view is not from inside its head. */
+  private firstPersonHidden = false;
+  setFirstPersonHidden(hidden: boolean) { if (this.firstPersonHidden !== hidden) { this.firstPersonHidden = hidden; this.syncHidden(); } }
+  /** Where a player steered in Play mode aims (its view: yaw as the character's, pitch in degrees, up positive); null when not steered. */
+  aimView: { yaw: number; pitch: number } | null = null;
   /** The taunt prop out of sight (play mode: it is out only while the taunt plays). */
   private propHidden = false;
   /** The taunt prop's own clock (play mode's taunt; null: the class animation's). */
   private propTime: number | null = null;
   private syncHidden() {
-    const hidden = this.reactionHidden || this.listHidden;
+    const hidden = this.reactionHidden || this.listHidden || this.firstPersonHidden;
     if (this.modelGroup) this.modelGroup.visible = !hidden;
     if (this.prop) this.prop.group.visible = !hidden && !this.propHidden;
     this.changed = true;
