@@ -1,3 +1,4 @@
+import { missingTexture, namesBaseTexture } from "./missingAssets";
 import { spellColor } from "./spellPaints";
 import * as THREE from "three";
 import { particleBlending } from "./particles/blending";
@@ -128,7 +129,8 @@ export class SourceMaterials {
       uniforms: {
         ...this.shared,
         tCornea: { value: cornea ?? black },
-        tIris: { value: iris ?? black },
+        // (an iris the material names but that did not load: the engine's checkerboard)
+        tIris: { value: iris ?? (namesBaseTexture(m.params) ? missingTexture() : black) },
         tAO: { value: ao ?? black },
         tWarp: { value: warp ?? black },
         tCube: { value: cube ?? this.emptyCube },
@@ -263,6 +265,8 @@ export class SourceMaterials {
     const num = (k: string, d: number) => (p[k] !== undefined && !Number.isNaN(Number(p[k])) ? Number(p[k]) : d);
 
     const base = skin ?? (m ? this.texture(m, "base") : null);
+    // a material that could not be read, or whose colour texture could not: the engine's pink and black checkerboard, not a plain grey
+    const missing = !skin && !base && (!m || namesBaseTexture(m.params));
     // a self-shadowing bump map ($ssbump) holds the weights of three lighting directions, not a normal: read as one it would only darken
     const bump = m && !flag("$ssbump") ? this.texture(m, "bump") : null;
     const warp = m ? this.texture(m, "warp") : null;
@@ -341,7 +345,7 @@ export class SourceMaterials {
       ...(decalModulate ? { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 } : {}),
       uniforms: {
         ...this.shared,
-        tBase: { value: base ?? this.grey },
+        tBase: { value: base ?? (missing ? missingTexture() : this.grey) },
         tBodyMask: { value: this.white },
         uBodyHideBits: { value: 0 },
         tBump: { value: bump ?? this.white },
