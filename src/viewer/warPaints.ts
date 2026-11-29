@@ -326,9 +326,16 @@ export const GRADES: Record<string, { name: string; color: string }> = {
 };
 
 /** A war paint's grade on a weapon (a paint can be graded differently on different weapons), or null when no collection has it. */
-export function gradeOf(grades: Record<string, string> | undefined, kit: number, weapon: string): { name: string; color: string } | null {
+export function gradeOf(grades: Record<string, string> | undefined, kit: number, weapon: string): { name: string; color: string; rank: number } | null {
   const key = grades?.[`${kit}/${weapon}`] ?? grades?.[String(kit)];
-  return key ? GRADES[key] ?? null : null;
+  const grade = key ? GRADES[key] : undefined;
+  return grade ? { ...grade, rank: Object.keys(GRADES).indexOf(key!) } : null;
+}
+
+/** A war paint's collection on a weapon: its name, the update that brought it and when that came (a number that sorts), or null. */
+export function collectionOf(collections: Record<string, [string, string, number]> | undefined, kit: number, weapon: string): { name: string; update: string; order: number } | null {
+  const c = collections?.[`${kit}/${weapon}`] ?? collections?.[String(kit)];
+  return c ? { name: c[0], update: c[1], order: c[2] } : null;
 }
 
 /** A random seed as the game would give one (two random 31-bit halves). */

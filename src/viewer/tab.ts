@@ -23,7 +23,7 @@ import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, refreshCustomContent, mountMap } from "../api";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
-import { gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
+import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { createWarPaintUi } from "./warPaintUi";
 import { getWeaponProfile, importEffectZip, removeCustomEffect, type WeaponProfile, type UnusualEffectInfo } from "../api";
@@ -54,7 +54,7 @@ import { unpackRgb } from "./proxies";
 import { spellPaints } from "./spellPaints";
 import { PlayController, type TauntPart, type TauntPlan } from "./play";
 import { createNavGizmo } from "./navGizmo";
-import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
+import { addGrouped, createBrowserView, createSortSelect, makeTile, setTileImage } from "./browserView";
 import { createCameraUi } from "./cameraUi";
 import { createSceneTabs } from "./sceneTabs";
 import { gizmoKey } from "./gizmos";
@@ -991,11 +991,8 @@ export function createViewTab(els: Els) {
   let unusualCatalog: UnusualEffectInfo[] = [];
   let catalogLoading: Promise<void> | null = null;
   /** Newest first: the custom effects by the day they were loaded, the game's by their number (they are numbered as they were added). */
-  const EFFECT_SORTS = {
-    newest: (a: UnusualEffectInfo, b: UnusualEffectInfo) => (b.added ?? 0) - (a.added ?? 0) || b.id - a.id || a.name.localeCompare(b.name),
-    alpha: (a: UnusualEffectInfo, b: UnusualEffectInfo) => a.name.localeCompare(b.name) || a.id - b.id,
-  };
-  const effectSort = createBrowserSort(els.unusual.bar, "effects", "newest", () => filterUnusualCatalog());
+  const newestEffect = (a: UnusualEffectInfo, b: UnusualEffectInfo) => (b.added ?? 0) - (a.added ?? 0) || b.id - a.id || a.name.localeCompare(b.name);
+  const effectSort = createSortSelect(els.unusual.bar, "effects", [["newest", "Date added"], ["alpha", "A–Z"], ["update", "Update added"], ["case", "Case"]] as const, "newest", () => filterUnusualCatalog());
   function filterUnusualCatalog() {
     const query = els.unusual.search.value.trim().toLowerCase();
     for (const kind of ["hat", "taunt"] as const) {
@@ -1005,15 +1002,27 @@ export function createViewTab(els: Els) {
       picker.replaceChildren(new Option("None", ""));
       const custom = document.createElement("optgroup");
       custom.label = "Custom effects";
-      for (const effect of unusualCatalog.filter((e) => e.kind === kind).sort(EFFECT_SORTS[effectSort.order()])) {
+      // by update or by case: in groups, the newest first (by their newest effect), each A–Z
+      const order = effectSort.order();
+      const groupOf = (e: UnusualEffectInfo) => (order === "update" ? e.update : order === "case" ? e.case : "") ?? "Other effects";
+      const groups = new Map<string, HTMLOptionElement[]>();
+      const newestIn = new Map<string, number>();
+      const effects = unusualCatalog.filter((e) => e.kind === kind).sort(order === "newest" ? newestEffect : (a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+      for (const e of effects) if (!e.custom) newestIn.set(groupOf(e), Math.max(newestIn.get(groupOf(e)) ?? 0, e.id));
+      for (const effect of effects) {
         const key = effect.system === "unusual_sheetmusic_silver_parent" ? "silver"
           : effect.system === "utaunt_innerblizzard_purple_parent" ? "arctic" : `effect:${effect.id}`;
         if (query && key !== selectedValue && !`${effect.name} ${effect.id} ${effect.system}`.toLowerCase().includes(query)) continue;
         const available = !!effect.file;
         const option = new Option(effect.custom ? `${effect.name} (${effect.custom})` : `${effect.name} (#${effect.id})${available ? "" : " — definition not installed"}`, key);
         option.disabled = !available;
-        if (effect.custom) custom.append(option); else picker.add(option);
+        if (effect.custom) custom.append(option);
+        else {
+          const group = groupOf(effect);
+          groups.set(group, [...(groups.get(group) ?? []), option]);
+        }
       }
+      addGrouped(picker, [...groups].sort((a, b) => (newestIn.get(b[0]) ?? 0) - (newestIn.get(a[0]) ?? 0)));
       if (custom.children.length) picker.insertBefore(custom, picker.children[1] ?? null);
       picker.value = selectedValue;
     }
@@ -1438,8 +1447,8 @@ export function createViewTab(els: Els) {
   const warPaintHooks: Parameters<typeof createWarPaintUi>[1] = {
     current: () => ({ weapon: selected?.held ? warPaintWeaponOf(selected.held) : null, paint: (selected?.held && selected.warPaints?.get(selected.held.id)) || null }),
     kits: async (weapon) => {
-      const grades = (await loadItemDb()).paintkitGrades;
-      return [...(await warPaintDefs()).kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: gradeOf(grades, k.id, weapon) })).sort((a, b) => a.name.localeCompare(b.name));
+      const { paintkitGrades: grades, paintkitCollections: collections } = await loadItemDb();
+      return [...(await warPaintDefs()).kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: gradeOf(grades, k.id, weapon), collection: collectionOf(collections, k.id, weapon) })).sort((a, b) => a.name.localeCompare(b.name));
     },
     set: (paint) => {
       const e = selected;
