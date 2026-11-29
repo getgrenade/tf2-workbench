@@ -113,13 +113,15 @@ export class ActorEffects {
           sampleModel: (random, scale, bias) => sampleHitbox(actor, model, random, scale, bias),
         };
         // Keep the visually confirmed Arctic backend; new effects use Valve's complete operator set.
-        // (a weapon's effect also runs along the weapon: its control point 1 at the unusual_1 attachment)
+        // (a weapon's effect runs along the weapon: its control points 1 to 5 at the unusual_1..unusual_5 attachments, as the schema says)
         const second = new THREE.Matrix4();
-        const target = lane.weapon ? () => {
-          hatControlPoint(actor, lane.item, hat, hatModel, "unusual_1", rootBoneFallback, second);
+        const points: number[] = [];
+        if (lane.weapon) for (let k = 1; k <= 5 && hatModel?.attachments.some((a) => a.name.toLowerCase() === `unusual_${k}`); k++) points.push(k);
+        const target = points.length ? () => points.flatMap((k) => {
+          hatControlPoint(actor, lane.item, hat, hatModel, `unusual_${k}`, rootBoneFallback, second);
           const at = effect.world ? effect.inWorld(second) : second;
           return [at.elements[12], at.elements[13], at.elements[14]];
-        } : () => [];
+        }) : () => [];
         const native = !(settings.arctic && !selected && kind === "taunt")
           ? await NativeSimulation.create(definitions, queries.controlPoint, onError, file, root, () => nativeHitboxes(actor, model, effect.world ? effect.toWorld : undefined), "refire" in config ? config.refire : 0, [], lane.colors ?? [], 1, () => [], target, () => (effect.world ? floor() : null), (273 + seed) >>> 0) : null;
         if (native && id === "silver") effect.nativeSilver = true;
