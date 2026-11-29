@@ -167,6 +167,10 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 /* the HWM model switch under the class buttons */
 .hwmToggle { display: block; width: 100%; margin-top: 6px; min-height: 28px; padding: 4px 8px; }
 .hwmToggle.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+/* a prop's paint and the character it is attached to (Properties) */
+.propExtra { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+.propExtra select { flex: 1 1 auto; min-width: 0; }
+.propExtra input[type="color"] { flex: none; width: 28px; height: 22px; padding: 0; border: 0; background: none; }
 /* the weapons pane's Hide multi-class switch, beside Clear */
 .weaponsOneClass { white-space: nowrap; }
 .weaponsOneClass.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }

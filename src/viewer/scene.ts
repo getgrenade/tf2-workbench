@@ -26,6 +26,12 @@ export interface SceneEntity {
   hwm?: boolean;
   /** A merc drawn with another model as its body (`models/....mdl`), wearing its class's cosmetics. */
   body?: string;
+  /** A prop's paint (0xRRGGBB) on its tintable materials. */
+  tint?: number;
+  /** (while the app runs, for undo) the id of the character a prop is attached to. */
+  attachedTo?: number;
+  /** In a scene file: the place in the list of the character a prop is attached to. */
+  attachIndex?: number;
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The name given in the hierarchy (absent: the class). */
