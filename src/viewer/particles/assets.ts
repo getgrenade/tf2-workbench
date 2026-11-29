@@ -14,6 +14,10 @@ export interface UnusualSettings {
   hatItem: number | null;
   hatEffect?: number;
   tauntEffect?: number;
+  /** The held weapon's unusual effect (Hot, Isotope, Cool, Energy Orb), on that weapon: its item and `particle_suffix` (not kept: worked out from what is held). */
+  weaponEffect?: number;
+  weaponItem?: number | null;
+  weaponSuffix?: string;
   /**
    * The effects the worn items always show, each on its own item (`item` null: on the character's own model, the Spy's cigarette): by
    * effect id, or a system by name at an attachment. Not kept: worked out from what is worn.
