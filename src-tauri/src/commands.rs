@@ -273,6 +273,8 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     // and Garry's Mod's addons and workshop downloads (.gma archives, read in place)
     let gmod_cache = gmod_cache_dir(&app);
     for dir in source_formats::steam::gmod_dirs(&PathBuf::from(&tf_dir)) { vpk.mount_gmod(&dir, GMOD_LABEL, &gmod_cache); }
+    // and the other Source games installed (Team Fortress 2 Classified, Left 4 Dead 2, Garry's Mod's own content, source mods)
+    mount_source_games(&vpk, &PathBuf::from(&tf_dir));
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
     state.set_vpk(vpk);
     Ok(IndexDto {
@@ -376,10 +378,10 @@ fn save_custom_content(app: &tauri::AppHandle, roots: &[PathBuf]) -> Result<(), 
 }
 
 #[derive(Serialize)]
-pub struct CustomDto { name: String, root: String, auto: bool, files: usize, models: usize }
+pub struct CustomDto { name: String, root: String, auto: bool, files: usize, models: usize, game: bool }
 
 fn custom_dto(i: source_formats::vpk::CustomInfo) -> CustomDto {
-    CustomDto { name: i.name, root: plain_path(&i.root).to_string_lossy().into_owned(), auto: i.auto, files: i.files, models: i.models }
+    CustomDto { name: i.name, root: plain_path(&i.root).to_string_lossy().into_owned(), auto: i.auto, files: i.files, models: i.models, game: i.game }
 }
 
 /// Remembers the folders that were mounted for the next launch, and forgets what was read from files that may have changed under them.
@@ -400,9 +402,23 @@ pub fn list_custom_content(state: State<'_, AppState>) -> Result<Vec<CustomDto>,
 /// The app icon of a game the props browser lists (`tf2`, `hl2`, `sfm`, `gmod`), as an `.ico` file's bytes.
 #[tauri::command]
 pub async fn game_icon(state: State<'_, AppState>, game: String) -> Result<tauri::ipc::Response, String> {
-    let tf = state.vpk()?.game_root().map(|p| p.to_path_buf()).ok_or("no game folder")?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || source_formats::steam::game_icon(&tf, &game)).await.map_err(|e| e.to_string())?;
+    let vpk = state.vpk()?;
+    let tf = vpk.game_root().map(|p| p.to_path_buf()).ok_or("no game folder")?;
+    // another Source game's, by the name its content is mounted under
+    let mounted = game.strip_prefix("mount:").and_then(|name| vpk.custom_mounts().into_iter().find(|m| m.game && m.name == name)).map(|m| m.root);
+    let bytes = tauri::async_runtime::spawn_blocking(move || match mounted { Some(root) => source_formats::steam::content_icon(&root), None => source_formats::steam::game_icon(&tf, &game) }).await.map_err(|e| e.to_string())?;
     bytes.map(tauri::ipc::Response::new).ok_or_else(|| "no icon".to_string())
+}
+
+/// Mounts the other Source games' content (see `steam::source_games`). Garry's Mod's own is listed with its addons.
+fn mount_source_games(vpk: &source_formats::VpkSet, tf: &std::path::Path) {
+    for (dir, title) in source_formats::steam::source_games(tf) {
+        let title = match title.as_deref() {
+            Some(t) if t.eq_ignore_ascii_case(GMOD_LABEL) => Some(format!("{GMOD_LABEL} · Base game")),
+            _ => title,
+        };
+        let _ = vpk.mount_game(&dir, title.as_deref());
+    }
 }
 
 /// How Garry's Mod content is named in the props browser (each addon `Garry's Mod · <its title>`).
@@ -428,6 +444,7 @@ pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppS
             let _ = vpk.mount_custom(&tf.join("custom"), true);
             for dir in source_formats::steam::sfm_workshop_dirs(&tf) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
             for dir in source_formats::steam::gmod_dirs(&tf) { vpk.mount_gmod(&dir, GMOD_LABEL, &gmod_cache); }
+            mount_source_games(&vpk, &tf);
         }
         for dir in saved { let _ = vpk.mount_custom(&dir, false); }
         sum(&vpk) != before
