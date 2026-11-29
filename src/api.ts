@@ -246,7 +246,8 @@ export const thumbCachePut = (kind: "icon" | "prop", key: string, bytes: Uint8Ar
 /** The text of a prop session file (`<name>.prop.txt`). */
 export const readPropSession = (path: string) => invoke<string>("read_prop_session", { path });
 /** The folders of loose files that are mounted (the game's `tf/custom` addons, and the ones the user added). */
-export interface CustomContent { name: string; root: string; auto: boolean; files: number; models: number }
+/** A mounted source of models: a folder or addon, or (`game`) another Source game's content. */
+export interface CustomContent { name: string; root: string; auto: boolean; files: number; models: number; game?: boolean }
 export const listCustomContent = () => invoke<CustomContent[]>("list_custom_content");
 /** Reads the folders of loose files again (tf/custom, Source Filmmaker's workshop items, the user's folders): whether anything changed. */
 export const refreshCustomContent = () => invoke<boolean>("refresh_custom_content");

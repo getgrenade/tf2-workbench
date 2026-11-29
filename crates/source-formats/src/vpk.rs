@@ -118,13 +118,42 @@ struct CustomMount {
     auto: bool,
     /// Lowercase path below the root (with /) to the file.
     files: HashMap<String, CustomFile>,
+    /// Another Source game's archives (its `*_dir.vpk`), read after its loose files.
+    set: Option<std::sync::Arc<VpkSet>>,
+    /// The content of another Source game (found by its gameinfo.txt), not an addon.
+    game: bool,
+}
+
+impl CustomMount {
+    fn get(&self, key: &str) -> Option<CustomFile> {
+        if let Some(f) = self.files.get(key) { return Some(f.clone()); }
+        let set = self.set.as_ref()?;
+        set.files.contains_key(key).then(|| CustomFile::InSet(set.clone(), key.to_string()))
+    }
+
+    /// Every model path it has (its loose ones and its archives').
+    fn model_paths(&self) -> Vec<&str> {
+        let is_model = |k: &&String| k.starts_with("models/") && k.ends_with(".mdl");
+        let mut out: Vec<&str> = self.files.keys().filter(is_model).map(String::as_str).collect();
+        if let Some(set) = &self.set {
+            out.extend(set.files.keys().filter(is_model).filter(|k| !self.files.contains_key(*k)).map(String::as_str));
+        }
+        out
+    }
+
+    fn info(&self) -> CustomInfo {
+        let files = self.files.len() + self.set.as_ref().map_or(0, |v| v.files.len());
+        CustomInfo { name: self.name.clone(), root: self.root.clone(), auto: self.auto, files, models: self.model_paths().len(), game: self.game }
+    }
 }
 
 /// A file of a mounted folder: loose on disk, or packed in a Garry's Mod addon (`.gma`).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 enum CustomFile {
     Loose(PathBuf),
     Packed(std::sync::Arc<PathBuf>, crate::gma::GmaEntry),
+    /// In another Source game's archives (by its path there).
+    InSet(std::sync::Arc<VpkSet>, String),
 }
 
 impl CustomFile {
@@ -132,6 +161,7 @@ impl CustomFile {
         match self {
             Self::Loose(p) => std::fs::metadata(p).ok().map(|m| m.len()),
             Self::Packed(_, e) => Some(e.size),
+            Self::InSet(set, key) => set.files.get(key).map(Entry::size),
         }
     }
 
@@ -143,6 +173,11 @@ impl CustomFile {
                 Ok(out)
             }
             Self::Packed(archive, e) => crate::gma::read_entry(archive, *e, max).map_err(io_err(archive.as_path())),
+            Self::InSet(set, key) => {
+                let mut bytes = set.read_archived(key)?;
+                bytes.truncate(max);
+                Ok(bytes)
+            }
         }
     }
 }
@@ -155,6 +190,8 @@ pub struct CustomInfo {
     pub auto: bool,
     pub files: usize,
     pub models: usize,
+    /// Another Source game's content (see [`VpkSet::mount_game`]).
+    pub game: bool,
 }
 
 /// The most files one folder may bring (a folder of a whole game is not an addon).
@@ -566,7 +603,7 @@ impl VpkSet {
                 let mut mounts = self.custom.write().unwrap();
                 if let Some(m) = mounts.iter_mut().find(|m| m.root == canonical) {
                     m.files = files;
-                    added.push(CustomInfo { name: m.name.clone(), root: m.root.clone(), auto: m.auto, files: m.files.len(), models: m.files.keys().filter(|k| k.starts_with("models/") && k.ends_with(".mdl")).count() });
+                    added.push(m.info());
                     continue;
                 }
             }
@@ -581,9 +618,9 @@ impl VpkSet {
             let mut name = base.clone();
             let mut n = 2;
             while mounts.iter().any(|m| m.name == name) { name = format!("{base} {n}"); n += 1; }
-            let info = CustomInfo { name: name.clone(), root: canonical.clone(), auto, files: files.len(), models: files.keys().filter(|k| k.starts_with("models/") && k.ends_with(".mdl")).count() };
-            mounts.push(CustomMount { name, root: canonical, auto, files });
-            added.push(info);
+            let mount = CustomMount { name, root: canonical, auto, files, set: None, game: false };
+            added.push(mount.info());
+            mounts.push(mount);
         }
         Ok(added)
     }
@@ -605,11 +642,10 @@ impl VpkSet {
             let root = std::fs::canonicalize(&path).unwrap_or(path.clone());
             let archive = std::sync::Arc::new(gma_path);
             let files: HashMap<String, CustomFile> = gma.files.into_iter().map(|(k, e)| (k, CustomFile::Packed(archive.clone(), e))).collect();
-            let models = files.keys().filter(|k| k.starts_with("models/") && k.ends_with(".mdl")).count();
             let mut mounts = self.custom.write().unwrap();
             if let Some(m) = mounts.iter_mut().find(|m| m.root == root) {
                 m.files = files;
-                added.push(CustomInfo { name: m.name.clone(), root: m.root.clone(), auto: m.auto, files: m.files.len(), models });
+                added.push(m.info());
                 continue;
             }
             let title = gma.title.trim();
@@ -618,10 +654,47 @@ impl VpkSet {
             let mut name = base.clone();
             let mut n = 2;
             while mounts.iter().any(|m| m.name == name) { name = format!("{base} {n}"); n += 1; }
-            added.push(CustomInfo { name: name.clone(), root: root.clone(), auto: true, files: files.len(), models });
-            mounts.push(CustomMount { name, root, auto: true, files });
+            let mount = CustomMount { name, root, auto: true, files, set: None, game: false };
+            added.push(mount.info());
+            mounts.push(mount);
         }
         added
+    }
+
+    /// Mounts another Source game's content (`dir`: the folder of its gameinfo.txt, such as `Team Fortress 2 Classified/tf2classified`): its
+    /// archives (`*_dir.vpk`) and its loose models and materials, under the game's title (gameinfo's `game`, else the folder's name). Its
+    /// files never replace this game's: they fill what it lacks. Mounting it again reads it again. None when it has no content.
+    pub fn mount_game(&self, dir: &Path, title: Option<&str>) -> Option<CustomInfo> {
+        let mut vpks: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().ends_with("_dir.vpk")))
+            .collect();
+        vpks.sort();
+        // (an archive that cannot be read, such as a newer engine's, is left out)
+        let readable: Vec<PathBuf> = vpks.into_iter().filter(|p| Self::open_dirs(std::slice::from_ref(p)).is_ok()).collect();
+        let set = if readable.is_empty() { None } else { Self::open_dirs(&readable).ok().map(std::sync::Arc::new) };
+        let mut files = HashMap::new();
+        for sub in ["models", "materials"] {
+            let d = dir.join(sub);
+            if d.is_dir() { walk_custom(&d, dir, 0, &mut files); }
+        }
+        let has_models = files.keys().any(|k| k.ends_with(".mdl")) || set.as_ref().is_some_and(|v| v.files.keys().any(|k| k.starts_with("models/") && k.ends_with(".mdl")));
+        if !has_models { return None; }
+        let root = std::fs::canonicalize(dir).unwrap_or(dir.to_path_buf());
+        let mut mounts = self.custom.write().unwrap();
+        if let Some(m) = mounts.iter_mut().find(|m| m.root == root) {
+            m.files = files;
+            m.set = set;
+            return Some(m.info());
+        }
+        let base = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+            .unwrap_or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Source game".into()));
+        let mut name = base.clone();
+        let mut n = 2;
+        while mounts.iter().any(|m| m.name == name) { name = format!("{base} {n}"); n += 1; }
+        let mount = CustomMount { name, root, auto: true, files, set, game: true };
+        let info = mount.info();
+        mounts.push(mount);
+        Some(info)
     }
 
     /// Takes a mounted folder away (one that was found by itself stays).
@@ -631,13 +704,13 @@ impl VpkSet {
     }
 
     pub fn custom_mounts(&self) -> Vec<CustomInfo> {
-        self.custom.read().unwrap().iter().map(|m| CustomInfo { name: m.name.clone(), root: m.root.clone(), auto: m.auto, files: m.files.len(), models: m.files.keys().filter(|k| k.starts_with("models/") && k.ends_with(".mdl")).count() }).collect()
+        self.custom.read().unwrap().iter().map(CustomMount::info).collect()
     }
 
     /// The models of the mounted folders (the path, and the name of the folder), by path; one the game has itself is not listed again.
     pub fn custom_models(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = self.custom.read().unwrap().iter()
-            .flat_map(|m| m.files.keys().filter(|k| k.starts_with("models/") && k.ends_with(".mdl") && !self.files.contains_key(*k)).map(|k| (k.clone(), m.name.clone())).collect::<Vec<_>>())
+            .flat_map(|m| m.model_paths().into_iter().filter(|k| !self.files.contains_key(*k)).map(|k| (k.to_string(), m.name.clone())).collect::<Vec<_>>())
             .collect();
         out.sort();
         out
@@ -713,7 +786,7 @@ impl VpkSet {
     }
 
     fn custom_path(&self, key: &str) -> Option<CustomFile> {
-        self.custom.read().unwrap().iter().find_map(|m| m.files.get(key).cloned())
+        self.custom.read().unwrap().iter().find_map(|m| m.get(key))
     }
 
     pub fn archive_stamp(&self) -> u64 {
