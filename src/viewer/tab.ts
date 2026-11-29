@@ -10142,6 +10142,19 @@ export function createViewTab(els: Els) {
     await show(e, e.cls);
     // it stands on the floor, wherever the model keeps its origin
     v.placeActorAt(e.actor, place.x, place.y - e.actor.bindMinY, place.z);
+    // and then by the pose it plays, not its reference pose: a character crouched in its idle (TF2 Classic's Civilian) is lower than
+    // it stands in that, and would hang above the floor
+    await settleOnFloor(e, place.y);
+  }
+
+  /** Puts a character's lowest point, as it is posed now (once its animation has posed it), on the floor at `floorY`. */
+  async function settleOnFloor(e: Entity, floorY: number) {
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    if (!entities.includes(e) || !viewer) return;
+    const box = e.actor.computeBounds(new THREE.Box3());
+    if (box.isEmpty() || !Number.isFinite(box.min.y)) return;
+    const dy = floorY - box.min.y;
+    if (Math.abs(dy) > 0.01) viewer.placeActorAt(e.actor, e.actor.offset.x, e.actor.offset.y + dy, e.actor.offset.z);
   }
 
   /** Swaps a prop of the map for a prop of the scene in its place (same model, skin, turn and size), which can be moved. */
