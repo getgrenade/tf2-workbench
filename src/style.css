@@ -1725,3 +1725,7 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .equipIcon .unusualBadge { position: absolute; right: 3px; bottom: 3px; width: 16px; height: 16px; image-rendering: auto; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .6)); }
 /* taunt pictures (cut to what is drawn) fill their tile */
 .tile.tauntTile .tileImg { background-size: contain; background-origin: content-box; padding: 3px; box-sizing: border-box; }
+/* a list's "Sort by" menu (browserView.ts createSortSelect) */
+select.sortBy { min-width: 0; font-size: 12px; }
+.warPaintSort { display: flex; }
+.warPaintSort > select { flex: 1; }

@@ -385,6 +385,8 @@ export interface ItemDb {
   paintkitWeapons?: Record<string, string>;
   /** Each war paint's grade (`rare`), by "<paint kit>/<weapon>" for a war-painted weapon and by "<paint kit>" for one that fits any weapon. */
   paintkitGrades?: Record<string, string>;
+  /** Each war paint's collection (keyed as the grades): its name, the update that brought it, and when that came (a number that sorts). */
+  paintkitCollections?: Record<string, [collection: string, update: string, order: number]>;
 }
 
 export function parseItems(buf: ArrayBuffer): ItemDb {
