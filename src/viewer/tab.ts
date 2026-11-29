@@ -132,7 +132,7 @@ import { DEFAULT_AO, parseAo, type AoState } from "./aoMath";
 import { hotkeyMatches, redoMatches } from "../hotkeys";
 import { buildPsd } from "./layerExport";
 import { PART_LABEL, PART_SUFFIX, parseLightsFile, parsePostFile, partFilter, partPath, type ScenePart } from "./sceneParts";
-import { LOOK_KINDS, POST_EXEMPT_KINDS, defaultLook, parseLook, type LookKind, type LookStates } from "./look";
+import { LOOK_KINDS, defaultLook, parseLook, type LookKind, type LookStates } from "./look";
 import { createLookEditors } from "./lookUi";
 import { DEFAULT_RIM_LIGHT, parseRimLight, type RimLightState } from "./rimLight";
 import { lineupPose, type LineupClass } from "./websiteLineup";
@@ -4439,28 +4439,6 @@ export function createViewTab(els: Els) {
       if (e) e.actor.fogged = !e.actor.fogged;
       renderEntities();
     },
-    effectsMenu: (id, anchor) => {
-      const e = entityById(id);
-      if (!e) return;
-      // each effect with a check mark while it is over this one; an effect not in the picture now says so
-      const inPicture = (k: string) => !!viewer?.effectOn(k);
-      const item = (k: string): MenuItem => ({
-        label: POST_KINDS[k as PostKind]?.label ?? k,
-        checked: k === "fog" ? e.actor.fogged : !e.actor.postExempt.has(k),
-        keepOpen: true,
-        ...(inPicture(k) ? {} : { hint: "not on" }),
-        run: () => {
-          if (k === "fog") e.actor.fogged = !e.actor.fogged;
-          else if (e.actor.postExempt.has(k)) e.actor.postExempt.delete(k);
-          else e.actor.postExempt.add(k);
-          renderEntities();
-        },
-      });
-      openMenu(anchor, [
-        { label: "Effects over it (unticked: kept clear of it)", disabled: true },
-        ...["fog", ...POST_EXEMPT_KINDS].map(item),
-      ]);
-    },
     clearParticles: (id) => {
       const e = entityById(id);
       if (e) viewer?.clearWeaponEffects(e.actor);
@@ -4776,7 +4754,6 @@ export function createViewTab(els: Els) {
         icon: buttons.get(robotOf(e.cls) ? CLASSES.find(([, , g]) => g === gameClassOf(e.cls))?.[1] ?? e.cls : e.cls)?.querySelector("img")?.src || modelPicture(e),
         ...(e.tag ? { tag: e.tag } : {}),
         fogged: e.actor.fogged,
-        exempt: e.actor.postExempt.size,
         follow: viewer?.following?.actor === e.actor ? viewer.following.mode : null,
         canClearParticles: !!viewer?.hasFrozenWeaponEffects(e.actor),
       })),
@@ -9020,7 +8997,6 @@ export function createViewTab(els: Els) {
         bodyTris: e.actor.handMaskState,
         itemTris: e.actor.itemMaskState,
         fogged: e.actor.fogged ? undefined : false,
-        ...(e.actor.postExempt.size ? { postExempt: [...e.actor.postExempt] } : {}),
         eyesFollowCamera: e.actor.followsCamera || undefined,
       };
   }
@@ -9072,7 +9048,6 @@ export function createViewTab(els: Els) {
       e.actor.setHandMaskState(s.bodyTris);
       e.actor.setItemMaskState(s.itemTris);
       e.actor.fogged = s.fogged !== false;
-      e.actor.postExempt = new Set(s.postExempt ?? []);
       e.actor.setEyesFollowCamera(s.eyesFollowCamera === true);
       if (s.bodyShown) e.actor.setVisibleRegions(s.bodyShown, s.bodyMaskVersion !== 1);
       else if (s.inspectOnly) e.actor.setVisibleRegions([]); // scenes saved before the parts picker showed no body
