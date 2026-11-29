@@ -395,6 +395,14 @@ export function parseItems(buf: ArrayBuffer): ItemDb {
  * The model an item (in the given style) shows for a class: the style's per-class model, else the style's model,
  * else the item's own (`CEconItemView::GetPlayerDisplayModel`).
  */
+/**
+ * The backpack a held weapon brings with it (the Buff Banner's, the Concheror's, the Quick-Fix's, the Vaccinator's, the Thermal
+ * Thruster's): its extra models that are worn on the back, not the attached parts (a pilot light, a Botkiller's head). Empty: none.
+ */
+export function packModels(item: Pick<ItemInfo, "extraModels">): string[] {
+  return (item.extraModels ?? []).filter((m) => /pack[^/]*\.mdl$/i.test(m));
+}
+
 export function itemModelFor(item: ItemInfo, gameClass: string, style = 0): string | null {
   const s = item.styles[style];
   return s?.perClass[gameClass] ?? s?.model ?? item.perClass[gameClass] ?? item.model;
