@@ -1574,7 +1574,10 @@ export function createViewTab(els: Els) {
       void warPaintUi.refresh();
       // in pose mode (or on a held pose) the weapon changes in the hands without touching the pose: no idle sequence is switched to; nor
       // in a promo shot being edited, whose pose (a selection screen's, a competitive one) is part of the shot (a taunt still plays)
-      const keepsPose = e.actor.isPosing || e.actor.holdsPose || (!!promoEditing?.ents.includes(e) && weapon?.slot !== "taunt");
+      // nor on one of the program's own poses (the TF2 website pose, a main menu pose: special poses, numbered below the bind pose's -1),
+      // which keeps holding whatever weapon is given to it
+      const specialPose = e.anim.seq < -1 && weapon?.slot !== "taunt";
+      const keepsPose = e.actor.isPosing || e.actor.holdsPose || specialPose || (!!promoEditing?.ents.includes(e) && weapon?.slot !== "taunt");
       if (!keepsPose) playWeaponAnimation(e, weapon);
       if (weapon?.slot !== "taunt") {
         const before = e.beforeTaunt;
