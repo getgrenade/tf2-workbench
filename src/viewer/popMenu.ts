@@ -5,6 +5,8 @@ export interface MenuItem {
   label: string;
   /** SVG path data on an 18 x 18 grid (stroked), shown before the label. */
   icon?: IconName;
+  /** A picture shown before the label in place of an icon (a game's app icon): its URL. */
+  image?: string;
   /** Dim text after the label. */
   hint?: string;
   /** Sub-menu: opens beside the entry. */
@@ -27,6 +29,8 @@ export interface MenuItem {
 }
 
 const OPEN_DELAY = 140;
+/** A menu with more entries than this has a search box at its top (a few hundred addons). */
+const SEARCH_AT = 24;
 
 /** Opens the menu under `anchor` (or at a point). It closes on a pick, a click outside, Escape, a scroll or a window change. */
 export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: MenuItem[]) {
@@ -61,6 +65,19 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
     panel.className = "popMenu";
     panel.setAttribute("role", "menu");
     panel.dataset.depth = String(depth);
+    if (list.length > SEARCH_AT) {
+      // a long list: a box that narrows it to the entries whose name holds what is typed
+      const search = document.createElement("input");
+      search.className = "text popSearch";
+      search.placeholder = `Search ${list.length}…`;
+      search.spellcheck = false;
+      search.oninput = () => {
+        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        for (const row of panel.querySelectorAll<HTMLElement>(".popItem")) row.hidden = !words.every((w) => (row.dataset.label ?? "").includes(w));
+        for (const line of panel.querySelectorAll<HTMLElement>(".popSep")) line.hidden = words.length > 0;
+      };
+      panel.append(search);
+    }
     for (const item of list) {
       if (item.separator) {
         const line = document.createElement("div");
@@ -71,12 +88,19 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
       row.type = "button";
       row.className = "popItem" + (item.children ? " hasChildren" : "");
       row.setAttribute("role", "menuitem");
+      row.dataset.label = item.label.toLowerCase();
       row.disabled = !!item.disabled;
       const icon = document.createElement("span");
       icon.className = "popIcon";
       const mark = () => {
         if (item.checked !== undefined) icon.innerHTML = item.checked ? svgIcon("check") : "";
-        else if (item.icon) icon.innerHTML = svgIcon(item.icon);
+        else if (item.image) {
+          const img = document.createElement("img");
+          img.src = item.image;
+          img.alt = "";
+          img.draggable = false;
+          icon.replaceChildren(img);
+        } else if (item.icon) icon.innerHTML = svgIcon(item.icon);
       };
       mark();
       const label = document.createElement("span");
@@ -171,7 +195,13 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
       return;
     }
     const panel = levels[levels.length - 1];
-    const rows = [...panel.querySelectorAll<HTMLButtonElement>(".popItem:not(:disabled)")];
+    const rows = [...panel.querySelectorAll<HTMLButtonElement>(".popItem:not(:disabled):not([hidden])")];
+    // typing in a list that has a search box types into it
+    const search = panel.querySelector<HTMLInputElement>(".popSearch");
+    if (search && document.activeElement !== search && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      search.focus({ preventScroll: true });
+      return;
+    }
     const at = rows.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const down = e.key === "ArrowDown";

@@ -88,6 +88,43 @@ pub fn gmod_dirs(tf: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// A game's install folder (`steamapps/common/<name>`) in the Steam libraries: the one TF2 is in, the others it lists, and Steam's own.
+pub fn common_dir(tf: &Path, name: &str) -> Option<PathBuf> {
+    let library = tf.parent().and_then(Path::parent).and_then(Path::parent).and_then(Path::parent)?;
+    let mut libs = vec![library.to_path_buf()];
+    libs.extend(library_folders(library));
+    if let Some(root) = registry_steam_path() {
+        libs.push(root.clone());
+        libs.extend(library_folders(&root));
+    }
+    libs.into_iter().map(|l| l.join("steamapps/common").join(name)).find(|d| d.is_dir())
+}
+
+/// The app icon of a game the props can come from (`tf2`, `hl2`, `sfm`, `gmod`), as the bytes of an `.ico`: the game's own
+/// `resource/game.ico`, else the icon of its program. None for a game that is not installed (or has no icon).
+pub fn game_icon(tf: &Path, game: &str) -> Option<Vec<u8>> {
+    let tf2 = tf.parent()?;
+    let (icos, exes): (Vec<PathBuf>, Vec<PathBuf>) = match game {
+        "tf2" => (vec![tf.join("resource/game.ico")], vec![tf2.join("tf_win64.exe"), tf2.join("tf.exe"), tf2.join("hl2.exe")]),
+        "hl2" => (vec![tf2.join("hl2/resource/game.ico")], vec![]),
+        "sfm" => {
+            let dir = common_dir(tf, "SourceFilmmaker")?;
+            (vec![dir.join("game/usermod/resource/game.ico")], vec![dir.join("game/sfm.exe")])
+        }
+        "gmod" => {
+            let dir = common_dir(tf, "GarrysMod")?;
+            (vec![dir.join("garrysmod/resource/game.ico")], vec![dir.join("gmod.exe"), dir.join("bin/win64/gmod.exe"), dir.join("hl2.exe")])
+        }
+        _ => return None,
+    };
+    for ico in icos {
+        if let Ok(bytes) = std::fs::read(&ico) {
+            if bytes.starts_with(&[0, 0, 1, 0]) { return Some(bytes); }
+        }
+    }
+    exes.iter().find_map(|exe| std::fs::read(exe).ok().and_then(|b| crate::peicon::exe_icon(&b)))
+}
+
 /// Extracts `"path"` values from `steamapps/libraryfolders.vdf`.
 fn library_folders(steam_root: &Path) -> Vec<PathBuf> {
     let vdf = steam_root.join("steamapps/libraryfolders.vdf");
