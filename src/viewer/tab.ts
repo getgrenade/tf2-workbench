@@ -923,6 +923,7 @@ export function createViewTab(els: Els) {
   /** Newest first: the custom effects by the day they were loaded, the game's by their number (they are numbered as they were added). */
   const newestEffect = (a: UnusualEffectInfo, b: UnusualEffectInfo) => (b.added ?? 0) - (a.added ?? 0) || b.id - a.id || a.name.localeCompare(b.name);
   const effectSort = createSortSelect(els.unusual.bar, "effects", [["newest", "Date added"], ["alpha", "A–Z"], ["update", "Update added"], ["case", "Case"]] as const, "newest", () => filterUnusualCatalog());
+  els.unusual.bar.prepend(effectSort.element); // (before the filter box, which takes the rest of the row)
   function filterUnusualCatalog() {
     const query = els.unusual.search.value.trim().toLowerCase();
     for (const kind of ["hat", "taunt"] as const) {
