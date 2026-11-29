@@ -66,6 +66,28 @@ pub fn sfm_workshop_dirs(tf: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Garry's Mod's content folders in the Steam libraries (the one TF2 is in, the others it lists, and Steam's own): its addons folder
+/// (`garrysmod/addons`: addon folders and `.gma` files) and its workshop downloads (`steamapps/workshop/content/4000`), each once.
+pub fn gmod_dirs(tf: &Path) -> Vec<PathBuf> {
+    let Some(library) = tf.parent().and_then(Path::parent).and_then(Path::parent).and_then(Path::parent) else { return Vec::new() };
+    let mut libs = vec![library.to_path_buf()];
+    libs.extend(library_folders(library));
+    if let Some(root) = registry_steam_path() {
+        libs.push(root.clone());
+        libs.extend(library_folders(&root));
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for lib in libs {
+        for dir in [lib.join("steamapps/common/GarrysMod/garrysmod/addons"), lib.join("steamapps/workshop/content/4000")] {
+            let canonical = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
+            if dir.is_dir() && !out.iter().any(|d| std::fs::canonicalize(d).unwrap_or(d.clone()) == canonical) {
+                out.push(dir);
+            }
+        }
+    }
+    out
+}
+
 /// Extracts `"path"` values from `steamapps/libraryfolders.vdf`.
 fn library_folders(steam_root: &Path) -> Vec<PathBuf> {
     let vdf = steam_root.join("steamapps/libraryfolders.vdf");
