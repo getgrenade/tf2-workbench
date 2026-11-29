@@ -87,3 +87,9 @@ test("Garry's Mod's and Source Filmmaker's addons are each a group of their own,
   assert.ok(!gameMatches("custom:Source Filmmaker workshop · 1", "group:gmod"));
   assert.ok(gameMatches("tf2", "*") && gameMatches("tf2", "tf2") && !gameMatches("hl2", "tf2"));
 });
+
+test("the games of one install are listed together or one by one", async () => {
+  const { gameMatches } = await import("../src/props/propList.ts");
+  assert.ok(gameMatches("custom:Source SDK Base 2013 Singleplayer · Half-Life 2: Episode One", "install:Source SDK Base 2013 Singleplayer"));
+  assert.ok(!gameMatches("custom:Team Fortress 2 Classified", "install:Source SDK Base 2013 Singleplayer"));
+});

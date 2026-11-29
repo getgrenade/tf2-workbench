@@ -194,8 +194,30 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     // the game's own and the games of its archives, then the other Source games installed
     const items: MenuItem[] = [
       ...games.filter((g) => !isCustomGame(g.id)).map((g) => ({ label: g.label, hint: String(g.count), image: iconOf(familyOf(g.id)), run: pick(g.id) })),
-      ...games.filter((g) => isGameMount(g.id)).sort((a, b) => a.id.localeCompare(b.id)).map((g, i) => ({ label: g.id.slice(7), hint: String(g.count), image: iconOf(iconKey(g.id)), icon: "folder" as const, separator: i === 0, run: pick(g.id) })),
     ];
+    // the other Source games: one each, the games of one install (the Source SDK Base's Half-Life 2 games) in a list of their own
+    const installs = new Map<string, typeof games>();
+    for (const g of games.filter((x) => isGameMount(x.id)).sort((a, b) => a.id.localeCompare(b.id))) {
+      const name = g.id.slice(7);
+      const key = name.includes(" · ") ? name.slice(0, name.indexOf(" · ")) : name;
+      installs.set(key, [...(installs.get(key) ?? []), g]);
+    }
+    [...installs].forEach(([install, members], i) => {
+      const separator = i === 0;
+      if (members.length === 1 && !members[0].id.includes(" · ")) {
+        const g = members[0];
+        items.push({ label: install, hint: String(g.count), image: iconOf(iconKey(g.id)), icon: "folder", separator, run: pick(g.id) });
+        return;
+      }
+      const total = members.reduce((n, g) => n + g.count, 0);
+      items.push({
+        label: install, hint: `${members.length} games`, image: iconOf(iconKey(members[0].id)), icon: "folder", separator,
+        children: [
+          { label: `All of ${install}`, hint: String(total), image: iconOf(iconKey(members[0].id)), run: pick(`install:${install}`) },
+          ...members.map((g, k) => ({ label: addonName(g.id), hint: String(g.count), image: iconOf(iconKey(g.id)), separator: k === 0, run: pick(g.id) })),
+        ],
+      });
+    });
     const group = (family: GameFamily, label: string) => {
       const members = games.filter((g) => familyOf(g.id) === family);
       if (!members.length) return;
@@ -222,10 +244,11 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
 
   /** The button shows the source that is listed: its icon and its name. */
   function drawGameButton() {
-    const family = game === "*" ? null : game.startsWith("group:") ? (game.slice(6) as GameFamily) : familyOf(game);
-    const label = game === "*" ? "All" : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : familyOf(game) === "gmod" || familyOf(game) === "sfm" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
+    const family = game === "*" ? null : game.startsWith("group:") ? (game.slice(6) as GameFamily) : game.startsWith("install:") ? "folder" : familyOf(game);
+    const label = game === "*" ? "All" : game.startsWith("install:") ? `All of ${game.slice(8)}` : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : familyOf(game) === "gmod" || familyOf(game) === "sfm" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
     const count = game === "*" ? all.length : all.filter((e) => gameMatches(e.game, game)).length;
-    const image = family ? iconOf(game === "*" || game.startsWith("group:") ? family : iconKey(game)) : undefined;
+    const firstOfInstall = game.startsWith("install:") ? all.find((e) => gameMatches(e.game, game))?.game : undefined;
+    const image = family ? iconOf(firstOfInstall ? iconKey(firstOfInstall) : game === "*" || game.startsWith("group:") ? family : iconKey(game)) : undefined;
     const mark = document.createElement("span");
     mark.className = "propGameIcon";
     if (image) {
