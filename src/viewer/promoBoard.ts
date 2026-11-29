@@ -5,6 +5,7 @@
  * shares (the backdrop and the border stroke). Export writes the pictures at full size.
  */
 import { icon } from "../icons";
+import { showWorkshopPreview } from "./workshopPreview";
 import { showContextMenu } from "./contextMenu";
 import { rotateLightDirection } from "./lighting";
 import { FOV_MAX, FOV_MIN, horizontalFov, verticalFov } from "./cameraData";
@@ -128,6 +129,10 @@ const HANDLE = 10;
 const ROTATE_GAP = 28;
 /** Shift snaps a turn to this many degrees. */
 const ROTATE_SNAP = 15;
+/** The pointer over the outside of the transform box, where a drag turns the selection (a round arrow, as Clip Studio has). */
+const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="black" stroke-width="4"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/></g><g stroke="white" stroke-width="2"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/></g></svg>')}") 12 12, alias`;
+/** The sizing pointers by the way a side or corner faces (every 45°, from across). */
+const SIZE_CURSORS = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"];
 /** The characters last added (the next window starts with them). */
 let lastChars: { cls: string; team: 0 | 1 }[] = [];
 /** How many steps back the board's undo keeps. */
@@ -185,7 +190,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       <div class="promoSideFoot">
         <p class="chartInfo promoStatus" role="status"></p>
         <div class="promoExport"></div>
-        <div class="btns"><button class="promoNew" title="Make the pictures of another set">New set…</button><button class="primary promoExportAll">Export all…</button></div>
+        <div class="btns"><button class="promoNew" title="Make the pictures of another set">New set…</button><button class="promoWorkshop" title="See the pictures as a Steam Workshop item page shows them: the pages as its previews, the thumbnail in the square box (an item at a time)">Workshop page</button><button class="primary promoExportAll">Export all…</button></div>
       </div>
     </aside>
     <main class="promoCenter">
@@ -232,12 +237,38 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     if (sel.length === 1) {
       const l = sel[0], o = opaqueRect(l), piv = layerPivot(l), rot = l.rotation ?? 0;
       // (a background overlay fills the picture: its texture is slid and sized, it has no handles)
-      return { corners: turnedCorners(l), mid: piv, top: turnPoint(o.x + o.w / 2, o.y, piv, rot), rotate: turnPoint(o.x + o.w / 2, o.y - gap, piv, rot), fixed: !!l.overlay };
+      return { corners: turnedCorners(l), mid: piv, top: turnPoint(o.x + o.w / 2, o.y, piv, rot), rotate: turnPoint(o.x + o.w / 2, o.y - gap, piv, rot), fixed: !!l.overlay || !!l.locked };
     }
     const pts = sel.flatMap(turnedCorners);
     const x0 = Math.min(...pts.map((q) => q[0])), x1 = Math.max(...pts.map((q) => q[0])), y0 = Math.min(...pts.map((q) => q[1])), y1 = Math.max(...pts.map((q) => q[1]));
     const r = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-    return { corners: corners(r), mid: [x0 + r.w / 2, y0 + r.h / 2] as [number, number], top: [x0 + r.w / 2, y0] as [number, number], rotate: [x0 + r.w / 2, y0 - gap] as [number, number], fixed: sel.some((l) => l.overlay) };
+    return { corners: corners(r), mid: [x0 + r.w / 2, y0 + r.h / 2] as [number, number], top: [x0 + r.w / 2, y0] as [number, number], rotate: [x0 + r.w / 2, y0 - gap] as [number, number], fixed: sel.some((l) => l.overlay || l.locked) };
+  };
+  /**
+   * What a drag does at a point of the picture, by where it is on the transform box (as Clip Studio has it): on the turning handle, or
+   * outside the box, it turns the selection; on a corner or a side it sizes it (`along`: the way out from the middle it is sized by);
+   * inside, it moves it. Null without a box to transform.
+   */
+  const boxZone = (x: number, y: number): { kind: "rotate"; outside: boolean } | { kind: "scale"; along: [number, number] } | { kind: "move" } | null => {
+    const box = transformBox();
+    if (!box || box.fixed) return null;
+    const grab = (HANDLE * 1.5) / previewScale;
+    if (Math.hypot(box.rotate[0] - x, box.rotate[1] - y) <= grab) return { kind: "rotate", outside: false };
+    const [mx, my] = box.mid;
+    for (const [cx, cy] of box.corners) if (Math.abs(cx - x) <= grab && Math.abs(cy - y) <= grab) return { kind: "scale", along: [cx - mx, cy - my] };
+    // (the sides, round the box: top left, top right, bottom right, bottom left)
+    const ring = [0, 1, 3, 2].map((i) => box.corners[i]);
+    let inside = true;
+    for (let i = 0; i < 4; i++) {
+      const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % 4];
+      const ex = bx - ax, ey = by - ay, len2 = ex * ex + ey * ey || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / len2));
+      if (Math.hypot(ax + ex * t - x, ay + ey * t - y) <= grab * 0.6) return { kind: "scale", along: [(ax + bx) / 2 - mx, (ay + by) / 2 - my] };
+      // (inside: on the same side of every edge as the middle)
+      const side = (q: number, r: number) => ex * (r - ay) - ey * (q - ax);
+      if (side(x, y) * side(mx, my) < 0) inside = false;
+    }
+    return inside ? { kind: "move" } : { kind: "rotate", outside: true };
   };
 
   // --- drawing ---
@@ -302,8 +333,8 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       drawMaskGizmo(ctx, k);
       ctx.restore();
     } else if (box) {
-      // the selected shots: an outline round what is visible of each (turned with it), and the transform box: a handle at each corner
-      // to size them by, and one above to turn them
+      // the selected shots, as Photoshop draws a transform: a thin line round the box and eight square handles (the corners and the middles
+      // of the sides) to size them by; outside it turns them. Several shots: each one's outline too, faint and dashed
       const ctx = preview.getContext("2d")!;
       ctx.save();
       ctx.setTransform(k * pr, 0, 0, k * pr, 0, 0);
@@ -314,27 +345,33 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
         ctx.closePath();
         ctx.stroke();
       };
-      ctx.strokeStyle = "rgba(255,170,60,0.95)";
-      ctx.lineWidth = 2 / k;
-      ctx.setLineDash([8 / k, 6 / k]);
-      for (const l of selected()) poly(turnedCorners(l));
-      ctx.setLineDash([]);
+      const line = "rgba(40,140,255,0.95)";
       if (selected().length > 1) {
-        ctx.strokeStyle = "rgba(255,170,60,0.5)";
-        poly(box.corners);
+        ctx.strokeStyle = "rgba(40,140,255,0.55)";
+        ctx.lineWidth = 1 / k;
+        ctx.setLineDash([5 / k, 4 / k]);
+        for (const l of selected()) poly(turnedCorners(l));
+        ctx.setLineDash([]);
       }
+      ctx.strokeStyle = line;
+      ctx.lineWidth = 1.5 / k;
+      poly(box.corners);
       if (box.fixed) { ctx.restore(); return; }
-      ctx.strokeStyle = "rgba(255,170,60,0.95)";
-      ctx.beginPath();
-      ctx.moveTo(box.top[0], box.top[1]);
-      ctx.lineTo(box.rotate[0], box.rotate[1]);
-      ctx.stroke();
-      ctx.fillStyle = "rgba(255,170,60,0.95)";
-      const hs = HANDLE / k;
-      for (const [hx, hy] of box.corners) ctx.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
-      ctx.beginPath();
-      ctx.arc(box.rotate[0], box.rotate[1], hs * 0.65, 0, Math.PI * 2);
-      ctx.fill();
+      // (the handles: white squares with the line's colour round them, square to the box as it is turned)
+      const [tl, tr, bl, br] = box.corners;
+      const midOf = (a: [number, number], b: [number, number]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const turn = Math.atan2(tr[1] - tl[1], tr[0] - tl[0]);
+      const hs = (HANDLE * 0.8) / k;
+      ctx.fillStyle = "#fff";
+      ctx.lineWidth = 1 / k;
+      for (const [hx, hy] of [tl, midOf(tl, tr), tr, midOf(tr, br), br, midOf(br, bl), bl, midOf(bl, tl)]) {
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.rotate(turn);
+        ctx.fillRect(-hs / 2, -hs / 2, hs, hs);
+        ctx.strokeRect(-hs / 2, -hs / 2, hs, hs);
+        ctx.restore();
+      }
       ctx.restore();
     }
   }
@@ -479,7 +516,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     preview.style.cursor = "";
     drawPreview();
   }
-  /** A mask was made on a shot: its shadow goes (a character that fades out has none under it), which the toolbar can bring back. */
+  /** A mask was made on a shot: its shadow goes (a character that fades out has none under it), which its Shadow setting can bring back. */
   function firstMask(p: PromoPicture, l: PromoLayer) {
     if (l.shot && !l.shot.noShadow) { l.shot.noShadow = true; queueRetake(p, l); }
   }
@@ -567,7 +604,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     if (h !== maskHover) { maskHover = h; requestDraw(); }
   };
 
-  // the bar under the selection: the selected layer's fade mask and its own shadow
+  // the bar under the selection while its fade mask is shaped: the mask's controls (the mask is added, shown and hidden in the layers)
   const bar = document.createElement("div");
   bar.className = "promoSelBar";
   bar.addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -577,14 +614,14 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
   function syncBar(force = false) {
     const sel = selected();
     const l = sel.length === 1 && !sel[0].chart ? sel[0] : null;
-    const key = l ? JSON.stringify([idOfLayer(l), !!l.mask, l.mask?.on, l.mask?.kind, l.mask?.invert, l.mask?.keep, maskEdit === l, !!l.shot, l.shot?.noShadow]) : "";
+    const key = l ? JSON.stringify([idOfLayer(l), !!l.mask, l.mask?.on, l.mask?.kind, l.mask?.invert, l.mask?.keep, maskEdit === l]) : "";
     if (key === barKey && !force) return;
     barKey = key;
     bar.replaceChildren();
-    bar.hidden = !l;
-    if (!l || !picked) return;
+    bar.hidden = !l || maskEdit !== l;
+    if (!l || !picked || maskEdit !== l) return;
     const p = picked;
-    // the main row (how the board's handles act, the shadow); the fade's own controls on a row under it
+    // the kind of fade and done on the main row; the fade's other controls on a row under it
     const main = document.createElement("div"), extra = document.createElement("div");
     main.className = "row";
     extra.className = "row";
@@ -604,9 +641,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     };
     const sep = () => { const s = document.createElement("span"); s.className = "sep"; row.append(s); };
     const m = l.mask;
-    button("move", "Move, size and turn it", maskEdit !== l, () => editMask(null));
-    button("blend", m ? (maskEdit === l ? "Done shaping the fade (Esc)" : "Shape the fade mask") : "Add a fade mask: drag across the picture to draw it", maskEdit === l, () => editMask(maskEdit === l ? null : l));
-    if (maskEdit === l) {
+    {
       // the kind: a mask that has one changes to the other, keeping where it is; without one, the kind a drag draws (or a click makes)
       const seg = document.createElement("div");
       seg.className = "seg";
@@ -635,27 +670,10 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       }
       row.append(seg);
     }
-    if (l.shot) {
-      sep();
-      const shown = !l.shot.noShadow;
-      const lab = document.createElement("label");
-      lab.className = "shadowToggle";
-      lab.title = shown ? "Its shadow on the ground: shown (untick to take it off this shot)" : "Its shadow on the ground: off (tick to bring it back)";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = shown;
-      cb.onchange = () => {
-        l.shot!.noShadow = !cb.checked || undefined;
-        queueRetake(p, l);
-        syncBar(true);
-        drawPreview();
-        draw(p);
-      };
-      lab.append("Shadow", cb);
-      main.append(lab);
-    }
-    // the fade's other controls: on a row under it, while it is being shaped
-    if (maskEdit !== l || !m) return;
+    sep();
+    button("check", "Done shaping the fade (Esc)", false, () => editMask(null));
+    // the fade's other controls: on a row under it
+    if (!m) return;
     bar.append(extra);
     row = extra;
     if (m) {
@@ -685,7 +703,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
   const layerIds = new WeakMap<PromoLayer, number>();
   let nextLayerId = 1;
   const idOfLayer = (l: PromoLayer) => { let i = layerIds.get(l); if (!i) layerIds.set(l, (i = nextLayerId++)); return i; };
-  /** Puts the bar under the selection's box (over it when there is no room below), on the stage. */
+  /** Puts the bar under the selection's box, on the stage (kept inside it at the bottom). */
   function placeBar(box: { corners: [number, number][] } | null, k: number) {
     if (!box || bar.hidden) { bar.style.visibility = "hidden"; return; }
     bar.style.visibility = "";
@@ -693,15 +711,15 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     const xs = box.corners.map((q) => q[0] * k), ys = box.corners.map((q) => q[1] * k);
     const cx = ox + (Math.min(...xs) + Math.max(...xs)) / 2;
     const bw = bar.offsetWidth, bh = bar.offsetHeight, gap = 12;
-    let top = oy + Math.max(...ys) + gap;
-    if (top + bh > stage.clientHeight - 4) top = Math.max(4, Math.min(stage.clientHeight - bh - 4, oy + Math.min(...ys) - bh - gap));
+    // (always below, as Clip Studio does: held at the stage's bottom edge when the box goes past it, never over the turn handle on top)
+    const top = Math.max(4, Math.min(stage.clientHeight - bh - 4, oy + Math.max(...ys) + gap));
     const left = Math.max(4, Math.min(stage.clientWidth - bw - 4, cx - bw / 2));
     bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   }
   /** The paint of a chart layer under a point: its label and where it is drawn. */
   function cellAt(x: number, y: number): { layer: PromoLayer; cell: ChartCellRect; rect: { x: number; y: number; w: number; h: number } } | null {
     for (const l of [...(picked?.layers ?? [])].reverse()) {
-      if (l.hidden || !l.chart || !l.cells) continue;
+      if (l.hidden || l.locked || !l.chart || !l.cells) continue;
       const r = layerRect(l);
       for (const c of l.cells) {
         const rect = { x: r.x + c.x * r.w, y: r.y + c.y * r.h, w: c.w * r.w, h: c.h * r.h };
@@ -1188,7 +1206,8 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       const head = document.createElement("div");
       head.className = "promoThumbGroupName";
       head.textContent = name;
-      head.title = name;
+      head.title = `${name} · double-click to rename the item (its pages, its name on the workshop page); right-click a page to move it to another item`;
+      head.ondblclick = () => renameItem(item, head);
       box.appendChild(head);
     }
     const cards = document.createElement("div");
@@ -1214,6 +1233,9 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
         showContextMenu(e.clientX, e.clientY, [
           { label: "New page after it", run: () => addPage(p) },
           { label: "Paint animation…", disabled: !paintableOn(p), run: () => paintAnimPopup(p, e.clientX, e.clientY) },
+          "-",
+          ...[...new Set(pictures.map((q) => q.item ?? ""))].filter((it) => it !== (p.item ?? "")).map((it) => ({ label: `Move to “${it || title}”`, run: () => moveToItem([p], it) })),
+          { label: "Move to a new item…", run: () => moveToItem([p], null) },
           "-",
           { label: "Delete this page", disabled: pictures.length < 2, run: () => deletePage(p) },
         ]);
@@ -1273,6 +1295,60 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     };
     input.onblur = () => finish(true);
     caption.replaceWith(input);
+    input.focus();
+    input.select();
+  }
+  /** The cards made again (the items' groups changed), the one picked marked, drawn (`draw`: else the caller draws them). */
+  function rethumb(draw = true) {
+    showThumbs();
+    for (const [q, c] of thumbs) c.parentElement!.classList.toggle("on", q === picked);
+    if (draw) drawAll();
+  }
+  /** Puts pages in an item (`""`: none, under the board's name; null: a new one, named at once); one step of undo. */
+  function moveToItem(pages: PromoPicture[], item: string | null) {
+    const was = snapshot();
+    let name = item;
+    if (name === null) {
+      const taken = new Set(pictures.map((q) => q.item ?? ""));
+      let n = taken.size + (taken.has("") ? 0 : 1);
+      while (taken.has(`Item ${n}`)) n++;
+      name = `Item ${n}`;
+    }
+    for (const q of pages) q.item = name || undefined;
+    pushUndo(was);
+    rethumb();
+    // (a new item: its name is typed at once)
+    if (item === null) {
+      const head = [...thumbsBox.querySelectorAll<HTMLElement>(".promoThumbGroup")].find((g) => g.getAttribute("aria-label") === name)?.querySelector<HTMLElement>(".promoThumbGroupName");
+      if (head) renameItem(name, head);
+    }
+  }
+  /** The name over an item's pages becomes a box to type its new name in: every page of it takes it (Enter or a click away keeps it). */
+  function renameItem(item: string, head: HTMLElement) {
+    const input = document.createElement("input");
+    input.className = "renameKind";
+    input.value = item || title;
+    input.setAttribute("aria-label", "Item name");
+    let done = false;
+    const finish = (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const v = input.value.trim();
+      input.replaceWith(head);
+      if (!keep || !v || v === (item || title)) return;
+      const was = snapshot();
+      for (const q of pictures) if ((q.item ?? "") === item) q.item = v;
+      pushUndo(was);
+      rethumb();
+    };
+    for (const ev of ["pointerdown", "click", "dblclick"]) input.addEventListener(ev, (e) => e.stopPropagation());
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    };
+    input.onblur = () => finish(true);
+    head.replaceWith(input);
     input.focus();
     input.select();
   }
@@ -1411,7 +1487,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
   /** The shot under a point: the topmost whose picture is not see-through there (its margin is empty, the shot under it shows). */
   const layerAt = (px0: number, py0: number) =>
     picked ? [...picked.layers].reverse().find((l) => {
-      if (l.hidden || l.overlay) return false; // (a background overlay is picked in the layers: it would catch every click)
+      if (l.hidden || l.locked || l.overlay) return false; // (a background overlay is picked in the layers: it would catch every click; a locked layer is left alone)
       // the point in the layer's own upright frame
       const [x, y] = l.rotation ? turnPoint(px0, py0, layerPivot(l), -l.rotation) : [px0, py0];
       const o = opaqueRect(l);
@@ -1448,7 +1524,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     if (maskEdit && p.layers.includes(maskEdit) && ev.button === 0) { maskPointerDown(ev, p, maskEdit, x0, y0); return; }
     // a paint chart is a picture of its own kind: click a paint to take it out, right-drag to turn the camera round the item
     const chartHit = cellAt(x0, y0);
-    const chartLayer = chartHit?.layer ?? (p.layers.length === 1 && p.layers[0].chart ? p.layers[0] : null);
+    const chartLayer = chartHit?.layer ?? (p.layers.length === 1 && p.layers[0].chart && !p.layers[0].locked ? p.layers[0] : null);
     if (chartLayer?.chart && !ev.shiftKey) {
       ev.preventDefault();
       if (layerPicked !== chartLayer) { selectOnly(chartLayer); showInspector(); }
@@ -1482,9 +1558,14 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       return;
     }
     const box = (() => { const b = transformBox(); return b?.fixed ? null : b; })();
-    const grab = (HANDLE * 1.5) / previewScale;
-    // the turning handle: dragged round, it turns the selected shots about the middle of the box (Shift: in steps of 15°)
-    if (box && ev.button === 0 && Math.hypot(box.rotate[0] - x0, box.rotate[1] - y0) <= grab) {
+    // a chart is hit anywhere on one of its paints (between the item's pixels too)
+    const hit = layerAt(x0, y0) ?? cellAt(x0, y0)?.layer ?? null;
+    // where on the box it is pressed (a shot not selected, under it, is picked instead; Shift only turns, by the handle or outside)
+    const other = !!hit && !selection.includes(hit);
+    let zone = box && ev.button === 0 ? boxZone(x0, y0) : null;
+    if (zone && (zone.kind === "rotate" ? zone.outside && other : ev.shiftKey || (zone.kind === "move" && other))) zone = null;
+    // the turning handle, or outside the box: dragged round, it turns the selected shots about the middle of the box (Shift: in steps of 15°)
+    if (box && zone?.kind === "rotate") {
       ev.preventDefault();
       preview.setPointerCapture(ev.pointerId);
       const mid = box.mid;
@@ -1508,17 +1589,20 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       preview.onpointerup = () => { preview.onpointermove = maskHoverMove; draw(p); shots.forEach(placeShared); showLayer(); spreadMoved(p, shots); };
       return;
     }
-    // a corner handle of the selection: dragged, it sizes the selected shots together, about the middle of all of them
-    if (box && ev.button === 0 && !ev.shiftKey) {
-      if (box.corners.some(([hx, hy]) => Math.abs(hx - x0) <= grab && Math.abs(hy - y0) <= grab)) {
+    // a corner or a side of the box: dragged, it sizes the selected shots together, about the middle of all of them (as far as the
+    // pointer has gone out or in, the way the corner or side faces)
+    if (box && zone?.kind === "scale") {
+      {
         ev.preventDefault();
         preview.setPointerCapture(ev.pointerId);
         const mid = box.mid;
-        const d0 = Math.hypot(x0 - mid[0], y0 - mid[1]) || 1;
+        const n = Math.hypot(zone.along[0], zone.along[1]) || 1, ux = zone.along[0] / n, uy = zone.along[1] / n;
+        const out = (x: number, y: number) => (x - mid[0]) * ux + (y - mid[1]) * uy;
+        const d0 = Math.max(1e-3, out(x0, y0));
         const shots = selected(), start = shots.map((l) => ({ l, scale: l.scale, dx: l.dx, dy: l.dy }));
         preview.onpointermove = (m) => {
           const [x, y] = pointAt(m);
-          const k = Math.hypot(x - mid[0], y - mid[1]) / d0;
+          const k = Math.max(0, out(x, y)) / d0;
           for (const s0 of start) {
             s0.l.scale = s0.scale; s0.l.dx = s0.dx; s0.l.dy = s0.dy;
             sizeAbout(s0.l, Math.max(0.2, Math.min(3, s0.scale * k)), mid);
@@ -1529,8 +1613,6 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
         return;
       }
     }
-    // a chart is hit anywhere on one of its paints (between the item's pixels too)
-    const hit = layerAt(x0, y0) ?? cellAt(x0, y0)?.layer ?? null;
     if (ev.shiftKey && ev.button === 0) {
       // Shift-click: the shot joins the selection, or leaves it
       if (hit) {
@@ -1547,7 +1629,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       return;
     }
     // nothing else under it, and a background overlay picked: its texture slides with the drag
-    const overlay = !hit && ev.button === 0 ? selected().find((x) => x.overlay) : undefined;
+    const overlay = !hit && ev.button === 0 ? selected().find((x) => x.overlay && !x.locked) : undefined;
     if (overlay?.overlay) {
       ev.preventDefault();
       preview.setPointerCapture(ev.pointerId);
@@ -1569,14 +1651,16 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       preview.onpointerup = () => { cancelAnimationFrame(frame); preview.onpointermove = maskHoverMove; void retile(p, overlay).then(() => showLayer()); };
       return;
     }
+    // inside the box, on a see-through part too: the selection moves (as if its shot were pressed)
+    const target = hit ?? (zone?.kind === "move" ? layerPicked ?? selected()[0] ?? null : null);
     // a click on nothing keeps what is selected (another character clicked is what changes it)
-    if (!hit) return;
+    if (!target) return;
     // a click on a shot of the selection keeps the selection (to move it all); on another, that one alone
-    if (!selection.includes(hit)) selectOnly(hit);
-    else layerPicked = hit;
+    if (!selection.includes(target)) selectOnly(target);
+    else layerPicked = target;
     showInspector();
     drawPreview();
-    const l = hit;
+    const l = target;
     ev.preventDefault();
     preview.setPointerCapture(ev.pointerId);
     const aim = l.shot ?? l.chart;
@@ -1623,9 +1707,17 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       showLayer();
     };
   };
-  /** Over the preview, not dragging: the paint under the pointer is outlined. */
+  /** Over the preview, not dragging: the paint under the pointer is outlined, and the pointer says what a drag does there on the box. */
   const hoverMove = (m: PointerEvent) => {
     const [x, y] = pointAt(m);
+    let zone = boxZone(x, y);
+    // (over a shot not selected, a press picks it instead: the plain pointer)
+    if (zone && (zone.kind === "move" || (zone.kind === "rotate" && zone.outside))) {
+      const under = layerAt(x, y);
+      if (under && !selection.includes(under)) zone = null;
+    }
+    preview.style.cursor = !zone ? "" : zone.kind === "move" ? "move" : zone.kind === "rotate" ? ROTATE_CURSOR
+      : SIZE_CURSORS[((Math.round((Math.atan2(zone.along[1], zone.along[0]) * 180) / Math.PI / 45) % 4) + 4) % 4];
     const rect = cellAt(x, y)?.rect ?? null;
     if (rect?.x === hovered?.x && rect?.y === hovered?.y) return;
     hovered = rect;
@@ -1638,7 +1730,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     if (!p) return;
     const [x, y] = pointAt(ev);
     // over a paint chart: its camera zooms (every paint at once)
-    const chartLayer = cellAt(x, y)?.layer ?? (p.layers.length === 1 && p.layers[0].chart ? p.layers[0] : null);
+    const chartLayer = cellAt(x, y)?.layer ?? (p.layers.length === 1 && p.layers[0].chart && !p.layers[0].locked ? p.layers[0] : null);
     if (chartLayer?.chart) {
       ev.preventDefault();
       const aim = chartLayer.chart;
@@ -1649,7 +1741,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     // only over a shot: over one of the selection it sizes them all, about the middle of all of them; over another, that one alone
     const l = layerAt(x, y);
     // nothing under it, and a background overlay picked: its tiles grow or shrink about the pointer, in steps of 0.05
-    const overlay = !l ? selected().find((s) => s.overlay) : undefined;
+    const overlay = !l ? selected().find((s) => s.overlay && !s.locked) : undefined;
     if (overlay?.overlay) {
       ev.preventDefault();
       wheelSum += ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY;
@@ -1831,6 +1923,9 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       const name = document.createElement("span");
       name.className = "hierLabel";
       name.textContent = l.name;
+      name.title = "Double-click to rename";
+      // (by the second click: the first one picks the layer, which draws the layers again, so no dblclick reaches the label)
+      name.addEventListener("click", (e) => { if (e.detail === 2) { e.stopPropagation(); renameLayer(l, name); } });
       row.append(kind, name);
       const linked = linkedWith(l).length;
       if (linked) {
@@ -1839,6 +1934,26 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
         chain.innerHTML = icon(LINK_ICON);
         chain.title = `Linked: the same shot and place in ${linked} other picture${linked === 1 ? "" : "s"}`;
         row.appendChild(chain);
+      }
+      // its fade mask: shown or hidden by a click, shaped by a double click
+      if (l.mask) {
+        const mask = document.createElement("button");
+        mask.className = "hierEye promoMaskToggle";
+        mask.innerHTML = icon("opacity");
+        mask.title = `Fade mask: ${l.mask.on ? "on (click to hide it)" : "hidden (click to show it)"} · double-click to shape it`;
+        mask.setAttribute("aria-pressed", String(!l.mask.on));
+        mask.onclick = (e) => { e.stopPropagation(); toggleMask(p, l); };
+        mask.ondblclick = (e) => { e.stopPropagation(); if (l.locked) return; if (l.mask && !l.mask.on) toggleMask(p, l); selectOnly(l); editMask(l); showInspector(); syncBar(true); };
+        row.appendChild(mask);
+      }
+      // locked: a click unlocks it
+      if (l.locked) {
+        const lock = document.createElement("button");
+        lock.className = "hierEye promoLockToggle";
+        lock.innerHTML = icon("lock");
+        lock.title = "Locked: the picture's handles and clicks leave it alone (click to unlock)";
+        lock.onclick = (e) => { e.stopPropagation(); toggleLock(l); };
+        row.appendChild(lock);
       }
       const eye = document.createElement("button");
       eye.className = "hierEye";
@@ -1854,6 +1969,12 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
         } else selectOnly(l);
         showInspector();
         drawPreview();
+      };
+      // right-click: its menu (the one a right-click on it in the picture opens), on it alone
+      row.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (!selection.includes(l) || selection.length > 1) { selectOnly(l); showInspector(); drawPreview(); }
+        layerMenu(p, l, e.clientX, e.clientY);
       };
       dragRow(row, l, l.name);
       stack.appendChild(row);
@@ -2335,6 +2456,9 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       wheelSelect(glow);
       field(layerBox, "Glow", glow, "The dark glow round this shot: as the board's Glow round the characters says, or on or off for this layer alone (at the board's size and strength)");
     }
+    // its own shadow on the ground (a fade mask added takes it off: a character that fades out has none under it)
+    const shot = l.shot;
+    if (shot) check(layerBox, "Shadow", !shot.noShadow, (v) => { shot.noShadow = !v || undefined; queueRetake(p, l); draw(p); }, "Its shadow on the ground (adding a fade mask takes it off; tick to bring it back)");
   }
 
   /** An image from a file, fitted in the middle of a picture. */
@@ -2547,6 +2671,45 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     status.textContent = `Copied ${some(sel)}. Ctrl+V in a picture puts it there as a copy of its own; Ctrl+Shift+V linked (the same shot and place).`;
   }
   /** Puts the copied layers into the picked picture: linked with what they were copied from, or as copies of their own. */
+  /** A layer name no layer of a picture has: the name, or it numbered (its own number dropped first: a copy of "X 2" is "X 3"). */
+  function freeLayerName(p: PromoPicture, name: string) {
+    const taken = new Set(p.layers.map((x) => x.name));
+    if (!taken.has(name)) return name;
+    const base = name.replace(/ \d+$/, "");
+    let n = 2;
+    while (taken.has(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+  }
+  /** Its name in the layers becomes a box to type a new one in (Enter or a click away keeps it, Escape leaves it); linked copies too. */
+  function renameLayer(l: PromoLayer, label: HTMLElement) {
+    const input = document.createElement("input");
+    input.className = "renameLayer";
+    input.value = l.name;
+    input.setAttribute("aria-label", "Layer name");
+    let done = false;
+    const finish = (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const v = input.value.trim();
+      if (keep && v && v !== l.name) {
+        const was = snapshot();
+        for (const x of [l, ...instancesOf(l).map(([, x]) => x)]) x.name = v;
+        pushUndo(was);
+      }
+      input.replaceWith(label);
+      showInspector();
+    };
+    for (const ev of ["pointerdown", "click", "dblclick", "contextmenu"]) input.addEventListener(ev, (e) => e.stopPropagation());
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    };
+    input.onblur = () => finish(true);
+    label.replaceWith(input);
+    input.focus();
+    input.select();
+  }
   function pasteLayers(how: "instance" | "copy", from = clipboard) {
     const p = picked;
     if (!p || !from.length) return;
@@ -2570,6 +2733,8 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
         l.link = src.link;
         l.shared = true;
       }
+      // (a name another layer of the picture has: numbered, "Soldier (RED) 2", so the two can be told apart)
+      l.name = freeLayerName(p, l.name);
       p.layers.push(l);
       added.push(l);
     }
@@ -2668,17 +2833,6 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     showInspector();
   }
 
-  /** Moves a layer to the top or the bottom of the stack (over or under every other). */
-  function restack(p: PromoPicture, l: PromoLayer, top: boolean) {
-    const was = snapshot();
-    p.layers = p.layers.filter((x) => x !== l);
-    if (top) p.layers.push(l);
-    else { p.layers.unshift(l); if (p.strokeAt !== undefined) p.strokeAt++; }
-    pushUndo(was);
-    draw(p);
-    showInspector();
-  }
-
   /** A menu on a layer (right-click in the picture): what the panel offers, nearer to hand. The app's own right-click menu. */
   function layerMenu(p: PromoPicture, l: PromoLayer, x: number, y: number) {
     const linked = linkedWith(l).length;
@@ -2690,9 +2844,13 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       ...(spec?.reroll ? [{ label: spec.group ? "New outfits" : "New outfit", run: () => retake(p, l, () => host.reroll(spec)) }] : []),
       "-",
       { label: l.hidden ? "Show" : "Hide", run: () => { l.hidden = !l.hidden; draw(p); placeShared(l); showInspector(); } },
-      ...(l.chart ? [] : [{ label: "Put it back where it was", run: () => { l.scale = 1; l.dx = 0; l.dy = 0; l.rotation = 0; draw(p); placeShared(l); showLayer(); } }]),
-      { label: "Bring to front", run: () => restack(p, l, true), disabled: p.layers.at(-1) === l },
-      { label: "Send to back", run: () => restack(p, l, false), disabled: p.layers[0] === l },
+      { label: l.locked ? "Unlock layer" : "Lock layer", run: () => toggleLock(l) },
+      ...(l.chart || l.locked ? [] : l.mask ? [
+        { label: "Edit mask", run: () => { selectOnly(l); editMask(l); showInspector(); syncBar(true); } },
+        { label: l.mask.on ? "Hide mask" : "Show mask", run: () => toggleMask(p, l) },
+        { label: "Delete mask", run: () => { l.mask = undefined; if (maskEdit === l) editMask(null); maskUpdated(p, l); } },
+      ] : [{ label: "Add mask", run: () => addMask(p, l) }]),
+      ...(l.shot || l.chart ? [{ label: "Rasterize", run: () => rasterizeLayer(p, l) }] : []),
       "-",
       { label: "Copy", run: () => { selectOnly(l); copyLayers(); } },
       { label: "Duplicate", run: () => pasteLayers("copy", [l]) },
@@ -2701,6 +2859,40 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       "-",
       { label: "Delete", run: () => { selectOnly(l); deleteLayers(); } },
     ]);
+  }
+
+  /** A layer's fade mask changed from the layers (added, shown or hidden, taken off): drawn again where it is, its row too. */
+  function maskUpdated(p: PromoPicture, l: PromoLayer) {
+    maskChanged(l);
+    draw(p);
+    for (const [q] of instancesOf(l)) draw(q);
+    syncBar(true);
+    showInspector();
+    drawPreview();
+  }
+  /** A new fade mask (of the kind last used) on a layer, being shaped at once: its handles over the picture, its controls in the bar. */
+  function addMask(p: PromoPicture, l: PromoLayer) {
+    selectOnly(l);
+    l.mask = defaultMask(maskKind);
+    firstMask(p, l);
+    editMask(l);
+    maskUpdated(p, l);
+  }
+  /** Locks a layer (the picture's handles and clicks leave it alone), or unlocks it; one step of undo. */
+  function toggleLock(l: PromoLayer) {
+    const was = snapshot();
+    l.locked = !l.locked || undefined;
+    if (l.locked && maskEdit === l) editMask(null);
+    pushUndo(was);
+    showInspector();
+    drawPreview();
+    syncBar(true);
+  }
+  /** Shows or hides a layer's fade mask (kept either way). */
+  function toggleMask(p: PromoPicture, l: PromoLayer) {
+    if (!l.mask) return;
+    l.mask.on = !l.mask.on;
+    maskUpdated(p, l);
   }
 
   /** The buttons every layer has: copy, duplicate, delete, and its link with the other pictures. */
@@ -2738,7 +2930,6 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     sync.title = p ? "Sync pages: give every other page this page's backdrop and its layers that are not texts or characters (overlays, ground, sky, pictures from files), in the same order; their texts and characters stay" : "Pick a page first";
     sync.onclick = () => { if (p) syncPages(p); };
     actionsBox.append(sync);
-    if (l && p && (l.shot || l.chart)) add("Rasterize", "Make it a plain image as it looks now: nothing changes it any more (its shot is not taken again, by a change here or anywhere else). Undo turns it back", () => rasterizeLayer(p, l));
     add("Delete", "Take it out of this picture (Delete)", () => { if (l) { selectOnly(l); deleteLayers(); } }, "trash2");
   }
 
@@ -3260,7 +3451,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
   interface Snap {
     key: string;
     look: BoardLook;
-    pics: { p: PromoPicture; name: string; strokeAt?: number; backdrop: Backdrop | null; texts: PromoPicture["texts"]; layers: { l: PromoLayer; state: Partial<PromoLayer> }[] }[];
+    pics: { p: PromoPicture; name: string; item?: string; strokeAt?: number; backdrop: Backdrop | null; texts: PromoPicture["texts"]; layers: { l: PromoLayer; state: Partial<PromoLayer> }[] }[];
     specs: Map<object, string>;
   }
   const ids = new WeakMap<object, number>();
@@ -3269,15 +3460,15 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
   function snapshot(): Snap {
     const specs = new Map<object, string>();
     const pics = pictures.map((p) => ({
-      p, name: p.name, backdrop: p.backdrop ? { ...p.backdrop } : null, texts: p.texts.map((t) => ({ ...t })), strokeAt: p.strokeAt,
+      p, name: p.name, item: p.item, backdrop: p.backdrop ? { ...p.backdrop } : null, texts: p.texts.map((t) => ({ ...t })), strokeAt: p.strokeAt,
       layers: p.layers.map((l) => {
         if (l.shot) specs.set(l.shot, JSON.stringify(l.shot));
         if (l.chart) specs.set(l.chart, JSON.stringify(l.chart));
         if (l.text) specs.set(l.text, JSON.stringify(l.text));
-        return { l, state: { dx: l.dx, dy: l.dy, scale: l.scale, hidden: l.hidden, shared: l.shared, shot: l.shot, chart: l.chart, image: l.image, content: l.content, opaque: l.opaque, cells: l.cells, box: { ...l.box }, name: l.name, rotation: l.rotation, mask: l.mask ? structuredClone(l.mask) : undefined, opacity: l.opacity, blend: l.blend, glow: l.glow, raster: l.raster, overlay: l.overlay ? structuredClone(l.overlay) : undefined } };
+        return { l, state: { dx: l.dx, dy: l.dy, scale: l.scale, hidden: l.hidden, locked: l.locked, shared: l.shared, shot: l.shot, chart: l.chart, image: l.image, content: l.content, opaque: l.opaque, cells: l.cells, box: { ...l.box }, name: l.name, rotation: l.rotation, mask: l.mask ? structuredClone(l.mask) : undefined, opacity: l.opacity, blend: l.blend, glow: l.glow, raster: l.raster, overlay: l.overlay ? structuredClone(l.overlay) : undefined } };
       }),
     }));
-    const key = JSON.stringify([look, pics.map((x) => [x.name, x.backdrop, x.texts, x.layers.map(({ l, state: s }) => [idOf(l), s.dx, s.dy, s.scale, s.hidden, s.shared, idOf(s.shot), idOf(s.chart), idOf(s.image), s.box, s.rotation, s.mask, s.opacity, s.blend, s.glow, s.raster, s.overlay]), x.strokeAt]), [...specs.values()]]);
+    const key = JSON.stringify([look, pics.map((x) => [x.name, x.item, x.backdrop, x.texts, x.layers.map(({ l, state: s }) => [idOf(l), s.dx, s.dy, s.scale, s.hidden, s.locked, s.shared, idOf(s.shot), idOf(s.chart), idOf(s.image), s.box, s.rotation, s.mask, s.opacity, s.blend, s.glow, s.raster, s.overlay]), x.strokeAt]), [...specs.values()]]);
     return { key, look: structuredClone(look), pics, specs };
   }
   function restore(s: Snap) {
@@ -3290,6 +3481,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     for (const x of s.pics) {
       x.p.name = x.name;
       x.p.strokeAt = x.strokeAt;
+      x.p.item = x.item;
       x.p.backdrop = x.backdrop ? { ...x.backdrop } : null;
       x.p.texts = x.texts.map((t) => ({ ...t }));
       x.p.layers = x.layers.map(({ l, state }) => Object.assign(l, { ...state, mask: state.mask ? structuredClone(state.mask) : undefined, overlay: state.overlay ? structuredClone(state.overlay) : undefined }));
@@ -3363,7 +3555,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     showLookGlow();
     showLookFx();
     showLookShadow();
-    for (const [q, c] of thumbs) c.parentElement!.title = cardTitle(q);
+    rethumb(false);
     selection = selection.filter((l) => picked?.layers.includes(l));
     if (layerPicked && !selection.includes(layerPicked)) layerPicked = selection.at(-1) ?? null;
     drawAll();
@@ -3465,6 +3657,19 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
   };
   boardKeys.add(keys);
   $(".promoNew").onclick = () => host.newSet();
+  // the Steam Workshop item page with these pictures on it (the item picked first)
+  $(".promoWorkshop").onclick = () => {
+    const cls = host.boardClass();
+    showWorkshopPreview($(".promoBoard"), pictures, {
+      title,
+      className: host.classes().find((k) => k.cls === cls)?.label ?? null,
+      render: (p, width) => {
+        const c = document.createElement("canvas");
+        renderPicture(c, p, look, Math.min(1, width / p.w));
+        return c;
+      },
+    }, picked?.item ?? "");
+  };
   if (pictures[0]) pick(pictures[0]);
   else showInspector();
   // the stage has its size only once the board shows

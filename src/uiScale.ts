@@ -26,7 +26,12 @@ async function apply(value: number): Promise<void> {
   first = false;
   const { getCurrentWebview } = await import("@tauri-apps/api/webview");
   try { await getCurrentWebview().setZoom(scale); applied = scale; } catch (error) { console.error("UI scale", error); }
+  // (what is drawn at a web page's own size, as a browser shows it, undoes it: see `uiZoom`)
+  document.documentElement.style.setProperty("--ui-unzoom", String(1 / applied));
 }
+
+/** The interface's scale now (the web view's zoom): a page shown at a browser's size (the workshop preview) is drawn at 1 / this. */
+export const uiZoom = () => applied;
 
 /** The screen the window is on: its size and its pixel ratio without the web view's scale. */
 const screenKey = () => `${window.screen.width}x${window.screen.height}@${(window.devicePixelRatio / applied).toFixed(2)}`;

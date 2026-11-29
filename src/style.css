@@ -292,6 +292,7 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .hierIcon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
 .hierIcon.portrait { border-radius: var(--ui-radius-s); background: var(--ui-raised) no-repeat center / contain; }
 .hierLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.hierRow .renameLayer { flex: 1; min-width: 0; height: 18px; padding: 0 4px; font-size: inherit; }
 .hierCount { color: var(--faint, var(--dim)); font-size: var(--ui-fs-micro); }
 .hierRename { flex: 1; min-width: 0; height: 20px; padding: 0 4px; }
 .hierTool, .hierEye { flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--dim); }
@@ -302,6 +303,8 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .hierLook.on { color: var(--accent); }
 .hierEye { opacity: .6; }
 .hierRow:hover .hierEye, .hierEye[aria-pressed="true"] { opacity: 1; }
+.hierEye.promoMaskToggle, .hierEye.promoLockToggle { opacity: 1; }
+.hierEye.promoMaskToggle[aria-pressed="true"] { opacity: .35; }
 .hierEye:hover, .hierTool:hover { color: var(--fg); }
 .hierFoot { padding: 3px 8px; border-top: 1px solid var(--line); color: var(--dim); font-size: var(--ui-fs-micro); }
 .hierEmpty { padding: 10px; color: var(--dim); text-align: center; }
@@ -1391,9 +1394,6 @@ body.dndActive.dndRefused * { cursor: no-drop !important; }
 .promoHistory button svg { width: var(--ui-icon-l); height: var(--ui-icon-l); }
 .promoSelBar .row { display: flex; align-items: center; gap: var(--ui-1); }
 .promoSelBar .row + .row { padding-top: var(--ui-1); border-top: 1px solid var(--ui-divider); width: 100%; justify-content: center; }
-.promoSelBar .shadowToggle { display: flex; align-items: center; gap: 6px; height: var(--ui-h-float); padding: 0 var(--ui-2) 0 var(--ui-3); border-radius: var(--ui-radius-l); font-size: var(--ui-fs-small); color: var(--ui-text); cursor: pointer; user-select: none; }
-.promoSelBar .shadowToggle:hover { background: var(--ui-wash-2); color: var(--ui-text-hi); }
-.promoSelBar .shadowToggle input { width: 14px; height: 14px; margin: 0; cursor: pointer; }
 .promoSelBar button { width: var(--ui-h-float); height: var(--ui-h-float); padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--ui-radius-l); background: transparent; color: var(--ui-text); cursor: pointer; }
 .promoSelBar button:hover { background: var(--ui-wash-2); color: var(--ui-text-hi); }
 .promoSelBar button.on { background: var(--ui-accent-mid); color: var(--ui-text-hi); }
@@ -1725,3 +1725,99 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .equipIcon .unusualBadge { position: absolute; right: 3px; bottom: 3px; width: 16px; height: 16px; image-rendering: auto; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .6)); }
 /* taunt pictures (cut to what is drawn) fill their tile */
 .tile.tauntTile .tileImg { background-size: contain; background-origin: content-box; padding: 3px; box-sizing: border-box; }
+
+/* --- the workshop page preview (workshopPreview.ts): Steam's item page (sharedfiles/filedetails) at its own sizes and colours --- */
+.promoBoard { position: relative; }
+.wsPreview { position: absolute; inset: 0; z-index: 50; display: flex; flex-direction: column; background: #1b2838; outline: none; }
+.wsPreviewBar { display: flex; align-items: center; gap: var(--ui-3); padding: var(--ui-2) var(--ui-4); background: var(--ui-float); border-bottom: 1px solid var(--ui-divider); font-size: var(--ui-fs-small); color: var(--ui-text); flex: none; }
+.wsPreviewBar span { margin-right: auto; color: var(--ui-text-hi); }
+.wsPreviewBar select { min-width: 220px; }
+.wsScroll { flex: 1; min-height: 0; overflow: auto; }
+.wsPage { position: relative; zoom: var(--ui-unzoom, 1); min-width: 1100px; padding-bottom: 40px; font: 14px "WS Motiva Sans", Arial, Helvetica, sans-serif; color: rgb(153, 161, 168); background: #1b2838; text-align: left; }
+.wsPage * { box-sizing: content-box; }
+.wsHubHeader { position: relative; }
+.wsHubContent { position: relative; z-index: 1; width: 948px; margin: 0 auto; padding-top: 10px; }
+.wsHubTop { position: relative; height: 87px; padding-top: 12px; background: url("https://community.akamai.steamstatic.com/public/shared/images/apphubs/bg_workshop_header.png?v=3") no-repeat 0 100%; }
+.wsHubOther { float: right; position: relative; }
+.wsPiston { position: absolute; left: -119px; top: -12px; width: 216px; height: 84px; background: url("https://community.akamai.steamstatic.com/public/shared/images/apphubs/bg_workshop_piston.png") no-repeat; }
+.wsStoreBtn { position: relative; z-index: 1; display: inline-block; padding: 0 15px; line-height: 30px; margin: 1px; font-size: 15px; color: #67c1f5; background: rgba(103, 193, 245, 0.2); border-radius: 2px; }
+.wsAppName { height: 32px; font-size: 26px; line-height: 32px; color: #fff; }
+.wsHubTabs, .wsTabs { display: flex; padding: 20px 0 12px; height: 23px; }
+.wsHubTab, .wsTab { display: block; height: 23px; margin-right: 18px; font-weight: 500; color: #fff; opacity: 0.7; white-space: nowrap; }
+.wsHubTab.active, .wsTab.active { opacity: 1; height: 20px; border-bottom: 3px solid #1a9fff; }
+.wsTabCount { margin-left: 5px; padding: 1px 6px; font-weight: 700; color: #383838; background: #888; border-radius: 3px; }
+.wsHeaderBottomBG { position: absolute; left: 0; right: 0; top: 109px; height: 239px; background: url("https://community.akamai.steamstatic.com/public/shared/images/apphubs/bg_filter_blue.png") no-repeat 50% 0; pointer-events: none; }
+.wsCrumbs { position: relative; width: 948px; margin: 0 auto; padding-top: 20px; height: 17px; font-size: 12px; color: #8f98a0; }
+.wsMain { position: relative; width: 950px; margin: 0 auto; }
+.wsTitle { height: 34px; margin: 2px 0 10px; font: 30px "WS Motiva Sans Light", "WS Motiva Sans", Arial, Helvetica, sans-serif; color: #fff; white-space: nowrap; }
+.wsPreviewArea { position: relative; width: 950px; margin: 0 0 25px -75px; padding: 0 75px; background: url("https://community.akamai.steamstatic.com/public/images/sharedfiles/ig/GreenlightActionGlow.png") no-repeat 50% 100%; }
+.wsItemHeader { display: flex; width: 920px; margin-bottom: 10px; padding: 10px 15px; background: linear-gradient(to bottom, rgba(64, 128, 183, 0.4) 5%, rgba(64, 128, 183, 0.2) 95%); border-radius: 0 0 3px 3px; box-shadow: 0 0 3px rgba(20, 20, 20, 0.75); }
+.wsHighlight { width: 638px; flex: none; }
+.wsPlayer { position: relative; width: 636px; height: 358px; margin-top: 5px; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.wsPlayer img { position: absolute; left: 0; top: 0; right: 0; bottom: 0; margin: auto; max-width: 635px; max-height: 358px; }
+.wsStripBg { position: relative; width: 636px; margin-top: 1px; padding-top: 7px; background: rgba(0, 0, 0, 0.5); }
+.wsStrip { position: relative; left: 7px; width: 593px; height: 71px; overflow: hidden; }
+.wsStrip[hidden] { display: none; }
+.wsStripScroll { position: absolute; left: 0; top: 0; height: 65px; }
+.wsStripItem { position: relative; float: left; width: 116px; height: 65px; margin-right: 3px; background: #000; cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.wsStripItem img { display: block; max-width: 116px; max-height: 65px; }
+.wsSelector { position: absolute; z-index: 1; top: 0; width: 116px; height: 65px; background: url("https://community.akamai.steamstatic.com/public/images/sharedfiles/game_highlight_activethumb_blue.png"); pointer-events: none; }
+.wsSlider { display: block; width: 622px; margin: 0 7px 7px; height: 14px; accent-color: #67c1f5; }
+.wsSlider[hidden] { display: none; }
+.wsControls { padding: 6px 0; }
+.wsAwards[hidden] { display: none; }
+.wsBtnRow { display: flex; align-items: center; }
+.wsGeneralBtn { display: block; margin-right: 5px; padding: 0 12px; height: 30px; font-size: 12px; line-height: 30px; color: #939393; background: rgba(0, 0, 0, 0.4); border-radius: 3px; white-space: nowrap; }
+.wsAward { padding: 0 8px; }
+.wsFavorite { padding-left: 32px; background: rgba(0, 0, 0, 0.4) url("https://community.akamai.steamstatic.com/public/images/sharedfiles/ico_fav_tiled.png?v=1") no-repeat 8px 0; }
+.wsReport { width: 0; padding: 0 0 0 32px; background: rgba(0, 0, 0, 0.4) url("https://community.akamai.steamstatic.com/public/images/sharedfiles/report_ico_tiled.png?v=1") no-repeat 8px 0; }
+.wsDivider { width: 1px; height: 30px; margin-right: 5px; background: #252d37; }
+.wsColRight { width: 268px; margin-left: 14px; flex: none; }
+.wsThumb { position: relative; width: 268px; height: 268px; margin-top: 5px; padding-bottom: 5px; }
+.wsThumb img { display: block; width: 268px; height: 268px; object-fit: cover; }
+.wsDetails { padding-bottom: 10px; font-size: 13px; }
+.wsTags { padding-top: 8px; height: 20px; }
+.wsTagsTitle { color: #5c8699; }
+.wsTagValue { font-size: 14px; color: #ebebeb; }
+.wsDottedHr { height: 1px; margin: 5px 0; background: repeating-linear-gradient(to right, #4e6277 0 1px, transparent 1px 3px); }
+.wsStats { display: flex; }
+.wsStatsRight { margin-left: 13px; }
+.wsStat { padding-top: 4px; height: 19px; color: #8f98a0; }
+.wsEmpty { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 0 20px; box-sizing: border-box !important; text-align: center; font-size: 13px; color: #556772; background: rgba(0, 0, 0, 0.3); }
+.wsVote { margin: 5px 0; padding-bottom: 6px; font-size: 17px; color: #e0e0e0; }
+.wsVote p { margin: 20px 0 15px; }
+.wsVoteBtn { display: inline-block; vertical-align: top; margin-right: 5px; padding: 1px; border-radius: 2px; color: #a4d7f5; background: linear-gradient(to bottom, #2f89bc 5%, #17435c 95%); box-shadow: 1px 1px 5px -1px #222; }
+.wsVoteBtn > span { display: block; padding: 0 15px; height: 42px; line-height: 42px; font-size: 15px; border-radius: 2px; background: linear-gradient(to bottom, #21658a 5%, #17435c 95%); }
+.wsYes > span { padding: 0 15px 0 10px; font-size: 19px; font-weight: 700; }
+.wsVoteIco { display: inline-block; vertical-align: -2px; width: 18px; height: 18px; padding-right: 5px; background: url("https://community.akamai.steamstatic.com/public/images//sharedfiles/rate_ico_up_bright.png") no-repeat; }
+.wsMultiline { display: inline-block; vertical-align: top; padding: 6px 0; line-height: 15px; }
+.wsVoteBtn { cursor: pointer; user-select: none; }
+.wsVoteBtn[hidden] { display: none; }
+.wsVoteBtn.toggled { background: #fff; }
+.wsVoteBtn.toggled > span { border-radius: 3px; color: #323b49; background: linear-gradient(to bottom, #989b9e 0%, #aeb1b5 100%); }
+.wsYes.toggled .wsVoteIco { background-image: url("https://community.akamai.steamstatic.com/public/images//sharedfiles/ig/blue_thumb_up.png"); }
+.wsVoteBtn:hover { color: #fff; background: linear-gradient(to bottom, #66c0f4 5%, #2f89bc 95%); }
+.wsVoteBtn:hover > span { background: transparent; }
+.wsNext { float: right; margin-right: 0; }
+.wsNext > span { padding-right: 10px; }
+.wsNextIco { float: right; width: 29px; height: 20px; margin: 6px 0 0 5px; background: url("https://community.akamai.steamstatic.com/public/images//sharedfiles/rate_next_arrow_right.png") no-repeat; }
+.wsActionWait { height: 30px; }
+.wsActionWait[hidden] { display: none; }
+.wsActionWait img { height: 30px; }
+.wsLower { padding: 5px 0 30px; overflow: hidden; }
+.wsSidebar { float: right; width: 295px; padding: 0 0 0 10px; }
+.wsPanel { margin-bottom: 10px; padding: 10px 10px 10px 11px; background: linear-gradient(to right, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.5) 100%); }
+.wsPanelTitle { margin-bottom: 2px; padding-top: 5px; font-size: 11px; color: #8f98a0; text-transform: uppercase; }
+.wsCertTitle { margin: 3px 0 10px; padding: 0; color: #494947; }
+.wsFriend { height: 36px; margin-bottom: 4px; padding: 4px 0 4px 4px; font-size: 11px; line-height: 13px; color: #898989; background: rgba(84, 133, 183, 0.2); overflow: hidden; }
+.wsAvatar { float: left; width: 32px; height: 32px; margin-right: 7px; border: 2px solid #6a6a6a; background: linear-gradient(to bottom, #515151 5%, #474747 95%); }
+.wsFriendSmall { display: block; }
+.wsCertText { overflow: hidden; font-size: 12px; color: #99a1a8; }
+.wsCertText img { float: left; padding-right: 5px; width: 73px; height: 68px; }
+.wsCertText b { font-weight: 400; color: #ebebeb; }
+.wsStatsTable { border-spacing: 2px; color: #939393; }
+.wsStatsTable td { padding: 1px; }
+.wsStatsTable .wsNum { padding-right: 10px; color: #6088bb; text-align: right; }
+.wsDescBox { width: 655px; margin-top: 5px; padding: 10px 0 8px; background: linear-gradient(to bottom, rgba(54, 85, 110, 0.35), rgba(27, 40, 56, 0) 85%); border-top: 1px solid #2f4357; }
+.wsDescTitle { margin: 3px 0 16px; font-size: 11px; color: #61696d; text-transform: uppercase; }
+.wsDesc { margin-top: 10px; padding: 0 8px 16px 0; line-height: 20px; color: #acb2b8; }

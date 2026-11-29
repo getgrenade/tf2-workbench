@@ -18,6 +18,7 @@ export interface SavedLayer {
   dx: number;
   dy: number;
   hidden: boolean;
+  locked?: boolean;
   shot?: ShotSpec;
   chart?: ChartSpec;
   link?: string;
@@ -117,7 +118,7 @@ async function boardData(board: BoardToSave, written: Written, put: (name: strin
       const shadow = shadowCanvas ? await write(shadowCanvas) : undefined;
       const apart = shadowApart.has(l.image) || undefined;
       layers.push({
-        name: l.name, image: file, box: { ...l.box }, alignY: l.alignY, scale: l.scale, dx: l.dx, dy: l.dy, hidden: l.hidden,
+        name: l.name, image: file, box: { ...l.box }, alignY: l.alignY, scale: l.scale, dx: l.dx, dy: l.dy, hidden: l.hidden, locked: l.locked,
         shot: l.shot, chart: l.chart, link: l.link, shared: l.shared, centre: l.centre, content: l.content, opaque: l.opaque, cells: l.cells, text: l.text, rotation: l.rotation, opacity: l.opacity, blend: l.blend, overlay: l.overlay, glow: l.glow, raster: l.raster,
         mask: l.mask, parts, solid, shadow, apart,
       });

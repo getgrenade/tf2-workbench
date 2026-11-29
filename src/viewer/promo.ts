@@ -320,6 +320,8 @@ export interface PromoLayer {
   dx: number;
   dy: number;
   hidden: boolean;
+  /** Locked (as in Photoshop): the picture's handles and clicks leave it alone; picked and changed in the layers only. */
+  locked?: boolean;
   /** How it was taken, when it can be taken again. */
   shot?: ShotSpec;
   chart?: ChartSpec;
