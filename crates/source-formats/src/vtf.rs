@@ -11,6 +11,9 @@ pub enum Format {
     Abgr8888,
     Rgb888,
     Bgr888,
+    /// RGB888 / BGR888 where pure blue (0, 0, 255) stands for a clear pixel (the old sky textures).
+    Rgb888Bluescreen,
+    Bgr888Bluescreen,
     Rgb565,
     I8,
     Ia88,
@@ -42,6 +45,8 @@ impl Format {
             5 => I8,
             6 => Ia88,
             8 => A8,
+            9 => Rgb888Bluescreen,
+            10 => Bgr888Bluescreen,
             11 => Argb8888,
             12 => Bgra8888,
             13 => Dxt1,
@@ -68,7 +73,7 @@ impl Format {
             Ati1n => blocks(8),
             Rgba8888 | Abgr8888 | Argb8888 | Bgra8888 | Bgrx8888 => w * h * 4,
             Rgba16161616F => w * h * 8,
-            Rgb888 | Bgr888 => w * h * 3,
+            Rgb888 | Bgr888 | Rgb888Bluescreen | Bgr888Bluescreen => w * h * 3,
             Rgb565 | Bgr565 | Ia88 | Uv88 => w * h * 2,
             I8 | A8 => w * h,
         }
@@ -270,6 +275,11 @@ fn convert(fmt: Format, src: &[u8], w: usize, h: usize, out: &mut [u8]) {
         Bgrx8888 => (0..px).for_each(|i| put(i, src[i * 4 + 2], src[i * 4 + 1], src[i * 4], 255)),
         Rgb888 => (0..px).for_each(|i| put(i, src[i * 3], src[i * 3 + 1], src[i * 3 + 2], 255)),
         Bgr888 => (0..px).for_each(|i| put(i, src[i * 3 + 2], src[i * 3 + 1], src[i * 3], 255)),
+        Rgb888Bluescreen | Bgr888Bluescreen => (0..px).for_each(|i| {
+            let (r, g, b) = if fmt == Rgb888Bluescreen { (src[i * 3], src[i * 3 + 1], src[i * 3 + 2]) } else { (src[i * 3 + 2], src[i * 3 + 1], src[i * 3]) };
+            // (as the engine's image loader: pure blue is a clear, black pixel)
+            if (r, g, b) == (0, 0, 255) { put(i, 0, 0, 0, 0) } else { put(i, r, g, b, 255) }
+        }),
         Rgb565 | Bgr565 => (0..px).for_each(|i| {
             let v = u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]);
             let [r, g, b] = expand565(v);

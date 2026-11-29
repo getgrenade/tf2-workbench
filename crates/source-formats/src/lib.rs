@@ -14,6 +14,7 @@ pub mod map_cubemaps;
 pub mod material;
 pub mod mdl;
 pub mod model;
+pub mod phy;
 pub mod steam;
 pub mod tga;
 pub mod vfe;

@@ -109,6 +109,61 @@ pub struct MapMesh {
     pub sky: bool,
     /// Part of a door (an index into [`Map::doors`]): it moves as the door opens.
     pub door: Option<usize>,
+    /// The colour its brush entity tints it by (`rendercolor`, linear), when not white.
+    pub tint: Option<[f32; 3]>,
+    /// Part of a rotating brush (an index into [`Map::spins`]): it turns with it.
+    pub spin: Option<usize>,
+}
+
+/// A brush that turns for ever (`func_rotating`, started on): around `origin`, about `axis` (the map's axes), `speed` degrees a second.
+pub struct MapSpin {
+    pub name: String,
+    pub origin: [f32; 3],
+    pub axis: [f32; 3],
+    pub speed: f32,
+}
+
+/// A sprite the map places (`env_sprite`, shown): a picture facing the eye, as the game draws it (C_SpriteRenderer::DrawSprite).
+pub struct MapSprite {
+    pub origin: [f32; 3],
+    /// Its material (`materials/sprites/....vmt`, lower case).
+    pub material: String,
+    pub scale: f32,
+    /// `rendercolor` (0..1, gamma) and `renderamt` (0..1).
+    pub color: [f32; 3],
+    pub alpha: f32,
+    /// `rendermode` (3 glow: as big on screen wherever it is; 9 world glow: its size in the map; both fade with distance and when hidden)
+    /// and `renderfx` (14: no fading with distance).
+    pub mode: u8,
+    pub fx: u8,
+    /// How big a spot has to be seen for it to show (`GlowProxySize`, map units).
+    pub proxy: f32,
+    pub sky: bool,
+    pub spin: Option<usize>,
+}
+
+/// The beam of a spotlight (`point_spotlight`, started on): from `origin` along `dir` (its angles), as the game draws its beam
+/// (CPointSpotlight::SpotlightCreate: `sprites/glow_test02`, brightness 64, faded out over `length`, a halo where it starts).
+pub struct MapBeam {
+    pub origin: [f32; 3],
+    pub dir: [f32; 3],
+    pub width: f32,
+    pub length: f32,
+    /// `rendercolor` (0..1, gamma).
+    pub color: [f32; 3],
+    pub sky: bool,
+    pub spin: Option<usize>,
+}
+
+/// The colour an entity tints what it draws by (`rendercolor`, made linear as the game's shaders take it:
+/// SetModulationPixelShaderDynamicState_LinearColorSpace), when not white.
+fn render_tint(e: &HashMap<String, String>) -> Option<[u8; 3]> {
+    let c: Vec<u8> = e.get("rendercolor")?.split_whitespace().filter_map(|v| v.parse::<f32>().ok()).map(|v| v.clamp(0.0, 255.0) as u8).collect();
+    (c.len() >= 3 && c[..3] != [255, 255, 255]).then(|| [c[0], c[1], c[2]])
+}
+
+fn linear_tint(c: [u8; 3]) -> [f32; 3] {
+    c.map(|v| (v as f32 / 255.0).powf(2.2))
 }
 
 /// A sliding door (`func_door`): which way it opens and how far (map units), how fast (units a second), and whether it starts open
@@ -189,6 +244,10 @@ pub struct MapProp {
     pub sky: bool,
     /// A prop entity's name (`targetname`, lower case), when it has one.
     pub name: Option<String>,
+    /// A static prop's collision (`m_Solid`: 0 none, 2 its bounding box, 6 its collision model); 0 for a prop entity.
+    pub solid: u8,
+    /// The colour a prop entity tints it by (`rendercolor`, linear), when not white.
+    pub tint: Option<[f32; 3]>,
 }
 
 /// How the map's characters cast their shadows (its `shadow_control`): the way the shadows fall (a direction, the map's axes), their
@@ -247,6 +306,10 @@ pub struct Map {
     /// Its sliding doors and the triggers that open them.
     pub doors: Vec<MapDoor>,
     pub triggers: Vec<MapTrigger>,
+    /// Its rotating brushes, sprites and spotlight beams.
+    pub spins: Vec<MapSpin>,
+    pub sprites: Vec<MapSprite>,
+    pub beams: Vec<MapBeam>,
 }
 
 /// What the light of a map is made of, to ask it where things stand: its BSP tree (which leaf a point is in), its brushes (whether a
@@ -268,6 +331,98 @@ pub struct MapLight {
     pub sun: Option<MapSun>,
     /// The solid displacements (the terrain, which blocks light as brushes do): their bounds and triangles.
     disps: Vec<([f32; 3], [f32; 3], Vec<[[f32; 3]; 3]>)>,
+    /// The static props' collision (what the engine's light traces hit besides the world: static props, not entities).
+    props: Occluders,
+}
+
+/// Triangles to trace rays against, in a tree of bounds (each node its bounds and its two children, or a run of triangles).
+#[derive(Default)]
+struct Occluders {
+    nodes: Vec<([f32; 3], [f32; 3], OccluderNode)>,
+    tris: Vec<[[f32; 3]; 3]>,
+}
+
+enum OccluderNode {
+    Split(usize, usize),
+    Leaf(usize, usize),
+}
+
+impl Occluders {
+    fn build(mut tris: Vec<[[f32; 3]; 3]>) -> Self {
+        let mut nodes = Vec::new();
+        if !tris.is_empty() {
+            let n = tris.len();
+            Self::node(&mut tris, 0, n, &mut nodes);
+        }
+        Occluders { nodes, tris }
+    }
+
+    fn node(tris: &mut [[[f32; 3]; 3]], start: usize, end: usize, nodes: &mut Vec<([f32; 3], [f32; 3], OccluderNode)>) -> usize {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for t in &tris[start..end] {
+            for v in t {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(v[k]);
+                    hi[k] = hi[k].max(v[k]);
+                }
+            }
+        }
+        let at = nodes.len();
+        nodes.push((lo, hi, OccluderNode::Leaf(start, end - start)));
+        if end - start <= 8 {
+            return at;
+        }
+        // (split at the middle triangle along the longest side)
+        let axis = (0..3).max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b]))).unwrap_or(0);
+        let mid = (start + end) / 2;
+        let centre = |t: &[[f32; 3]; 3]| t[0][axis] + t[1][axis] + t[2][axis];
+        tris[start..end].select_nth_unstable_by(mid - start, |a, b| centre(a).total_cmp(&centre(b)));
+        let left = Self::node(tris, start, mid, nodes);
+        let right = Self::node(tris, mid, end, nodes);
+        nodes[at].2 = OccluderNode::Split(left, right);
+        at
+    }
+
+    /// The nearest triangle a segment (from `a`, `d` long) crosses from its front, nearer than `best` (0..1).
+    fn hit(&self, a: [f32; 3], d: [f32; 3], mut best: f32) -> Option<f32> {
+        let mut found = None;
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            let Some((lo, hi, node)) = self.nodes.get(i) else { continue };
+            if !slab(a, d, *lo, *hi, best) {
+                continue;
+            }
+            match *node {
+                OccluderNode::Split(l, r) => stack.extend([l, r]),
+                OccluderNode::Leaf(start, count) => {
+                    for tri in &self.tris[start..start + count] {
+                        if let Some(t) = ray_triangle(a, d, tri).filter(|&t| t < best) {
+                            best = t;
+                            found = Some(t);
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+}
+
+/// Whether a segment (from `a`, `d` long; up to `max` of it) passes through a box.
+fn slab(a: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: [f32; 3], max: f32) -> bool {
+    let (mut t0, mut t1) = (0.0f32, max);
+    for k in 0..3 {
+        if d[k].abs() < 1e-9 {
+            if a[k] < lo[k] || a[k] > hi[k] {
+                return false;
+            }
+            continue;
+        }
+        let (ta, tb) = ((lo[k] - a[k]) / d[k], (hi[k] - a[k]) / d[k]);
+        t0 = t0.max(ta.min(tb));
+        t1 = t1.min(ta.max(tb));
+    }
+    t0 <= t1
 }
 
 /// A light of the map, as the game lights models with it (`dworldlight_t`).
@@ -441,6 +596,10 @@ impl MapLight {
                 }
             }
         }
+        // the static props (the engine's light traces hit them too: CTraceFilterWorldAndPropsOnly)
+        if let Some(t) = self.props.hit(a, d, best.map_or(1.0, |(t, _)| t)) {
+            best = Some((t, false));
+        }
         // (the nearest of all: a brush listed in an earlier leaf may be hit beyond a later one's)
         best
     }
@@ -494,7 +653,11 @@ impl MapLight {
                             let d = -dot(dir, l.normal);
                             if d <= 0.0 { 0.0 } else { d / dist2 }
                         }
-                        _ => 1.0 / (l.attn[0] + l.attn[1] * dist + l.attn[2] * dist2).max(1e-6),
+                        // (no light where the falloff turns negative, past its peak)
+                        _ => {
+                            let d = l.attn[0] + l.attn[1] * dist + l.attn[2] * dist2;
+                            if d <= 0.0 { 0.0 } else { 1.0 / d }
+                        }
                     };
                     if l.kind == EMIT_SPOTLIGHT {
                         let d = -dot(dir, l.normal);
@@ -690,29 +853,51 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32], disps: Vec<(
         .collect();
     let leaf_brushes = bsp.lump(LUMP_LEAF_BRUSHES).data.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
     let lights_lump = bsp.lump(if bsp.lump(LUMP_WORLDLIGHTS_HDR).data.is_empty() { LUMP_WORLDLIGHTS } else { LUMP_WORLDLIGHTS_HDR });
-    // (version 1 of the lump has 12 more bytes)
+    // (version 1 of the lump has a shadow cast offset after the normal: 12 more bytes)
     let stride = if lights_lump.data.len() % 88 == 0 { 88 } else { 100 };
+    let o = stride - 88;
+    let hdr = !bsp.lump(LUMP_WORLDLIGHTS_HDR).data.is_empty();
     let lights: Vec<WorldLight> = lights_lump
         .data
         .chunks_exact(stride)
         .map(|l| {
-            let f = |at: usize| f32_at(l, at).unwrap_or(0.0);
-            WorldLight {
+            let f = |at: usize| f32_at(l, at + o).unwrap_or(0.0);
+            let mut light = WorldLight {
                 origin: vec3(l, 0),
                 intensity: vec3(l, 12),
                 normal: vec3(l, 24),
-                kind: i32_at(l, 40).unwrap_or(-1),
+                kind: i32_at(l, 40 + o).unwrap_or(-1),
                 stopdot: f(48),
                 stopdot2: f(52),
                 exponent: f(56),
                 radius: f(60),
                 attn: [f(64), f(68), f(72)],
-            }
+            };
+            light.radius = light_radius(&light, hdr);
+            light
         })
         .collect();
     // the sun: the map's sky light (its colour as the compile made it), else light_environment's
     let sun = lights.iter().find(|l| l.kind == EMIT_SKYLIGHT).map(|l| MapSun { dir: normalize(l.normal.map(|v| -v)), color: l.intensity }).or(sun);
-    MapLight { planes, nodes, head, leaves, leaf_brushes, brushes, sides, samples, lights, sun, disps }
+    MapLight { planes, nodes, head, leaves, leaf_brushes, brushes, sides, samples, lights, sun, disps, props: Occluders::default() }
+}
+
+/// A light's reach as the engine sets it when it loads the map (ComputeLightRadius): its own, else where it falls below the least light
+/// the engine draws (0.015 in HDR, 0.03 else). A light with a "50 / 0 percent distance" falloff has a negative quadratic term that
+/// would make it brighter, then infinite, far away; this stops it before.
+fn light_radius(l: &WorldLight, hdr: bool) -> f32 {
+    if l.radius != 0.0 || !matches!(l.kind, EMIT_POINT | EMIT_SPOTLIGHT) {
+        return l.radius;
+    }
+    let least = if hdr { 0.015 } else { 0.03 };
+    let intensity = dot(l.intensity, l.intensity).sqrt();
+    let [c, b, a] = l.attn;
+    if a == 0.0 {
+        return if b == 0.0 { 2000.0 } else { (intensity / least - c) / b };
+    }
+    let c = c - intensity / least;
+    let discrim = b * b - 4.0 * a * c;
+    if discrim < 0.0 { 2000.0 } else { ((-b + discrim.sqrt()) / (2.0 * a)).max(0.0) }
 }
 
 /// The brightest light the lightmap atlas keeps (linear; 1 is a surface lit to its own colour).
@@ -840,13 +1025,16 @@ impl Atlas {
 
 /// Reads a map from its bytes.
 pub fn read(file: &[u8]) -> Result<Map> {
-    read_with(file, &|_| None)
+    read_with(file, &|_| None, &|_, _| None)
 }
 
 /// [`read`], with where each model is lit from (`illum`: a model's illumination position, its own units, by its path): a prop is lit
 /// there, as the game lights it, rather than a little up from its origin (a gate whose origin is at the floor of a dark doorway, a boulder
 /// sunk in the ground).
-pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Result<Map> {
+///
+/// `collision`: a model's collision triangles (its own units; wound counter-clockwise from outside) for a static prop's `m_Solid`: the
+/// static props block the light the props get, as the engine traces them.
+pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collision: &dyn Fn(&str, u8) -> Option<Vec<[[f32; 3]; 3]>>) -> Result<Map> {
     let bsp = Bsp::new(file)?;
     let planes = bsp.lump(LUMP_PLANES);
     let verts = bsp.lump(LUMP_VERTEXES);
@@ -927,7 +1115,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
     let mut props = Vec::new();
     let mut spawns = Vec::new();
     let mut sky = None;
-    let mut shown_models: Vec<(usize, [f32; 3], [f32; 3])> = vec![(0, [0.0; 3], [0.0; 3])];
+    let mut shown_models: Vec<(usize, [f32; 3], [f32; 3], Option<[u8; 3]>)> = vec![(0, [0.0; 3], [0.0; 3], None)];
     let mut sun = None;
     let mut sky_camera = None;
     let mut fog = None;
@@ -938,11 +1126,17 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
     // the prop entities attached to something (by its name): the ones on a door move with it
     let mut prop_parents: Vec<(usize, String)> = Vec::new();
+    // the rotating brushes (with their model), the sprites and beams (with what they are attached to, by name)
+    let mut spins: Vec<MapSpin> = Vec::new();
+    let mut spin_models: Vec<(usize, usize)> = Vec::new();
+    let mut sprites: Vec<(MapSprite, String)> = Vec::new();
+    let mut beams: Vec<(MapBeam, String)> = Vec::new();
     let (mut exposure_min, mut exposure_max) = (None, None);
     for e in &entities {
-        // the outputs that set the auto exposure's limits (target, input, parameter, delay, times; split by commas or ESC)
+        // the outputs that set the auto exposure's limits (target, input, parameter, delay, times; split by commas or ESC): only those
+        // fired as the map starts (logic_auto's), not a relay's (sd_doomsday's flash sets them to 8..10 for a moment)
         for (k, v) in e {
-            if !k.starts_with("on") {
+            if !matches!(k.as_str(), "onmapspawn" | "onnewgame" | "onmultinewmap" | "onmultinewround") {
                 continue;
             }
             for output in v.lines() {
@@ -982,6 +1176,53 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
                 sun = Some(MapSun { dir: normalize(toward), color });
             }
             "info_player_teamspawn" => spawns.push(MapSpawn { origin, yaw: angles[1], team: e.get("teamnum").and_then(|t| t.parse().ok()).unwrap_or(0) }),
+            "func_rotating" | "env_sprite" | "env_glow" | "point_spotlight" => {
+                let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
+                let flags = num("spawnflags").unwrap_or(0.0) as i64;
+                let parent = e.get("parentname").map(|p| p.trim().to_ascii_lowercase()).unwrap_or_default();
+                let color = || -> [f32; 3] {
+                    let c: Vec<f32> = e.get("rendercolor").map(|c| c.split_whitespace().filter_map(|v| v.parse().ok()).collect()).unwrap_or_default();
+                    if c.len() >= 3 { [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0] } else { [1.0; 3] }
+                };
+                match class {
+                    // (bmodels.cpp CFuncRotating::Spawn: yaw, or roll for flag 4, pitch for 8; backwards for 2; started on for 1)
+                    "func_rotating" if flags & 1 != 0 => {
+                        if let Some(n) = e.get("model").and_then(|m| m.strip_prefix('*')).and_then(|n| n.parse::<usize>().ok()) {
+                            let axis = if flags & 4 != 0 { [1.0, 0.0, 0.0] } else if flags & 8 != 0 { [0.0, 1.0, 0.0] } else { [0.0, 0.0, 1.0] };
+                            let speed = num("maxspeed").unwrap_or(100.0) * if flags & 2 != 0 { -1.0 } else { 1.0 };
+                            spin_models.push((n, spins.len()));
+                            spins.push(MapSpin { name: e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).unwrap_or_default(), origin, axis, speed });
+                        }
+                    }
+                    // (shown unless it starts off: flag 1, start on, only counts with a name to turn it on by)
+                    "env_sprite" | "env_glow" if flags & 1 != 0 || !e.contains_key("targetname") => {
+                        let Some(model) = e.get("model").filter(|m| m.ends_with(".vmt") || m.ends_with(".spr")) else { continue };
+                        let path = model.replace('\\', "/").to_ascii_lowercase();
+                        let material = if path.starts_with("materials/") { path } else { format!("materials/{path}") };
+                        let material = material.strip_suffix(".spr").map(|m| format!("{m}.vmt")).unwrap_or(material);
+                        sprites.push((MapSprite {
+                            origin,
+                            material,
+                            scale: num("scale").filter(|s| *s > 0.0).unwrap_or(1.0),
+                            color: color(),
+                            alpha: num("renderamt").unwrap_or(255.0) / 255.0,
+                            mode: num("rendermode").unwrap_or(0.0) as u8,
+                            fx: num("renderfx").unwrap_or(0.0) as u8,
+                            proxy: num("glowproxysize").filter(|s| *s > 0.0).unwrap_or(2.0),
+                            sky: false,
+                            spin: None,
+                        }, parent));
+                    }
+                    "point_spotlight" if flags & 1 != 0 => {
+                        let (p, y) = (angles[0].to_radians(), angles[1].to_radians());
+                        let dir = [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()];
+                        let width = num("spotlightwidth").filter(|w| *w > 0.0).unwrap_or(10.0).min(102.375);
+                        let length = num("spotlightlength").filter(|l| *l > 0.0).unwrap_or(500.0);
+                        beams.push((MapBeam { origin, dir, width, length, color: color(), sky: false, spin: None }, parent));
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
         // the outputs' targets with a given input (`target,input,parameter,delay,times`, one per line), of the keys starting with any of
@@ -1027,7 +1268,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
         let Some(model) = e.get("model") else { continue };
         if let Some(n) = model.strip_prefix('*') {
             if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
-                if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles)); }
+                if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e))); }
             }
         } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
             props.push(MapProp {
@@ -1045,6 +1286,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
                 sky: false,
                 name: e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).filter(|n| !n.is_empty()),
                 door: None,
+                solid: 0,
+                tint: render_tint(e).map(linear_tint),
             });
             if let Some(parent) = e.get("parentname").filter(|p| !p.is_empty()) {
                 prop_parents.push((props.len() - 1, parent.to_ascii_lowercase()));
@@ -1098,7 +1341,18 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
         let hi = grid.iter().fold([f32::MIN; 3], |m, p| [m[0].max(p[0]), m[1].max(p[1]), m[2].max(p[2])]);
         disps.push((lo, hi, tris));
     }
-    let light = map_light(&bsp, sun, &texinfo_flags, disps);
+    let mut light = map_light(&bsp, sun, &texinfo_flags, disps);
+    // the static props' collision, placed
+    let mut shapes: HashMap<(String, u8), Option<Vec<[[f32; 3]; 3]>>> = HashMap::new();
+    let mut occluders = Vec::new();
+    for p in props.iter().filter(|p| p.static_index.is_some() && p.solid != 0) {
+        let Some(tris) = shapes.entry((p.model.clone(), p.solid)).or_insert_with(|| collision(&p.model, p.solid)) else { continue };
+        let rot = rotation(p.angles);
+        let s = p.scale;
+        let place = |v: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| p.origin[i] + (rot[i][0] * v[0] + rot[i][1] * v[1] + rot[i][2] * v[2]) * s) };
+        occluders.extend(tris.iter().map(|t| t.map(place)));
+    }
+    light.props = Occluders::build(occluders);
     let sun = light.sun;
     // the 3D skybox (the small copy of the scenery around the map that the game draws far away): what is in its area is marked
     let sky_area = sky_camera.and_then(|c| light.area_at(c.origin)).filter(|&a| a != 0);
@@ -1107,6 +1361,10 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
     for p in &mut props {
         p.sky = in_sky(p.origin);
     }
+    // (the sprites and beams on a rotating brush turn with it)
+    let spin_of = |parent: &str| (!parent.is_empty()).then(|| spins.iter().position(|s| s.name == parent)).flatten();
+    let sprites: Vec<MapSprite> = sprites.into_iter().map(|(mut s, parent)| { s.sky = in_sky(s.origin); s.spin = spin_of(&parent); s }).collect();
+    let beams: Vec<MapBeam> = beams.into_iter().map(|(mut b, parent)| { b.sky = in_sky(b.origin); b.spin = spin_of(&parent); b }).collect();
     let mut illum_of: HashMap<String, Option<[f32; 3]>> = HashMap::new();
     // (static props too: the game lights one without its own lighting origin there, CStaticProp's lighting origin; a boulder sunk in the
     // ground was lit from under it, black)
@@ -1222,15 +1480,16 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
         .collect();
 
     // the faces of the shown models, by material
-    let mut by_material: HashMap<(String, bool, Option<usize>), MapMesh> = HashMap::new();
+    let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>), MapMesh> = HashMap::new();
     // the displacements of the world, by face: the overlays on them follow their surface
     let mut disp_grids: HashMap<usize, DispGrid> = HashMap::new();
     let mut bounds = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
-    for &(model, origin, angles) in &shown_models {
+    for &(model, origin, angles, tint) in &shown_models {
         let Some(m) = models.data.get(model * 48..model * 48 + 48) else { continue };
         let (first, count) = (i32_at(m, 40).unwrap_or(0).max(0) as usize, i32_at(m, 44).unwrap_or(0).max(0) as usize);
         let rotate = rotation(angles);
         let door = door_of.get(&model).copied();
+        let spin = spin_models.iter().find(|(m, _)| *m == model).map(|(_, s)| *s);
         let place = |p: [f32; 3]| -> [f32; 3] {
             let r = mul3(&rotate, p);
             [r[0] + origin[0], r[1] + origin[1], r[2] + origin[2]]
@@ -1248,17 +1507,18 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
                 continue;
             }
             let water = t.flags & SURF_WARP != 0;
-            // (a face of the 3D skybox: the point just in front of its middle is in the skybox's area)
-            let sky = sky_area.is_some() && model == 0 && {
+            // (a face of the 3D skybox, the world's or a brush entity's there: the point just in front of its middle, where it is placed, is
+            // in the skybox's area)
+            let sky = sky_area.is_some() && {
                 let poly = face_vertices(f);
                 !poly.is_empty() && {
-                    let c = poly.iter().fold([0.0; 3], |a, v| [a[0] + v[0], a[1] + v[1], a[2] + v[2]]).map(|v| v / poly.len() as f32);
+                    let c = place(poly.iter().fold([0.0; 3], |a, v| [a[0] + v[0], a[1] + v[1], a[2] + v[2]]).map(|v| v / poly.len() as f32));
                     let pn = vec3(planes, f.plane * 20);
-                    let n = if f.side { pn.map(|v| -v) } else { pn };
+                    let n = mul3(&rotate, if f.side { pn.map(|v| -v) } else { pn });
                     in_sky([c[0] + n[0] * 2.0, c[1] + n[1] * 2.0, c[2] + n[2] * 2.0])
                 }
             };
-            let mesh = by_material.entry((material.clone(), sky, door)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, ..Default::default() });
+            let mesh = by_material.entry((material.clone(), sky, door, tint, spin)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, ..Default::default() });
             let uv = |p: [f32; 3]| -> [f32; 2] {
                 [(dot(p, [t.texture[0][0], t.texture[0][1], t.texture[0][2]]) + t.texture[0][3]) / tw, (dot(p, [t.texture[1][0], t.texture[1][1], t.texture[1][2]]) + t.texture[1][3]) / th]
             };
@@ -1416,7 +1676,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
             [p[0] + normal[0] * 0.25, p[1] + normal[1] * 0.25, p[2] + normal[2] * 0.25]
         }).collect();
         let uvs = [[u[0], v[0]], [u[0], v[1]], [u[1], v[1]], [u[1], v[0]]];
-        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, ..Default::default() });
+        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, ..Default::default() });
         let ts = bu;
         let tt = bv.map(|c| -c);
         // wound to face along the normal
@@ -1549,7 +1809,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
         let distance = control.and_then(|c| c.get("distance")).and_then(|d| d.trim().parse().ok()).filter(|d: &f32| *d > 0.0).unwrap_or(75.0);
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog, doors, triggers })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog, doors, triggers, spins, sprites, beams })
 }
 
 /// A displacement of the world: its flat quad (from the corner its grid starts at: the grid's y runs toward the second, x toward the
@@ -1812,7 +2072,7 @@ fn static_props(bsp: &Bsp) -> Vec<MapProp> {
             let flags = if version == 10 && stride == 72 { u32_at(p, 64).unwrap_or(0) } else { p[31] as u32 };
             out.push(MapProp { static_index: Some(k as u32), model: model.clone(), origin: vec3(p, 0), angles: vec3(p, 12), skin: i32_at(p, 32).unwrap_or(0), scale, ambient: [[0.0; 3]; 6], sunlit: false, key: None, door: None, name: None,
                 // (flag 2: STATIC_PROP_USE_LIGHTING_ORIGIN)
-                lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false });
+                lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false, solid: p[30], tint: None });
         }
     }
     out
@@ -1937,6 +2197,8 @@ pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32) -> std::resu
         ("envmask", &["$envmapmask"][..]),
         ("detail", &["$detail"][..]),
         ("exponent", &["$phongexponenttexture"][..]),
+        // (a model's self-illumination mask, in place of its base texture's alpha)
+        ("illum", &["$selfillummask"][..]),
     ] {
         let Some(tex) = keys.iter().find_map(|k| vmt.get(k)) else { continue };
         let vtf = vtf_of(tex);

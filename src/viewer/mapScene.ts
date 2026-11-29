@@ -3,6 +3,7 @@ import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
 import { bakeClip } from "./animUi";
 import { buildGeometry } from "./geometryCache";
+import { MapEffects, type MapBeamJson, type MapSpinJson, type MapSpriteJson } from "./mapEffects";
 import { parseAnimInfo, parsePayload, type ClipData, type ModelData } from "./payload";
 import { animationFrame, baseTextureAnimation, evaluateMaterialVars, hasTimeProxies, textureTransform as proxyTransform, type FrameAnimation, type ProxyDef } from "./proxies";
 
@@ -55,7 +56,7 @@ type V3 = [number, number, number];
 
 interface MapJson {
   name: string;
-  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null }[];
+  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null }[];
   props: MapProp[];
   spawns: MapSpawn[];
   lightmap: { width: number; height: number; pages: number; offset: number; range: number; average: number };
@@ -72,6 +73,10 @@ interface MapJson {
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
   doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[] }[];
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
+  /** Its rotating brushes, sprites and spotlight beams (see MapEffects). */
+  spins?: MapSpinJson[];
+  sprites?: MapSpriteJson[];
+  beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
 }
 
@@ -95,7 +100,7 @@ function split(buf: ArrayBuffer) {
 }
 
 /** A model the map places: its static number (what its baked light is named by), model, place, turn, skin, size and light. */
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null }
 
 const vertexShader = /* glsl */ `
   #ifdef PROP
@@ -248,6 +253,12 @@ const fragmentShader = /* glsl */ `
   uniform int uPhongMask;
   uniform bool uInvertPhongMask;
   uniform sampler2D tExponent;
+  // the self-illumination mask (its colour; else the base texture's alpha) and tint
+  uniform sampler2D tIllum;
+  uniform bool uHasIllum;
+  uniform vec3 uSelfIllumTint;
+  // the colour its entity tints it by (rendercolor, linear; the game's diffuse modulation)
+  uniform vec3 uTint;
   uniform bool uHasExponent;
   uniform bool uRim;
   uniform float uRimExponent;
@@ -300,7 +311,7 @@ const fragmentShader = /* glsl */ `
     vec4 albedo = uHasBase ? texture2D(tBase, vUv) : vec4(0.6, 0.6, 0.6, 1.0);
     if (uTexture2) albedo *= texture2D(tBase2, vUv2);
     else if (uHasBase2) albedo = mix(albedo, texture2D(tBase2, vUv2), b);
-    albedo.rgb *= uColor;
+    albedo.rgb *= uColor * uTint;
     // the detail texture: modulate 2x (mode 0), or added (1)
     if (uHasDetail) {
       vec3 detail = texture2D(tDetail, vUv * uDetailScale).rgb;
@@ -378,7 +389,8 @@ const fragmentShader = /* glsl */ `
       }
     }
 
-    if (uSelfIllum) light = mix(light, vec3(1.0 / max(uExposure, 1e-4)), albedo.a);
+    // (as the game's shader: lit and self-lit mixed by the mask, per channel)
+    if (uSelfIllum) light = mix(light, uSelfIllumTint / max(uExposure, 1e-4), uHasIllum ? texture2D(tIllum, vUv).rgb : vec3(albedo.a));
     vec3 color = albedo.rgb * light;
 
     #ifdef PROP
@@ -713,6 +725,7 @@ export class MapScene {
         if (u.uTexture2.value) set("$texture2transform", "uTexTransform2");
       }
     }
+    this.effects.tick(t, dt, this.shared.uSrcEye.value);
     for (const a of this.animated) {
       a.playback.advance(dt);
       a.rig.poseFromClip(a.playback.clip ?? a.clip, a.playback.frame());
@@ -780,6 +793,7 @@ export class MapScene {
       group.matrix.makeTranslation(door.dir.x * pos, door.dir.y * pos, door.dir.z * pos);
       return door;
     });
+    this.effects.setSpins(json.spins ?? []);
     this.triggers = (json.triggers ?? []).map((t) => ({ min: new THREE.Vector3(...t.min), max: new THREE.Vector3(...t.max), open: t.open, close: t.close, inside: false }));
     for (const m of json.meshes) {
       // the sky's faces are not drawn: the scene's sky (the World settings', made the map's) shows through them
@@ -797,11 +811,18 @@ export class MapScene {
       geo.computeBoundingSphere();
       this.geometries.push(geo);
       const mesh = new THREE.Mesh(geo, this.material(m.material, "w"));
+      MapScene.tint(mesh, m.tint);
       mesh.name = m.material;
       this.meshesOf.set(`w:${m.material}`, [...(this.meshesOf.get(`w:${m.material}`) ?? []), mesh]);
       mesh.matrixAutoUpdate = false;
       if (m.sky) {
         this.skybox.add(mesh);
+        continue;
+      }
+      // (on a rotating brush: turning with it, not something to stand on)
+      const spin = this.effects.spinGroup(m.spin);
+      if (spin) {
+        spin.add(mesh);
         continue;
       }
       const door = m.door != null ? this.doors[m.door] : undefined;
@@ -824,8 +845,43 @@ export class MapScene {
       progress(`${this.name}: textures ${++done}/${keys.length}`);
     }, () => this.disposed);
     this.buildColliders();
+    await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
     await this.loadProps(json.props, progress);
     progress("");
+  }
+
+  /**
+   * Draws a mesh tinted by its entity's colour (linear; none: white): its material, shared with others, takes the colour just before it is
+   * drawn when the one drawn before left another.
+   */
+  private static tint(mesh: THREE.Object3D, tint: V3 | null | undefined): void {
+    const t = new THREE.Vector3(...(tint ?? [1, 1, 1]));
+    mesh.onBeforeRender = (_r, _s, _c, _g, material) => {
+      const m = material as THREE.ShaderMaterial;
+      const u = m.uniforms?.uTint;
+      if (!u || (u.value as THREE.Vector3).equals(t)) return;
+      (u.value as THREE.Vector3).copy(t);
+      m.uniformsNeedUpdate = true;
+    };
+  }
+
+  /** The rotating brushes, the sprites and the spotlights' beams (in the map's units: the world group, the skybox). */
+  private readonly effects = new MapEffects(this.world, this.skybox, this.shared.uExposure, (from, to) => {
+    const a = from.clone().applyMatrix4(this.group.matrix), b = to.clone().applyMatrix4(this.group.matrix);
+    const d = b.clone().sub(a);
+    const len = from.distanceTo(to);
+    return len > 0 && !!this.raycast(a, d.normalize(), len);
+  });
+
+  /** A sprite's picture (its material's base texture, in sRGB) and size. */
+  private async spritePicture(name: string): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {
+    const buf = await loadMapMaterial(name, TEXTURE_SIZE);
+    if (this.disposed) return null;
+    const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
+    const t = json.textures.find((x) => x.slot === "base");
+    if (!t) return null;
+    const texture = this.dataTexture(buf, blob + t.offset, t.width, t.height, true);
+    return { texture, width: t.width, height: t.height, additive: Number(json.params["$additive"] ?? 0) !== 0 };
   }
 
   /** The material of a map (or prop) material name, made grey at first and filled when its textures come. */
@@ -876,6 +932,10 @@ export class MapScene {
         uPhongMask: { value: 0 },
         uInvertPhongMask: { value: false },
         tExponent: { value: null },
+        tIllum: { value: null },
+        uHasIllum: { value: false },
+        uSelfIllumTint: { value: new THREE.Vector3(1, 1, 1) },
+        uTint: { value: new THREE.Vector3(1, 1, 1) },
         uHasExponent: { value: false },
         uRim: { value: false },
         uRimExponent: { value: 4 },
@@ -942,6 +1002,7 @@ export class MapScene {
       if (t.slot === "bump2") { u.tBump2.value = tex; u.uHasBump2.value = true; }
       if (t.slot === "envmask") { u.tEnvMask.value = tex; u.uEnvMask.value = 1; }
       if (t.slot === "exponent") { u.tExponent.value = tex; u.uHasExponent.value = true; }
+      if (t.slot === "illum") { u.tIllum.value = tex; u.uHasIllum.value = true; }
       if (t.slot === "detail") {
         const mode = Number(p["$detailblendmode"] ?? 0);
         if (mode === 0 || mode === 1) {
@@ -984,6 +1045,7 @@ export class MapScene {
     u.uRimMask.value = flag("$rimmask");
     u.uHalfLambert.value = flag("$halflambert");
     u.uSelfIllum.value = flag("$selfillum");
+    (u.uSelfIllumTint.value as THREE.Vector3).set(...(vmtColor(p["$selfillumtint"], [1, 1, 1]) as [number, number, number]));
     u.uTexTransform.value = textureTransform(p["$basetexturetransform"]);
     u.uTexTransform2.value = u.uTexture2.value ? textureTransform(p["$texture2transform"]) : textureTransform(p["$basetexturetransform2"] ?? p["$basetexturetransform"]);
     u.uNoFog.value = flag("$nofog");
@@ -1080,19 +1142,24 @@ export class MapScene {
       const skinOf = (n: number) => (props[n].skin >= 0 && props[n].skin < Math.max(1, data.skinCount) ? props[n].skin : 0);
       // the batches: each baked prop alone, the others by skin
       // (and the 3D skybox's apart)
-      const batches: { skin: number; placed: number[]; light: Uint8Array | null; sky: boolean }[] = [];
-      const bySkin = new Map<number, number[]>();
+      const batches: { skin: number; placed: number[]; light: Uint8Array | null; sky: boolean; tint: V3 | null }[] = [];
+      const bySkin = new Map<string, { skin: number; sky: boolean; tint: V3 | null; placed: number[] }>();
       for (const n of list) {
         if (moving.has(n)) continue;
         // (on a door: alone, to move with it)
-        if (props[n].door != null && this.doors[props[n].door!]) { batches.push({ skin: skinOf(n), placed: [n], light: lightOf.get(n) ?? null, sky: false }); continue; }
+        const tint = props[n].tint ?? null;
+        if (props[n].door != null && this.doors[props[n].door!]) { batches.push({ skin: skinOf(n), placed: [n], light: lightOf.get(n) ?? null, sky: false, tint }); continue; }
         const light = lightOf.get(n);
         const sky = !!props[n].sky && !!this.skyScale;
-        const k = skinOf(n) * 2 + (sky ? 1 : 0);
-        if (light) batches.push({ skin: skinOf(n), placed: [n], light, sky });
-        else bySkin.set(k, [...(bySkin.get(k) ?? []), n]);
+        const k = `${skinOf(n)} ${sky} ${tint}`;
+        if (light) batches.push({ skin: skinOf(n), placed: [n], light, sky, tint });
+        else {
+          const b = bySkin.get(k) ?? { skin: skinOf(n), sky, tint, placed: [] };
+          b.placed.push(n);
+          bySkin.set(k, b);
+        }
       }
-      for (const [k, placed] of bySkin) batches.push({ skin: k >> 1, placed, light: null, sky: (k & 1) === 1 });
+      for (const b of bySkin.values()) batches.push({ ...b, light: null });
       const fills: Promise<void>[] = [];
       meshes.forEach((md, mi) => {
         const position = new THREE.BufferAttribute(md.positions, 3);
@@ -1138,6 +1205,7 @@ export class MapScene {
           const material = this.material(name, kind);
           if (fresh) fills.push(this.fill(key).catch(() => undefined));
           const inst = new THREE.InstancedMesh(geo, material, placed.length);
+          MapScene.tint(inst, batch.tint);
           placed.forEach((n, i) => inst.setMatrixAt(i, MapScene.propMatrix(props[n])));
           inst.instanceMatrix.needsUpdate = true;
           inst.computeBoundingSphere();
@@ -1259,6 +1327,7 @@ export class MapScene {
         const material = this.material(name, "p");
         if (fresh) fills.push(this.fill(key).catch(() => undefined));
         const mesh = new THREE.SkinnedMesh(geo, material);
+        MapScene.tint(mesh, p.tint);
         // (skinned in the model's own space, as a character's: its matrix places it in the map)
         mesh.bindMode = THREE.DetachedBindMode;
         mesh.bind(skeleton, new THREE.Matrix4());
@@ -1528,6 +1597,7 @@ export class MapScene {
 
   dispose() {
     this.disposed = true;
+    this.effects.dispose();
     this.group.removeFromParent();
     this.skybox.removeFromParent();
     for (const g of this.geometries) g.dispose();
