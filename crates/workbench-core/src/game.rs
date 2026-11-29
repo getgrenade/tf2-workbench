@@ -424,7 +424,7 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
     let mut result = Vec::new();
     // ("other": the effects some items always show, such as the Cheater's Lament's halo; not offered as an unusual effect, but found by id)
     // ("killstreak_eyeglows": a Professional Killstreak's eye effects, found by system as the items' own are)
-    for (category, kind) in [("cosmetic_unusual_effects", "hat"), ("taunt_unusual_effects", "taunt"), ("other_particles", "other"), ("killstreak_eyeglows", "other")] {
+    for (category, kind) in [("cosmetic_unusual_effects", "hat"), ("taunt_unusual_effects", "taunt"), ("weapon_unusual_effects", "weapon"), ("other_particles", "other"), ("killstreak_eyeglows", "other")] {
         let Some(entries) = kv::find(particles, category).and_then(kv::Node::block) else {
             if category == "killstreak_eyeglows" { continue; }
             return Err("Missing unusual category".into());
@@ -435,7 +435,9 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
             let name = names.get(&format!("attrib_particle{id}")).cloned().unwrap_or_else(|| system.to_owned());
             let block = entry.block().unwrap();
             let value = |key| kv::find(block, key).and_then(kv::Node::as_str).unwrap_or("");
-            result.push(UnusualEffectDto { id, name, system: system.to_owned(), kind: kind.to_owned(), file: files.get(system).cloned(),
+            result.push(UnusualEffectDto { id, name, system: system.to_owned(), kind: kind.to_owned(),
+                // (a weapon's effect is a system per kind of weapon, `<system>_<suffix>`: its file is the one with the base version)
+                file: files.get(system).or_else(|| files.get(&format!("{system}_base"))).cloned(),
                 attachment: value("attachment").to_owned(), root_bone: value("attach_to_rootbone") == "1", refire: value("refire_time").parse().unwrap_or(0.0),
                 update: origins.get(&id).map(|o| o.0.clone()), case: origins.get(&id).map(|o| o.1.clone()) });
         }

@@ -93,6 +93,9 @@ pub struct Item {
     pub particles: Vec<ItemParticle>,
     /// `anim_slot`: which animation set the item uses (`PRIMARY`, `MELEE_ALLCLASS`, ...), uppercase. Empty when unset.
     pub anim_slot: String,
+    /// `particle_suffix`: what an unusual weapon effect's system is named with on this weapon (`medigun`: the Hot effect is then
+    /// `weapon_unusual_hot_medigun`). Empty when unset.
+    pub particle_suffix: String,
     /// `visuals/player_poseparam`: pose parameters the item sets on the player while it is held (lowercase name -> value in
     /// the parameter's own units, e.g. `r_hand_grip` 16).
     pub pose_params: BTreeMap<String, f32>,
@@ -570,6 +573,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             .map(|b| b.iter().filter_map(|n| Some((n.key.to_ascii_lowercase(), n.as_str()?.trim().parse::<f32>().ok()?))).collect())
             .unwrap_or_default(),
         anim_slot: get_str(nodes, "anim_slot").map(|s| s.trim().to_ascii_uppercase()).unwrap_or_default(),
+        particle_suffix: get_str(nodes, "particle_suffix").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default(),
         base_item: get_str(nodes, "baseitem").is_some_and(|s| s.trim() == "1"),
         styles: parse_styles(nodes, names),
         quality: get_str(nodes, "item_quality").map(str::to_ascii_lowercase).unwrap_or_else(|| "unique".to_string()),

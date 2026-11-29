@@ -1353,9 +1353,9 @@ void main() {
   }
 
   async setUnusuals(actor: Actor, settings: UnusualSettings, restart = false, seed = 0): Promise<void> {
-    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !settings.items?.length) { this.clearUnusuals(actor); return; }
+    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { this.clearUnusuals(actor); return; }
     // (the model each item with an effect of its own wears too: a style is another model, and its effect is made again on it)
-    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), settings]);
+    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), settings]);
     const previous = this.unusualEffects.get(actor);
     if (previous?.key === key && !restart) return previous.pending;
     this.clearUnusuals(actor);
