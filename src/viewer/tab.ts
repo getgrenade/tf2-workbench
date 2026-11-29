@@ -4775,16 +4775,16 @@ export function createViewTab(els: Els) {
   /**
    * Adds the nine classes in a row, left to right as in the game's group pictures (Pyro, Engineer, Spy, Heavy, Sniper, Scout, Soldier,
    * Demoman, Medic), in the team of the selected character, each starting in the same sequence: the reference pose, a competitive
-   * win or loss idle (with the stock weapon it is made for in hand), or holding its stock primary, secondary or melee weapon in its idle.
+   * win idle (with the stock weapon it is made for in hand) or loss idle (empty handed), or holding its stock primary, secondary or melee weapon in its idle.
    */
   async function addAllClasses(start: ClassesStart) {
     if (start === "website") return addWebsiteLineup();
     const v = ensureViewer();
     if (selected) saveUi(selected);
     const allGroup = spawnGroup("All classes");
-    // (the competitive win and loss idles are made for a weapon of each class: see COMPETITIVE_SLOT)
-    const slot = (mdl: string) => (start === "ref" ? null : start === "menu" ? MENU_SLOT[mdl] ?? "primary" : start === "winner" || start === "loser" ? COMPETITIVE_SLOT[mdl] ?? "primary" : start);
-    const db = start !== "ref" ? await loadItemDb().catch(() => null) : null;
+    // (the competitive win idles are made for a weapon of each class, see COMPETITIVE_SLOT; the losers stand empty handed)
+    const slot = (mdl: string) => (start === "ref" || start === "loser" ? null : start === "menu" ? MENU_SLOT[mdl] ?? "primary" : start === "winner" ? COMPETITIVE_SLOT[mdl] ?? "primary" : start);
+    const db = start !== "ref" && start !== "loser" ? await loadItemDb().catch(() => null) : null;
     const team = selected && !isBuildingCls(selected.cls) ? selected.team : 0;
     const made: Entity[] = [];
     for (const mdl of ALL_CLASSES_ORDER) {
