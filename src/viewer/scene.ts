@@ -34,6 +34,8 @@ export interface SceneEntity {
   attachIndex?: number;
   /** A colour it is marked with in the outliner (#rrggbb). */
   tag?: string;
+  /** An attached prop held by one bone of the character (no bone of its own is the character's), the model's space into the bone's. */
+  attachBone?: { bone: string; offset: number[] };
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The name given in the hierarchy (absent: the class). */
