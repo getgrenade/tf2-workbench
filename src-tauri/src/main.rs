@@ -108,6 +108,7 @@ fn main() {
             commands::load_map_prop_light,
             commands::map_sounds,
             commands::refresh_custom_content,
+            commands::game_icon,
             commands::mount_map,
             commands::workshop_stamp,
             commands::list_poses,
