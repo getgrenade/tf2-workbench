@@ -168,14 +168,20 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   };
 
   // the app icons of the games (Team Fortress 2's, Half-Life 2's, Source Filmmaker's, Garry's Mod's), read from their installs once
-  const icons = new Map<GameFamily, string | null>();
-  const iconOf = (family: GameFamily) => icons.get(family) ?? undefined;
+  // (and each other Source game's whose content is mounted, by `mount:<its name>`)
+  const icons = new Map<string, string | null>();
+  const iconOf = (key: string) => icons.get(key) ?? undefined;
+  /** Whether a source of props is another Source game's content (Team Fortress 2 Classified's, Left 4 Dead 2's). */
+  const isGameMount = (id: string) => isCustomGame(id) && familyOf(id) === "folder" && !!mounts.get(id.slice(7))?.game;
+  /** The key of a source's icon. */
+  const iconKey = (id: string) => (isGameMount(id) ? `mount:${id.slice(7)}` : familyOf(id));
   const loadIcons = () => {
-    for (const family of ["tf2", "hl2", "sfm", "gmod"] as const) {
-      if (icons.has(family)) continue;
-      icons.set(family, null);
-      void gameIcon(family).then((buf) => {
-        icons.set(family, URL.createObjectURL(new Blob([buf], { type: "image/x-icon" })));
+    const keys = ["tf2", "hl2", "sfm", "gmod", ...[...mounts.values()].filter((m) => m.game).map((m) => `mount:${m.name}`)];
+    for (const key of keys) {
+      if (icons.has(key)) continue;
+      icons.set(key, null);
+      void gameIcon(key).then((buf) => {
+        icons.set(key, URL.createObjectURL(new Blob([buf], { type: "image/x-icon" })));
         drawGameButton();
       }).catch(() => undefined);
     }
@@ -185,9 +191,11 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   function gameMenu(): MenuItem[] {
     const games = propGames(all);
     const pick = (id: string) => () => chooseSource(id);
-    const items: MenuItem[] = games
-      .filter((g) => !isCustomGame(g.id))
-      .map((g) => ({ label: g.label, hint: String(g.count), image: iconOf(familyOf(g.id)), checked: undefined, run: pick(g.id) }));
+    // the game's own and the games of its archives, then the other Source games installed
+    const items: MenuItem[] = [
+      ...games.filter((g) => !isCustomGame(g.id)).map((g) => ({ label: g.label, hint: String(g.count), image: iconOf(familyOf(g.id)), run: pick(g.id) })),
+      ...games.filter((g) => isGameMount(g.id)).sort((a, b) => a.id.localeCompare(b.id)).map((g, i) => ({ label: g.id.slice(7), hint: String(g.count), image: iconOf(iconKey(g.id)), icon: "folder" as const, separator: i === 0, run: pick(g.id) })),
+    ];
     const group = (family: GameFamily, label: string) => {
       const members = games.filter((g) => familyOf(g.id) === family);
       if (!members.length) return;
@@ -206,7 +214,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     };
     group("sfm", SFM_LABEL);
     group("gmod", GMOD_LABEL);
-    const folders = games.filter((g) => familyOf(g.id) === "folder");
+    const folders = games.filter((g) => familyOf(g.id) === "folder" && !isGameMount(g.id));
     folders.forEach((g, i) => items.push({ label: g.id.slice(7), hint: String(g.count), icon: "folder", separator: i === 0, run: pick(g.id) }));
     items.push({ label: "All", hint: String(all.length), separator: true, run: pick("*") });
     return items;
@@ -217,7 +225,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     const family = game === "*" ? null : game.startsWith("group:") ? (game.slice(6) as GameFamily) : familyOf(game);
     const label = game === "*" ? "All" : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : familyOf(game) === "gmod" || familyOf(game) === "sfm" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
     const count = game === "*" ? all.length : all.filter((e) => gameMatches(e.game, game)).length;
-    const image = family ? iconOf(family) : undefined;
+    const image = family ? iconOf(game === "*" || game.startsWith("group:") ? family : iconKey(game)) : undefined;
     const mark = document.createElement("span");
     mark.className = "propGameIcon";
     if (image) {

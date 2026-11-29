@@ -100,6 +100,80 @@ pub fn common_dir(tf: &Path, name: &str) -> Option<PathBuf> {
     libs.into_iter().map(|l| l.join("steamapps/common").join(name)).find(|d| d.is_dir())
 }
 
+/// The other Source games in the Steam libraries and the source mods (`steamapps/sourcemods`): each content folder that has a
+/// `gameinfo.txt` (`Team Fortress 2 Classified/tf2classified`), with the game's title from it. Team Fortress 2 itself and Source
+/// Filmmaker (whose game folders are copies of TF2's and HL2's) are left out; Source 2 games have no gameinfo.txt.
+pub fn source_games(tf: &Path) -> Vec<(PathBuf, Option<String>)> {
+    let Some(library) = tf.parent().and_then(Path::parent).and_then(Path::parent).and_then(Path::parent) else { return Vec::new() };
+    let tf2 = tf.parent().and_then(|p| std::fs::canonicalize(p).ok());
+    let mut libs = vec![library.to_path_buf()];
+    libs.extend(library_folders(library));
+    if let Some(root) = registry_steam_path() {
+        libs.push(root.clone());
+        libs.extend(library_folders(&root));
+    }
+    let subdirs = |d: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+        v.sort();
+        v
+    };
+    let mut out: Vec<(PathBuf, Option<String>)> = Vec::new();
+    let mut seen = Vec::new();
+    let mut add = |dir: PathBuf| {
+        if !dir.join("gameinfo.txt").is_file() { return; }
+        let canonical = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
+        if seen.contains(&canonical) { return; }
+        seen.push(canonical);
+        let title = gameinfo_title(&dir.join("gameinfo.txt"));
+        out.push((dir, title));
+    };
+    for lib in libs {
+        for game in subdirs(&lib.join("steamapps/common")) {
+            let canonical = std::fs::canonicalize(&game).ok();
+            if canonical.is_some() && canonical == tf2 { continue; }
+            if game.file_name().is_some_and(|n| n.eq_ignore_ascii_case("SourceFilmmaker")) { continue; }
+            for content in subdirs(&game) { add(content); }
+        }
+        for m in subdirs(&lib.join("steamapps/sourcemods")) { add(m); }
+    }
+    out
+}
+
+/// A game's title as its gameinfo.txt gives it (`game "Team Fortress 2 Classified"`).
+fn gameinfo_title(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    if let Ok(nodes) = crate::kv::parse(&text) {
+        let info = nodes.iter().find_map(|n| n.block());
+        if let Some(title) = info.and_then(|b| crate::kv::find(b, "game")).and_then(|n| n.as_str()).map(str::trim).filter(|t| !t.is_empty()) {
+            return Some(title.to_string());
+        }
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        let mut parts = line.splitn(2, char::is_whitespace);
+        if parts.next()?.trim_matches('"').eq_ignore_ascii_case("game") {
+            let title = parts.next()?.trim().trim_matches('"').trim();
+            if !title.is_empty() { return Some(title.to_string()); }
+        }
+    }
+    None
+}
+
+/// The app icon of another Source game whose content is mounted (`dir`: its content folder): its `resource/game.ico`, else the icon of
+/// its program beside it (`<folder>.exe`, `<folder>_win64.exe`, `hl2.exe`, or the only one there).
+pub fn content_icon(dir: &Path) -> Option<Vec<u8>> {
+    if let Ok(bytes) = std::fs::read(dir.join("resource/game.ico")) {
+        if bytes.starts_with(&[0, 0, 1, 0]) { return Some(bytes); }
+    }
+    let install = dir.parent()?;
+    let name = dir.file_name()?.to_string_lossy().into_owned();
+    let mut exes = vec![install.join(format!("{name}.exe")), install.join(format!("{name}_win64.exe")), install.join("hl2.exe")];
+    let mut others: Vec<PathBuf> = std::fs::read_dir(install).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).collect()).unwrap_or_default();
+    others.sort();
+    exes.extend(others);
+    exes.iter().find_map(|exe| std::fs::read(exe).ok().and_then(|b| crate::peicon::exe_icon(&b)))
+}
+
 /// The app icon of a game the props can come from (`tf2`, `hl2`, `sfm`, `gmod`), as the bytes of an `.ico`: the game's own
 /// `resource/game.ico`, else the icon of its program. None for a game that is not installed (or has no icon).
 pub fn game_icon(tf: &Path, game: &str) -> Option<Vec<u8>> {
