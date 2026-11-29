@@ -465,7 +465,13 @@ impl AnimSet {
     }
 
     fn add_group(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool) -> Result<()> {
+        self.add_group_with(vpk, data, is_root, true)
+    }
+
+    /// `add_group`, following the file's own includes or not.
+    fn add_group_with(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool, follow_includes: bool) -> Result<()> {
         let (group, includes) = parse_group_header(data)?;
+        let includes = if follow_includes { includes } else { Vec::new() };
         let gi = self.groups.len();
         self.groups.push(group);
         self.append_sequences(gi);
@@ -474,6 +480,11 @@ impl AnimSet {
         self.append_pose_params(gi);
         for inc in includes {
             let path = inc.replace('\\', "/");
+            // the fixed competitive idles go ahead of the class's animation file, so theirs are the ones its sequences and animations
+            // of those names find (each fix's own include, the game's file, is the one read next)
+            for fix in crate::competitive_fixes::for_include(&path) {
+                let _ = self.add_group_with(vpk, fix.to_vec(), false, false);
+            }
             let Ok(bytes) = vpk.read(&path) else { continue };
             // Unreadable includes are skipped like missing models in the engine.
             if self.add_group(vpk, bytes, false).is_err() {
