@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Texture slots a material can fill. Each is `(slot name, VMT parameters that may name it)`.
-const SLOTS: [(&str, &[&str]); 11] = [
+const SLOTS: [(&str, &[&str]); 12] = [
     ("base", &["$basetexture", "$iris", "$diffuse", "$texture1"]),
     ("bump", &["$bumpmap", "$normalmap"]),
     ("warp", &["$lightwarptexture"]),
@@ -25,6 +25,9 @@ const SLOTS: [(&str, &[&str]); 11] = [
     ("detail", &["$detail"]),
     // UnlitTwoTexture multiplies its second texture into the first
     ("tex2", &["$texture2"]),
+    // the pupil of the older Eyes shader (HL2's characters), projected over its $basetexture (the white of the eye); EyeRefract's $iris is
+    // its base
+    ("iris", &["$iris"]),
 ];
 
 /// Most frames kept of an animated base texture.
@@ -208,6 +211,7 @@ fn build(vpk: &VpkSet, vmt_path: &str, vmt: vmt::Vmt) -> Material {
     let mut errors = Vec::new();
     for (slot, keys) in SLOTS {
         let Some(name) = keys.iter().find_map(|k| vmt.get(k)) else { continue };
+        if slot == "iris" && vmt.shader != "eyes" { continue; }
         // only the detail layers that change the base colour are read (the burn's fire layer has its own frames)
         if slot == "detail" && !matches!(vmt.get("$detailblendmode").and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0), 0 | 1 | 8) { continue; }
         match load_texture(vpk, name) {
