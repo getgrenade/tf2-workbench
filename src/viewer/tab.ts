@@ -103,7 +103,7 @@ import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
-import { newestFirst, itemMaterialOverride, itemModelFor, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { newestFirst, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -383,6 +383,8 @@ interface Entity {
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
   festive?: Set<number>;
+  /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
+  packOnly?: Set<number>;
   anim: AnimState;
   /** Buildings only: what the building is doing (see buildingFx.ts). */
   fx: BuildingFx;
@@ -1321,11 +1323,15 @@ export function createViewTab(els: Els) {
       // Circuit's arm_attach_R onto the forearm; without it the gauntlet floats at its bind pose)
       if (!weaponClip) { weaponClip = await cosmeticIdleClip(path, e.cls); idle = !!weaponClip; }
       // an item drawn in one material of its own whatever its model says (the Golden Wrench's gold)
-      await add(path, rgb, skin, weaponClip, it.id, idle, loop, itemMaterialOverride(it) ?? undefined, tauntClip, paint?.spell, buildClip);
-      if (buildClip && pose && list.length) list[list.length - 1].buildPose = pose;
-      if (held(it) && list.length) list[list.length - 1].weapon = true;
+      // (a weapon with a backpack can be shown as the backpack alone)
+      const packOnly = held(it) && e.packOnly?.has(it.id) && packModels(it).length > 0;
+      if (!packOnly) {
+        await add(path, rgb, skin, weaponClip, it.id, idle, loop, itemMaterialOverride(it) ?? undefined, tauntClip, paint?.spell, buildClip);
+        if (buildClip && pose && list.length) list[list.length - 1].buildPose = pose;
+        if (held(it) && list.length) list[list.length - 1].weapon = true;
+      }
       // Models that travel with the item (a weapon's backpack, an attached part) share its paint and skin.
-      for (const extra of it.extraModels ?? []) await add(extra, rgb, skin, null, it.id);
+      for (const extra of it.extraModels ?? []) if (!packOnly || packModels(it).includes(extra)) await add(extra, rgb, skin, null, it.id);
       // a festivized weapon: the Festivizer's lights, on the weapon's bones (they are not painted)
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
@@ -1374,7 +1380,7 @@ export function createViewTab(els: Els) {
     void syncConditions(e);
     refreshTextures(); // (the panel lists every character's models, not only the selected one's)
     if (e === selected) renderJiggles();
-    if (e === selected) refreshFestive();
+    if (e === selected) { refreshFestive(); refreshPackOnly(); }
     if (imported) {
       const target = modelPath(e);
       if (e.anim.modelPath !== imported.animation || e.anim.targetPath !== target) {
@@ -1485,6 +1491,7 @@ export function createViewTab(els: Els) {
     if (taunt) { if (!unusualCatalog.length) void loadUnusualCatalog(); syncUnusuals(); }
     refreshKillstreak();
     refreshFestive();
+    refreshPackOnly();
     weaponPop.hidden = false;
     weaponPopFor = weapon.id;
     const place = () => {
@@ -3912,6 +3919,27 @@ export function createViewTab(els: Els) {
     }
   };
 
+  // --- the "Hide weapon, keep backpack" switch: shown while the held weapon has a backpack of its own (issue #58) ---
+  const packOnlyRow = document.getElementById("weaponPackOnly");
+  const packOnlyBox = packOnlyRow?.querySelector("input") ?? null;
+  function refreshPackOnly() {
+    if (!packOnlyRow || !packOnlyBox) return;
+    const weapon = selected?.held;
+    const can = !!weapon && packModels(weapon).length > 0;
+    packOnlyRow.hidden = !can;
+    packOnlyBox.checked = can && !!selected!.packOnly?.has(weapon!.id);
+  }
+  if (packOnlyBox) packOnlyBox.onchange = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const on = packOnlyBox.checked;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      t.packOnly ??= new Set();
+      if (on) t.packOnly.add(weapon.id); else t.packOnly.delete(weapon.id);
+      void applyLoadout(t, t.applied);
+    }
+  };
+
   // --- the Festivized switch of the Weapons panel: shown while the held weapon can take a Festivizer ---
   const festiveRow = document.getElementById("weaponFestive");
   const festiveBox = festiveRow?.querySelector("input") ?? null;
@@ -3955,6 +3983,7 @@ export function createViewTab(els: Els) {
     restoreUi(e);
     refreshKillstreak();
     refreshFestive();
+    refreshPackOnly();
     if (e.held?.id !== weaponPopFor) closeWeaponPop();
     renderEntities();
   }
@@ -4821,6 +4850,7 @@ export function createViewTab(els: Els) {
       e.held = source.held;
       e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
+      if (source.packOnly) e.packOnly = new Set(source.packOnly);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
       if (source.killstreaks) e.killstreaks = new Map(source.killstreaks);
       e.flex = new Map(source.flex);
@@ -8995,6 +9025,7 @@ export function createViewTab(els: Els) {
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].map(([id, p]) => [id, { ...p }])) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
+        ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
         ...(isBuildingCls(e.cls) ? { building: { ...e.fx } } : {}),
         flex: Object.fromEntries(e.flex),
         anim: { sequence: e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name ?? null, encoded: e.anim.encoded },
@@ -9088,6 +9119,7 @@ export function createViewTab(els: Els) {
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
+      e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
       if (s.building) e.fx = { ...s.building };
       e.flex = new Map(Object.entries(s.flex));
       const cls = gameClassOf(e.cls);
