@@ -5,6 +5,7 @@ import { parseSky, type SkyState } from "./skyState";
 import { parseReflection, type ReflectionState } from "./reflectionState";
 import { parseGround, type GroundState } from "./groundPlane";
 import type { AoState } from "./aoMath";
+import { POST_EXEMPT_KINDS } from "./look";
 import type { Backdrop } from "./promo";
 import { parseBackdrop } from "./backdropPresets";
 import { parseRimLight, type RimLightState } from "./rimLight";
@@ -75,6 +76,8 @@ export interface SceneEntity {
   bodyMaskVersion?: 1;
   /** False when the gradient fog does not cover this character. */
   fogged?: boolean;
+  /** The other effects of the picture it is kept clear of (see POST_EXEMPT_KINDS). */
+  postExempt?: string[];
   /** The eyes look at the camera. */
   eyesFollowCamera?: boolean;
   /** Triangles hidden by hand with the view tools: bit-packed base64 per mesh. */
@@ -199,6 +202,7 @@ export function parseScene(text: string): SceneFile {
       bodyTris: e.bodyTris && typeof e.bodyTris === "object" ? Object.fromEntries(Object.entries(e.bodyTris).filter(([, v]) => typeof v === "string")) : undefined,
       itemTris: e.itemTris && typeof e.itemTris === "object" ? Object.fromEntries(Object.entries(e.itemTris).filter(([, v]) => typeof v === "string")) : undefined,
       fogged: e.fogged === false ? false : undefined,
+      ...(Array.isArray(e.postExempt) && e.postExempt.some((k: unknown) => typeof k === "string" && (POST_EXEMPT_KINDS as readonly string[]).includes(k)) ? { postExempt: e.postExempt.filter((k: unknown) => typeof k === "string" && (POST_EXEMPT_KINDS as readonly string[]).includes(k)) } : {}),
       eyesFollowCamera: e.eyesFollowCamera === true ? true : undefined,
       building: e.building && typeof e.building === "object" ? readFx(e.building) : undefined,
       bodyShown: Array.isArray(e.bodyShown) ? e.bodyShown.filter((k: unknown) => typeof k === "string") : undefined,
