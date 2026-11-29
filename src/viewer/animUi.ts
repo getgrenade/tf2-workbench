@@ -6,6 +6,7 @@ import { isJunkSequence } from "./sequenceFilter";
 import { poseToClip, sampleClip } from "./poseRig";
 import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
+import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 
 export interface AnimEls {
   search: HTMLInputElement;
@@ -25,14 +26,29 @@ export interface AnimEls {
 }
 
 const BIND_POSE = -1;
-/** The TF2 website pose of the class (its pose in Valve's group picture), added to a class's list (see websitePose). */
-export const WEBSITE_POSE = -2;
-export const WEBSITE_POSE_NAME = "TF2 website pose";
+/**
+ * A pose the program adds to a class's list (the TF2 website pose, the main menu pose): its number in the list (under -1, the bind pose),
+ * its name, the pose, and what it is (its tooltip).
+ */
+export interface SpecialPose {
+  index: number;
+  name: string;
+  entry: LineupClass;
+  note: string;
+}
 
-/** The class of the TF2 website lineup a model is (`models/player/medic.mdl`, its HWM model too), or null. */
-export function websitePoseOf(path: string): LineupClass | null {
+/** The poses the program adds to a model's list: a class's (`models/player/medic.mdl`, its HWM model too), else none. */
+export function specialPoses(path: string): SpecialPose[] {
   const m = /^models\/player\/(?:hwm\/)?(\w+)\.mdl$/i.exec(path.replace(/\\/g, "/"));
-  return (m && WEBSITE_LINEUP.find((c) => c.cls === m[1].toLowerCase())) || null;
+  if (!m) return [];
+  const cls = m[1].toLowerCase();
+  const out: SpecialPose[] = [];
+  const website = WEBSITE_LINEUP.find((c) => c.cls === cls);
+  if (website) out.push({ index: -2, name: "TF2 website pose", entry: website, note: "The class's pose in the TF2 website's group picture (Valve's SFM session of it), with its weapon" });
+  MAIN_MENU_POSES.filter((c) => c.cls === cls).forEach((entry, i) =>
+    out.push({ index: -3 - i, name: entry.variant ? `Main menu pose (${entry.variant})` : "Main menu pose", entry, note: "The class's main menu picture, as AndyO posed it (unofficial), with its weapon" }),
+  );
+  return out;
 }
 /** First match wins; classes differ in which weapon slot they idle with (the Spy has no primary). */
 const DEFAULT_SEQUENCES = ["stand_primary", "stand_secondary", "stand_melee"];
@@ -106,7 +122,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     const token = ++state.token;
     state.seqName = state.info?.sequences.find((s) => s.index === state.seq)?.name ?? String(state.seq);
     try {
-      const clip = state.seq === WEBSITE_POSE ? await websitePose(actor, state) : await bakeClip(state.modelPath, state.seq, state.encoded, state.targetPath);
+      const clip = state.seq < BIND_POSE ? await specialPose(actor, state) : await bakeClip(state.modelPath, state.seq, state.encoded, state.targetPath);
       if (token !== state.token) return; // superseded by a newer selection
       viewer.setClip(actor, clip, keepTime);
       if (state === cur) {
@@ -118,11 +134,11 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     }
   }
 
-  /** The TF2 website pose of a class as a clip of one frame: its reference pose with the lineup's bone rotations (see lineupPose). */
-  async function websitePose(actor: Actor, state: AnimState): Promise<ClipData> {
-    const entry = websitePoseOf(state.modelPath);
+  /** A pose the program adds (the TF2 website pose...) as a clip of one frame: the reference pose with its bone rotations (see lineupPose). */
+  async function specialPose(actor: Actor, state: AnimState): Promise<ClipData> {
+    const entry = specialPoses(state.modelPath).find((p) => p.index === state.seq)?.entry;
     const ref = state.info?.sequences.find((s) => s.name.toLowerCase() === "ref") ?? state.info?.sequences.find((s) => s.index >= 0);
-    if (!entry || !ref) throw new Error("no website pose for this model");
+    if (!entry || !ref) throw new Error("no such pose for this model");
     const base = await bakeClip(state.modelPath, ref.index, state.encoded, state.targetPath);
     const names = actor.boneNames;
     if (names.length !== base.numBones) return base;
@@ -259,8 +275,8 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       try {
         const info = parseAnimInfo(await listSequences(path));
         if (state.token !== token) return;
-        // a class's own pose of the TF2 website's group picture, at the end of its list
-        if (websitePoseOf(path)) info.sequences.push({ index: WEBSITE_POSE, name: WEBSITE_POSE_NAME, frames: 1, fps: 30, looping: false, hidden: false, special: "The class's pose in the TF2 website's group picture (Valve's SFM session of it), with its weapon" });
+        // a class's poses the program adds (of the TF2 website's group picture, of its main menu picture), at the end of its list
+        for (const p of specialPoses(path)) info.sequences.push({ index: p.index, name: p.name, frames: 1, fps: 30, looping: false, hidden: false, special: p.note });
         state.info = info;
         infos.set(path, state.info);
       } catch (e) {
