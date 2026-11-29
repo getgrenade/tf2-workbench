@@ -11013,6 +11013,9 @@ export function createViewTab(els: Els) {
     if (!data || !viewer) return;
     await ensureClassMaterials(e, data);
     await applyLoadout(e, e.applied); // loads the cosmetics' team materials and switches every skin together
+    // a prop attached to a character is drawn on it: it is put on again in its new skin
+    const host = hostOf(e);
+    if (host) refreshAttachments(host);
   }
   els.teams.forEach((b, i) => {
     b.onclick = () => { if (selected) void setTeam(selected, i); };
