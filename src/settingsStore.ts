@@ -34,6 +34,7 @@ export const DEFAULTS: Settings = {
   selectionOpacity: 0.85,
   screenshotScale: 2,
   screenshotTransparent: true,
+  studioLightsOnMap: false,
   hotkeys: {},
 };
 
