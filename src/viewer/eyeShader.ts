@@ -90,6 +90,9 @@ uniform bool uHalfLambert;
 uniform sampler2D tCornea;
 uniform sampler2D tIris;
 uniform sampler2D tAO;
+// the older Eyes shader (HL2's characters): the white of the eye on the mesh's own UVs, the pupil projected over it by its alpha
+uniform bool uClassic;
+uniform sampler2D tSclera;
 uniform sampler2D tWarp;
 uniform samplerCube tCube;
 uniform samplerCube tWorldCube;
@@ -220,6 +223,15 @@ void main() {
   result *= vertexLight + irisLighting;
   result += reflection * vertexLight;
   result += glint;
+  if (uClassic) {
+    // eyes_ps: lerp(base, iris, iris.a) lit by the vertex lighting, with the glint; the iris projection is the eyeball's own (no sphere
+    // scale), and nothing of it outside its square
+    vec4 sclera = texture2D(tSclera, vAoUv);
+    vec4 pupil = texture2D(tIris, corneaUv);
+    float inside = step(0.0, corneaUv.x) * step(corneaUv.x, 1.0) * step(0.0, corneaUv.y) * step(corneaUv.y, 1.0);
+    irisColor = vec4(mix(sclera.rgb, pupil.rgb, pupil.a * inside), 1.0);
+    result = irisColor.rgb * vertexLight + glint * 0.5;
+  }
 
   if (uViewMode > 0.5 && uViewMode < 1.5) result = irisColor.rgb;
   else if (uViewMode > 1.5) result = vec3(dot(result, vec3(0.2126, 0.7152, 0.0722)));
