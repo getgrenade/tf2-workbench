@@ -1981,9 +1981,15 @@ void main() {
     return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
   }
 
-  /** The floor under what the camera looks at (the middle of the view). */
+  /** The floor under what the camera looks at (the middle of the view): with a map, its floor there. */
   floorInFront(): THREE.Vector3 {
-    return new THREE.Vector3(this.controls.target.x, 0, this.controls.target.z);
+    const t = this.controls.target;
+    return new THREE.Vector3(t.x, this.groundAt(t.x, t.y, t.z) ?? 0, t.z);
+  }
+
+  /** Whether a map is shown in the scene. */
+  get mapShown(): boolean {
+    return !!this.world?.visible && !!this.worldRaycast;
   }
 
   /** Puts a character where the artist wants it: it is then placed by hand (the row spacing leaves it alone). */

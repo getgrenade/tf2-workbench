@@ -56,6 +56,8 @@ export interface HierarchyHooks {
   paste: () => void;
   canPaste: () => boolean;
   frame: (id: number) => void;
+  /** A character's row was double-clicked: the view frames it and follows it, as a double click on it in the view does. */
+  focus: (id: number) => void;
   /** Puts things in a folder (undefined: no folder); characters can also be put right before / after another character. */
   move: (picks: Pick[], group: string | undefined, anchor?: { id: number; after: boolean }) => void;
   /** Makes a folder (inside `parent`) and returns its id. */
@@ -131,6 +133,8 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
   let lastSignature = "";
   /** The things drawn, in order (what a Shift + click range runs over). */
   let visible: Pick[] = [];
+  /** How each thing's row is renamed (F2 and the menu; a double click on a character's frames it instead). */
+  const renames = new WeakMap<HTMLElement, () => void>();
   /** The thing the last plain or Ctrl click was on (where a Shift click's range starts). */
   let anchor: string | null = null;
 
@@ -429,7 +433,9 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
 
     row.onclick = (e) => click(e, pick);
     const rename = () => startRename(row.querySelector<HTMLElement>(".hierLabel")!, n.label, (name) => hooks.rename(pick, name));
-    row.ondblclick = rename;
+    renames.set(row, rename);
+    // a character: framed and followed, as in the view (F2 or the menu renames it); a light or a camera: renamed
+    row.ondblclick = n.kind === "character" ? () => hooks.focus(Number(n.id)) : rename;
     row.oncontextmenu = (e) => {
       e.preventDefault();
       if (!n.selected) hooks.select([pick], pick);
@@ -541,7 +547,10 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       }
       e.preventDefault();
     } else if (primary && hotkeyMatches("outliner.rename", e)) {
-      tree.querySelector<HTMLElement>(`[data-key="${keyOf(primary)}"]`)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      const row = tree.querySelector<HTMLElement>(`[data-key="${keyOf(primary)}"]`);
+      const rename = row ? renames.get(row) : undefined;
+      if (rename) rename();
+      else row?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       e.preventDefault();
     } else if (primary && hotkeyMatches("outliner.toggle", e)) {
       const chosen = selectedPicks();
