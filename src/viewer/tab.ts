@@ -1,3 +1,4 @@
+import { ERROR_MODEL } from "./missingAssets";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { shadowApart, shadowLayer, shadowOf, shotRegions, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
@@ -1182,7 +1183,10 @@ export function createViewTab(els: Els) {
           models.set(path, data);
         } catch (err) {
           els.items.count.textContent = `failed to load ${path}: ${String(err)}`;
-          return;
+          // the engine's ERROR model in its place (it has none of the character's bones, so it stands at its feet, as in the game)
+          const error = await errorModel();
+          if (!error) return;
+          data = error;
         }
       }
       // at a lower LOD every item is drawn at that LOD too (one with fewer LODs at its own last)
@@ -1826,6 +1830,20 @@ export function createViewTab(els: Els) {
     }
     const zombie = e.zombie ? zombieFamily(data.skinCount, e.team) : null;
     if (zombie !== null) await ensureMaterials(data, zombie);
+  }
+
+  /** Source's ERROR model (models/error.mdl), loaded once, for a model that cannot be: null when even it cannot be read. */
+  async function errorModel(): Promise<ModelData | null> {
+    let data = models.get(ERROR_MODEL);
+    if (!data) {
+      try {
+        data = parsePayload(await loadModel(ERROR_MODEL));
+        models.set(ERROR_MODEL, data);
+      } catch {
+        return null;
+      }
+    }
+    return data;
   }
 
   /** Loads the materials the model uses in the given team skin (families a model lacks fall back to RED). */
@@ -2639,6 +2657,7 @@ export function createViewTab(els: Els) {
     const token = ++e.showToken;
     const path = modelPath(e, cls);
     let data = models.get(path);
+    let missingModel = false;
     if (!data) {
       if (e === selected) els.info.textContent = `Loading ${path}…`;
       try {
@@ -2646,11 +2665,15 @@ export function createViewTab(els: Els) {
         const map = bossOf(cls)?.map;
         if (map) await mountMap(map);
         data = parsePayload(await loadModel(path));
+        models.set(path, data);
       } catch (err) {
-        if (e === selected) els.info.textContent = `Failed to load ${path}:\n${String(err)}`;
-        return;
+        if (e === selected) els.info.textContent = `Failed to load ${path}:\n${String(err)}\nDrawn as the ERROR model in its place.`;
+        // the engine's ERROR model in its place, as the game draws a model it cannot find (not kept under the path: tried again next time)
+        const error = await errorModel();
+        if (!error) return;
+        data = error;
+        missingModel = true;
       }
-      models.set(path, data);
     }
     // a merc with a body of its own still has its class's model at hand: the items are fitted, posed and grouped by the class's skeleton
     const classModel = classPath(cls);
@@ -2676,7 +2699,7 @@ export function createViewTab(els: Els) {
     // a prop that has several skins says which it wears in the outliner (known now that the model is)
     if (skinsOf(e) > 1) renderEntities();
     if (e === selected) {
-      els.info.textContent = "";
+      if (!missingModel) els.info.textContent = "";
       syncSkins();
       renderBodygroups();
       bodyPicker?.sync();
@@ -2685,7 +2708,7 @@ export function createViewTab(els: Els) {
     // the item being built is shown on the model that is now there
     if (compilerOn && e === selected) compiler.selectionChanged();
     // A fresh class starts on its default sequence; a held weapon then picks its own.
-    await anim.attach(e.actor, e.anim, path, preset ? { seq: preset.seq, seqName: preset.seqName, encoded: preset.encoded } : undefined);
+    await anim.attach(e.actor, e.anim, missingModel ? ERROR_MODEL : path, preset ? { seq: preset.seq, seqName: preset.seqName, encoded: preset.encoded } : undefined);
     if (token !== e.showToken || !entities.includes(e)) return;
     // the clock goes on where it was at once (not after the loadout below: frames of the sequence's start would show in between)
     const resumed = preset?.playback?.();
