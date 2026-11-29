@@ -1726,6 +1726,8 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 /* taunt pictures (cut to what is drawn) fill their tile */
 .tile.tauntTile .tileImg { background-size: contain; background-origin: content-box; padding: 3px; box-sizing: border-box; }
 /* a list's "Sort by" menu (browserView.ts createSortSelect) */
-select.sortBy { min-width: 0; font-size: 12px; }
+select.sortBy { flex: none; max-width: 10em; font-size: 12px; }
+/* a list's section titles (a war paint's case, an effect's update) keep the text colour: the closed list takes the chosen paint's grade colour */
+select optgroup { color: var(--fg); font-style: normal; }
 .warPaintSort { display: flex; }
 .warPaintSort > select { flex: 1; }
