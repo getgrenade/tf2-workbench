@@ -58,6 +58,14 @@ fn tokenize(text: &str) -> Result<Vec<Tok>> {
                 it.next();
                 if it.peek() == Some(&'/') {
                     while it.next_if(|&c| c != '\n').is_some() {}
+                } else if it.peek() == Some(&'*') {
+                    // a block comment (HL2's headcrab material comments out its rim light so), to its `*/` or the end
+                    it.next();
+                    let mut last = ' ';
+                    for c in it.by_ref() {
+                        if last == '*' && c == '/' { break; }
+                        last = c;
+                    }
                 } else {
                     return fail("stray '/' in KeyValues");
                 }
