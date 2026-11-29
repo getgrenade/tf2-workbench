@@ -298,6 +298,7 @@ export class PlayController {
     this.resetWeaponInput();
     if(!this.host.isDamaged?.())this.host.actor.endLive();
     this.host.actor.setTilt(this.startTilt.pitch, this.startTilt.roll);
+    this.host.actor.aimView = null;
     this.host.setHeldHidden?.(false);
     this.host.actor.setHandLock(null);
     this.meal = null;
@@ -775,6 +776,8 @@ export class PlayController {
       if (m.h > 0 && m.vy === 0 && onGround) m.vy = -1e-3;
     }
     this.host.actor.setPlacement(o.x + m.x, this.floorY + m.h, o.z + m.z, m.feetYaw);
+    // (where it aims: what the first-person camera looks along)
+    this.host.actor.aimView = { yaw: m.yaw, pitch: m.pitch };
     this.host.onFrame?.(o.x + m.x, o.z + m.z, m.yaw);
 
     if (this.taunting) return; // (the taunt's clip is the pose)
