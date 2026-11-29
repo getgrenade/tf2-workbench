@@ -24,6 +24,12 @@ export interface SceneEntity {
   cls: string;
   /** A merc drawn with its HWM model (models/player/hwm). */
   hwm?: boolean;
+  /** A prop's paint (0xRRGGBB) on its tintable materials. */
+  tint?: number;
+  /** (while the app runs, for undo) the id of the character a prop is attached to. */
+  attachedTo?: number;
+  /** In a scene file: the place in the list of the character a prop is attached to. */
+  attachIndex?: number;
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The name given in the hierarchy (absent: the class). */
