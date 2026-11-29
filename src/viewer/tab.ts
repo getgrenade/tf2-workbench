@@ -17,7 +17,7 @@ import { PlacementGhost } from "./placementGhost";
 /** What an entry of the Add menu dragged into the view carries: what it adds (`character`, `building:<kind>`). */
 const ADD_DRAG_TYPE = "application/x-workbench-add";
 import { propLabel } from "../props/propList";
-import { forgetThumbnail } from "../props/propThumbs";
+import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, refreshCustomContent, mountMap } from "../api";
@@ -364,6 +364,8 @@ interface Entity {
    * (as a worn item's do), and its own copy is hidden.
    */
   attachedTo?: number;
+  /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
+  tag?: string;
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The cosmetics browser's state (the full loadout, including items the class cannot wear right now). */
@@ -4411,6 +4413,12 @@ export function createViewTab(els: Els) {
       selectEntity(e);
       viewer?.focusActor(e.actor);
     },
+    setTag: (id, tag) => {
+      const e = entityById(id);
+      if (!e) return;
+      e.tag = tag ?? undefined;
+      renderEntities();
+    },
     frame: (id) => {
       const e = entityById(id);
       if (!e) return;
@@ -4620,6 +4628,21 @@ export function createViewTab(els: Els) {
     applyGizmoParts();
   }
 
+  /** The pictures of the models in the outliner (a prop's, an NPC's, a building's), by model path: made once, as the props browser's. */
+  const modelPictures = new Map<string, string | null>();
+  /** The picture of an entity's model for its outliner row ("" until it is made, or when it cannot be). */
+  function modelPicture(e: Entity): string {
+    const path = classPath(e.cls);
+    if (!modelPictures.has(path)) {
+      modelPictures.set(path, null);
+      void propThumbnail(path).then((url) => {
+        modelPictures.set(path, url);
+        if (url && entities.some((x) => classPath(x.cls) === path)) renderEntities();
+      }).catch(() => undefined);
+    }
+    return modelPictures.get(path) ?? "";
+  }
+
   /** Shows or hides each character in the view, as its eye and its groups say. */
   function applyListVisibility() {
     // (a prop attached to a character is drawn on it: its own copy is hidden)
@@ -4668,8 +4691,9 @@ export function createViewTab(els: Els) {
         removable: true,
         // a prop is on no team: it wears a skin, and says so only when it has more than one
         ...(skinsOf(e) === 0 ? { team: e.team } : skinsOf(e) > 1 ? { skin: e.team } : {}),
-        // (a robot has its class's icon)
-        icon: buttons.get(robotOf(e.cls) ? CLASSES.find(([, , g]) => g === gameClassOf(e.cls))?.[1] ?? e.cls : e.cls)?.querySelector("img")?.src ?? "",
+        // (a robot has its class's icon; a prop, an NPC or a building the picture of its model)
+        icon: buttons.get(robotOf(e.cls) ? CLASSES.find(([, , g]) => g === gameClassOf(e.cls))?.[1] ?? e.cls : e.cls)?.querySelector("img")?.src || modelPicture(e),
+        ...(e.tag ? { tag: e.tag } : {}),
         fogged: e.actor.fogged,
         follow: viewer?.following?.actor === e.actor ? viewer.following.mode : null,
         canClearParticles: !!viewer?.hasFrozenWeaponEffects(e.actor),
@@ -6133,6 +6157,7 @@ export function createViewTab(els: Els) {
       e.hwm = base.hwm;
       e.body = base.body;
       e.tint = base.tint;
+      e.tag = base.tag;
       e.group = base.group;
       e.actor.setScale(base.actor.scale);
       e.held = base.held;
@@ -8826,6 +8851,7 @@ export function createViewTab(els: Els) {
         ...(e.body ? { body: e.body } : {}),
         ...(e.tint !== undefined ? { tint: e.tint } : {}),
         ...(e.attachedTo !== undefined ? { attachedTo: e.attachedTo } : {}),
+        ...(e.tag ? { tag: e.tag } : {}),
         team: e.team,
         ...(e.name ? { name: e.name } : {}),
         ...(e.group ? { group: e.group } : {}),
@@ -8899,6 +8925,7 @@ export function createViewTab(els: Els) {
       e.body = typeof s.body === "string" && /^models\/[^\\:]+\.mdl$/i.test(s.body) && !s.body.split("/").includes("..") ? s.body.toLowerCase() : undefined;
       e.tint = typeof s.tint === "number" && Number.isInteger(s.tint) && s.tint >= 0 && s.tint <= 0xffffff ? s.tint : undefined;
       e.attachedTo = typeof s.attachedTo === "number" ? s.attachedTo : undefined;
+      e.tag = typeof s.tag === "string" && /^#[0-9a-f]{6}$/i.test(s.tag) ? s.tag.toLowerCase() : undefined;
       e.name = s.name;
       e.group = s.group;
       e.hidden = s.hidden === true;

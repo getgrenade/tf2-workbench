@@ -32,6 +32,8 @@ export interface SceneEntity {
   attachedTo?: number;
   /** In a scene file: the place in the list of the character a prop is attached to. */
   attachIndex?: number;
+  /** A colour it is marked with in the outliner (#rrggbb). */
+  tag?: string;
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The name given in the hierarchy (absent: the class). */
