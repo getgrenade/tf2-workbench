@@ -223,6 +223,8 @@ export interface SequenceInfo {
   onClock?: boolean;
   /** How fast the sequence carries the character over the ground at its fastest (units / s): absent for one that stays put. */
   groundSpeed?: number;
+  /** Not the game's: an unofficial pose shipped with the program (AndyO's revival of the WAR! update's item preview poses). */
+  unofficial?: boolean;
 }
 
 export interface PoseParamInfo {

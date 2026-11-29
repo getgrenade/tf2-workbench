@@ -17,3 +17,5 @@ share/
 !/crates/source-formats/assets/map_cubemaps/*.vtf
 # (AndyO's competitive animation fixes are part of the program)
 !crates/source-formats/assets/competitive_fixes/*.mdl
+# (the unofficial poses shipped with the program)
+!crates/source-formats/assets/unofficial_poses/*.mdl

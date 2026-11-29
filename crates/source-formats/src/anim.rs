@@ -400,6 +400,10 @@ pub struct AnimSet {
     poses: Vec<(usize, usize)>,
     pub pose_params: Vec<PoseParam>,
     autoplay: Vec<usize>,
+    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial.
+    unofficial: Vec<usize>,
+    /// (while loading) the unofficial animation models to read once the game's files are in
+    pending_unofficial: Vec<&'static [u8]>,
 }
 
 /// An animation event of a sequence (see [`AnimSet::events_with_options`]).
@@ -467,6 +471,15 @@ pub struct Clip {
     pub quat: Vec<f32>,
 }
 
+impl Clip {
+    /// One frame of the clip, held (a pose of an unofficial sequence listed on its own).
+    pub fn hold(&self, frame: usize) -> Clip {
+        let f = frame.min(self.frames.saturating_sub(1));
+        let nb = self.num_bones;
+        Clip { fps: self.fps, looping: false, frames: 1, num_bones: nb, pos: self.pos[f * nb * 3..(f + 1) * nb * 3].to_vec(), quat: self.quat[f * nb * 4..(f + 1) * nb * 4].to_vec() }
+    }
+}
+
 impl AnimSet {
     /// Loads `mdl_path` and its (recursive) `$includemodel` files from the VPKs.
     pub fn load(vpk: &VpkSet, mdl_path: &str) -> Result<AnimSet> {
@@ -477,9 +490,18 @@ impl AnimSet {
             poses: Vec::new(),
             pose_params: Vec::new(),
             autoplay: Vec::new(),
+            unofficial: Vec::new(),
+            pending_unofficial: Vec::new(),
         };
         let data = vpk.read(mdl_path).map_err(|e| ParseError(e.to_string()))?;
         set.add_group(vpk, data, true)?;
+        // the unofficial poses, after all of the game's (whose sequences keep their places)
+        for extra in std::mem::take(&mut set.pending_unofficial) {
+            let gi = set.groups.len();
+            if set.add_group_with(vpk, extra.to_vec(), false, false).is_ok() {
+                set.unofficial.push(gi);
+            }
+        }
         for (i, _) in set.seqs.iter().enumerate() {
             let (g, l) = set.seqs[i];
             if set.groups[g].seq_flags(l) & STUDIO_AUTOPLAY != 0 {
@@ -506,6 +528,8 @@ impl AnimSet {
         self.append_pose_params(gi);
         for inc in includes {
             let path = inc.replace('\\', "/");
+            // the unofficial poses read besides it (once the game's files are all in: see load)
+            self.pending_unofficial.extend(crate::unofficial_poses::for_include(&path));
             // the fixed competitive idles go ahead of the class's animation file, so theirs are the ones its sequences and animations
             // of those names find (each fix's own include, the game's file, is the one read next)
             for fix in crate::competitive_fixes::for_include(&path) {
@@ -518,6 +542,23 @@ impl AnimSet {
             }
         }
         Ok(())
+    }
+
+    /// Whether a sequence is not the game's (an unofficial pose shipped with the program).
+    pub fn is_unofficial(&self, seq: usize) -> bool {
+        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.contains(&g))
+    }
+
+    /// The unofficial poses of this model listed on their own: (name, sequence, frame held).
+    pub fn pose_holds(&self) -> Vec<(String, usize, usize)> {
+        let seqs = self.sequences();
+        crate::unofficial_poses::HOLDS
+            .iter()
+            .filter_map(|&(name, frame, label)| {
+                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(name) && self.is_unofficial(s.index))?;
+                Some((label.to_string(), s.index, frame))
+            })
+            .collect()
     }
 
     fn append_sequences(&mut self, gi: usize) {
