@@ -1,3 +1,4 @@
+import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
 import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel } from "../api";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
@@ -911,7 +912,17 @@ export class MapScene {
     if (key.slice(2) === SKY_MATERIAL) return;
     const overlay = key.slice(2).startsWith(OVERLAY_PREFIX);
     const name = key.slice(2).replace(OVERLAY_PREFIX, "");
-    const buf = await loadMapMaterial(name, TEXTURE_SIZE);
+    let buf: ArrayBuffer;
+    try {
+      buf = await loadMapMaterial(name, TEXTURE_SIZE);
+    } catch {
+      // a material the game files do not have: the engine's pink and black checkerboard
+      if (this.disposed) return;
+      m.uniforms.tBase.value = missingTexture();
+      m.uniforms.uHasBase.value = true;
+      m.needsUpdate = true;
+      return;
+    }
     if (this.disposed) return;
     const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
     const p = json.params;
@@ -968,6 +979,11 @@ export class MapScene {
       (u.uEnvTint.value as THREE.Vector3).set(...vmtColor(p["$envmaptint"], [1, 1, 1]));
       if (!u.uEnvMask.value) u.uEnvMask.value = flag("$basealphaenvmapmask") ? 2 : flag("$normalmapalphaenvmapmask") && u.uHasBump.value ? 3 : 0;
       u.uFresnel.value = p["$fresnelreflection"] !== undefined ? 1 - Number(p["$fresnelreflection"]) : 0;
+    }
+    // a colour texture the material names that did not load: the checkerboard too (water has none of its own: it is its fog colour)
+    if (!u.uHasBase.value && namesBaseTexture(p) && json.shader.toLowerCase() !== "water") {
+      u.tBase.value = missingTexture();
+      u.uHasBase.value = true;
     }
     u.uSsbump.value = flag("$ssbump");
     // a model's phong, rim light and self-illumination
@@ -1055,15 +1071,23 @@ export class MapScene {
       const list = byModel.get(path)!;
       const statics = list.filter((n) => props[n].index !== null);
       let baked: Uint8Array | null = null;
+      let missing = false;
       try {
-        data = parsePayload(await loadMapModel(path));
-        if (statics.length && !this.disposed) baked = new Uint8Array(await loadMapPropLight(this.name, path, statics.map((n) => props[n].index!), statics.map((n) => props[n].skin)).catch(() => new ArrayBuffer(0)));
+        try {
+          data = parsePayload(await loadMapModel(path));
+        } catch (err) {
+          // a model the game files do not have: the engine's ERROR model in its place (its light baked for the real one does not fit it)
+          if (path.toLowerCase() === ERROR_MODEL) throw err;
+          data = parsePayload(await loadMapModel(ERROR_MODEL));
+          missing = true;
+        }
+        if (statics.length && !missing && !this.disposed) baked = new Uint8Array(await loadMapPropLight(this.name, path, statics.map((n) => props[n].index!), statics.map((n) => props[n].skin)).catch(() => new ArrayBuffer(0)));
       } finally {
         progress(`${this.name}: props ${++done}/${models.length}`);
       }
       if (this.disposed) return;
       // the prop entities whose sequence moves (a swaying lantern, a flag): drawn posed by their bones, playing it (static props stay)
-      const moving = await this.loadAnimated(path, list.filter((n) => props[n].index === null));
+      const moving = missing ? new Set<number>() : await this.loadAnimated(path, list.filter((n) => props[n].index === null));
       const meshes = data.bodyParts.flatMap((part) => part.models[0]?.meshes ?? []);
       const vertexStart: number[] = [];
       let per = 0;
