@@ -1,3 +1,4 @@
+import { openMenu } from "./popMenu";
 import { icon as svgIcon, type IconName } from "../icons";
 import { showContextMenu } from "./contextMenu";
 import { hotkeyMatches } from "../hotkeys";
@@ -28,6 +29,8 @@ export interface OutlinerNode extends Pick {
   /** A prop with more than one skin: the one it wears (no RED / BLU: props are not on a team). */
   skin?: number;
   icon?: string;
+  /** A colour the character is marked with (#rrggbb), shown in place of its icon, as a layer's colour in a paint program. */
+  tag?: string;
   fogged?: boolean;
   canClearParticles?: boolean;
   /** Cameras: the view is through it. */
@@ -58,6 +61,8 @@ export interface HierarchyHooks {
   frame: (id: number) => void;
   /** A character's row was double-clicked: the view frames it and follows it, as a double click on it in the view does. */
   focus: (id: number) => void;
+  /** Marks a character with a colour (#rrggbb), or takes the mark away (null). */
+  setTag: (id: number, tag: string | null) => void;
   /** Puts things in a folder (undefined: no folder); characters can also be put right before / after another character. */
   move: (picks: Pick[], group: string | undefined, anchor?: { id: number; after: boolean }) => void;
   /** Makes a folder (inside `parent`) and returns its id. */
@@ -135,6 +140,30 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
   let visible: Pick[] = [];
   /** How each thing's row is renamed (F2 and the menu; a double click on a character's frames it instead). */
   const renames = new WeakMap<HTMLElement, () => void>();
+
+  /** The colours to mark a character with (as a paint program's layer colours), then one of your own. */
+  const TAGS: [string, string][] = [["Red", "#d9534f"], ["Orange", "#e8913a"], ["Yellow", "#e3c840"], ["Green", "#5cb85c"], ["Blue", "#4a8fe0"], ["Violet", "#9b6fd8"], ["Gray", "#8c8c8c"]];
+  const swatch = (hex: string) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 18;
+    const g = c.getContext("2d")!;
+    g.fillStyle = hex;
+    g.beginPath();
+    g.roundRect(2, 2, 14, 14, 3);
+    g.fill();
+    return c.toDataURL();
+  };
+  function openTagMenu(anchor: HTMLElement, id: number, tag: string | undefined) {
+    const picker = document.createElement("input");
+    picker.type = "color";
+    picker.value = tag ?? "#4a8fe0";
+    picker.oninput = () => hooks.setTag(id, picker.value);
+    openMenu(anchor, [
+      { label: "Icon", checked: !tag, run: () => hooks.setTag(id, null) },
+      ...TAGS.map(([label, hex], i) => ({ label, hint: hex.toUpperCase(), image: swatch(hex), separator: i === 0, run: () => hooks.setTag(id, hex) })),
+      { label: "Custom colour…", hint: tag && !TAGS.some(([, h]) => h === tag) ? tag.toUpperCase() : undefined, separator: true, run: () => picker.click() },
+    ]);
+  }
   /** The thing the last plain or Ctrl click was on (where a Shift click's range starts). */
   let anchor: string | null = null;
 
@@ -398,7 +427,16 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
 
     const glyph = span(n.kind === "character" ? "hierIcon portrait" : "hierIcon");
     if (n.kind === "character") {
-      if (n.icon) glyph.style.backgroundImage = `url("${n.icon}")`;
+      // its class's icon, or its model's picture (a prop, an NPC, a building); a colour it is marked with in their place
+      if (n.tag) {
+        glyph.classList.add("tagged");
+        glyph.style.backgroundColor = n.tag;
+        row.classList.add("hasTag");
+        row.style.setProperty("--tag", n.tag);
+      } else if (n.icon) glyph.style.backgroundImage = `url("${n.icon}")`;
+      glyph.title = "Click: mark with a colour";
+      glyph.onclick = (e) => { e.stopPropagation(); openTagMenu(glyph, Number(n.id), n.tag); };
+      glyph.ondblclick = (e) => e.stopPropagation();
     } else glyph.innerHTML = icon(n.kind === "light" ? "bulb" : "camera");
     const label = span("hierLabel", n.label);
     label.title = n.keywords && n.kind === "character" ? `${n.label}\n${n.keywords}` : n.label;
