@@ -42,6 +42,8 @@ export interface SceneEntity {
   killstreaks?: Record<string, Killstreak>;
   /** The war paint of each weapon the character has held, by item id. */
   warPaints?: Record<string, { kit: number; wear: number; seed: string }>;
+  /** Each weapon's unusual effect (by item id: the effect's id). */
+  weaponUnusuals?: Record<string, number>;
   /** The weapon held as each class (by game class). */
   heldByClass?: Record<string, number | null>;
   /** (Older scenes: the held weapon's war paint.) */
@@ -192,6 +194,7 @@ export function parseScene(text: string): SceneFile {
       // (the held weapon's war paint: its seed is kept as text, a 64-bit number)
       ...(warPaintOf(e.warPaint) ? { warPaint: warPaintOf(e.warPaint)! } : {}),
       // each weapon's war paint, by item id, and the weapon each class held
+      ...(e.weaponUnusuals && typeof e.weaponUnusuals === "object" ? { weaponUnusuals: Object.fromEntries(Object.entries(e.weaponUnusuals).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...(e.warPaints && typeof e.warPaints === "object" ? { warPaints: Object.fromEntries(Object.entries(e.warPaints).filter(([id]) => /^\d+$/.test(id)).flatMap(([id, p]) => (warPaintOf(p) ? [[id, warPaintOf(p)!]] : []))) } : {}),
       ...(e.heldByClass && typeof e.heldByClass === "object" ? { heldByClass: Object.fromEntries(Object.entries(e.heldByClass).filter(([, v]) => v === null || isNum(v))) as Record<string, number | null> } : {}),
       ...(Array.isArray(e.festive) && e.festive.every(isNum) && e.festive.length ? { festive: e.festive } : {}),

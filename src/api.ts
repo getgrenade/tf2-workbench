@@ -95,7 +95,7 @@ export const listUserCubemaps = () => invoke<string[]>("list_cubemaps");
 /** The path of the cubemaps folder. */
 export const cubemapsDir = () => invoke<string>("cubemaps_dir");
 export const loadOverlayFont = (path: string) => invoke<ArrayBuffer>("load_overlay_font", { path });
-export interface UnusualEffectInfo { id: number; name: string; system: string; kind: "hat" | "taunt" | "other"; file: string | null; attachment: string; root_bone: boolean; refire: number;
+export interface UnusualEffectInfo { id: number; name: string; system: string; kind: "hat" | "taunt" | "weapon" | "other"; file: string | null; attachment: string; root_bone: boolean; refire: number;
   /** A custom effect: the zip it came from, and when it was imported (ms). */
   custom?: string; added?: number }
 export interface CustomEffectInfo { name: string; added: number; bytes: number; pcfs: { file: string; systems: string[] }[] }
