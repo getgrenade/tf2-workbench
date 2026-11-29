@@ -236,8 +236,6 @@ export class Actor {
   private inspectOnlyOn = false;
   /** Whether the gradient fog covers this character (off: it stays clear of it, in front of the fog). */
   fogged = true;
-  /** The other effects of the picture it is kept clear of (see POST_EXEMPT_KINDS: the colour grade, the grain, the bloom...). */
-  postExempt = new Set<string>();
   /** The eyes look at the camera (as in the game's model panels: the loadout, the item preview), not ahead. */
   private eyesFollowCamera = false;
   get followsCamera() { return this.eyesFollowCamera; }

@@ -32,8 +32,6 @@ export interface OutlinerNode extends Pick {
   /** A colour the character is marked with (#rrggbb), shown in place of its icon, as a layer's colour in a paint program. */
   tag?: string;
   fogged?: boolean;
-  /** How many effects of the picture besides the fog it is kept clear of. */
-  exempt?: number;
   canClearParticles?: boolean;
   /** Cameras: the view is through it. */
   viewing?: boolean;
@@ -49,8 +47,6 @@ export interface HierarchyHooks {
   /** Hides characters / turns lights off, or the opposite (cameras have nothing to hide). */
   setOff: (picks: Pick[], off: boolean) => void;
   toggleFog: (id: number) => void;
-  /** Opens the menu of the effects of the picture a character or prop is kept clear of (the fog, the grain, the colour grade...). */
-  effectsMenu: (id: number, anchor: HTMLElement | { x: number; y: number }) => void;
   clearParticles: (id: number) => void;
   /** Looks through a camera, or leaves its view. */
   lookThrough: (id: string) => void;
@@ -463,10 +459,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       row.append(followTag);
       if (n.team !== undefined) row.append(span("entTeam " + (n.team === 1 ? "blu" : "red"), n.team === 1 ? "BLU" : "RED"));
       else if (n.skin !== undefined) row.append(span("entTeam skin", `Skin ${n.skin + 1}`));
-      // the effects of the picture over it: all of them (lit), or some kept off it
-      const clear = (n.fogged === false ? 1 : 0) + (n.exempt ?? 0);
-      const fx = button("hierTool hierFog" + (clear === 0 ? " on" : ""), clear === 0 ? "Every effect of the picture is over it (click to keep it clear of some: the fog, the grain, the colour grade...)" : `Kept clear of ${clear} effect${clear === 1 ? "" : "s"} of the picture (click to choose)`, icon("fog"), () => hooks.effectsMenu(Number(n.id), fx));
-      row.append(fx);
+      row.append(button("hierTool hierFog" + (n.fogged ? " on" : ""), n.fogged ? "Affected by the fog (click to keep this character clear of it)" : "Not affected by the fog (click to put the fog over it)", icon("fog"), () => hooks.toggleFog(Number(n.id))));
       const particles = button("hierTool hierParticles", "Reset this character's frozen weapon particles", icon("reset"), () => hooks.clearParticles(Number(n.id)));
       particles.disabled = !n.canClearParticles;
       row.append(particles);
@@ -491,7 +484,6 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
         ...(n.kind === "character" ? [{ label: "Frame", run: () => hooks.frame(Number(n.id)) }] : []),
         ...(n.kind === "camera" ? [{ label: n.viewing ? "Leave the view" : "Look through", run: () => hooks.lookThrough(n.id) }] : []),
         { label: "Rename", run: rename },
-        ...(n.kind === "character" ? [{ label: "Effects on it…", run: () => hooks.effectsMenu(Number(n.id), { x: e.clientX, y: e.clientY }) }] : []),
         ...(n.kind !== "camera" ? [{ label: n.off ? "Show" : n.kind === "light" ? "Turn off" : "Hide", run: () => hooks.setOff(mine, !n.off) }] : []),
         { label: mine.length > 1 ? "Copy selected" : "Copy", run: () => hooks.copy(mine) },
         { label: "Paste", run: () => hooks.paste(), disabled: !hooks.canPaste() },

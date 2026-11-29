@@ -232,15 +232,6 @@ export function parseLook<K extends LookKind>(kind: K, raw: unknown): NonNullabl
 export function grainSeed(grain: GrainState | undefined, nowMs: number): number {
   return grain?.enabled && grain.animated ? Math.floor((nowMs / 1000) * Math.max(1, grain.speed)) % 4096 : 0;
 }
-/**
- * The effects an object of the scene can be kept clear of (the outliner's effects menu; the fog has its own mask): each one the scene's
- * objects are kept clear of gets a channel of a mask of those objects (see Viewer.renderPostMasks), at most POST_MASK_SLOTS at once.
- * Their place in this list is their number in the shader (POST_FREE).
- */
-export const POST_EXEMPT_KINDS = ["ao", "dof", "bloom", "aberration", "pixelate", "grade", "duotone", "posterise", "vignette", "grain", "leaks", "dust", "scanlines", "dither"] as const;
-export type PostExemptKind = (typeof POST_EXEMPT_KINDS)[number];
-/** How many effects can have objects kept clear of them at once (two masks of four channels). */
-export const POST_MASK_SLOTS = 8;
 
 /** The uniforms of the look effects, shared by the live picture and the screenshots (the picture size and the bloom texture are theirs). */
 export function createLookUniforms() {
@@ -251,13 +242,6 @@ export function createLookUniforms() {
     uGrain: { value: new THREE.Vector4() },
     /** Which grain is shown (animated grain changes it over time; see grainSeed). */
     uGrainSeed: { value: 0 },
-    /** The masks of the objects kept clear of an effect (four effects a mask, a channel each), and each effect's channel (-1: none). */
-    tPostMask0: { value: null as THREE.Texture | null },
-    tPostMask1: { value: null as THREE.Texture | null },
-    uPostSlot: { value: POST_EXEMPT_KINDS.map(() => -1) },
-    /** The picture before the depth of field blurred it (an object kept clear of the blur shows it), and whether there is one. */
-    tSharp: { value: null as THREE.Texture | null },
-    uSharpOn: { value: 0 },
     uGradeOn: { value: 0 },
     uGrade: { value: new THREE.Vector4() },
     uGradeWB: { value: new THREE.Vector3(1, 1, 1) },
@@ -333,19 +317,6 @@ uniform vec4 uVig;       // strength, where the clear middle ends, where it is f
 uniform vec3 uVigColor;
 uniform vec4 uGrain;     // amount, grain size (relative), more in the shadows, coloured
 uniform float uGrainSeed; // which grain (animated grain: a new one every so often)
-// the objects kept clear of an effect: two masks of four channels, and the channel of each effect (-1: none; see POST_EXEMPT_KINDS)
-uniform sampler2D tPostMask0;
-uniform sampler2D tPostMask1;
-uniform float uPostSlot[${POST_EXEMPT_KINDS.length}];
-uniform sampler2D tSharp;
-uniform float uSharpOn;
-float postFreeSlot(float slot, vec2 uv) {
-  if (slot < 0.0) return 0.0;
-  vec4 m = slot < 3.5 ? texture2D(tPostMask0, uv) : texture2D(tPostMask1, uv);
-  return dot(m, vec4(equal(vec4(mod(slot, 4.0)), vec4(0.0, 1.0, 2.0, 3.0))));
-}
-// how much the pixel at uv (where the picture is read for it) is of an object kept clear of effect k (its number in POST_EXEMPT_KINDS)
-#define POST_FREE(k, uv) postFreeSlot(uPostSlot[k], uv)
 uniform float uGradeOn;
 uniform vec4 uGrade;     // exposure (stops), contrast, saturation
 uniform vec3 uGradeWB;   // the colour of the light (temperature and tint)
@@ -388,25 +359,18 @@ vec2 lookUv(vec2 uv) {
   return uv;
 }
 // the picture, read as the lens sees it: the red and the blue are a little bigger and a little smaller than the green
-vec4 lookAberrated(sampler2D s, vec2 uv, float free) {
-  vec4 g = texture2D(s, uv);
-  if (uAberr <= 0.0 || free >= 1.0) return g;
-  vec2 d = (lookLocal(uv) - 0.5) * uAberr * uLookFrame.zw;
-  return mix(vec4(texture2D(s, uv + d).r, g.g, texture2D(s, uv - d).b, g.a), g, free);
-}
 vec4 lookScene(sampler2D s, vec2 uv) {
-  // (an object kept clear of the big pixels or of the colour fringes is read as it is)
-  vec2 du = lookDistort(uv);
-  float freeAberr = POST_FREE(3, du), freePixel = uPixel > 0.0 ? POST_FREE(4, du) : 0.0;
-  vec4 c = lookAberrated(s, lookUv(uv), freeAberr);
-  if (freePixel > 0.0) c = mix(c, lookAberrated(s, du, freeAberr), freePixel);
-  return c;
+  uv = lookUv(uv);
+  vec4 g = texture2D(s, uv);
+  if (uAberr <= 0.0) return g;
+  vec2 d = (lookLocal(uv) - 0.5) * uAberr * uLookFrame.zw;
+  return vec4(texture2D(s, uv + d).r, g.g, texture2D(s, uv - d).b, g.a);
 }
 // the triangular noise that is added to the finished colours (in steps of 1/255)
 vec3 lookDither(vec2 uv) {
   if (uDither <= 0.0) return vec3(0.0);
   vec2 p = floor(uv * uLookRes);
-  return (vec3(lookHash(p + 3.7), lookHash(p + 9.1), lookHash(p + 21.3)) + vec3(lookHash(p + 41.9), lookHash(p + 57.3), lookHash(p + 77.1)) - 1.0) * (uDither / 255.0) * (1.0 - POST_FREE(13, lookDistort(uv)));
+  return (vec3(lookHash(p + 3.7), lookHash(p + 9.1), lookHash(p + 21.3)) + vec3(lookHash(p + 41.9), lookHash(p + 57.3), lookHash(p + 77.1)) - 1.0) * (uDither / 255.0);
 }
 // the specks of dust at a place of the picture (0..1): a speck in some of the cells of three sizes, where the seed decides which
 float lookDustMarks(vec2 uv) {
@@ -427,9 +391,7 @@ float lookDustMarks(vec2 uv) {
 // \`cover\` is how much of the pixel is picture (1 in the live view; in a screenshot with a transparent background it is the coverage
 // plus the light over black), so that the effects do not draw over what is empty
 // the colour grade, the duotone and the posterise
-// (free: how much the pixel is of an object kept clear of the grade, the duotone, the posterise)
-vec3 lookToneFree(vec3 c, float cover0, vec3 free) {
-  float cover = cover0 * (1.0 - free.x);
+vec3 lookTone(vec3 c, float cover) {
   if (uGradeOn > 0.5) {
     vec3 g = c * exp2(uGrade.x) * uGradeWB;
     vec3 s = pow(max(g, 0.0), vec3(1.0 / 2.2));
@@ -442,36 +404,29 @@ vec3 lookToneFree(vec3 c, float cover0, vec3 free) {
     vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));
     float l = clamp(dot(s, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
     vec3 duo = pow(mix(pow(uDuoShadow, vec3(1.0 / 2.2)), pow(uDuoLight, vec3(1.0 / 2.2)), l), vec3(2.2));
-    c = mix(c, duo, uDuo.y * cover0 * (1.0 - free.y));
+    c = mix(c, duo, uDuo.y * cover);
   }
   if (uPoster > 0.5) {
     vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));
     float steps = max(uPoster - 1.0, 1.0);
-    c = mix(c, pow(floor(s * steps + 0.5) / steps, vec3(2.2)), cover0 * (1.0 - free.z));
+    c = mix(c, pow(floor(s * steps + 0.5) / steps, vec3(2.2)), cover);
   }
   return c;
 }
-vec3 lookTone(vec3 c, float cover) { return lookToneFree(c, cover, vec3(0.0)); }
-vec3 lookColor(vec3 c, vec2 uv, float cover0) {
-  // (where the picture is read for this pixel: there the objects kept clear of an effect are marked)
-  vec2 mu = lookDistort(uv);
-  if (uBloomK > 0.0) c += texture2D(tBloom, uv).rgb * uBloomK * (1.0 - POST_FREE(2, mu));
+vec3 lookColor(vec3 c, vec2 uv, float cover) {
+  if (uBloomK > 0.0) c += texture2D(tBloom, uv).rgb * uBloomK;
   uv = lookLocal(uv); // from here on the picture is the frame
-  c = lookToneFree(c, cover0, vec3(POST_FREE(5, mu), POST_FREE(6, mu), POST_FREE(7, mu)));
-  // (each effect over an object kept clear of it is left out there)
-  float cover = cover0 * (1.0 - POST_FREE(8, mu));
+  c = lookTone(c, cover);
   if (uVig.x > 0.0) {
     vec2 p = uv - 0.5;
     p.x *= mix(1.0, uLookRes.x / uLookRes.y, uVig.w);
     float v = smoothstep(uVig.y, uVig.z, length(p) * 2.0) * uVig.x;
     c = mix(c, uVigColor, v * cover);
   }
-  cover = cover0 * (1.0 - POST_FREE(12, mu));
   if (uScan.x > 0.0) {
     float line = 0.5 + 0.5 * cos(uv.y * uScan.y * 6.2831853);
     c *= mix(1.0, 1.0 - uScan.x * 0.9, pow(line, 1.5) * cover) ;
   }
-  cover = cover0 * (1.0 - POST_FREE(9, mu));
   if (uGrain.x > 0.0) {
     // (a grain is never smaller than a pixel: a cell of under one is the pixel's own)
     vec2 cell = floor(uv * uLookRes / max(uGrain.y * max(uLookRes.y, 1.0) / 1080.0, 1.0)) + grainOffset(uGrainSeed);
@@ -482,7 +437,6 @@ vec3 lookColor(vec3 c, vec2 uv, float cover0) {
     s += n * (uGrain.x * 0.25 * w * cover);
     c = pow(max(s, 0.0), vec3(2.2));
   }
-  cover = cover0 * (1.0 - POST_FREE(10, mu));
   if (uLeak.x > 0.0) {
     float asp = uLookRes.x / uLookRes.y;
     float ang = uLeak.z * 6.2831853;
@@ -494,7 +448,6 @@ vec3 lookColor(vec3 c, vec2 uv, float cover0) {
     leak *= uLeak.x;
     c = (1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - clamp(leak, 0.0, 1.0)) * 1.0) * cover + c * (1.0 - cover);
   }
-  cover = cover0 * (1.0 - POST_FREE(11, mu));
   if (uDust.x > 0.0) c = mix(c, uDustColor, lookDustMarks(uv) * uDust.w * cover);
   return c;
 }

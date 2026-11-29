@@ -61,7 +61,7 @@ import { FOG_GLSL, MAX_FOGS, applyFogUniforms, type FogState } from "./fog";
 import { paintBackdrop, type Backdrop as BackdropState } from "./promo";
 import { AO_APPLY_GLSL, DEFAULT_AO, aoTintRgb, type AoState } from "./aoMath";
 import { AoPass } from "./aoPass";
-import { BloomPass, LOOK_GLSL, POST_EXEMPT_KINDS, POST_MASK_SLOTS, applyLookUniforms, createLookUniforms, grainSeed, type LookStates } from "./look";
+import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, grainSeed, type LookStates } from "./look";
 import { DofPass, MotionAccumulator, subframeOffsets } from "./lookPasses";
 import { FloorReflection } from "./floorReflection";
 import { DEFAULT_RIM_LIGHT, MAX_RIM_LIGHTS, parseRimLight, type RimLightState } from "./rimLight";
@@ -779,9 +779,7 @@ varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
   vec3 c = lookScene(tScene, vUv).rgb;
-  // (an object kept clear of the depth of field is the picture before the blur; of the occlusion, the picture before it)
-  if (uSharpOn > 0.5) { float fd = POST_FREE(1, su); if (fd > 0.0) c = mix(c, lookScene(tSharp, vUv).rgb, fd); }
-  c = mix(aoApply(c, su), c, POST_FREE(0, su));
+  c = aoApply(c, su);
   vec3 fogOver;
   float fogA = fogLayers(su, fogOver) * (1.0 - fogFree(su));
   c = c * (1.0 - fogA) + fogOver * (1.0 - fogFree(su));
@@ -942,7 +940,6 @@ void main() {
       this.onPostRender();
       // (animated grain: a new grain every so often, by the clock the scene runs on, a video's too)
       this.lookUniforms.uGrainSeed.value = grainSeed(this.look.grain, now);
-      this.updatePostMasks();
       this.updateLook();
       this.renderer.render(this.presentScene, this.presentCamera);
     };
@@ -2865,118 +2862,6 @@ void main() {
     this.groundShadows.forEach((s, i) => s.update(this.shadowParams[i] ?? off, this.center.x, this.center.z, this.radius, floorY, [this.floorGrid.mesh, this.facingMarker, ...this.editorObjects, ...quads, ...inspectMeshes], moved));
   }
 
-  // --- the objects kept clear of an effect of the picture (the outliner's effects menu): their masks ------------------------------
-
-  /** Whether an effect an object can be kept clear of is in the picture now (`fog`, or one of POST_EXEMPT_KINDS). */
-  effectOn(kind: string): boolean {
-    if (kind === "fog") return this.fogOn;
-    if (kind === "ao") return this.ao.enabled;
-    return (this.look as Record<string, { enabled?: boolean } | undefined>)[kind]?.enabled === true;
-  }
-
-  private postTargets: THREE.WebGLRenderTarget[] = [];
-  private readonly postMaterials = new Map<string, THREE.ShaderMaterial>();
-  private postBlack: THREE.MeshBasicMaterial | null = null;
-
-  /**
-   * The channel of each effect of POST_EXEMPT_KINDS in the masks (-1: none): the effects that are on and that one of `actors` is kept
-   * clear of, in the list's order, POST_MASK_SLOTS at most.
-   */
-  private postSlots(actors: readonly Actor[]): number[] {
-    const wanted = new Set<string>();
-    for (const a of actors) for (const k of a.postExempt) wanted.add(k);
-    let next = 0;
-    return POST_EXEMPT_KINDS.map((k) => (wanted.has(k) && this.effectOn(k) && next < POST_MASK_SLOTS ? next++ : -1));
-  }
-
-  /** A flat colour for the masks (the channels of the effects a character is kept clear of), skinned like the character. */
-  private postMaterial(rgba: [number, number, number, number]): THREE.ShaderMaterial {
-    const key = rgba.join(",");
-    let m = this.postMaterials.get(key);
-    if (!m) {
-      m = bodyMaskPass(new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: new THREE.Vector4(...rgba) } },
-        vertexShader: /* glsl */ `
-          attribute float hideW;
-          varying float vHideW;
-          #include <skinning_pars_vertex>
-          void main() {
-            vHideW = hideW;
-            #include <skinbase_vertex>
-            vec3 transformed = vec3(position);
-            #include <skinning_vertex>
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
-          }`,
-        fragmentShader: "uniform vec4 uColor; varying float vHideW; void main() { if (vHideW > 0.5) discard; gl_FragColor = uColor; }",
-        side: THREE.DoubleSide,
-        blending: THREE.NoBlending,
-      }));
-      this.postMaterials.set(key, m);
-    }
-    return m;
-  }
-
-  /**
-   * Draws the masks of the objects kept clear of an effect into `targets` (four effects a target, a channel each, by `slots`): a
-   * character in the channels of the effects it is kept clear of, the other characters and the map in black over what they hide, nothing
-   * else (the editor's things, the particles, the ground's shadows).
-   */
-  private renderPostMasks(targets: THREE.WebGLRenderTarget[], cam: THREE.Camera, actors: readonly Actor[], slots: number[]) {
-    const r = this.renderer;
-    this.postBlack ??= new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
-    const drawn = new Map<THREE.Mesh, Actor>();
-    for (const a of actors) for (const m of a.meshes()) if (!m.userData.preview) drawn.set(m, a);
-    const world = new Set<THREE.Object3D>();
-    this.world?.traverse((o) => world.add(o));
-    // everything else is out of the masks for the moment
-    const hidden: THREE.Object3D[] = [];
-    this.scene.traverseVisible((o) => {
-      const any = o as THREE.Object3D & { isMesh?: boolean; isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
-      if ((any.isMesh || any.isPoints || any.isLine || any.isSprite) && !drawn.has(o as THREE.Mesh) && !(world.has(o) && any.isMesh)) hidden.push(o);
-    });
-    hidden.forEach((o) => (o.visible = false));
-    const worldMeshes: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
-    for (const o of world) if ((o as THREE.Mesh).isMesh && o.visible) { worldMeshes.push([o as THREE.Mesh, (o as THREE.Mesh).material]); (o as THREE.Mesh).material = this.postBlack; }
-    const background = this.scene.background;
-    this.scene.background = null;
-    const prevClear = r.getClearColor(new THREE.Color());
-    const prevAlpha = r.getClearAlpha();
-    r.setClearColor(0x000000, 0);
-    const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [...drawn.keys()].map((m) => [m, m.material]);
-    targets.forEach((target, t) => {
-      for (const [m, a] of drawn) {
-        const rgba: [number, number, number, number] = [0, 0, 0, 0];
-        POST_EXEMPT_KINDS.forEach((k, i) => { const s = slots[i]; if (s >= t * 4 && s < t * 4 + 4 && a.postExempt.has(k)) rgba[s - t * 4] = 1; });
-        m.material = this.postMaterial(rgba);
-      }
-      r.setRenderTarget(target);
-      r.clear();
-      r.render(this.scene, cam);
-    });
-    r.setRenderTarget(null);
-    r.setClearColor(prevClear, prevAlpha);
-    this.scene.background = background;
-    for (const [m, mat] of swapped) m.material = mat;
-    for (const [m, mat] of worldMeshes) m.material = mat;
-    hidden.forEach((o) => (o.visible = true));
-  }
-
-  /** The masks of the live view: drawn while an effect that is on has an object kept clear of it (one flat draw per four such effects). */
-  private updatePostMasks() {
-    const u = this.lookUniforms;
-    const slots = this.postSlots(this.actorList);
-    u.uPostSlot.value = slots;
-    const count = Math.ceil((Math.max(-1, ...slots) + 1) / 4);
-    while (this.postTargets.length > count) this.postTargets.pop()!.dispose();
-    if (!count) { u.tPostMask0.value = u.tPostMask1.value = null; return; }
-    const buf = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    while (this.postTargets.length < count) this.postTargets.push(new THREE.WebGLRenderTarget(buf.x, buf.y, { colorSpace: THREE.NoColorSpace, samples: 4 }));
-    for (const t of this.postTargets) if (t.width !== buf.x || t.height !== buf.y) t.setSize(buf.x, buf.y);
-    this.renderPostMasks(this.postTargets, this.camera, this.actorList, slots);
-    u.tPostMask0.value = this.postTargets[0]?.texture ?? null;
-    u.tPostMask1.value = this.postTargets[1]?.texture ?? null;
-  }
-
   /** Draws the characters flat into `target`: red for the ones the fog leaves alone, black for the others, nearest in front. */
   private renderFogMask(target: THREE.WebGLRenderTarget, cam: THREE.Camera) {
     const r = this.renderer;
@@ -3071,9 +2956,6 @@ void main() {
     // the picture the final pass reads: the scene (or the average of its moments), blurred by the depth of field when that is on
     let source: THREE.Texture = this.motionTexture ?? this.sceneTarget.texture;
     const dof = this.look.dof;
-    // (the picture before the blur: what an object kept clear of the depth of field shows)
-    this.lookUniforms.tSharp.value = source;
-    this.lookUniforms.uSharpOn.value = dof?.enabled && this.sceneTarget.depthTexture ? 1 : 0;
     if (dof?.enabled && this.sceneTarget.depthTexture) {
       this.dofPass ??= new DofPass();
       source = this.dofPass.render(this.renderer, source, this.sceneTarget.depthTexture, this.camera, buf.x, buf.y, dof, this.dofFocusDistance(this.camera), this.charHeight);
@@ -4676,9 +4558,6 @@ void main() {
     const onlyList = opts?.only ? (Array.isArray(opts.only) ? opts.only : [opts.only]) : null;
     const shown = onlyList ?? this.actorList;
     const maskRT = this.fogOn && shown.some((a) => !a.fogged) ? new THREE.WebGLRenderTarget(w, h, { colorSpace: THREE.NoColorSpace, samples: pixels <= 6e6 ? 4 : 0 }) : null;
-    // and the ones kept clear of another effect, in masks of their own (see renderPostMasks)
-    const postSlots = this.postSlots(shown);
-    const postRTs = Array.from({ length: Math.ceil((Math.max(-1, ...postSlots) + 1) / 4) }, () => new THREE.WebGLRenderTarget(w, h, { colorSpace: THREE.NoColorSpace, samples: pixels <= 6e6 ? 4 : 0 }));
     const hidden: THREE.Object3D[] = [this.floorGrid.mesh, this.facingMarker, ...this.editorObjects, ...(transparent ? [this.ground.mesh] : [])];
     const reflectionWas = this.reflection.mesh.visible;
     // a single character (a pose thumbnail): the others and the ground shadow stay out of the picture
@@ -4732,11 +4611,10 @@ varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
   vec4 c = lookScene(tScene, vUv);
-  if (uSharpOn > 0.5) { float fd = POST_FREE(1, su); if (fd > 0.0) c = mix(c, lookScene(tSharp, vUv), fd); }
   if (uLayer > 0) { gl_FragColor = lookLayer(c, su, vUv); return; }
   vec3 rgb = c.rgb;
   float a = uTransparent ? clamp(c.a, 0.0, 1.0) : 1.0;
-  rgb = mix(aoApply(rgb, su), rgb, POST_FREE(0, su));
+  rgb = aoApply(rgb, su);
   // the fog lies over the picture: over a transparent background it becomes part of the picture's coverage
   vec3 fogOver;
   float f = fogLayers(su, fogOver) * (1.0 - fogFree(su));
@@ -4806,10 +4684,6 @@ void main() {
         } else this.renderScene(r, cam);
         this.lightingRenderer.jitter(0);
         if (withMask && maskRT) this.renderFogMask(maskRT, cam);
-        if (withMask && postRTs.length) this.renderPostMasks(postRTs, cam, shown, postSlots);
-        // (the picture before the blur: what an object kept clear of the depth of field shows)
-        material.uniforms.tSharp = { value: tex };
-        material.uniforms.uSharpOn = { value: withLook && this.look.dof?.enabled && sceneRT.depthTexture ? 1 : 0 };
         if (withLook && this.look.dof?.enabled && sceneRT.depthTexture) {
           captureDof ??= new DofPass();
           tex = captureDof.render(r, tex, sceneRT.depthTexture, cam, w, h, this.look.dof, this.dofFocusDistance(cam), this.charHeight);
@@ -4817,10 +4691,6 @@ void main() {
         return tex;
       };
       const sceneTex = drawPicture(true);
-      // the masks of the objects kept clear of an effect, as the picture's camera sees them
-      material.uniforms.uPostSlot = { value: postRTs.length ? postSlots : POST_EXEMPT_KINDS.map(() => -1) };
-      material.uniforms.tPostMask0 = { value: postRTs[0]?.texture ?? null };
-      material.uniforms.tPostMask1 = { value: postRTs[1]?.texture ?? null };
       material.uniforms.tScene.value = sceneTex;
       if (withLook && this.look.bloom?.enabled && this.look.bloom.intensity > 0) {
         captureBloom = new BloomPass();
@@ -4971,7 +4841,6 @@ void main() {
       sceneRT.depthTexture?.dispose();
       outRT.dispose();
       maskRT?.dispose();
-      for (const t of postRTs) t.dispose();
       // (the material goes after the next picture is taken: its compiled program, which every picture shares, stays compiled; disposed
       // now, it went with it, and every picture was compiled again)
       this.lastCaptureMaterial?.dispose();
