@@ -17,6 +17,7 @@ pub mod material;
 pub mod mdl;
 pub mod model;
 pub mod peicon;
+pub mod phy;
 pub mod steam;
 pub mod tga;
 pub mod vfe;
