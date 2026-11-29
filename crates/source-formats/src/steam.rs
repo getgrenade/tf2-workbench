@@ -100,10 +100,84 @@ pub fn common_dir(tf: &Path, name: &str) -> Option<PathBuf> {
     libs.into_iter().map(|l| l.join("steamapps/common").join(name)).find(|d| d.is_dir())
 }
 
+/// Another Source game whose content can be mounted: its content folder (that of its gameinfo.txt), its title, the folder it is
+/// installed in, and where its files are as its gameinfo's search paths say (its archives, then its folders of loose files).
+#[derive(Debug, Clone)]
+pub struct SourceGame {
+    pub dir: PathBuf,
+    pub title: Option<String>,
+    /// The name of its install folder (`Left 4 Dead 2`, `Source SDK Base 2013 Singleplayer`).
+    pub install: String,
+    pub vpks: Vec<PathBuf>,
+    pub loose: Vec<PathBuf>,
+}
+
+/// The titles of content folders whose gameinfo does not tell them apart (the Source SDK Bases' Half-Life 2 games all say "Half-Life 2").
+fn known_title(folder: &str) -> Option<&'static str> {
+    Some(match folder.to_ascii_lowercase().as_str() {
+        "hl2" => "Half-Life 2",
+        "episodic" => "Half-Life 2: Episode One",
+        "ep2" => "Half-Life 2: Episode Two",
+        "lostcoast" => "Half-Life 2: Lost Coast",
+        "hl2mp" => "Half-Life 2: Deathmatch",
+        "hl1" => "Half-Life: Source",
+        "hl1mp" => "Half-Life Deathmatch: Source",
+        "portal" => "Portal",
+        "left4dead2" => "Left 4 Dead 2",
+        _ => return None,
+    })
+}
+
+/// Where a game's files are, as its gameinfo.txt's `SearchPaths` give them: each `game` path in its own install (another game's,
+/// `|appid_440|`, is left out; a `custom/*` folder of addons too). A `.vpk` is its `_dir.vpk`; a folder is its loose files and the
+/// `pak01_dir.vpk` the engine mounts in it (Left 4 Dead 2's DLC folders). None when the file has no search paths.
+fn search_paths(gameinfo: &Path, dir: &Path, install: &Path) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let text = std::fs::read_to_string(gameinfo).ok()?;
+    let nodes = crate::kv::parse(&text).ok()?;
+    let info = nodes.iter().find_map(|n| n.block())?;
+    let fs = crate::kv::find(info, "FileSystem")?.block()?;
+    let paths = crate::kv::find(fs, "SearchPaths")?.block()?;
+    let (mut vpks, mut loose) = (Vec::new(), Vec::new());
+    let canonical_install = std::fs::canonicalize(install).unwrap_or(install.to_path_buf());
+    for n in paths {
+        let kinds = n.key.to_ascii_lowercase();
+        // (what servers sent is no part of the game)
+        if !kinds.split('+').any(|k| k == "game" || k == "game_lv") || kinds.split('+').any(|k| k == "download") { continue; }
+        let Some(value) = n.as_str() else { continue };
+        let value = value.trim().replace('\\', "/");
+        let path = if let Some(rest) = value.strip_prefix("|gameinfo_path|") {
+            dir.join(rest)
+        } else if let Some(rest) = value.strip_prefix("|all_source_engine_paths|") {
+            install.join(rest)
+        } else if value.starts_with('|') {
+            continue;
+        } else {
+            install.join(&value)
+        };
+        let text = path.to_string_lossy();
+        if text.ends_with('*') { continue; }
+        // (inside this game's own install only)
+        let resolved = std::fs::canonicalize(&path).unwrap_or(path.clone());
+        let lower = text.to_ascii_lowercase();
+        if lower.ends_with(".vpk") {
+            let dir_vpk = PathBuf::from(format!("{}_dir.vpk", &text[..text.len() - 4]));
+            let found = if dir_vpk.is_file() { dir_vpk } else if path.is_file() { path.clone() } else { continue };
+            let found_canonical = std::fs::canonicalize(&found).unwrap_or(found.clone());
+            if found_canonical.starts_with(&canonical_install) && !vpks.contains(&found) { vpks.push(found); }
+        } else if path.is_dir() && resolved.starts_with(&canonical_install) {
+            let pak = path.join("pak01_dir.vpk");
+            if pak.is_file() && !vpks.contains(&pak) { vpks.push(pak); }
+            if !loose.contains(&resolved) { loose.push(resolved); }
+        }
+    }
+    Some((vpks, loose))
+}
+
 /// The other Source games in the Steam libraries and the source mods (`steamapps/sourcemods`): each content folder that has a
-/// `gameinfo.txt` (`Team Fortress 2 Classified/tf2classified`), with the game's title from it. Team Fortress 2 itself and Source
-/// Filmmaker (whose game folders are copies of TF2's and HL2's) are left out; Source 2 games have no gameinfo.txt.
-pub fn source_games(tf: &Path) -> Vec<(PathBuf, Option<String>)> {
+/// `gameinfo.txt` (`Team Fortress 2 Classified/tf2classified`). A folder another one's search paths take in (Left 4 Dead 2's DLC and
+/// update folders) is part of that game, not one of its own. Team Fortress 2 itself and Source Filmmaker (whose game folders are copies of
+/// TF2's and HL2's) are left out; Source 2 games have no gameinfo.txt.
+pub fn source_games(tf: &Path) -> Vec<SourceGame> {
     let Some(library) = tf.parent().and_then(Path::parent).and_then(Path::parent).and_then(Path::parent) else { return Vec::new() };
     let tf2 = tf.parent().and_then(|p| std::fs::canonicalize(p).ok());
     let mut libs = vec![library.to_path_buf()];
@@ -117,24 +191,53 @@ pub fn source_games(tf: &Path) -> Vec<(PathBuf, Option<String>)> {
         v.sort();
         v
     };
-    let mut out: Vec<(PathBuf, Option<String>)> = Vec::new();
-    let mut seen = Vec::new();
-    let mut add = |dir: PathBuf| {
-        if !dir.join("gameinfo.txt").is_file() { return; }
-        let canonical = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
-        if seen.contains(&canonical) { return; }
-        seen.push(canonical);
-        let title = gameinfo_title(&dir.join("gameinfo.txt"));
-        out.push((dir, title));
+    let mut out: Vec<SourceGame> = Vec::new();
+    let mut seen_installs = Vec::new();
+    let mut add_install = |install: &Path, out: &mut Vec<SourceGame>| {
+        let canonical = std::fs::canonicalize(install).unwrap_or(install.to_path_buf());
+        if seen_installs.contains(&canonical) { return; }
+        seen_installs.push(canonical);
+        let install_name = install.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut games: Vec<SourceGame> = Vec::new();
+        for dir in subdirs(install) {
+            let gameinfo = dir.join("gameinfo.txt");
+            if !gameinfo.is_file() { continue; }
+            let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let title = known_title(&folder).map(str::to_string).or_else(|| gameinfo_title(&gameinfo));
+            let (vpks, loose) = search_paths(&gameinfo, &dir, install).filter(|(v, l)| !v.is_empty() || !l.is_empty()).unwrap_or_else(|| {
+                // (no search paths: its own archives and loose files)
+                let mut v: Vec<PathBuf> = std::fs::read_dir(&dir).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().ends_with("_dir.vpk"))).collect()).unwrap_or_default();
+                v.sort();
+                (v, vec![dir.clone()])
+            });
+            games.push(SourceGame { dir, title, install: install_name.clone(), vpks, loose });
+        }
+        // a folder another game of the install takes in is part of it
+        let taken: Vec<PathBuf> = games.iter().flat_map(|g| {
+            let own = std::fs::canonicalize(&g.dir).unwrap_or(g.dir.clone());
+            g.loose.iter().filter(move |l| **l != own).cloned().collect::<Vec<_>>()
+        }).collect();
+        games.retain(|g| !taken.contains(&std::fs::canonicalize(&g.dir).unwrap_or(g.dir.clone())));
+        out.extend(games);
     };
     for lib in libs {
         for game in subdirs(&lib.join("steamapps/common")) {
             let canonical = std::fs::canonicalize(&game).ok();
             if canonical.is_some() && canonical == tf2 { continue; }
             if game.file_name().is_some_and(|n| n.eq_ignore_ascii_case("SourceFilmmaker")) { continue; }
-            for content in subdirs(&game) { add(content); }
+            add_install(&game, &mut out);
         }
-        for m in subdirs(&lib.join("steamapps/sourcemods")) { add(m); }
+        let mods = lib.join("steamapps/sourcemods");
+        if mods.is_dir() {
+            // (each source mod is a content folder of its own: its install is the sourcemods folder)
+            for m in subdirs(&mods) {
+                let gameinfo = m.join("gameinfo.txt");
+                if !gameinfo.is_file() { continue; }
+                let (vpks, loose) = search_paths(&gameinfo, &m, &m).filter(|(v, l)| !v.is_empty() || !l.is_empty()).unwrap_or_else(|| (Vec::new(), vec![m.clone()]));
+                let folder = m.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                out.push(SourceGame { title: gameinfo_title(&gameinfo), install: folder, dir: m, vpks, loose });
+            }
+        }
     }
     out
 }
