@@ -1021,8 +1021,19 @@ export class MapScene {
       m.depthWrite = false;
       if (flag("$additive")) m.blending = THREE.AdditiveBlending;
     }
-    if (p["$alpha"] !== undefined && Number(p["$alpha"]) < 1) {
-      u.uAlpha.value = Number(p["$alpha"]);
+    // its opacity: as written, or as its proxies set it (pd_galleria's ice keeps a placeholder material its Equals proxy makes see-through,
+    // $alpha 0, which the game never draws)
+    let alpha = p["$alpha"] !== undefined ? Number(p["$alpha"]) : 1;
+    if (json.proxies?.length) {
+      const vars = evaluateMaterialVars(p, json.proxies, { paint: null, time: 0 });
+      const a = vars["$alpha"];
+      if (a && Number.isFinite(a[0])) alpha = a[0];
+    }
+    if (Number.isFinite(alpha) && alpha <= 0) {
+      m.visible = false;
+      m.userData.hidden = true;
+    } else if (Number.isFinite(alpha) && alpha < 1) {
+      u.uAlpha.value = alpha;
       m.transparent = true;
     }
     if (flag("$nocull")) m.side = THREE.DoubleSide;
