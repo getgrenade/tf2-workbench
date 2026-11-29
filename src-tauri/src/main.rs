@@ -103,6 +103,7 @@ fn main() {
             commands::list_maps,
             commands::load_map,
             commands::load_map_material,
+            commands::map_materials_reflect,
             commands::map_light_at,
             commands::load_map_model,
             commands::load_map_prop_light,

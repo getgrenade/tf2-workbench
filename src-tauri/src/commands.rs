@@ -228,8 +228,15 @@ pub async fn load_map_model(state: State<'_, AppState>, path: String) -> Result<
 
 /// A map material: its shader, parameters and base textures no bigger than `max_size`.
 #[tauri::command]
-pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size)?))
+/// `level_cubemap`: the cubemap its `$envmap env_cubemap` reflects (a prop's nearest).
+pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32, level_cubemap: Option<String>) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size, level_cubemap.as_deref())?))
+}
+
+/// Which of these map materials reflect the cubemap of the level (env_cubemap).
+#[tauri::command]
+pub async fn map_materials_reflect(state: State<'_, AppState>, names: Vec<String>) -> Result<Vec<bool>, String> {
+    workbench_core::map::map_materials_reflect(&state, &names)
 }
 
 /// Mounts the files a map packs (`tf/maps/<map>.bsp`): the models only a map has, like Versus Saxton Hale's bosses, which its VScript

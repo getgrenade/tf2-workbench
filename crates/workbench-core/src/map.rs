@@ -103,7 +103,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         .collect();
     let lightmap = blob.len();
     blob.extend_from_slice(&map.lightmap);
-    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name })).collect();
+    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
     // the average light of the lit faces (linear), to set the exposure by, as the game's auto exposure does
     let page = (map.lightmap_width * map.lightmap_height * 4) as usize;
     let (mut sum, mut n) = (0.0f64, 0usize);
@@ -165,9 +165,15 @@ pub fn light_at(name: &str, points: &[[f32; 3]]) -> Result<serde_json::Value, St
 
 /// A map material as `[u32 json length][json][pad to 4][blob]`: its shader, the parameters that change how it is drawn, and its base
 /// textures (RGBA) no bigger than `max_size`.
-pub fn map_material(state: &AppState, name: &str, max_size: u32) -> Result<Vec<u8>, String> {
+/// Which of these map materials reflect "the cubemap of the level" (env_cubemap): a prop's take the cubemap nearest it.
+pub fn map_materials_reflect(state: &AppState, names: &[String]) -> Result<Vec<bool>, String> {
     let vpk = state.vpk()?;
-    let m = source_formats::bsp::map_material(&vpk, name, max_size.clamp(16, 4096))?;
+    Ok(names.iter().map(|n| source_formats::bsp::reflects_level_cubemap(&vpk, n)).collect())
+}
+
+pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: Option<&str>) -> Result<Vec<u8>, String> {
+    let vpk = state.vpk()?;
+    let m = source_formats::bsp::map_material(&vpk, name, max_size.clamp(16, 4096), level_cubemap)?;
     let mut blob = Vec::new();
     let textures: Vec<_> = m
         .textures
