@@ -521,9 +521,10 @@ int main(int argc, char** argv) {
                 if(command==1 || command==3) {started[i]=true;if(command==3 || slots==1) instance->Restart();instance->StartEmission();}
                 if(command==2) instance->StopEmission(false,false,true);
             }
-            int targetCount=0;input>>targetCount;if(targetCount!=0 && targetCount!=3) return 18;
-            float target[3]{};for(int i=0;i<targetCount;i++) if(!(input>>target[i]) || !std::isfinite(target[i])) return 18;
-            if(targetCount) for(auto* instance:instances) instance->SetControlPoint(1,Vector(target[0],target[1],target[2]));
+            // control points 1.. (a beam's target; a weapon unusual effect's unusual_1..unusual_5 attachments): three floats each
+            int targetCount=0;input>>targetCount;if(targetCount<0 || targetCount>15 || targetCount%3) return 18;
+            float target[15]{};for(int i=0;i<targetCount;i++) if(!(input>>target[i]) || !std::isfinite(target[i])) return 18;
+            for(int k=0;k<targetCount/3;k++) for(auto* instance:instances) instance->SetControlPoint(1+k,Vector(target[k*3],target[k*3+1],target[k*3+2]));
             // The floor of the viewer, when the caller has one (older callers send nothing).
             int floorCount=0;input>>floorCount;if(floorCount!=0 && floorCount!=1) floorCount=0;
             float floorValue=0;if(floorCount && (!(input>>floorValue) || !std::isfinite(floorValue))) return 18;
