@@ -21,7 +21,8 @@ fn finds_the_other_source_games_by_their_gameinfo() {
     let l4d2 = common.join("Left 4 Dead 2");
     for d in ["left4dead2", "left4dead2_dlc1"] { std::fs::create_dir_all(l4d2.join(d)).unwrap(); }
     std::fs::write(l4d2.join("left4dead2_dlc1/pak01_dir.vpk"), b"").unwrap();
-    std::fs::write(l4d2.join("left4dead2_dlc1/gameinfo.txt"), "GameInfo { game \"L4D2 DLC\" }").unwrap();
+    // (and the DLC folder's own gameinfo names the main folder back)
+    std::fs::write(l4d2.join("left4dead2_dlc1/gameinfo.txt"), "GameInfo { game \"L4D2 DLC\" FileSystem { SearchPaths { Game |gameinfo_path|. Game left4dead2 } } }").unwrap();
     std::fs::write(l4d2.join("left4dead2/gameinfo.txt"), "\"GameInfo\" { game \"Left 4 Dead 2\" FileSystem { SearchPaths { Game left4dead2_dlc1 Game left4dead2 } } }").unwrap();
     let sfm = common.join("SourceFilmmaker/game/tf");
     std::fs::create_dir_all(&sfm).unwrap();

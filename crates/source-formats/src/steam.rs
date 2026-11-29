@@ -212,13 +212,20 @@ pub fn source_games(tf: &Path) -> Vec<SourceGame> {
             });
             games.push(SourceGame { dir, title, install: install_name.clone(), vpks, loose });
         }
-        // a folder another game of the install takes in is part of it
-        let taken: Vec<PathBuf> = games.iter().flat_map(|g| {
+        // a folder another game of the install takes in is part of it: the game that takes in the most comes first, and keeps what it
+        // takes in (Left 4 Dead 2's DLC folders have gameinfo files of their own that name the main folder back)
+        games.sort_by_key(|g| std::cmp::Reverse(g.loose.len() + g.vpks.len()));
+        let mut taken: Vec<PathBuf> = Vec::new();
+        let mut kept: Vec<SourceGame> = Vec::new();
+        for g in games {
             let own = std::fs::canonicalize(&g.dir).unwrap_or(g.dir.clone());
-            g.loose.iter().filter(move |l| **l != own).cloned().collect::<Vec<_>>()
-        }).collect();
-        games.retain(|g| !taken.contains(&std::fs::canonicalize(&g.dir).unwrap_or(g.dir.clone())));
-        out.extend(games);
+            if taken.contains(&own) { continue; }
+            taken.push(own);
+            taken.extend(g.loose.iter().cloned());
+            kept.push(g);
+        }
+        kept.sort_by(|a, b| a.dir.cmp(&b.dir));
+        out.extend(kept);
     };
     for lib in libs {
         for game in subdirs(&lib.join("steamapps/common")) {
