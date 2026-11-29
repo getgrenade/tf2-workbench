@@ -212,6 +212,8 @@ const fragmentShader = /* glsl */ `
   uniform sampler2D tLightmap;
   uniform sampler2D tShadowDepth;
   uniform bool uHasBase;
+  // what it is without a base texture: white (the game's), black with an envmap, grey while loading or when its texture is missing
+  uniform float uBlank;
   uniform bool uHasBase2;
   // UnlitTwoTexture: tBase2 is its second texture, multiplied in (not blended by the vertex alpha)
   uniform bool uTexture2;
@@ -308,7 +310,7 @@ const fragmentShader = /* glsl */ `
     #ifndef PROP
       b = clamp(vBlend, 0.0, 1.0);
     #endif
-    vec4 albedo = uHasBase ? texture2D(tBase, vUv) : vec4(0.6, 0.6, 0.6, 1.0);
+    vec4 albedo = uHasBase ? texture2D(tBase, vUv) : vec4(vec3(uBlank), 1.0);
     if (uTexture2) albedo *= texture2D(tBase2, vUv2);
     else if (uHasBase2) albedo = mix(albedo, texture2D(tBase2, vUv2), b);
     albedo.rgb *= uColor * uTint;
@@ -907,6 +909,7 @@ export class MapScene {
         uDetailMode: { value: 0 },
         tCube: { value: emptyCube },
         uHasBase: { value: false },
+        uBlank: { value: 0.6 },
         uHasBase2: { value: false },
         uTexture2: { value: false },
         uNoFog: { value: false },
@@ -1050,13 +1053,22 @@ export class MapScene {
     u.uTexTransform2.value = u.uTexture2.value ? textureTransform(p["$texture2transform"]) : textureTransform(p["$basetexturetransform2"] ?? p["$basetexturetransform"]);
     u.uNoFog.value = flag("$nofog");
     u.uBumpTransform.value = textureTransform(p["$bumptransform"] ?? p["$basetexturetransform"]);
-    (u.uColor.value as THREE.Color).setRGB(...vmtColor(p["$color"] ?? p["$color2"], [1, 1, 1]));
     const shader = json.shader.toLowerCase();
+    // no base texture: the game's white, black with an envmap (BindStandardTexture TEXTURE_WHITE / TEXTURE_BLACK); one it names but
+    // that is missing stays grey
+    u.uBlank.value = p["$basetexture"] ? 0.6 : p["$envmap"] ? 0 : 1;
+    // the modulation colour: $color times $color2 (ComputeModulationColor, ApplyColor2Factor); the vertex lit shaders (a model's, and
+    // UnlitGeneric's on a brush too) take it as gamma and make it linear (SetModulationPixelShaderDynamicState_LinearColorSpace: what is
+    // over 1 kept), the lightmapped ones as it is
+    const c1 = vmtColor(p["$color"], [1, 1, 1]), c2 = vmtColor(p["$color2"], [1, 1, 1]);
+    const vertexLit = key[0] === "p" || key[0] === "s" || shader === "vertexlitgeneric" || shader === "unlitgeneric";
+    (u.uColor.value as THREE.Color).setRGB(...([0, 1, 2].map((i) => { const c = c1[i] * c2[i]; return vertexLit && c <= 1 ? Math.pow(c, 2.2) : c; }) as [number, number, number]));
     u.uUnlit.value = shader === "unlitgeneric" || shader === "sprite" || shader === "unlittwotexture";
     if (shader === "water") {
       // water: its fog colour, see-through, with the reflection of its cubemap
       (u.uColor.value as THREE.Color).setRGB(...vmtColor(p["$fogcolor"], [0.35, 0.43, 0.47]));
       u.uHasBase.value = false;
+      u.uBlank.value = 0.6;
       u.uAlpha.value = 0.75;
       m.transparent = true;
       m.depthWrite = false;

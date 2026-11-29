@@ -2,6 +2,11 @@
  * A map's moving and glowing bits the game draws besides its brushes and models: its rotating brushes (func_rotating), its sprites
  * (env_sprite: the glow around a lamp) and its spotlights' beams (point_spotlight), as the game draws them (bmodels.cpp, c_sprite.cpp,
  * point_spotlight.cpp and view_beams.cpp of the Source SDK). All in the map's own units and axes (z up).
+ *
+ * The game draws its sprites and beams (the Sprite shader, $nosrgb by default) all in gamma: its picture read as stored, its colour as
+ * the entity gives it, added to (or blended over) the picture behind as that is on screen. Added in linear light instead, a faint wide
+ * glow over a dark wall all but disappears and its bright middle stands out; so each one here reads the picture behind it (a copy made
+ * as the first of them is drawn) and adds what the game's sum in gamma makes of it.
  */
 import * as THREE from "three";
 
@@ -31,6 +36,19 @@ const VISIBILITY_PER_FRAME = 8;
 /** How fast a glow fades in or out as it is hidden or shown (the game's visibility queries come a frame or so late; per second). */
 const VISIBILITY_RATE = 12;
 
+/** The game's sum in gamma over the picture behind (a copy of it, tScene), as what to add to it (linear). */
+const composite = /* glsl */ `
+  uniform sampler2D tScene;
+  uniform bool uGamma;
+  // add: what the game adds (gamma, already times its alpha); over and a: what it blends over the picture (gamma) and how much
+  vec4 composite(vec3 add, vec3 over, float a) {
+    if (!uGamma) return vec4(sRGBTransferEOTF(vec4(add, 1.0)).rgb + sRGBTransferEOTF(vec4(over, 1.0)).rgb * a, a);
+    vec3 behind = texelFetch(tScene, ivec2(gl_FragCoord.xy), 0).rgb;
+    vec3 g = sRGBTransferOETF(vec4(max(behind, 0.0), 1.0)).rgb;
+    vec3 sum = mix(g, over, a) + add;
+    return vec4(sRGBTransferEOTF(vec4(sum, 1.0)).rgb - behind, 0.0);
+  }`;
+
 const spriteVertex = /* glsl */ `
   attribute vec2 corner;
   uniform vec2 uHalf;
@@ -55,10 +73,13 @@ const spriteFragment = /* glsl */ `
   uniform float uExposure;
   uniform bool uAdditive;
   varying vec2 vUv;
+  ${composite}
   void main() {
-    vec4 t = texture2D(tBase, vUv);
-    gl_FragColor = uAdditive ? vec4(t.rgb * uColor * uExposure, 1.0) : vec4(t.rgb * uColor * uExposure, t.a * uAlpha);
-    #include <colorspace_fragment>
+    // (its picture as stored, its colour in gamma: SRC_ALPHA ONE added, SRC_ALPHA ONE_MINUS_SRC_ALPHA blended)
+    vec4 t = sRGBTransferOETF(texture2D(tBase, vUv));
+    // (unlit: as the map's unlit surfaces, not scaled by its exposure)
+    vec3 c = t.rgb * uColor;
+    gl_FragColor = uAdditive ? composite(c * t.a * uAlpha, vec3(0.0), 0.0) : composite(vec3(0.0), c, t.a * uAlpha);
   }`;
 
 const beamVertex = /* glsl */ `
@@ -74,9 +95,10 @@ const beamVertex = /* glsl */ `
     float k = length(modelViewMatrix[0].xyz);
     vec4 mv = modelViewMatrix * vec4(uStart + uDir * uLength * along, 1.0);
     vec3 dir = (modelViewMatrix * vec4(uDir, 0.0)).xyz;
-    // a ribbon facing the eye along the beam (CBeamSegDraw)
+    // a ribbon facing the eye along the beam (CBeamSegDraw): twice its width across (DrawSegs doubles it, the segment spans half that
+    // either side)
     vec3 across = cross(dir, -mv.xyz);
-    mv.xyz += normalize(across) * side * uWidth * 0.5 * k;
+    mv.xyz += normalize(across) * side * uWidth * k;
     vUv = vec2(side * 0.5 + 0.5, along);
     // (shaded out: full where it starts, nothing at its end, between its two points)
     vFade = 1.0 - along;
@@ -89,12 +111,77 @@ const beamFragment = /* glsl */ `
   uniform float uExposure;
   varying vec2 vUv;
   varying float vFade;
+  ${composite}
   void main() {
-    gl_FragColor = vec4(texture2D(tBase, vUv).rgb * uColor * vFade * uExposure, 1.0);
-    #include <colorspace_fragment>
+    // (its picture as stored, its colour and its shading out in gamma, added)
+    vec4 t = sRGBTransferOETF(texture2D(tBase, vUv));
+    gl_FragColor = composite(t.rgb * t.a * uColor * vFade, vec3(0.0), 0.0);
   }`;
 
-const linear = (c: V3): THREE.Vector3 => new THREE.Vector3(...c.map((v) => Math.pow(v, 2.2)));
+/** An entity's colour as the game draws it (gamma, 0..1). */
+const gamma = (c: V3): THREE.Vector3 => new THREE.Vector3(...c);
+
+/**
+ * The picture behind the map's sprites and beams, copied once per drawing of a scene (the first of them to be drawn asks for it), from
+ * the target being drawn to (resolved, if it is multisampled). Null when that target is not a float one (its colours not linear): then
+ * they are added in linear light.
+ */
+class SceneCopy {
+  private target: THREE.WebGLRenderTarget | null = null;
+  private key = "";
+
+  grab(r: THREE.WebGLRenderer): THREE.Texture | null {
+    const from = r.getRenderTarget();
+    if (!from || (from.texture.type !== THREE.HalfFloatType && from.texture.type !== THREE.FloatType) || (from as { isWebGLCubeRenderTarget?: boolean }).isWebGLCubeRenderTarget) return null;
+    const key = `${r.info.render.frame}:${from.texture.uuid}`;
+    if (key === this.key && this.target) return this.target.texture;
+    const { width: w, height: h } = from;
+    if (!this.target || this.target.width !== w || this.target.height !== h || this.target.texture.type !== from.texture.type) {
+      this.target?.dispose();
+      this.target = new THREE.WebGLRenderTarget(w, h, { type: from.texture.type, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      r.initRenderTarget(this.target);
+    }
+    const gl = r.getContext() as WebGL2RenderingContext;
+    const src = r.properties.get(from) as { __webglMultisampledFramebuffer?: WebGLFramebuffer; __webglFramebuffer?: WebGLFramebuffer };
+    const dst = r.properties.get(this.target) as { __webglFramebuffer?: WebGLFramebuffer };
+    const read = src.__webglMultisampledFramebuffer ?? src.__webglFramebuffer;
+    if (!read || !dst.__webglFramebuffer) return null;
+    const prevRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), prevDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst.__webglFramebuffer);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prevRead);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, prevDraw);
+    this.key = key;
+    return this.target.texture;
+  }
+
+  dispose() {
+    this.target?.dispose();
+    this.target = null;
+  }
+}
+
+/** Draws an effect's mesh over a copy of what is behind it (see SceneCopy), or in linear light when there is none. */
+const overScene = (mesh: THREE.Mesh, copy: SceneCopy) => {
+  mesh.onBeforeRender = (r, _s, _c, _g, material) => {
+    // (not in a pass that draws it with another material: depth, picking)
+    if (material !== mesh.material) return;
+    const m = material as THREE.ShaderMaterial;
+    const t = copy.grab(r);
+    m.uniforms.tScene.value = t;
+    m.uniforms.uGamma.value = !!t;
+    m.uniformsNeedUpdate = true;
+  };
+};
+
+/** How the effects blend: what their shader gives is added as it is (see composite). */
+const EFFECT_BLENDING = {
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.OneFactor,
+  blendDst: THREE.OneFactor,
+  blendEquation: THREE.AddEquation,
+} as const;
 
 interface Spin { group: THREE.Group; origin: THREE.Vector3; axis: THREE.Vector3; speed: number }
 interface Glow {
@@ -112,6 +199,7 @@ export class MapEffects {
   private readonly beams: Beam[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.ShaderMaterial[] = [];
+  private readonly copy = new SceneCopy();
   private next = 0;
 
   /**
@@ -152,7 +240,7 @@ export class MapEffects {
     for (const s of sprites) {
       const pic = await get(s.material);
       if (!pic) continue;
-      this.glows.push(this.glow(pic, s.origin, linear(s.color), s.alpha, s.mode, s.fx, s.proxy, s.sky, s.spin, s.scale));
+      this.glows.push(this.glow(pic, s.origin, gamma(s.color), s.alpha, s.mode, s.fx, s.proxy, s.sky, s.spin, s.scale));
     }
     const beamPic = beams.length ? await get(BEAM_MATERIAL) : null;
     const haloPic = beams.length ? await get(HALO_MATERIAL) : null;
@@ -165,7 +253,7 @@ export class MapEffects {
       geo.setAttribute("side", new THREE.BufferAttribute(new Float32Array([-1, 1, -1, 1]), 1));
       geo.setIndex([0, 2, 1, 1, 2, 3]);
       this.geometries.push(geo);
-      const color = linear(b.color).multiplyScalar(BEAM_BRIGHTNESS);
+      const color = gamma(b.color).multiplyScalar(BEAM_BRIGHTNESS);
       const material = new THREE.ShaderMaterial({
         vertexShader: beamVertex,
         fragmentShader: beamFragment,
@@ -173,24 +261,27 @@ export class MapEffects {
           tBase: { value: beamPic.texture },
           uColor: { value: color.clone() },
           uExposure: this.exposure,
-          // (from its origin to twice its length, shaded out to nothing at the end: CPointSpotlight's efficient beam)
+          // (from its origin to where it reaches, shaded out to nothing there: CPointSpotlight's efficient beam, drawn in two segments)
           uStart: { value: new THREE.Vector3(...b.origin) },
           uDir: { value: new THREE.Vector3(...b.dir).normalize() },
-          uLength: { value: 2 * b.length },
+          uLength: { value: b.length },
           uWidth: { value: b.width },
+          tScene: { value: null },
+          uGamma: { value: false },
         },
         transparent: true,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        ...EFFECT_BLENDING,
         side: THREE.DoubleSide,
       });
       this.materials.push(material);
       const mesh = new THREE.Mesh(geo, material);
       mesh.frustumCulled = false;
       mesh.renderOrder = 10;
+      overScene(mesh, this.copy);
       (b.sky ? this.skybox : this.spinGroup(b.spin) ?? this.world).add(mesh);
       // (its size in the map, set each frame: DrawHalo)
-      const halo = haloPic && !b.sky ? this.glow(haloPic, b.origin, linear(b.color), 1, WORLD_GLOW, 0, 2, false, b.spin, 1) : null;
+      const halo = haloPic && !b.sky ? this.glow(haloPic, b.origin, gamma(b.color), 1, WORLD_GLOW, 0, 2, false, b.spin, 1) : null;
       if (halo) this.glows.push(halo);
       this.beams.push({ mesh, material, origin: new THREE.Vector3(...b.origin), dir: new THREE.Vector3(...b.dir).normalize(), width: b.width, color, spin: b.spin, sky: b.sky, halo });
     }
@@ -216,18 +307,21 @@ export class MapEffects {
         // (half its size: its picture's, times its scale)
         uHalf: { value: new THREE.Vector2(pic.width / 2 * scale, pic.height / 2 * scale) },
         uScreenScale: { value: mode === GLOW ? 1 : 0 },
+        tScene: { value: null },
+        uGamma: { value: false },
       },
       transparent: true,
       depthWrite: false,
       // (a glow is drawn over what is in front of it, faded by how much of it is seen: its own test below)
       depthTest: !glowing,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      ...EFFECT_BLENDING,
       side: THREE.DoubleSide,
     });
     this.materials.push(material);
     const mesh = new THREE.Mesh(geo, material);
     mesh.frustumCulled = false;
     mesh.renderOrder = 11;
+    overScene(mesh, this.copy);
     (sky ? this.skybox : this.spinGroup(spin) ?? this.world).add(mesh);
     return { mesh, material, origin: new THREE.Vector3(...origin), spin, sky, color, alpha, mode, fx, proxy, visible: 0, target: 1 };
   }
@@ -301,5 +395,6 @@ export class MapEffects {
   dispose() {
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
+    this.copy.dispose();
   }
 }
