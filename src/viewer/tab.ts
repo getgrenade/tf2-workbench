@@ -4840,23 +4840,7 @@ export function createViewTab(els: Els) {
     for (const [e, entry] of made) v.placeActor(e.actor, entry.at[1], 0, depth + entry.at[0], 0);
     markTeams();
     renderEntities();
-    // what one holds besides its weapon (the Demoman's grenade, made for his left hand's weapon_bone_L): a prop of the scene attached to it
-    const extras: Entity[] = [];
-    for (const [host, entry] of made) {
-      for (const x of entry.extras ?? []) {
-        const prop = newEntity(v.addActor(), x.model.replace(/^models\//i, "").replace(/\.mdl$/i, ""), team);
-        prop.group = folder;
-        prop.attachedTo = host.id;
-        v.placeActor(prop.actor, entry.at[1], 0, depth + entry.at[0], 0);
-        entities.push(prop);
-        extras.push(prop);
-      }
-    }
-    if (extras.length) {
-      applyListVisibility();
-      renderEntities();
-    }
-    recordAdd("Add the TF2 website lineup", [...made.map(([e]) => e), ...extras].map((e) => ({ kind: "character" as const, id: String(e.id) })));
+    recordAdd("Add the TF2 website lineup", made.map(([e]) => ({ kind: "character" as const, id: String(e.id) })));
     for (const [e, entry] of made) {
       await show(e, e.cls, { seqName: "ref" });
       if (!entities.includes(e)) continue;
@@ -4866,9 +4850,6 @@ export function createViewTab(els: Els) {
       e.actor.usePose(pose);
       e.actor.endPose();
     }
-    // (the prop's own copy is hidden: it is drawn in the hand)
-    for (const p of extras) if (entities.includes(p)) await show(p, p.cls);
-    for (const [e] of made) if (extras.some((p) => p.attachedTo === e.id) && entities.includes(e)) refreshAttachments(e);
     if (!selected && made[0] && entities.includes(made[0][0])) selectEntity(made[0][0]);
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     if (!v.cameras.active) v.focusAll(true);
