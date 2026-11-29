@@ -30,6 +30,8 @@ export interface SceneEntity {
   attachedTo?: number;
   /** In a scene file: the place in the list of the character a prop is attached to. */
   attachIndex?: number;
+  /** An attached prop held by one bone of the character (no bone of its own is the character's), the model's space into the bone's. */
+  attachBone?: { bone: string; offset: number[] };
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The name given in the hierarchy (absent: the class). */
