@@ -3,10 +3,12 @@
  * the button) puts one in front of the camera, and dragging one onto the view puts it where it is dropped.
  */
 import { open } from "@tauri-apps/plugin-dialog";
-import { addCustomContent, listCustomContent, listModels, refreshCustomContent, removeCustomContent, type CustomContent } from "../api";
+import { addCustomContent, gameIcon, listCustomContent, listModels, refreshCustomContent, removeCustomContent, type CustomContent } from "../api";
+import { icon as svgIcon } from "../icons";
+import { openMenu, type MenuItem } from "../viewer/popMenu";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { acceptedPath } from "../filePaths";
-import { filterProps, isCustomGame, parsePropPaths, propFolders, propGames, type PropEntry } from "./propList";
+import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, parsePropPaths, propFolders, propGames, SFM_LABEL, type GameFamily, type PropEntry } from "./propList";
 import { propThumbnail } from "./propThumbs";
 
 /** What a dragged tile carries: the model's path, for the view to read on drop. */
@@ -23,7 +25,7 @@ const MAX_TILES = 360;
 export function createPropPanel(root: HTMLElement, host: PropHost) {
   root.innerHTML = `<div class="propBar">
   <input class="text propSearch" placeholder="Search props…" spellcheck="false" />
-  <select class="propGame" title="Which game's props to list, or which folder of loose files (an addon, a map's content)"></select>
+  <button class="propGame" title="Which game's props to list, or which folder of loose files (an addon, a map's content)"></button>
   <button class="propRefresh" title="Look for newly downloaded or built props (Source Filmmaker's workshop, Garry's Mod's addons, tf/custom, your folders). This is also done when you come back to the window">↻</button>
   <button class="propFolderAdd" title="Add a folder of loose files with models and materials in it (an addon, a folder of props you made); its models are listed under its name. You can also drop the folder here">+ Folder</button>
   <button class="propFolderRemove" title="Take this folder away (the files stay where they are)" hidden>Remove</button>
@@ -36,7 +38,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
 <div class="itemFoot"><span class="propCount dim hint"></span></div>`;
   const search = root.querySelector<HTMLInputElement>(".propSearch")!;
   const add = root.querySelector<HTMLButtonElement>(".propAdd")!;
-  const gameBox = root.querySelector<HTMLSelectElement>(".propGame")!;
+  const gameBox = root.querySelector<HTMLButtonElement>(".propGame")!;
   const addFolder = root.querySelector<HTMLButtonElement>(".propFolderAdd")!;
   const refreshButton = root.querySelector<HTMLButtonElement>(".propRefresh")!;
   refreshButton.onclick = () => {
@@ -148,7 +150,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
 
   search.oninput = refresh;
   const chooseGame = () => {
-    entries = game === "*" ? all : all.filter((e) => e.game === game);
+    entries = game === "*" ? all : all.filter((e) => gameMatches(e.game, game));
     folder = "";
     refresh();
   };
@@ -156,12 +158,82 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     const mount = isCustomGame(game) ? mounts.get(game.slice(7)) : undefined;
     removeFolder.hidden = !mount || mount.auto;
   };
-  gameBox.onchange = () => {
-    game = gameBox.value;
+  /** Lists the props of a source (a game, an addon, a whole program's addons, or "*" for all). */
+  const chooseSource = (id: string) => {
+    game = id;
     try { localStorage.setItem("tf2workbench.propGame", game); } catch { /* not remembered */ }
+    drawGameButton();
     syncRemove();
     chooseGame();
   };
+
+  // the app icons of the games (Team Fortress 2's, Half-Life 2's, Source Filmmaker's, Garry's Mod's), read from their installs once
+  const icons = new Map<GameFamily, string | null>();
+  const iconOf = (family: GameFamily) => icons.get(family) ?? undefined;
+  const loadIcons = () => {
+    for (const family of ["tf2", "hl2", "sfm", "gmod"] as const) {
+      if (icons.has(family)) continue;
+      icons.set(family, null);
+      void gameIcon(family).then((buf) => {
+        icons.set(family, URL.createObjectURL(new Blob([buf], { type: "image/x-icon" })));
+        drawGameButton();
+      }).catch(() => undefined);
+    }
+  };
+
+  /** The list of sources: the games, then each program's addons in a list of their own (a few hundred of Garry's Mod's), then the folders. */
+  function gameMenu(): MenuItem[] {
+    const games = propGames(all);
+    const pick = (id: string) => () => chooseSource(id);
+    const items: MenuItem[] = games
+      .filter((g) => !isCustomGame(g.id))
+      .map((g) => ({ label: g.label, hint: String(g.count), image: iconOf(familyOf(g.id)), checked: undefined, run: pick(g.id) }));
+    const group = (family: GameFamily, label: string) => {
+      const members = games.filter((g) => familyOf(g.id) === family);
+      if (!members.length) return;
+      const total = members.reduce((n, g) => n + g.count, 0);
+      if (members.length === 1) {
+        items.push({ label, hint: String(total), image: iconOf(family), separator: items.length > 0, run: pick(members[0].id) });
+        return;
+      }
+      items.push({
+        label, hint: `${members.length} addons`, image: iconOf(family), separator: items.length > 0,
+        children: [
+          { label: `All of ${label}`, hint: String(total), image: iconOf(family), run: pick(`group:${family}`) },
+          ...members.sort((a, b) => addonName(a.id).localeCompare(addonName(b.id))).map((g, i) => ({ label: addonName(g.id), hint: String(g.count), separator: i === 0, run: pick(g.id) })),
+        ],
+      });
+    };
+    group("sfm", SFM_LABEL);
+    group("gmod", GMOD_LABEL);
+    const folders = games.filter((g) => familyOf(g.id) === "folder");
+    folders.forEach((g, i) => items.push({ label: g.id.slice(7), hint: String(g.count), icon: "folder", separator: i === 0, run: pick(g.id) }));
+    items.push({ label: "All", hint: String(all.length), separator: true, run: pick("*") });
+    return items;
+  }
+
+  /** The button shows the source that is listed: its icon and its name. */
+  function drawGameButton() {
+    const family = game === "*" ? null : game.startsWith("group:") ? (game.slice(6) as GameFamily) : familyOf(game);
+    const label = game === "*" ? "All" : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : familyOf(game) === "gmod" || familyOf(game) === "sfm" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
+    const count = game === "*" ? all.length : all.filter((e) => gameMatches(e.game, game)).length;
+    const image = family ? iconOf(family) : undefined;
+    const mark = document.createElement("span");
+    mark.className = "propGameIcon";
+    if (image) {
+      const img = document.createElement("img");
+      img.src = image;
+      img.alt = "";
+      gameBox.replaceChildren(img);
+    } else if (family === "folder") {
+      mark.innerHTML = svgIcon("folder");
+      gameBox.replaceChildren(...mark.childNodes);
+    } else gameBox.replaceChildren();
+    const text = document.createElement("span");
+    text.textContent = `${label} (${count}) ▾`;
+    gameBox.append(text);
+  }
+  gameBox.onclick = () => openMenu(gameBox, gameMenu());
   /** Mounts a folder of loose files and shows its models. */
   async function mountFolder(path: string) {
     try {
@@ -192,10 +264,10 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   root.addEventListener(FILE_DROP_EVENT, (e) => { const dropped = acceptedPath("folder", (e as CustomEvent<FileDropDetail>).detail.paths); if (dropped) void mountFolder(dropped); });
   function fillGames() {
     const games = propGames(all);
-    // a saved choice of a game the install lacks falls back to the first
-    if (game !== "*" && !games.some((g) => g.id === game)) game = games[0]?.id ?? "*";
-    gameBox.replaceChildren(...games.map((g) => new Option(`${g.label} (${g.count})`, g.id)), new Option(`All (${all.length})`, "*"));
-    gameBox.value = game;
+    // a saved choice of a game the install lacks (or a program none of whose addons are there) falls back to the first
+    if (game !== "*" && !all.some((e) => gameMatches(e.game, game))) game = games[0]?.id ?? "*";
+    loadIcons();
+    drawGameButton();
     gameBox.hidden = games.length < 2;
     syncRemove();
   }

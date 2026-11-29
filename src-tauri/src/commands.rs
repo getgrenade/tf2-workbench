@@ -397,6 +397,14 @@ pub fn list_custom_content(state: State<'_, AppState>) -> Result<Vec<CustomDto>,
     Ok(state.vpk()?.custom_mounts().into_iter().map(custom_dto).collect())
 }
 
+/// The app icon of a game the props browser lists (`tf2`, `hl2`, `sfm`, `gmod`), as an `.ico` file's bytes.
+#[tauri::command]
+pub async fn game_icon(state: State<'_, AppState>, game: String) -> Result<tauri::ipc::Response, String> {
+    let tf = state.vpk()?.game_root().map(|p| p.to_path_buf()).ok_or("no game folder")?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || source_formats::steam::game_icon(&tf, &game)).await.map_err(|e| e.to_string())?;
+    bytes.map(tauri::ipc::Response::new).ok_or_else(|| "no icon".to_string())
+}
+
 /// How Garry's Mod content is named in the props browser (each addon `Garry's Mod · <its title>`).
 const GMOD_LABEL: &str = "Garry's Mod";
 
