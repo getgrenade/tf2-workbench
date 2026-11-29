@@ -5,8 +5,11 @@ import { WEBSITE_LINEUP } from "../src/viewer/websiteLineupData.ts";
 
 test("the TF2 website lineup has the nine classes, each with its stock weapon and a pose", () => {
   assert.deepEqual(WEBSITE_LINEUP.map((c) => c.cls).sort(), ["demo", "engineer", "heavy", "medic", "pyro", "scout", "sniper", "soldier", "spy"]);
-  // the website's weapons: the Bat, Bottle, Fire Axe, Wrench, Bonesaw, Sniper Rifle, Minigun, Rocket Launcher and Revolver
-  assert.deepEqual(WEBSITE_LINEUP.map((c) => c.weapon).sort((a, b) => a! - b!), [0, 1, 2, 7, 8, 14, 15, 18, 24]);
+  // each with its stock weapon as the item list has them (the upgradeable ones): the Sniper Rifle, Fire Axe, Bat, Rocket Launcher, Wrench,
+  // Syringe Gun, Minigun, Bottle and Revolver
+  assert.deepEqual(Object.fromEntries(WEBSITE_LINEUP.map((c) => [c.cls, c.weapon])), { sniper: 201, pyro: 192, scout: 190, soldier: 205, engineer: 197, medic: 204, heavy: 202, demo: 191, spy: 210 });
+  // and the Demoman his grenade pill, in his left hand
+  assert.deepEqual(WEBSITE_LINEUP.flatMap((c) => (c.extras ?? []).map((x) => [c.cls, x.model, x.bone])), [["demo", "models/weapons/w_models/w_grenade_grenadelauncher.mdl", "bip_hand_L"]]);
   for (const c of WEBSITE_LINEUP) {
     assert.ok(c.rot.length > 50, c.cls);
     for (const [name, x, y, z, w] of c.rot) assert.ok(Math.abs(Math.hypot(x, y, z, w) - 1) < 1e-3, `${c.cls} ${name}`);

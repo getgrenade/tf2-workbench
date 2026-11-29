@@ -368,6 +368,11 @@ interface Entity {
   attachedTo?: number;
   /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
   tag?: string;
+  /**
+   * An attached prop none of whose bones are the character's (the website lineup's grenade pill): held by the character's bone `bone`,
+   * `offset` (column-major 4x4) taking the model's space into the bone's.
+   */
+  attachBone?: { bone: string; offset: number[] };
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The cosmetics browser's state (the full loadout, including items the class cannot wear right now). */
@@ -1922,6 +1927,8 @@ export function createViewTab(els: Els) {
   function attachProp(prop: Entity, host: Entity | null) {
     const before = hostOf(prop);
     prop.attachedTo = host?.id;
+    // (held by a bone of the one it was on: put on another, it goes by the bones they share)
+    prop.attachBone = undefined;
     applyListVisibility();
     if (before) refreshAttachments(before);
     if (host) refreshAttachments(host);
@@ -1943,7 +1950,7 @@ export function createViewTab(els: Els) {
       }
       const skin = p.team < data.skinCount ? p.team : 0;
       await ensureMaterials(data, skin);
-      out.push({ data, paint: tintRgb(p), skin, clip: null });
+      out.push({ data, paint: tintRgb(p), skin, clip: null, ...(p.attachBone ? { follow: p.attachBone } : {}) });
     }
     return out;
   }
@@ -4840,7 +4847,24 @@ export function createViewTab(els: Els) {
     for (const [e, entry] of made) v.placeActor(e.actor, entry.at[1], 0, depth + entry.at[0], 0);
     markTeams();
     renderEntities();
-    recordAdd("Add the TF2 website lineup", made.map(([e]) => ({ kind: "character" as const, id: String(e.id) })));
+    // what one holds besides its weapon (the Demoman's grenade pill): a prop of the scene, held by the bone of the hand
+    const extras: Entity[] = [];
+    for (const [host, entry] of made) {
+      for (const x of entry.extras ?? []) {
+        const prop = newEntity(v.addActor(), x.model.replace(/^models\//i, "").replace(/\.mdl$/i, ""), team);
+        prop.group = folder;
+        prop.attachedTo = host.id;
+        prop.attachBone = { bone: x.bone, offset: x.offset.slice() };
+        v.placeActor(prop.actor, entry.at[1], 0, depth + entry.at[0], 0);
+        entities.push(prop);
+        extras.push(prop);
+      }
+    }
+    if (extras.length) {
+      applyListVisibility();
+      renderEntities();
+    }
+    recordAdd("Add the TF2 website lineup", [...made.map(([e]) => e), ...extras].map((e) => ({ kind: "character" as const, id: String(e.id) })));
     for (const [e, entry] of made) {
       await show(e, e.cls, { seqName: "ref" });
       if (!entities.includes(e)) continue;
@@ -4850,6 +4874,9 @@ export function createViewTab(els: Els) {
       e.actor.usePose(pose);
       e.actor.endPose();
     }
+    // (the prop's own copy is hidden: it is drawn in the hand)
+    for (const p of extras) if (entities.includes(p)) await show(p, p.cls);
+    for (const [e] of made) if (extras.some((p) => p.attachedTo === e.id) && entities.includes(e)) refreshAttachments(e);
     if (!selected && made[0] && entities.includes(made[0][0])) selectEntity(made[0][0]);
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     if (!v.cameras.active) v.focusAll(true);
@@ -8910,6 +8937,7 @@ export function createViewTab(els: Els) {
         ...(e.tint !== undefined ? { tint: e.tint } : {}),
         ...(e.attachedTo !== undefined ? { attachedTo: e.attachedTo } : {}),
         ...(e.tag ? { tag: e.tag } : {}),
+        ...(e.attachBone ? { attachBone: e.attachBone } : {}),
         team: e.team,
         ...(e.name ? { name: e.name } : {}),
         ...(e.group ? { group: e.group } : {}),
@@ -8984,6 +9012,7 @@ export function createViewTab(els: Els) {
       e.tint = typeof s.tint === "number" && Number.isInteger(s.tint) && s.tint >= 0 && s.tint <= 0xffffff ? s.tint : undefined;
       e.attachedTo = typeof s.attachedTo === "number" ? s.attachedTo : undefined;
       e.tag = typeof s.tag === "string" && /^#[0-9a-f]{6}$/i.test(s.tag) ? s.tag.toLowerCase() : undefined;
+      e.attachBone = s.attachBone && typeof s.attachBone.bone === "string" && Array.isArray(s.attachBone.offset) && s.attachBone.offset.length === 16 && s.attachBone.offset.every((n) => typeof n === "number" && Number.isFinite(n)) ? { bone: s.attachBone.bone, offset: s.attachBone.offset.slice() } : undefined;
       e.name = s.name;
       e.group = s.group;
       e.hidden = s.hidden === true;
