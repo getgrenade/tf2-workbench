@@ -4,6 +4,7 @@ pub mod anim;
 pub mod binary;
 pub mod bsp;
 pub mod choreo;
+pub mod competitive_fixes;
 pub mod gma;
 pub mod itemcompile;
 pub mod propcompile;
