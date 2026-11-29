@@ -69,6 +69,9 @@ pub struct Settings {
     /// Screenshots: size relative to the view (1, 2 or 4) and whether the background is left out.
     pub screenshot_scale: u32,
     pub screenshot_transparent: bool,
+    /// With a map in the scene, the studio lights (the light rig) light the characters and props too, over the map's own light (off by
+    /// default: they are lit by the map alone, as the game lights them).
+    pub studio_lights_on_map: bool,
     /// Key and mouse bindings the user changed, by action id ("tool.move" -> "KeyW"); an action that is missing has its default,
     /// an empty string is no binding. The ids and the default bindings are in `src/hotkeys.ts`.
     pub hotkeys: BTreeMap<String, String>,
@@ -109,6 +112,7 @@ impl Default for Settings {
             selection_opacity: 0.85,
             screenshot_scale: 2,
             screenshot_transparent: true,
+            studio_lights_on_map: false,
             hotkeys: BTreeMap::new(),
         }
     }

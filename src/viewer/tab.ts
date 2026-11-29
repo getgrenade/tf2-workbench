@@ -2560,6 +2560,7 @@ export function createViewTab(els: Els) {
     v.setSelectionOpacity(s.selectionOpacity);
     v.setCameraSmoothing(s.cameraSmoothing);
     v.setOrbitInertia(s.orbitInertia);
+    v.studioLightsOnMap = s.studioLightsOnMap;
     v.cameras.restoreViewOnExit = s.restoreViewportOnCameraExit;
     v.setScrollStrength(s.scrollStrength);
     v.setBehindCamera(s.behindDistance, s.behindHeight, s.behindFov);
