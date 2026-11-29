@@ -151,7 +151,7 @@ impl Helper {
         self.frame_binary(Duration::from_secs(3))
     }
     fn send_step(&mut self,ticks:u32,cp:&[f64;12],boxes:&[[f64;18]],action:u32,flame:&[f64],colors:&[f64],instances:&[Vec<f64>],target:&[f64],binary:bool)->Result<(),String> {
-        if (!target.is_empty() && target.len()!=3) || target.iter().any(|v|!v.is_finite()) {return Err("Invalid beam target".into());}
+        if target.len()>15 || target.len()%3!=0 || target.iter().any(|v|!v.is_finite()) {return Err("Invalid beam target".into());}
         if instances.len()>32 || instances.iter().any(|row| row.len()!=13 || row.iter().any(|v| !v.is_finite()) || ![0.,1.,2.,3.].contains(&row[12])) {return Err("Invalid projectile particle instances".into());}
         if (!colors.is_empty() && colors.len()!=6) || colors.iter().any(|v| !v.is_finite() || *v<0. || *v>1.) { return Err("Invalid particle colors".into()); }
         if (!flame.is_empty() && flame.len()!=10) || flame.iter().any(|v|!v.is_finite() || v.abs()>100000.) {return Err("Invalid flame manager settings".into());}
