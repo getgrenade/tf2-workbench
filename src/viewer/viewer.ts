@@ -3139,7 +3139,9 @@ void main() {
     bulb.position.copy(this.center).addScaledVector(dir, this.radius * 1.9);
     bulb.scale.setScalar(this.radius * 0.03);
     ray.geometry.setFromPoints([bulb.position, this.center]);
-    this.lightingRenderer.update(rig, this.camera);
+    // on a map, what is in the scene is lit by the map where it stands (see applyActorWorldLights), not by the studio lights too
+    const onMap = !!this.world?.visible && !this.studioLightsOnMap;
+    this.lightingRenderer.update(onMap ? undefined : rig, this.camera);
     if (rig) {
       this.gizmo.visible = false;
     }
@@ -3294,6 +3296,8 @@ void main() {
    * the ambient cube (+X -X +Y -Y +Z -Z of the view) and the key light (direction toward it, colour); null: the light settings.
    */
   private worldLight: WorldLight | null = null;
+  /** With a map shown, the studio lights (the light rig) light the characters too (see the setting of that name). */
+  studioLightsOnMap = false;
   setWorldLight(light: WorldLight | null) {
     this.worldLight = light;
   }
