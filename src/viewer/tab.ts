@@ -354,6 +354,8 @@ interface Entity {
   applied: Equipped[];
   /** The picked weapon or taunt, as picked. */
   held: ItemInfo | null;
+  /** The weapons worn besides it (a shield, the Razorback, the Gunboats: one a slot), as picked. */
+  wornWeapons: ItemInfo[];
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
@@ -852,6 +854,7 @@ export function createViewTab(els: Els) {
       items: { loadout: [], activeId: null },
       applied: [],
       held: null,
+      wornWeapons: [],
       anim: newAnimState(),
       fx: defaultFx(),
       flex: new Map(),
@@ -1162,7 +1165,9 @@ export function createViewTab(els: Els) {
       }
     }
     // (a promo shot's weapon can be held for its pose and not drawn: see ShotSpec.weaponHidden)
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : loadout;
+    // (and the weapons worn besides the held one: a shield, the Razorback, worn as the cosmetics are)
+    const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: 0 }));
+    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : [...loadout, ...wornWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null) => {
       let data = models.get(path);
@@ -1544,6 +1549,12 @@ export function createViewTab(els: Els) {
     options: (weapon, card) => {
       if (weaponPopFor === weapon.id && !weaponPop?.hidden) closeWeaponPop();
       else openWeaponOptions(weapon, { under: card });
+    },
+    wornChanged: () => {
+      const e = selected;
+      if (!e) return;
+      e.wornWeapons = weapons.getWorn();
+      void applyLoadout(e, e.applied);
     },
     changed: (weapon, picked) => {
       const e = selected;
@@ -2686,6 +2697,7 @@ export function createViewTab(els: Els) {
     if (uiStale && e === selected) return;
     e.items = itemsUi.getState();
     e.held = weapons.getHeld();
+    e.wornWeapons = weapons.getWorn();
     e.flex = e.face?.showing() && e.heldFlex ? e.heldFlex : flex.state();
   }
 
@@ -3474,6 +3486,7 @@ export function createViewTab(els: Els) {
     bodyPicker?.sync();
     void warPaintUi.refresh();
     itemsUi.load(e.items);
+    weapons.loadWorn(e.wornWeapons);
     weapons.load(e.held);
     flex.restore(e.flex, models.get(modelPath(e)) ?? null);
     e.heldFlex = undefined;
@@ -4440,6 +4453,7 @@ export function createViewTab(els: Els) {
       e.unusuals = { ...source.unusuals };
       e.items = { loadout: source.items.loadout.map((x) => ({ ...x })), activeId: source.items.activeId };
       e.held = source.held;
+      e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
       if (source.killstreaks) e.killstreaks = new Map(source.killstreaks);
@@ -8533,6 +8547,7 @@ export function createViewTab(els: Els) {
         loadout: e.items.loadout.map((l) => ({ item: l.item.id, paint: l.paint?.id ?? null, style: l.style, ...(l.hidden ? { hidden: true } : {}), ...(l.skin !== undefined ? { skin: l.skin } : {}), ...(l.pose ? { pose: l.pose } : {}) })),
         activeItem: e.items.activeId,
         held: e.held?.id ?? null,
+        ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].map(([id, p]) => [id, { ...p }])) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
@@ -8618,6 +8633,7 @@ export function createViewTab(els: Els) {
       });
       e.items = { loadout, activeId: loadout.some((x) => x.item.id === s.activeItem) ? s.activeItem : loadout.at(-1)?.item.id ?? null };
       e.held = s.held !== null ? byId.get(s.held) ?? null : null;
+      e.wornWeapons = (s.wornWeapons ?? []).map((id) => byId.get(id)).filter((w): w is ItemInfo => !!w);
       e.killstreaks = s.killstreaks ? new Map(Object.entries(s.killstreaks).map(([id, k]) => [Number(id), k])) : undefined;
       e.spyMask = s.spyMask ?? null;
       e.warPaints = new Map(Object.entries(s.warPaints ?? {}).map(([id, p]) => [Number(id), { ...p }]));

@@ -45,6 +45,13 @@ pub struct ItemSound {
     pub looping: bool,
 }
 
+impl Item {
+    /// A weapon that is worn, not held (a wearable of a weapon slot: the Demoman's shields, the Razorback, the Gunboats, the Booties).
+    pub fn worn_weapon(&self) -> bool {
+        self.item_class.starts_with("tf_wearable") && matches!(self.slot.as_str(), "primary" | "secondary" | "melee")
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Item {
     /// Stock loadout item (`baseitem`), including its retained upgradeable equivalent.
@@ -870,13 +877,14 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
             let mut item = build_item(id, &resolved, names);
             item.prefabs = get_str(own, "prefab").map(|p| p.split_whitespace().map(str::to_ascii_lowercase).collect()).unwrap_or_default();
             let wearable = item.item_class.starts_with("tf_wearable") && !item.item_class.contains("_vm");
-            // (the Demoman's shields are wearables of the secondary slot: they hang on the arm whatever is in the hand, so they are cosmetics)
-            let cosmetic_slot = matches!(item.slot.as_str(), "head" | "misc") || item.item_class == "tf_wearable_demoshield";
+            let cosmetic_slot = matches!(item.slot.as_str(), "head" | "misc");
             // (an item can have its models only in its styles: the Tin Pot's two helmets)
             let has_model = item.model.is_some() || !item.per_class.is_empty() || item.styles.iter().any(|s| s.model.is_some() || !s.per_class.is_empty());
             if wearable && cosmetic_slot && has_model {
                 items.push(item);
-            } else if is_held_weapon(&item) {
+            } else if is_held_weapon(&item) || (wearable && has_model && matches!(item.slot.as_str(), "primary" | "secondary" | "melee")) {
+                // (and the weapons that are worn: the Demoman's shields, the Razorback, the Gunboats, the Booties, the Darwin's Danger
+                // Shield: a weapon of their slot, worn whatever is held; see `Item::worn_weapon`)
                 weapons.push(item);
             } else if item.slot == "taunt" && taunt_item(&mut item, &resolved) {
                 taunts.push(item);
