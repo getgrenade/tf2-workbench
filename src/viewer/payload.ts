@@ -285,6 +285,8 @@ export interface ItemStyleInfo {
 export interface ItemInfo {
   /** Stock loadout weapon, read from the game's baseitem schema designation. */
   baseItem?: boolean;
+  /** A weapon that is worn, not held (the Demoman's shields, the Razorback, the Gunboats): it goes on besides the held weapon. */
+  worn?: boolean;
   /** Pose parameters the item sets while held (`r_hand_grip: 16`), by lowercase name, in the parameter's own units. */
   poseParams: Record<string, number>;
   /** Models shown with the item: its backpack (`extra_wearable`) and attached parts. */
