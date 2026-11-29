@@ -289,6 +289,10 @@ struct Group {
     master_seq: Vec<usize>,
     master_anim: Vec<usize>,
     master_pose: Vec<usize>,
+    /// Where the model's external animation file (`.ani`, the HL2 models' `$animblocksize`) starts in `data`, which it is appended to,
+    /// and the start of each of its blocks in that file (block 0 is the model itself). Empty when the model keeps all its animation.
+    ani_base: usize,
+    anim_blocks: Vec<usize>,
 }
 
 impl Group {
@@ -361,8 +365,29 @@ fn parse_group_header(data: Vec<u8>) -> Result<(Group, Vec<String>)> {
         master_seq: Vec::new(),
         master_anim: Vec::new(),
         master_pose: Vec::new(),
+        ani_base: 0,
+        anim_blocks: Vec::new(),
     };
     Ok((group, includes))
+}
+
+/// Reads a model's external animation file (`studiohdr_t::szanimblockname`, `models/x.ani`, which HL2's models keep most of their
+/// animation in) onto the end of its data, and the start of each of its blocks (`mstudioanimblock_t::datastart`). A model without one,
+/// or whose file cannot be read, is left as it is (its animations then hold the reference pose, as before).
+fn attach_animation_blocks(vpk: &VpkSet, group: &mut Group) {
+    let d = &group.data;
+    if d.len() < 364 { return; }
+    let name_index = i32at(d, 348);
+    let count = i32at(d, 352);
+    let block_index = i32at(d, 356);
+    if name_index <= 0 || count <= 1 || count > 100_000 || block_index <= 0 { return; }
+    let name = cstr(d, name_index as usize).replace('\\', "/");
+    if name.is_empty() { return; }
+    let starts: Vec<usize> = (0..count as usize).map(|i| i32at(d, block_index as usize + i * 8).max(0) as usize).collect();
+    let Ok(ani) = vpk.read(&name) else { return };
+    group.ani_base = group.data.len();
+    group.data.extend_from_slice(&ani);
+    group.anim_blocks = starts;
 }
 
 /// An animatable model: the main MDL plus everything it `$includemodel`s, merged like the
@@ -465,7 +490,8 @@ impl AnimSet {
     }
 
     fn add_group(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool) -> Result<()> {
-        let (group, includes) = parse_group_header(data)?;
+        let (mut group, includes) = parse_group_header(data)?;
+        attach_animation_blocks(vpk, &mut group);
         let gi = self.groups.len();
         self.groups.push(group);
         self.append_sequences(gi);
@@ -1608,7 +1634,13 @@ impl AnimDesc<'_> {
         };
         match block {
             0 => Some(rel(self.base, index)),
-            _ => None, // -1 = needs recompile, >0 = external .ani block (unsupported)
+            // in the external .ani file (appended to the group's data): from the start of its block
+            b if b > 0 => {
+                let start = *self.grp.anim_blocks.get(b as usize)?;
+                let at = self.grp.ani_base + start + usize::try_from(index).ok()?;
+                (at < self.d().len()).then_some(at)
+            }
+            _ => None, // -1: needs recompiling
         }
     }
 }
