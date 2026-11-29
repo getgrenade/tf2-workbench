@@ -63,7 +63,14 @@ export function buildingCls(kind: BuildingKind, level: number, stage: BuildingSt
 }
 
 /** A `cls` holding a path is a building (or another prop); a bare name is a player class. */
-export const isBuildingCls = (cls: string) => cls.includes("/");
+/** The player classes' `cls` (their models' names under models/player). */
+const PLAYER_CLASSES = new Set(["scout", "soldier", "pyro", "demo", "heavy", "engineer", "medic", "sniper", "spy"]);
+
+/**
+ * Whether a `cls` is a model of its own (a building, a prop, an NPC) and not a player class or a robot. A model straight under
+ * models/ (`alyx`: the Half-Life 2 characters, a workshop model kept there) has no folder in its name, but is still no class.
+ */
+export const isBuildingCls = (cls: string) => cls.includes("/") || !(PLAYER_CLASSES.has(cls) || robotOf(cls));
 
 /** The model path of an entity's `cls`: a class under models/player, a robot under models/bots (see npcs.ts), a building at its own path. */
 export const classPath = (cls: string) => (isBuildingCls(cls) ? `models/${cls.split("#")[0]}.mdl` : `models/${robotOf(cls)?.model ?? `player/${cls}`}.mdl`);
