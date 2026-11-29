@@ -270,6 +270,9 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     let _ = vpk.mount_custom(&PathBuf::from(&tf_dir).join("custom"), true);
     // and the workshop items Source Filmmaker downloaded (each item a folder of models and materials, like an addon)
     for dir in source_formats::steam::sfm_workshop_dirs(&PathBuf::from(&tf_dir)) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
+    // and Garry's Mod's addons and workshop downloads (.gma archives, read in place)
+    let gmod_cache = gmod_cache_dir(&app);
+    for dir in source_formats::steam::gmod_dirs(&PathBuf::from(&tf_dir)) { vpk.mount_gmod(&dir, GMOD_LABEL, &gmod_cache); }
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
     state.set_vpk(vpk);
     Ok(IndexDto {
@@ -394,18 +397,29 @@ pub fn list_custom_content(state: State<'_, AppState>) -> Result<Vec<CustomDto>,
     Ok(state.vpk()?.custom_mounts().into_iter().map(custom_dto).collect())
 }
 
+/// How Garry's Mod content is named in the props browser (each addon `Garry's Mod · <its title>`).
+const GMOD_LABEL: &str = "Garry's Mod";
+
+/// Where Garry's Mod's older workshop downloads (LZMA `.bin`) are unpacked to, once.
+fn gmod_cache_dir(app: &tauri::AppHandle) -> PathBuf {
+    use tauri::Manager;
+    app.path().app_cache_dir().map(|d| d.join("gmod")).unwrap_or_else(|_| std::env::temp_dir().join("tf2-workbench-gmod"))
+}
+
 /// Reads the folders of loose files again (the game's custom folder, Source Filmmaker's workshop items, the folders the user mounted): what
 /// was downloaded or built since is found. Returns whether anything changed (an item more or less, files more or less).
 #[tauri::command]
 pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
     let vpk = state.vpk()?;
     let saved = saved_custom_content(&app);
+    let gmod_cache = gmod_cache_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let sum = |v: &source_formats::VpkSet| v.custom_mounts().iter().map(|m| (m.name.clone(), m.files)).collect::<Vec<_>>();
         let before = sum(&vpk);
         if let Some(tf) = vpk.game_root().map(|p| p.to_path_buf()) {
             let _ = vpk.mount_custom(&tf.join("custom"), true);
             for dir in source_formats::steam::sfm_workshop_dirs(&tf) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
+            for dir in source_formats::steam::gmod_dirs(&tf) { vpk.mount_gmod(&dir, GMOD_LABEL, &gmod_cache); }
         }
         for dir in saved { let _ = vpk.mount_custom(&dir, false); }
         sum(&vpk) != before
