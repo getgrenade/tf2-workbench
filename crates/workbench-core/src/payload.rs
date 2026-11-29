@@ -379,6 +379,11 @@ struct SeqJson {
     /// Not the game's: an unofficial pose shipped with the program (see `source_formats::unofficial_poses`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unofficial: bool,
+    /// What an unofficial pose comes with: the weapon held (an item id) and the items worn with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weapon: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    worn: Vec<u32>,
 }
 
 #[derive(Serialize)]
@@ -410,11 +415,11 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), unofficial: set.is_unofficial(s.index) } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), unofficial: set.is_unofficial(s.index), weapon: None, worn: Vec::new() } })
             // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
-            .chain(set.pose_holds().into_iter().enumerate().map(|(k, (name, seq, _))| {
+            .chain(set.pose_holds().into_iter().enumerate().map(|(k, (hold, seq))| {
                 let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
-                SeqJson { index: set.num_sequences() + k, name, frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, unofficial: true }
+                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, unofficial: true, weapon: hold.weapon, worn: hold.worn.to_vec() }
             }))
             .collect(),
         pose_params: set
@@ -496,6 +501,9 @@ struct ItemJson<'a> {
     bodygroups: &'a std::collections::BTreeMap<String, i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wm_bodygroup: Option<[i32; 2]>,
+    /// A weapon that is worn, not held (a shield, the Razorback): it goes on besides the held weapon.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    worn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     skin_red: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -615,6 +623,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         image: i.image.as_deref(),
         bodygroups: &i.bodygroups,
         wm_bodygroup: i.wm_bodygroup,
+        worn: i.worn_weapon(),
         skin_red: i.skin_red,
         skin_blu: i.skin_blu,
         equip_regions: &i.equip_regions,

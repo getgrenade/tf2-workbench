@@ -225,6 +225,9 @@ export interface SequenceInfo {
   groundSpeed?: number;
   /** Not the game's: an unofficial pose shipped with the program (AndyO's revival of the WAR! update's item preview poses). */
   unofficial?: boolean;
+  /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
+  weapon?: number;
+  worn?: number[];
 }
 
 export interface PoseParamInfo {
@@ -287,6 +290,8 @@ export interface ItemStyleInfo {
 export interface ItemInfo {
   /** Stock loadout weapon, read from the game's baseitem schema designation. */
   baseItem?: boolean;
+  /** A weapon that is worn, not held (the Demoman's shields, the Razorback, the Gunboats): it goes on besides the held weapon. */
+  worn?: boolean;
   /** Pose parameters the item sets while held (`r_hand_grip: 16`), by lowercase name, in the parameter's own units. */
   poseParams: Record<string, number>;
   /** Models shown with the item: its backpack (`extra_wearable`) and attached parts. */
