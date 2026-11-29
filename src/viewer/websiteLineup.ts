@@ -7,6 +7,8 @@ import type { PoseData } from "./poseRig";
 export interface LineupClass {
   /** The class model (`scout`). */
   cls: string;
+  /** One of a class's poses of a set that has more than one (the Spy's main menu pose: "revolver", "knife"). */
+  variant?: string;
   /** The stock weapon it holds (an item id). */
   weapon: number | null;
   /** Where it stands in the row, in Source units from the middle: forward toward the camera (x), and across to its right (y). */
