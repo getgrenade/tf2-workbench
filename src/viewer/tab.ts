@@ -2652,6 +2652,11 @@ export function createViewTab(els: Els) {
       }
       models.set(path, data);
     }
+    // a merc with a body of its own still has its class's model at hand: the items are fitted, posed and grouped by the class's skeleton
+    const classModel = classPath(cls);
+    if (e.body && classModel !== path && !models.has(classModel)) {
+      try { models.set(classModel, parsePayload(await loadModel(classModel))); } catch { /* (the body alone is drawn) */ }
+    }
     await ensureClassMaterials(e, data);
     await ensureGroupMaterials(e, { ...e.bodyItems, ...Object.fromEntries(e.bodyManual) }); // the models body groups switch on, from a restored scene
     if (token !== e.showToken || !entities.includes(e)) return; // a newer selection superseded this one
