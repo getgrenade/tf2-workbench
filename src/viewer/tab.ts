@@ -102,7 +102,7 @@ import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
-import { newestFirst, itemMaterialOverride, itemModelFor, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData } from "./payload";
+import { newestFirst, itemMaterialOverride, itemModelFor, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -744,6 +744,9 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
+    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
+    if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
     if (!settings().autoStockWeapon || isBuildingCls(e.cls) || (e.held && !e.autoHeld)) return;
     const game = gameClassOf(e.cls);
     const db = await loadItemDb();
@@ -754,6 +757,33 @@ export function createViewTab(els: Els) {
     e.autoHeld = !!stock;
     if (e === selected) weapons.load(stock);
     await applyLoadout(e, e.applied); // (the sequence picked stays: no idle is switched to)
+  }
+  /**
+   * Puts an unofficial pose's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
+   * puts away) and the ones it wears (in place of the worn weapons of their slots). A pose of none empties the hands of a stand-in.
+   */
+  async function holdPoseWeapons(e: Entity, pose: SequenceInfo) {
+    const db = await loadItemDb();
+    const game = gameClassOf(e.cls);
+    const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
+    const weapon = pose.weapon !== undefined ? byId(pose.weapon) : null;
+    const worn = (pose.worn ?? []).map(byId).filter((w): w is ItemInfo => !!w);
+    if (weapon) {
+      e.held = weapon;
+      e.autoHeld = true;
+    } else if (e.autoHeld) {
+      e.held = null;
+      e.autoHeld = false;
+    }
+    if (worn.length) {
+      const slots = new Set(worn.map((w) => slotForClass(w, game)));
+      e.wornWeapons = [...e.wornWeapons.filter((w) => !(itemUsableBy(w, game) && slots.has(slotForClass(w, game)))), ...worn];
+    }
+    if (e === selected) {
+      weapons.loadWorn(e.wornWeapons);
+      weapons.load(e.held);
+    }
+    await applyLoadout(e, e.applied); // (the pose picked stays: no idle is switched to)
   }
   const flex = createFlexUi(els.flex, (globals) => {
     selected?.actor.setFlexControllers(globals);

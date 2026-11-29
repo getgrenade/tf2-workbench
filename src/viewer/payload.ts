@@ -223,6 +223,9 @@ export interface SequenceInfo {
   onClock?: boolean;
   /** Not the game's: an unofficial pose shipped with the program (AndyO's revival of the WAR! update's item preview poses). */
   unofficial?: boolean;
+  /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
+  weapon?: number;
+  worn?: number[];
 }
 
 export interface PoseParamInfo {
