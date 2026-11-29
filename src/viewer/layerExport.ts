@@ -155,7 +155,7 @@ vec4 lookLayer(vec4 scene, vec2 su, vec2 uv) {
   vec3 u3 = mix(t3, uVigColor, vig);
   float line = 0.5 + 0.5 * cos(uv.y * uScan.y * 6.2831853);
   vec3 u4 = u3 * (1.0 - uScan.x * 0.9 * pow(line, 1.5) * cover);
-  vec2 cell = floor(uv * uLookRes / (uGrain.y * max(uLookRes.y, 1.0) / 1080.0));
+  vec2 cell = floor(uv * uLookRes / max(uGrain.y * max(uLookRes.y, 1.0) / 1080.0, 1.0)) + grainOffset(uGrainSeed);
   vec3 n = vec3(lookHash(cell + 17.0), lookHash(cell + 53.0), lookHash(cell + 91.0));
   n = (uGrain.w > 0.5 ? n : vec3(n.x)) * 2.0 - 1.0;
   float gw = mix(1.0, 1.0 - dot(pow(max(u4, 0.0), vec3(1.0 / 2.2)), vec3(0.2126, 0.7152, 0.0722)), uGrain.z);

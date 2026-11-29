@@ -61,7 +61,7 @@ import { FOG_GLSL, MAX_FOGS, applyFogUniforms, type FogState } from "./fog";
 import { paintBackdrop, type Backdrop as BackdropState } from "./promo";
 import { AO_APPLY_GLSL, DEFAULT_AO, aoTintRgb, type AoState } from "./aoMath";
 import { AoPass } from "./aoPass";
-import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, type LookStates } from "./look";
+import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, grainSeed, type LookStates } from "./look";
 import { DofPass, MotionAccumulator, subframeOffsets } from "./lookPasses";
 import { FloorReflection } from "./floorReflection";
 import { DEFAULT_RIM_LIGHT, MAX_RIM_LIGHTS, parseRimLight, type RimLightState } from "./rimLight";
@@ -938,6 +938,8 @@ void main() {
       this.updateFogWorld(floorY, now / 1000);
       this.updateAo();
       this.onPostRender();
+      // (animated grain: a new grain every so often, by the clock the scene runs on, a video's too)
+      this.lookUniforms.uGrainSeed.value = grainSeed(this.look.grain, now);
       this.updateLook();
       this.renderer.render(this.presentScene, this.presentCamera);
     };
