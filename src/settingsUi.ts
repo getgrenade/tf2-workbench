@@ -134,7 +134,7 @@ export async function createSettingsUi(root: HTMLElement) {
   }
 
   /** A number setting with a scrubbable field. */
-  function numberRow(key: "behindDistance" | "behindHeight" | "behindFov", label: string, description: string, min: number, max: number, step: number, drag: number): HTMLElement {
+  function numberRow(key: "behindDistance" | "behindHeight" | "behindFov" | "firstPersonFov", label: string, description: string, min: number, max: number, step: number, drag: number): HTMLElement {
     const input = document.createElement("input");
     input.type = "number"; input.className = "settingNumber";
     input.min = String(min); input.max = String(max); input.step = String(step);
@@ -156,6 +156,7 @@ export async function createSettingsUi(root: HTMLElement) {
     numberRow("behindDistance", "Distance", "How far back the camera behind a followed character is, in the character's heights (1.6: over its shoulders, the character most of the view).", .3, 8, .1, .01),
     numberRow("behindHeight", "Vertical offset", "How much higher (or lower, below 0) than the character's spine the camera behind it looks, in units.", -100, 100, 1, .5),
     numberRow("behindFov", "Field of view", "The horizontal field of view of the camera behind a followed character, in degrees (TF2's own third person: 90). While you follow from behind, the World field of view slider changes it too.", 10, 120, 1, .2),
+    numberRow("firstPersonFov", "First-person field of view", "The horizontal field of view from a followed character's own eyes (first person), in degrees. While you look from its eyes, the World field of view slider changes it too; the view's own comes back when you stop.", 10, 120, 1, .2),
   ];
 
   function scaleRow(): HTMLElement {
@@ -277,7 +278,7 @@ export async function createSettingsUi(root: HTMLElement) {
   const builders: Record<SectionId, () => HTMLElement[]> = {
     general: () => [aboutGroup(), group("", ...toggles("general"))],
     interface: () => [group("Size", scaleRow()), group("Style", templateRow(), fontRow()), createThemeSection(), group("Display", ...toggles("interface"))],
-    viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 2), scrollRow()), group("Follow from behind", ...behindRows()), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(2))],
+    viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 2), scrollRow()), group("Follow camera", ...behindRows()), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(2))],
     hotkeys: () => [createHotkeysSection()],
     rigs: () => [createRigSettings()],
     storage: () => [cacheGroup()],

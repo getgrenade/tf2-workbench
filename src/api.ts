@@ -30,6 +30,8 @@ export interface Settings {
   behindDistance: number;
   behindHeight: number;
   behindFov: number;
+  /** The horizontal field of view from a followed character's own eyes (first person), in degrees. */
+  firstPersonFov: number;
   /** Start with the scene of the last session. */
   restoreLastScene: boolean;
   confirmCloseScene: boolean;

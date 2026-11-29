@@ -3578,15 +3578,24 @@ void main() {
   setFov(degrees: number) {
     // (while the view follows a character from behind, the field of view is that camera's own)
     if (this.followState?.mode === "behind") { this.behindFovX = degrees; this.onBehindFov(degrees); }
+    else if (this.followState?.mode === "first") { this.firstFovX = degrees; this.onFirstFov(degrees); }
     else this.fovX = degrees;
     this.resize();
   }
   /** The horizontal field of view in use: the view's, or the camera behind a followed character's own. */
-  get fovSetting(): number { return this.followState?.mode === "behind" || this.followState?.mode === "first" ? this.behindFovX : this.fovX; }
+  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.followState?.mode === "first" ? this.firstFovX : this.fovX; }
   /** The view's own horizontal field of view (not the one behind a followed character). */
   get viewFov(): number { return this.fovX; }
   /** The field of view of the camera behind a followed character (horizontal degrees; TF2's own is 90). */
   private behindFovX = 75;
+  /** The field of view from a followed character's own eyes (first person: horizontal degrees). */
+  private firstFovX = 65;
+  /** The first-person field of view was changed (to keep it). */
+  onFirstFov: (degrees: number) => void = () => {};
+  setFirstPersonFov(fov: number) {
+    this.firstFovX = fov;
+    if (this.followState?.mode === "first") this.resize();
+  }
   /** The field of view behind a followed character was changed (to keep it). */
   onBehindFov: (degrees: number) => void = () => {};
 
