@@ -368,10 +368,6 @@ interface Entity {
   attachedTo?: number;
   /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
   tag?: string;
-  /**
-   * An attached prop none of whose bones are the character's (the website lineup's grenade pill): held by the character's bone `bone`,
-   * `offset` (column-major 4x4) taking the model's space into the bone's.
-   */
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The cosmetics browser's state (the full loadout, including items the class cannot wear right now). */
