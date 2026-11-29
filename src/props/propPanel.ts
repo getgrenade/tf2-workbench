@@ -24,7 +24,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   root.innerHTML = `<div class="propBar">
   <input class="text propSearch" placeholder="Search props…" spellcheck="false" />
   <select class="propGame" title="Which game's props to list, or which folder of loose files (an addon, a map's content)"></select>
-  <button class="propRefresh" title="Look for newly downloaded or built props (Source Filmmaker's workshop, tf/custom, your folders). This is also done when you come back to the window">↻</button>
+  <button class="propRefresh" title="Look for newly downloaded or built props (Source Filmmaker's workshop, Garry's Mod's addons, tf/custom, your folders). This is also done when you come back to the window">↻</button>
   <button class="propFolderAdd" title="Add a folder of loose files with models and materials in it (an addon, a folder of props you made); its models are listed under its name. You can also drop the folder here">+ Folder</button>
   <button class="propFolderRemove" title="Take this folder away (the files stay where they are)" hidden>Remove</button>
   <button class="propAdd" title="Put the selected prop in front of the camera (or double-click it)" disabled>Add</button>
