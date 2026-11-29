@@ -110,7 +110,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { bakeClip, blendingTaunts, createAnimUi, newAnimState, type AnimEls, type AnimState } from "./animUi";
+import { WEBSITE_POSE_NAME, bakeClip, blendingTaunts, createAnimUi, newAnimState, websitePoseOf, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type LightState, type PointLightState } from "./viewer";
@@ -744,6 +744,17 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    // the TF2 website pose comes with the class's weapon of the picture
+    const website = sequence === WEBSITE_POSE_NAME ? websitePoseOf(modelPath(e)) : null;
+    if (website && !isBuildingCls(e.cls)) {
+      const db = await loadItemDb();
+      const weapon = website.weapon !== null ? db.weapons.find((w) => w.id === website.weapon && itemUsableBy(w, gameClassOf(e.cls))) ?? null : null;
+      e.held = weapon;
+      e.autoHeld = !!weapon;
+      if (e === selected) weapons.load(weapon);
+      await applyLoadout(e, e.applied); // (the pose picked stays)
+      return;
+    }
     if (!settings().autoStockWeapon || isBuildingCls(e.cls) || (e.held && !e.autoHeld)) return;
     const game = gameClassOf(e.cls);
     const db = await loadItemDb();

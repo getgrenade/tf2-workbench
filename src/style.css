@@ -132,6 +132,8 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .panel input.text { width: 100%; height: var(--ui-h); padding: 0 6px; margin: 6px 0 4px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--ui-radius); }
 .panel select[size] { width: 100%; padding: 2px; font: 11px Consolas, monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
 .panel select[size] option { padding: 1px 4px; }
+/* a pose the program adds to a model's list (the TF2 website pose) */
+.panel select[size] option.special { color: #e8b04a; }
 .panel label.inline { display: inline; margin: 0 0 0 4px; }
 .panel input[type="range"] { width: 100%; accent-color: var(--dim); }
 .panel h3 span { display: flex; gap: 4px; }

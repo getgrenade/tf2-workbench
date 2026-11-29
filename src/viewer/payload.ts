@@ -221,6 +221,8 @@ export interface SequenceInfo {
   window?: [number, number];
   /** The game runs it on its own clock (an autoplay or real-time sequence): a worn item's idle that never stops. */
   onClock?: boolean;
+  /** A pose the program adds to the list, not one of the model's (the TF2 website pose): what it is, for its tooltip. */
+  special?: string;
 }
 
 export interface PoseParamInfo {
