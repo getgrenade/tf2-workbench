@@ -331,6 +331,8 @@ interface SavedAnimation {
 interface Entity {
   /** The war paint of each weapon the character has held, by item id: each weapon keeps its own, whatever the others have. */
   warPaints?: Map<number, WarPaint>;
+  /** Each weapon's unusual effect (item id: effect id), shown while it is held. */
+  weaponUnusuals?: Map<number, number>;
   /** The weapon held as each class (by game class; null: empty hands), so switching class and back brings the weapon back. */
   heldByClass?: Map<string, number | null>;
   /** The war paint's skin on the held weapon now, with what it was made from. */
@@ -1105,7 +1107,9 @@ export function createViewTab(els: Els) {
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
       ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
     const chosen = e.unusuals;
-    const settings: UnusualSettings = { ...chosen, ...(own.length ? { items: own } : {}) };
+    const weaponEffect = e.held ? e.weaponUnusuals?.get(e.held.id) : undefined;
+    const settings: UnusualSettings = { ...chosen, ...(own.length ? { items: own } : {}),
+      ...(weaponEffect && e.held && !e.weaponHidden ? { weaponEffect, weaponItem: e.held.id, weaponSuffix: e.held.particleSuffix ?? "" } : {}) };
     e.unusualError = "";
     try { await viewer.setUnusuals(e.actor, settings, restart); }
     catch (err) {
@@ -1380,7 +1384,7 @@ export function createViewTab(els: Els) {
     void syncConditions(e);
     refreshTextures(); // (the panel lists every character's models, not only the selected one's)
     if (e === selected) renderJiggles();
-    if (e === selected) { refreshFestive(); refreshPackOnly(); }
+    if (e === selected) { refreshFestive(); refreshPackOnly(); refreshWeaponUnusual(); }
     if (imported) {
       const target = modelPath(e);
       if (e.anim.modelPath !== imported.animation || e.anim.targetPath !== target) {
@@ -1484,7 +1488,7 @@ export function createViewTab(els: Els) {
     if (!weaponPop) return;
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
-    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length) return closeWeaponPop();
+    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon)) return closeWeaponPop();
     if (weaponPopTitle) weaponPopTitle.textContent = weapon.displayName;
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
@@ -1492,6 +1496,7 @@ export function createViewTab(els: Els) {
     refreshKillstreak();
     refreshFestive();
     refreshPackOnly();
+    refreshWeaponUnusual();
     weaponPop.hidden = false;
     weaponPopFor = weapon.id;
     const place = () => {
@@ -3939,6 +3944,46 @@ export function createViewTab(els: Els) {
       void applyLoadout(t, t.applied);
     }
   };
+  // --- the held weapon's unusual effect (next to its war paint): the game's weapon effects, each made for the kind of weapon ---
+  const weaponUnusualSection = document.getElementById("weaponUnusualSection");
+  const weaponUnusualPicker = document.getElementById("unusualWeapon") as HTMLSelectElement | null;
+  const weaponUnusualClear = document.getElementById("unusualWeaponClear") as HTMLButtonElement | null;
+  /** Whether a weapon can show an unusual effect: a held weapon of a class's (not a taunt, a building or a wearable). */
+  function canWeaponUnusual(weapon: ItemInfo) {
+    return ["primary", "secondary", "melee", "pda", "pda2"].includes(weapon.slot);
+  }
+  function refreshWeaponUnusual() {
+    if (!weaponUnusualSection || !weaponUnusualPicker) return;
+    const weapon = selected?.held;
+    const can = !!weapon && canWeaponUnusual(weapon);
+    weaponUnusualSection.hidden = !can;
+    if (!can) return;
+    if (!unusualCatalog.length) void loadUnusualCatalog().then(() => refreshWeaponUnusual());
+    const effects = unusualCatalog.filter((x) => x.kind === "weapon").sort((a, b) => a.id - b.id);
+    const value = String(selected!.weaponUnusuals?.get(weapon!.id) ?? "");
+    if (weaponUnusualPicker.options.length !== effects.length + 1) {
+      weaponUnusualPicker.replaceChildren(new Option("None", ""), ...effects.map((x) => {
+        const o = new Option(x.name, String(x.id));
+        o.disabled = !x.file;
+        o.title = x.file ? `#${x.id}` : "Its particles are not installed";
+        return o;
+      }));
+    }
+    weaponUnusualPicker.value = value;
+    if (weaponUnusualClear) weaponUnusualClear.disabled = !value;
+  }
+  const setWeaponUnusual = (value: string) => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      t.weaponUnusuals ??= new Map();
+      if (value) t.weaponUnusuals.set(weapon.id, Number(value)); else t.weaponUnusuals.delete(weapon.id);
+      void applyUnusuals(t);
+    }
+    refreshWeaponUnusual();
+  };
+  if (weaponUnusualPicker) weaponUnusualPicker.onchange = () => setWeaponUnusual(weaponUnusualPicker.value);
+  if (weaponUnusualClear) weaponUnusualClear.onclick = () => setWeaponUnusual("");
 
   // --- the Festivized switch of the Weapons panel: shown while the held weapon can take a Festivizer ---
   const festiveRow = document.getElementById("weaponFestive");
@@ -4852,6 +4897,7 @@ export function createViewTab(els: Els) {
       if (source.festive) e.festive = new Set(source.festive);
       if (source.packOnly) e.packOnly = new Set(source.packOnly);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
+      if (source.weaponUnusuals) e.weaponUnusuals = new Map(source.weaponUnusuals);
       if (source.killstreaks) e.killstreaks = new Map(source.killstreaks);
       e.flex = new Map(source.flex);
       e.fx = { ...source.fx };
@@ -9023,6 +9069,7 @@ export function createViewTab(els: Els) {
         ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].map(([id, p]) => [id, { ...p }])) } : {}),
+        ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
         ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
@@ -9115,6 +9162,7 @@ export function createViewTab(els: Els) {
       e.killstreaks = s.killstreaks ? new Map(Object.entries(s.killstreaks).map(([id, k]) => [Number(id), k])) : undefined;
       e.spyMask = s.spyMask ?? null;
       e.warPaints = new Map(Object.entries(s.warPaints ?? {}).map(([id, p]) => [Number(id), { ...p }]));
+      e.weaponUnusuals = s.weaponUnusuals ? new Map(Object.entries(s.weaponUnusuals).map(([id, v]) => [Number(id), v])) : undefined;
       // (a scene from before each weapon kept its own: its one war paint was the held weapon's)
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));

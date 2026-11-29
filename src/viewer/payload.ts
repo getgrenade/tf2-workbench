@@ -300,6 +300,8 @@ export interface ItemInfo {
   extraModels: string[];
   /** What a Festivizer adds to the weapon (its lights); absent when it can't be festivized. */
   festiveModels?: string[];
+  /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
+  particleSuffix?: string;
   /** `anim_slot` (uppercase): the animation set a weapon uses (`MELEE_ALLCLASS`, `ITEM1`, ...); empty = by slot. */
   animSlot: string;
   /** Per-class slot overrides (`engineer: "primary"` for the shotgun family). */

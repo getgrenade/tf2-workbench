@@ -483,6 +483,8 @@ struct ParticleJson<'a> {
 #[serde(rename_all = "camelCase")]
 struct ItemJson<'a> {
     anim_slot: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    particle_suffix: &'a str,
     base_item: bool,
     pose_params: &'a std::collections::BTreeMap<String, f32>,
     extra_models: &'a [String],
@@ -613,6 +615,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         display_name: &i.display_name,
         slot: &i.slot,
         anim_slot: &i.anim_slot,
+        particle_suffix: &i.particle_suffix,
         base_item: i.base_item,
         pose_params: &i.pose_params,
         extra_models: &i.extra_models,
