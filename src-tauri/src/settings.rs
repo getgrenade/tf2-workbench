@@ -33,6 +33,8 @@ pub struct Settings {
     pub behind_distance: f32,
     pub behind_height: f32,
     pub behind_fov: f32,
+    /// The horizontal field of view from a followed character's own eyes (first person), in degrees.
+    pub first_person_fov: f32,
     /// Start with the scene of the last session (characters, loadouts, camera, lights) instead of a single Soldier (on by default).
     pub restore_last_scene: bool,
     /// Ask before closing a scene tab (on by default).
@@ -92,6 +94,7 @@ impl Default for Settings {
             behind_distance: 1.6,
             behind_height: 0.0,
             behind_fov: 75.0,
+            first_person_fov: 65.0,
             restore_last_scene: true,
             confirm_close_scene: true,
             allow_overlapping_cosmetics: false,
