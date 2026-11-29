@@ -3,6 +3,8 @@ import { resetNativeParticles, startNativeParticles, stepNativeParticles, stopNa
 import type { ParticleDefinition } from "./pcf";
 import type { ParticleRenderSource, RenderParticle } from "./simulation";
 
+/** Whether the particle helper takes control points 2 to 5 (undefined: not tried yet). */
+let multiPoints: boolean | undefined;
 let documentGeneration: Promise<number> | null = null;
 
 /** Source MatrixVectors: X = forward, -Y = right, Z = up. */
@@ -97,16 +99,34 @@ export class NativeSimulation {
     // A webview reload has no reliable async unload callback. Reap its helpers before starting new ones.
     documentGeneration ??= resetNativeParticles().catch((error) => { documentGeneration = null; throw error; });
     const generation = await documentGeneration;
-    const start = await startNativeParticles(nativeControlPoint(cp()), generation, file, system, boxes(), refire, slots, seed);
+    let start = await startNativeParticles(nativeControlPoint(cp()), generation, file, system, boxes(), refire, slots, seed);
     if (!start) return null;
+    // More than one control point after the first (a weapon unusual effect's unusual_1..5) needs a helper built since it took them: an
+    // older one quits on them. Tried once, with a step of no time; when it fails the effect runs on a fresh helper with control point 1 only.
+    let points = target;
+    if (target().length > 3 && multiPoints !== true) {
+      if (multiPoints === undefined) {
+        try {
+          await stepNativeParticles(start.handle, 0, nativeControlPoint(cp()), boxes(), 0, flame, colors, instances(), target(), floor());
+          multiPoints = true;
+        } catch (error) {
+          multiPoints = false;
+          console.warn("The particle helper takes one extra control point only (rebuild native/particle-probe for weapon effects' others):", error);
+          void stopNativeParticles(start.handle).catch(() => {});
+          start = await startNativeParticles(nativeControlPoint(cp()), generation, file, system, boxes(), refire, slots, seed);
+          if (!start) return null;
+        }
+      }
+      if (multiPoints === false) points = () => target().slice(0, 3);
+    }
     try {
       const nodes = start.nodes.map((frame) => {
         const definition = definitions.get(frame.name);
         if (!definition) throw new Error(`Native particle system missing from PCF: ${frame.name}`);
         const node = new NativeRenderNode(definition, frame.capacity); node.apply(frame); return node;
       });
-      return new NativeSimulation(start.handle, nodes, cp, boxes, onError, flame, colors, instances,target,floor);
-    } catch (error) { await stopNativeParticles(start.handle); throw error; }
+      return new NativeSimulation(start.handle, nodes, cp, boxes, onError, flame, colors, instances, points, floor);
+    } catch (error) { await stopNativeParticles(start!.handle); throw error; }
   }
 
   *walk() { yield* this.nodes; }
