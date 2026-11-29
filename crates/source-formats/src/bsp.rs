@@ -1913,6 +1913,11 @@ pub struct MapMaterial {
 /// The most frames of an animated map texture kept.
 const MAP_ANIMATION_FRAMES: usize = 64;
 
+/// The cubemap nearest a point (an index into `cubemaps`), as the engine gives a model the one nearest its lighting origin.
+pub fn nearest_cubemap(cubemaps: &[[i32; 3]], at: [f32; 3]) -> Option<usize> {
+    cubemaps.iter().enumerate().map(|(i, c)| (i, (0..3).map(|k| (c[k] as f32 - at[k]).powi(2)).sum::<f32>())).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+}
+
 /// The parameters of a map material the viewer reads.
 const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$translucent", "$alphatest", "$alphatestreference", "$additive", "$nocull", "$color", "$color2", "$fogcolor", "$basetexturetransform",
@@ -1927,7 +1932,15 @@ const MAP_MATERIAL_PARAMS: &[&str] = &[
 /// The biggest face of a material's cubemap (reflections are blurry).
 const CUBE_FACE: u32 = 128;
 
-pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32) -> std::result::Result<MapMaterial, String> {
+/// Whether a map material reflects "the cubemap of the level" (`$envmap env_cubemap`): the engine gives a model's the cubemap nearest
+/// where it stands (the map's own faces have a patch material naming theirs).
+pub fn reflects_level_cubemap(vpk: &crate::VpkSet, name: &str) -> bool {
+    let path = format!("materials/{}.vmt", name.trim_start_matches('/').trim_end_matches(".vmt"));
+    crate::vmt::load(vpk, &path).is_ok_and(|vmt| vmt.get("$envmap").is_some_and(|e| e.trim().eq_ignore_ascii_case("env_cubemap")))
+}
+
+/// A map material, with `level_cubemap` the cubemap its `$envmap env_cubemap` reflects (the one nearest a prop: `maps/<map>/c<x>_<y>_<z>`).
+pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>) -> std::result::Result<MapMaterial, String> {
     let path = format!("materials/{}.vmt", name.trim_start_matches('/').trim_end_matches(".vmt"));
     let vmt = crate::vmt::load(vpk, &path).map_err(|e| e.to_string())?;
     let mut textures = Vec::new();
@@ -1967,7 +1980,8 @@ pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32) -> std::resu
         }
     }
     // the cubemap it reflects: its own, or the map's nearest (a patch material of the map names that one in place of env_cubemap)
-    if let Some(env) = vmt.get("$envmap").filter(|e| !e.eq_ignore_ascii_case("env_cubemap")) {
+    let env = vmt.get("$envmap").and_then(|e| if e.trim().eq_ignore_ascii_case("env_cubemap") { level_cubemap } else { Some(e) });
+    if let Some(env) = env {
         let base = vtf_of(env);
         let hdr = base.replace(".vtf", ".hdr.vtf");
         for path in [base, hdr] {

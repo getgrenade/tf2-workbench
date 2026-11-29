@@ -1,6 +1,6 @@
 import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
-import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel } from "../api";
+import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapMaterialsReflect } from "../api";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
 import { bakeClip } from "./animUi";
 import { buildGeometry } from "./geometryCache";
@@ -73,6 +73,8 @@ interface MapJson {
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
   doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[] }[];
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
+  /** Where its cubemaps were taken (their pictures: `maps/<map>/c<x>_<y>_<z>`). */
+  cubemaps?: V3[];
   bounds: [number, number, number, number, number, number];
 }
 
@@ -96,7 +98,10 @@ function split(buf: ArrayBuffer) {
 }
 
 /** A model the map places: its static number (what its baked light is named by), model, place, turn, skin, size and light. */
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
+
+/** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
+const CUBE_SUFFIX = /#c(\d+)$/;
 
 const vertexShader = /* glsl */ `
   #ifdef PROP
@@ -825,6 +830,7 @@ export class MapScene {
       progress(`${this.name}: textures ${++done}/${keys.length}`);
     }, () => this.disposed);
     this.buildColliders();
+    this.cubemaps = json.cubemaps ?? [];
     await this.loadProps(json.props, progress);
     progress("");
   }
@@ -911,10 +917,14 @@ export class MapScene {
     if (!m) return;
     if (key.slice(2) === SKY_MATERIAL) return;
     const overlay = key.slice(2).startsWith(OVERLAY_PREFIX);
-    const name = key.slice(2).replace(OVERLAY_PREFIX, "");
+    const cube = CUBE_SUFFIX.exec(key);
+    const name = key.slice(2).replace(OVERLAY_PREFIX, "").replace(CUBE_SUFFIX, "");
+    // (a prop's env_cubemap is the map's cubemap nearest it, a picture in the map's own files)
+    const at = cube ? this.cubemaps[Number(cube[1])] : undefined;
+    const levelCubemap = at ? `maps/${this.name.toLowerCase()}/c${at.map((v) => Math.round(v)).join("_")}` : undefined;
     let buf: ArrayBuffer;
     try {
-      buf = await loadMapMaterial(name, TEXTURE_SIZE);
+      buf = await loadMapMaterial(name, TEXTURE_SIZE, levelCubemap);
     } catch {
       // a material the game files do not have: the engine's pink and black checkerboard
       if (this.disposed) return;
@@ -1064,6 +1074,13 @@ export class MapScene {
 
   /** The map's props, by their number in `props`: what draws them (a mesh and its instance per part), and which are hidden. */
   private props: MapProp[] = [];
+  /** Where the map's cubemaps were taken. */
+  private cubemaps: V3[] = [];
+
+  /** The material name a prop shows for a material: with its nearest cubemap when the material reflects the cubemap of the level. */
+  private propMaterialName(name: string, reflects: boolean, p: MapProp): string {
+    return reflects && p.cubemap != null && this.cubemaps[p.cubemap] ? `${name}#c${p.cubemap}` : name;
+  }
   private readonly propParts = new Map<number, { inst: THREE.InstancedMesh | null; mesh?: THREE.Object3D; i: number; collider: { matrices: THREE.Matrix4[] | null } | null }[]>();
   private readonly hiddenProps = new Set<number>();
 
@@ -1113,21 +1130,32 @@ export class MapScene {
         });
       }
       const skinOf = (n: number) => (props[n].skin >= 0 && props[n].skin < Math.max(1, data.skinCount) ? props[n].skin : 0);
+      // its materials that reflect the cubemap of the level: the engine gives each prop the cubemap nearest it, so those props go by it
+      const matName = (md: (typeof meshes)[number], skin: number) => (md.materials[skin] ?? md.material).replace(/^materials\//, "").replace(/\.vmt$/, "");
+      const used = [...new Set(meshes.flatMap((md) => [...new Set(list.map(skinOf))].map((s) => matName(md, s))))];
+      const reflecting = new Set<string>();
+      if (!this.disposed) {
+        const flags = await mapMaterialsReflect(used).catch(() => used.map(() => false));
+        used.forEach((m, i) => { if (flags[i]) reflecting.add(m); });
+      }
+      if (this.disposed) return;
+      const cubeOf = (n: number) => (reflecting.size && props[n].cubemap != null ? props[n].cubemap! : -1);
       // the batches: each baked prop alone, the others by skin
       // (and the 3D skybox's apart)
       const batches: { skin: number; placed: number[]; light: Uint8Array | null; sky: boolean }[] = [];
-      const bySkin = new Map<number, number[]>();
+      const bySkin = new Map<string, number[]>();
       for (const n of list) {
         if (moving.has(n)) continue;
         // (on a door: alone, to move with it)
         if (props[n].door != null && this.doors[props[n].door!]) { batches.push({ skin: skinOf(n), placed: [n], light: lightOf.get(n) ?? null, sky: false }); continue; }
         const light = lightOf.get(n);
         const sky = !!props[n].sky && !!this.skyScale;
-        const k = skinOf(n) * 2 + (sky ? 1 : 0);
+        // (and by the cubemap nearest them, when it shows)
+        const k = `${skinOf(n)}|${sky ? 1 : 0}|${cubeOf(n)}`;
         if (light) batches.push({ skin: skinOf(n), placed: [n], light, sky });
         else bySkin.set(k, [...(bySkin.get(k) ?? []), n]);
       }
-      for (const [k, placed] of bySkin) batches.push({ skin: k >> 1, placed, light: null, sky: (k & 1) === 1 });
+      for (const placed of bySkin.values()) batches.push({ skin: skinOf(placed[0]), placed, light: null, sky: !!props[placed[0]].sky && !!this.skyScale });
       const fills: Promise<void>[] = [];
       meshes.forEach((md, mi) => {
         const position = new THREE.BufferAttribute(md.positions, 3);
@@ -1166,7 +1194,8 @@ export class MapScene {
           geo.instanceCount = placed.length;
           geo.computeBoundingSphere();
           this.geometries.push(geo);
-          const name = (md.materials[skin] ?? md.material).replace(/^materials\//, "").replace(/\.vmt$/, "");
+          const base = matName(md, skin);
+          const name = this.propMaterialName(base, reflecting.has(base), props[placed[0]]);
           const kind = light ? "s" : "p";
           const key = `${kind}:${name}`;
           const fresh = !this.materials.has(key);
@@ -1288,7 +1317,10 @@ export class MapScene {
         geo.setAttribute("keyDir", fill(p.key?.dir ?? [0, 0, 0]));
         geo.setAttribute("keyColor", fill(p.key?.color ?? [0, 0, 0]));
         this.geometries.push(geo);
-        const name = (md.materials[skin] ?? md.material).replace(/^materials\//, "").replace(/\.vmt$/, "");
+        const base = (md.materials[skin] ?? md.material).replace(/^materials\//, "").replace(/\.vmt$/, "");
+        const reflects = !!(await mapMaterialsReflect([base]).catch(() => [false]))[0];
+        if (this.disposed) return out;
+        const name = this.propMaterialName(base, reflects, p);
         const key = `p:${name}`;
         const fresh = !this.materials.has(key);
         const material = this.material(name, "p");
