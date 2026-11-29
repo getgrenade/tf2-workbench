@@ -111,7 +111,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { WEBSITE_POSE_NAME, bakeClip, blendingTaunts, createAnimUi, newAnimState, websitePoseOf, type AnimEls, type AnimState } from "./animUi";
+import { bakeClip, blendingTaunts, createAnimUi, newAnimState, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
@@ -137,12 +137,13 @@ import { createLookEditors } from "./lookUi";
 import { DEFAULT_RIM_LIGHT, parseRimLight, type RimLightState } from "./rimLight";
 import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
+import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 
 /** What the characters of Add > All classes start in, with its label in the menu. */
-type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "primary" | "secondary" | "melee";
+type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "primary" | "secondary" | "melee";
 const ALL_CLASSES_STARTS: [ClassesStart, string][] = [
   ["ref", "Reference pose"], ["winner", "Competitive winner"], ["loser", "Competitive loser"], ["menu", "Selection menu idle"],
-  ["website", "TF2 website lineup"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
+  ["website", "TF2 website lineup"], ["mainmenu", "Main menu poses"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
 ];
 /** The classes of Add > All classes, left to right (as they stand in the game's group pictures). */
 /**
@@ -772,8 +773,8 @@ export function createViewTab(els: Els) {
     // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
     const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
     if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
-    // the TF2 website pose comes with the class's weapon of the picture
-    const website = sequence === WEBSITE_POSE_NAME ? websitePoseOf(modelPath(e)) : null;
+    // a pose the program adds (the TF2 website pose, the main menu pose) comes with the class's weapon of its picture
+    const website = specialPoses(modelPath(e)).find((p) => p.name === sequence)?.entry ?? null;
     if (website && !isBuildingCls(e.cls)) {
       const db = await loadItemDb();
       const weapon = website.weapon !== null ? db.weapons.find((w) => w.id === website.weapon && itemUsableBy(w, gameClassOf(e.cls))) ?? null : null;
@@ -4833,7 +4834,14 @@ export function createViewTab(els: Els) {
    * win idle (with the stock weapon it is made for in hand) or loss idle (empty handed), or holding its stock primary, secondary or melee weapon in its idle.
    */
   async function addAllClasses(start: ClassesStart) {
-    if (start === "website") return addWebsiteLineup();
+    if (start === "website") return addPoseSet(WEBSITE_LINEUP, "TF2 website lineup");
+    if (start === "mainmenu") {
+      // the main menu poses side by side as the other poses of all classes are (the Spy with his revolver)
+      const order = CLASSES.map(([, mdl]) => mdl);
+      const set = MAIN_MENU_POSES.filter((c) => !c.variant || c.variant === "revolver").sort((a, b) => order.indexOf(a.cls) - order.indexOf(b.cls));
+      const gap = ensureViewer().getSpacing();
+      return addPoseSet(set.map((c, i) => ({ ...c, at: [0, (i - (set.length - 1) / 2) * gap] as [number, number] })), "Main menu poses");
+    }
     const v = ensureViewer();
     if (selected) saveUi(selected);
     const allGroup = spawnGroup("All classes");
@@ -4871,18 +4879,18 @@ export function createViewTab(els: Els) {
   }
 
   /**
-   * Adds the nine classes as they stand in the TF2 website's group picture (Valve's SFM session of it): each in its pose with its
-   * stock weapon, in its place in the row, in a folder of their own, behind the characters already in the scene. The poses are held
-   * (as a pose applied from the library is), so they can be edited in pose mode.
+   * Adds the classes of a set of poses (the TF2 website's group picture, Valve's SFM session of it; the main menu pictures, AndyO's):
+   * each in its pose with its weapon, in its place in the row, in a folder of their own (`title`), behind the characters already in the
+   * scene. The poses are held (as a pose applied from the library is), so they can be edited in pose mode.
    */
-  async function addWebsiteLineup() {
+  async function addPoseSet(lineup: LineupClass[], title: string) {
     const v = ensureViewer();
     if (selected) saveUi(selected);
-    const folder = spawnGroup("TF2 website lineup");
+    const folder = spawnGroup(title);
     const db = await loadItemDb().catch(() => null);
     const team = selected && !isBuildingCls(selected.cls) ? selected.team : 0;
     const made: [Entity, LineupClass][] = [];
-    for (const entry of WEBSITE_LINEUP) {
+    for (const entry of lineup) {
       const e = newEntity(v.addActor(), entry.cls, team);
       e.group = folder;
       e.held = (entry.weapon !== null && db?.weapons.find((w) => w.id === entry.weapon)) || null;
@@ -4891,11 +4899,11 @@ export function createViewTab(els: Els) {
     }
     // where each stands (the view's frame: x across, y up, z toward the camera; Source's y is across and x toward the camera)
     const others = entities.filter((e) => !made.some(([m]) => m === e));
-    const depth = others.length ? Math.min(0, ...others.map((e) => e.actor.offset.z)) - ROW_BEHIND - Math.max(...WEBSITE_LINEUP.map((c) => c.at[0])) : 0;
+    const depth = others.length ? Math.min(0, ...others.map((e) => e.actor.offset.z)) - ROW_BEHIND - Math.max(...lineup.map((c) => c.at[0])) : 0;
     for (const [e, entry] of made) v.placeActor(e.actor, entry.at[1], 0, depth + entry.at[0], 0);
     markTeams();
     renderEntities();
-    recordAdd("Add the TF2 website lineup", made.map(([e]) => ({ kind: "character" as const, id: String(e.id) })));
+    recordAdd(`Add the ${title}`, made.map(([e]) => ({ kind: "character" as const, id: String(e.id) })));
     for (const [e, entry] of made) {
       await show(e, e.cls, { seqName: "ref" });
       if (!entities.includes(e)) continue;
@@ -10394,7 +10402,7 @@ export function createViewTab(els: Els) {
       {
         label: "All classes",
         icon: ICON.classes,
-        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 5, run: () => void addAllClasses(start) })),
+        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 6, run: () => void addAllClasses(start) })),
       },
       { label: "Heads", icon: ICON.heads, hint: "all nine classes, heads only", run: () => void addHeads() },
       {
