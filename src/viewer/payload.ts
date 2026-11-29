@@ -221,6 +221,8 @@ export interface SequenceInfo {
   window?: [number, number];
   /** The game runs it on its own clock (an autoplay or real-time sequence): a worn item's idle that never stops. */
   onClock?: boolean;
+  /** Not the game's: an unofficial pose shipped with the program (AndyO's revival of the WAR! update's item preview poses). */
+  unofficial?: boolean;
 }
 
 export interface PoseParamInfo {
