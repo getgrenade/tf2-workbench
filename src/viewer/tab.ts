@@ -4129,6 +4129,12 @@ export function createViewTab(els: Els) {
     copy: (picks) => { clipboard = picks.map((p) => ({ ...p })); },
     paste: () => void pasteClipboard(),
     canPaste: () => clipboard.length > 0,
+    focus: (id) => {
+      const e = entityById(id);
+      if (!e) return;
+      selectEntity(e);
+      viewer?.focusActor(e.actor);
+    },
     frame: (id) => {
       const e = entityById(id);
       if (!e) return;
@@ -4427,8 +4433,10 @@ export function createViewTab(els: Els) {
     // Ctrl copies whatever is selected
     const merc = base && (copy || CLASSES.some(([, m]) => m === base.cls)) ? base : null;
     const e = newEntity(v.addActor(), merc?.cls ?? DEFAULT_CLASS, merc?.team ?? 0);
-    const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : null;
-    if (dropAt) v.placeActorAt(e.actor, dropAt.x, 0, dropAt.z);
+    // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
+    // map: on the map's floor in front
+    const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : v.mapShown ? v.floorInFront() : null;
+    if (dropAt) v.placeActorAt(e.actor, dropAt.x, dropAt.y, dropAt.z);
     e.group = hierarchy().activeGroup() ?? (copy ? base?.group : undefined);
     if (copy && base) e.actor.setScale(base.actor.scale);
     if (base?.hwm && e.cls === base.cls) e.hwm = true; // (a new merc of the selected one's class is drawn the same)
@@ -10123,7 +10131,7 @@ export function createViewTab(els: Els) {
    * Puts a prop model (`models/props_c17/barrel001.mdl`) in the scene, on the floor where it was dropped (a position of the view) or, with
    * none, in front of the camera. It is a character whose "class" is the model's path, as a building is, and the camera stays where it is.
    */
-  async function addProp(path: string, at?: { clientX: number; clientY: number }) {
+  async function addProp(path: string, at?: { clientX: number; clientY: number }): Promise<THREE.Vector3> {
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
@@ -10145,6 +10153,7 @@ export function createViewTab(els: Els) {
     // and then by the pose it plays, not its reference pose: a character crouched in its idle (TF2 Classic's Civilian) is lower than
     // it stands in that, and would hang above the floor
     await settleOnFloor(e, place.y);
+    return place;
   }
 
   /** Puts a character's lowest point, as it is posed now (once its animation has posed it), on the floor at `floorY`. */
@@ -10199,8 +10208,10 @@ export function createViewTab(els: Els) {
     const base = selected;
     if (base) saveUi(base);
     const e = newEntity(v.addActor(), buildingCls(kind, 1), base?.team ?? 0);
-    const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : null;
-    if (dropAt) v.placeActorAt(e.actor, dropAt.x, 0, dropAt.z);
+    // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
+    // map: on the map's floor in front
+    const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : v.mapShown ? v.floorInFront() : null;
+    if (dropAt) v.placeActorAt(e.actor, dropAt.x, dropAt.y, dropAt.z);
     entities.push(e);
     selected = e;
     soleSelection(e);
@@ -10220,8 +10231,10 @@ export function createViewTab(els: Els) {
     if (base) saveUi(base);
     const team = base && !isBuildingCls(base.cls) ? base.team : 1; // the robots are BLU unless a RED one is wanted
     const e = newEntity(v.addActor(), key, team);
-    const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : null;
-    if (dropAt) v.placeActorAt(e.actor, dropAt.x, 0, dropAt.z);
+    // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
+    // map: on the map's floor in front
+    const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : v.mapShown ? v.floorInFront() : null;
+    if (dropAt) v.placeActorAt(e.actor, dropAt.x, dropAt.y, dropAt.z);
     e.group = hierarchy().activeGroup();
     if (robot.giant) e.actor.setScale(new THREE.Vector3(GIANT_SCALE, GIANT_SCALE, GIANT_SCALE));
     const db = await loadItemDb().catch(() => null);
@@ -10249,13 +10262,14 @@ export function createViewTab(els: Els) {
         return;
       }
     }
-    await addProp(`models/${boss.model}.mdl`, at);
+    const place = await addProp(`models/${boss.model}.mdl`, at);
     const e = selected;
     if (!e || e.cls !== boss.model) return;
     if (boss.scale) e.actor.setScale(new THREE.Vector3(boss.scale, boss.scale, boss.scale));
     // the game keeps a boss's origin on the ground (its reference pose can reach below it: the Horsemann's, the tank's tracks); one that
     // floats sits on its lowest point, like a prop
-    ensureViewer().placeActorAt(e.actor, e.actor.offset.x, boss.floats ? -e.actor.bindMinY * (boss.scale ?? 1) : 0, e.actor.offset.z);
+    // (on a map: on its floor where it was put)
+    ensureViewer().placeActorAt(e.actor, e.actor.offset.x, place.y + (boss.floats ? -e.actor.bindMinY * (boss.scale ?? 1) : 0), e.actor.offset.z);
     if (boss.skin && skinsOf(e) > boss.skin) await setTeam(e, boss.skin);
   }
 
