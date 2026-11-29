@@ -117,7 +117,34 @@ struct CustomMount {
     /// Found by itself (a folder of `tf/custom`) rather than chosen: it cannot be taken away.
     auto: bool,
     /// Lowercase path below the root (with /) to the file.
-    files: HashMap<String, PathBuf>,
+    files: HashMap<String, CustomFile>,
+}
+
+/// A file of a mounted folder: loose on disk, or packed in a Garry's Mod addon (`.gma`).
+#[derive(Debug, Clone)]
+enum CustomFile {
+    Loose(PathBuf),
+    Packed(std::sync::Arc<PathBuf>, crate::gma::GmaEntry),
+}
+
+impl CustomFile {
+    fn size(&self) -> Option<u64> {
+        match self {
+            Self::Loose(p) => std::fs::metadata(p).ok().map(|m| m.len()),
+            Self::Packed(_, e) => Some(e.size),
+        }
+    }
+
+    fn read(&self, max: usize) -> Result<Vec<u8>, VpkError> {
+        match self {
+            Self::Loose(p) => {
+                let mut out = Vec::new();
+                File::open(p).map_err(io_err(p))?.take(max as u64).read_to_end(&mut out).map_err(io_err(p))?;
+                Ok(out)
+            }
+            Self::Packed(archive, e) => crate::gma::read_entry(archive, *e, max).map_err(io_err(archive.as_path())),
+        }
+    }
 }
 
 /// What is known of a mounted folder.
@@ -133,7 +160,7 @@ pub struct CustomInfo {
 /// The most files one folder may bring (a folder of a whole game is not an addon).
 const CUSTOM_FILE_LIMIT: usize = 300_000;
 
-fn walk_custom(dir: &Path, base: &Path, depth: u32, out: &mut HashMap<String, PathBuf>) {
+fn walk_custom(dir: &Path, base: &Path, depth: u32, out: &mut HashMap<String, CustomFile>) {
     if depth > 16 || out.len() >= CUSTOM_FILE_LIMIT { return; }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -142,8 +169,22 @@ fn walk_custom(dir: &Path, base: &Path, depth: u32, out: &mut HashMap<String, Pa
         if kind.is_dir() { walk_custom(&path, base, depth + 1, out); }
         else if kind.is_file() {
             if let Ok(rel) = path.strip_prefix(base) {
-                out.insert(rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase(), path);
+                out.insert(rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase(), CustomFile::Loose(path));
             }
+        }
+    }
+}
+
+/// The Garry's Mod archives in a folder and the folders in it (a workshop item's folder): `.gma`, and the older downloads' `.bin`.
+fn gmod_archives(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            if depth < 1 && !has_content(&path) { gmod_archives(&path, depth + 1, out); }
+        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gma") || e.eq_ignore_ascii_case("bin")) {
+            out.push(path);
         }
     }
 }
@@ -547,6 +588,42 @@ impl VpkSet {
         Ok(added)
     }
 
+    /// Mounts Garry's Mod content found in `dir`, named `label · <addon>`: the addon folders in it (`garrysmod/addons/<name>/models`), its
+    /// `.gma` archives, and its workshop downloads (a folder per item, holding a `.gma`, or an older `.bin` that is unpacked once into
+    /// `cache`). Returns what was mounted; an archive that cannot be read is skipped.
+    pub fn mount_gmod(&self, dir: &Path, label: &str, cache: &Path) -> Vec<CustomInfo> {
+        let mut added = self.mount_custom_as(dir, true, Some(label)).unwrap_or_default();
+        let mut archives = Vec::new();
+        gmod_archives(dir, 0, &mut archives);
+        archives.sort();
+        for path in archives {
+            let is_bin = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
+            let gma_path = if is_bin { match crate::gma::unpack_legacy(&path, cache) { Ok(p) => p, Err(_) => continue } } else { path.clone() };
+            let Ok(gma) = crate::gma::Gma::open(&gma_path) else { continue };
+            if !gma.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/")) { continue; }
+            // (mounted by the download's own path, so a refresh finds it again)
+            let root = std::fs::canonicalize(&path).unwrap_or(path.clone());
+            let archive = std::sync::Arc::new(gma_path);
+            let files: HashMap<String, CustomFile> = gma.files.into_iter().map(|(k, e)| (k, CustomFile::Packed(archive.clone(), e))).collect();
+            let models = files.keys().filter(|k| k.starts_with("models/") && k.ends_with(".mdl")).count();
+            let mut mounts = self.custom.write().unwrap();
+            if let Some(m) = mounts.iter_mut().find(|m| m.root == root) {
+                m.files = files;
+                added.push(CustomInfo { name: m.name.clone(), root: m.root.clone(), auto: m.auto, files: m.files.len(), models });
+                continue;
+            }
+            let title = gma.title.trim();
+            let fallback = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let base = format!("{label} · {}", if title.is_empty() { fallback.as_str() } else { title });
+            let mut name = base.clone();
+            let mut n = 2;
+            while mounts.iter().any(|m| m.name == name) { name = format!("{base} {n}"); n += 1; }
+            added.push(CustomInfo { name: name.clone(), root: root.clone(), auto: true, files: files.len(), models });
+            mounts.push(CustomMount { name, root, auto: true, files });
+        }
+        added
+    }
+
     /// Takes a mounted folder away (one that was found by itself stays).
     pub fn unmount_custom(&self, root: &Path) {
         let canonical = std::fs::canonicalize(root).unwrap_or(root.to_path_buf());
@@ -635,7 +712,7 @@ impl VpkSet {
         self.maps.read().unwrap().iter().find_map(|(_, z)| z.size_of(key))
     }
 
-    fn custom_path(&self, key: &str) -> Option<PathBuf> {
+    fn custom_path(&self, key: &str) -> Option<CustomFile> {
         self.custom.read().unwrap().iter().find_map(|m| m.files.get(key).cloned())
     }
 
@@ -673,7 +750,7 @@ impl VpkSet {
                 return mount.zips[z].size_of(&key);
             }
         }
-        self.files.get(&key).map(Entry::size).or_else(|| self.custom_path(&key).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len())).or_else(|| self.map_size(&key))
+        self.files.get(&key).map(Entry::size).or_else(|| self.custom_path(&key).and_then(|f| f.size())).or_else(|| self.map_size(&key))
     }
 
     /// Lists the immediate children of `dir` ("" for the root).
@@ -755,10 +832,8 @@ impl VpkSet {
         let Some(e) = self.files.get(&key).copied() else {
             // not in the game: a folder the user mounted may have it
             if !custom { return Err(VpkError::NotFound(path.to_string())); }
-            if let Some(p) = self.custom_path(&key) {
-                let mut out = Vec::new();
-                File::open(&p).map_err(io_err(&p))?.take(max as u64).read_to_end(&mut out).map_err(io_err(&p))?;
-                return Ok(out);
+            if let Some(f) = self.custom_path(&key) {
+                return f.read(max);
             }
             if let Some(mut bytes) = self.map_read(&key) {
                 bytes.truncate(max);
