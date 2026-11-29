@@ -134,12 +134,14 @@ import { PART_LABEL, PART_SUFFIX, parseLightsFile, parsePostFile, partFilter, pa
 import { LOOK_KINDS, defaultLook, parseLook, type LookKind, type LookStates } from "./look";
 import { createLookEditors } from "./lookUi";
 import { DEFAULT_RIM_LIGHT, parseRimLight, type RimLightState } from "./rimLight";
+import { lineupPose, type LineupClass } from "./websiteLineup";
+import { WEBSITE_LINEUP } from "./websiteLineupData";
 
 /** What the characters of Add > All classes start in, with its label in the menu. */
-type ClassesStart = "ref" | "winner" | "loser" | "menu" | "primary" | "secondary" | "melee";
+type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "primary" | "secondary" | "melee";
 const ALL_CLASSES_STARTS: [ClassesStart, string][] = [
   ["ref", "Reference pose"], ["winner", "Competitive winner"], ["loser", "Competitive loser"], ["menu", "Selection menu idle"],
-  ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
+  ["website", "TF2 website lineup"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
 ];
 /** The classes of Add > All classes, left to right (as they stand in the game's group pictures). */
 /**
@@ -4463,6 +4465,7 @@ export function createViewTab(els: Els) {
    * win or loss idle (with the stock weapon it is made for in hand), or holding its stock primary, secondary or melee weapon in its idle.
    */
   async function addAllClasses(start: ClassesStart) {
+    if (start === "website") return addWebsiteLineup();
     const v = ensureViewer();
     if (selected) saveUi(selected);
     const allGroup = spawnGroup("All classes");
@@ -4495,6 +4498,47 @@ export function createViewTab(els: Els) {
     // (into an empty scene: the first of them is the one the panels work on)
     if (!selected && made[0] && entities.includes(made[0])) selectEntity(made[0]);
     // the camera on all of them (not when the view looks through a camera of the scene)
+    if (!v.cameras.active) v.focusAll(true);
+    else v.charactersChanged();
+  }
+
+  /**
+   * Adds the nine classes as they stand in the TF2 website's group picture (Valve's SFM session of it): each in its pose with its
+   * stock weapon, in its place in the row, in a folder of their own, behind the characters already in the scene. The poses are held
+   * (as a pose applied from the library is), so they can be edited in pose mode.
+   */
+  async function addWebsiteLineup() {
+    const v = ensureViewer();
+    if (selected) saveUi(selected);
+    const folder = spawnGroup("TF2 website lineup");
+    const db = await loadItemDb().catch(() => null);
+    const team = selected && !isBuildingCls(selected.cls) ? selected.team : 0;
+    const made: [Entity, LineupClass][] = [];
+    for (const entry of WEBSITE_LINEUP) {
+      const e = newEntity(v.addActor(), entry.cls, team);
+      e.group = folder;
+      e.held = (entry.weapon !== null && db?.weapons.find((w) => w.id === entry.weapon)) || null;
+      entities.push(e);
+      made.push([e, entry]);
+    }
+    // where each stands (the view's frame: x across, y up, z toward the camera; Source's y is across and x toward the camera)
+    const others = entities.filter((e) => !made.some(([m]) => m === e));
+    const depth = others.length ? Math.min(0, ...others.map((e) => e.actor.offset.z)) - ROW_BEHIND - Math.max(...WEBSITE_LINEUP.map((c) => c.at[0])) : 0;
+    for (const [e, entry] of made) v.placeActor(e.actor, entry.at[1], 0, depth + entry.at[0], 0);
+    markTeams();
+    renderEntities();
+    recordAdd("Add the TF2 website lineup", made.map(([e]) => ({ kind: "character" as const, id: String(e.id) })));
+    for (const [e, entry] of made) {
+      await show(e, e.cls, { seqName: "ref" });
+      if (!entities.includes(e)) continue;
+      const base = e.actor.snapshotPose() ?? e.actor.bindPose();
+      if (!base) continue;
+      const { pose } = lineupPose(entry, e.actor.boneNames, base);
+      e.actor.usePose(pose);
+      e.actor.endPose();
+    }
+    if (!selected && made[0] && entities.includes(made[0][0])) selectEntity(made[0][0]);
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     if (!v.cameras.active) v.focusAll(true);
     else v.charactersChanged();
   }
@@ -9941,7 +9985,7 @@ export function createViewTab(els: Els) {
       {
         label: "All classes",
         icon: ICON.classes,
-        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 4, run: () => void addAllClasses(start) })),
+        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 5, run: () => void addAllClasses(start) })),
       },
       { label: "Heads", icon: ICON.heads, hint: "all nine classes, heads only", run: () => void addHeads() },
       {

@@ -97,8 +97,8 @@ function readBinary(bytes: Uint8Array, start: number, version: number): DmxEleme
         const base = type - 14;
         const n = r.i32();
         const list: DmxValue[] = [];
-        // an array of strings keeps them inline in every encoding below 5 (and in the table from there)
-        for (let i = 0; i < n; i++) list.push(base === T.string ? (version >= 5 ? (strings[r.i32()] ?? "") : r.cstring()) : scalar(base));
+        // an array of strings keeps them inline in every encoding (only single strings go in the table); SFM sessions have them
+        for (let i = 0; i < n; i++) list.push(base === T.string ? r.cstring() : scalar(base));
         e.attrs.set(key, list);
       } else e.attrs.set(key, scalar(type));
     }
