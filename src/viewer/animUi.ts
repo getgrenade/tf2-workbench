@@ -3,6 +3,9 @@ import type { Actor } from "./actor";
 import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
 import type { Viewer } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
+import { poseToClip, sampleClip } from "./poseRig";
+import { lineupPose, type LineupClass } from "./websiteLineup";
+import { WEBSITE_LINEUP } from "./websiteLineupData";
 
 export interface AnimEls {
   search: HTMLInputElement;
@@ -22,6 +25,15 @@ export interface AnimEls {
 }
 
 const BIND_POSE = -1;
+/** The TF2 website pose of the class (its pose in Valve's group picture), added to a class's list (see websitePose). */
+export const WEBSITE_POSE = -2;
+export const WEBSITE_POSE_NAME = "TF2 website pose";
+
+/** The class of the TF2 website lineup a model is (`models/player/medic.mdl`, its HWM model too), or null. */
+export function websitePoseOf(path: string): LineupClass | null {
+  const m = /^models\/player\/(?:hwm\/)?(\w+)\.mdl$/i.exec(path.replace(/\\/g, "/"));
+  return (m && WEBSITE_LINEUP.find((c) => c.cls === m[1].toLowerCase())) || null;
+}
 /** First match wins; classes differ in which weapon slot they idle with (the Spy has no primary). */
 const DEFAULT_SEQUENCES = ["stand_primary", "stand_secondary", "stand_melee"];
 
@@ -94,7 +106,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     const token = ++state.token;
     state.seqName = state.info?.sequences.find((s) => s.index === state.seq)?.name ?? String(state.seq);
     try {
-      const clip = await bakeClip(state.modelPath, state.seq, state.encoded, state.targetPath);
+      const clip = state.seq === WEBSITE_POSE ? await websitePose(actor, state) : await bakeClip(state.modelPath, state.seq, state.encoded, state.targetPath);
       if (token !== state.token) return; // superseded by a newer selection
       viewer.setClip(actor, clip, keepTime);
       if (state === cur) {
@@ -104,6 +116,17 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     } catch (e) {
       if (state === cur) els.frameLabel.textContent = `failed to bake: ${String(e)}`;
     }
+  }
+
+  /** The TF2 website pose of a class as a clip of one frame: its reference pose with the lineup's bone rotations (see lineupPose). */
+  async function websitePose(actor: Actor, state: AnimState): Promise<ClipData> {
+    const entry = websitePoseOf(state.modelPath);
+    const ref = state.info?.sequences.find((s) => s.name.toLowerCase() === "ref") ?? state.info?.sequences.find((s) => s.index >= 0);
+    if (!entry || !ref) throw new Error("no website pose for this model");
+    const base = await bakeClip(state.modelPath, ref.index, state.encoded, state.targetPath);
+    const names = actor.boneNames;
+    if (names.length !== base.numBones) return base;
+    return poseToClip(lineupPose(entry, names, sampleClip(base, 0)).pose);
   }
 
   function fillList() {
@@ -120,10 +143,10 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       if (els.junk.checked && s.index !== seq && isJunkSequence(s.name)) continue;
       const label = `${s.name}${s.looping ? " ↻" : ""}  ·  ${s.frames}f`;
       const option = new Option(label, String(s.index));
-      // (an unofficial pose, not the game's, stands out)
-      if (s.unofficial) {
-        option.className = "unofficial";
-        option.title = "Unofficial: not in the game (AndyO's revival of the WAR! update's item preview poses)";
+      // (a pose that is not the game's stands out: an unofficial one, or one the program adds)
+      if (s.unofficial || s.special) {
+        option.className = s.unofficial ? "unofficial" : "special";
+        option.title = s.special ?? "Unofficial: not in the game (AndyO's revival of the WAR! update's item preview poses)";
       }
       els.list.add(option);
     }
@@ -236,6 +259,8 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       try {
         const info = parseAnimInfo(await listSequences(path));
         if (state.token !== token) return;
+        // a class's own pose of the TF2 website's group picture, at the end of its list
+        if (websitePoseOf(path)) info.sequences.push({ index: WEBSITE_POSE, name: WEBSITE_POSE_NAME, frames: 1, fps: 30, looping: false, hidden: false, special: "The class's pose in the TF2 website's group picture (Valve's SFM session of it), with its weapon" });
         state.info = info;
         infos.set(path, state.info);
       } catch (e) {
