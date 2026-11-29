@@ -17,6 +17,11 @@ export interface LineupClass {
   rot: [string, number, number, number, number][];
   /** The local positions it changes besides the pelvis (the weapon's grip). */
   pos: Record<string, [number, number, number]>;
+  /**
+   * What it holds besides its weapon (the Demoman's grenade pill): a model following one of its bones, `offset` taking the model's space
+   * into the bone's (a column-major 4x4).
+   */
+  extras?: { model: string; bone: string; offset: number[] }[];
 }
 
 /**
