@@ -96,6 +96,38 @@ export const gameLabel = (game: string) => (game.startsWith("custom:") ? `Custom
 /** Whether props are of a folder the user mounted (not of a game). */
 export const isCustomGame = (game: string) => game.startsWith("custom:");
 
+/** What the content of other programs is named when it is mounted (each item `<label> · <its name>`): see the app's mounting. */
+export const SFM_LABEL = "Source Filmmaker workshop";
+export const GMOD_LABEL = "Garry's Mod";
+
+/** Which program a source of props belongs to, for its icon and its place in the list: a game's own, or one program's many addons. */
+export type GameFamily = "tf2" | "hl2" | "sfm" | "gmod" | "folder" | "game";
+
+/** The family of a source of props (`tf2`, `custom:Garry's Mod · Buff Pyro`, ...). */
+export function familyOf(game: string): GameFamily {
+  if (game === "tf2") return "tf2";
+  if (game === "hl2") return "hl2";
+  if (!isCustomGame(game)) return "game";
+  const name = game.slice(7);
+  const of = (label: string) => name === label || name.startsWith(`${label} · `) || new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
+  if (of(GMOD_LABEL)) return "gmod";
+  if (of(SFM_LABEL)) return "sfm";
+  return "folder";
+}
+
+/** An addon's own name within its program's group (`Buff Pyro` of `custom:Garry's Mod · Buff Pyro`). */
+export function addonName(game: string): string {
+  const name = isCustomGame(game) ? game.slice(7) : game;
+  const dot = name.indexOf(" · ");
+  return dot < 0 ? name : name.slice(dot + 3);
+}
+
+/** Whether props of `game` are among what `chosen` lists: one source, a whole program's addons (`group:gmod`), or everything (`*`). */
+export function gameMatches(game: string, chosen: string): boolean {
+  if (chosen === "*" || game === chosen) return true;
+  return chosen.startsWith("group:") && familyOf(game) === chosen.slice(6);
+}
+
 /** The games the props come from, the game folder's own first, each with how many of them there are. */
 export function propGames(entries: readonly PropEntry[]): { id: string; label: string; count: number }[] {
   const counts = new Map<string, number>();

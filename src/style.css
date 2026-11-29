@@ -896,6 +896,14 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .popHint { color: var(--dim); font-size: var(--ui-fs-small); white-space: nowrap; }
 .popArrow { color: var(--dim); font-size: var(--ui-fs-small); margin-left: 10px; }
 .popSep { height: 1px; margin: 4px 2px; background: var(--line); }
+.popIcon img { width: 18px; height: 18px; object-fit: contain; }
+.popSearch { margin: 2px 2px 4px; min-height: 26px; }
+.popItem[hidden], .popSep[hidden] { display: none; }
+/* the props browser's choice of game: a button that opens the list of games (each with its app icon) */
+.propGame { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 220px; }
+.propGame img, .propGame svg { flex: none; width: 16px; height: 16px; object-fit: contain; }
+.propGame svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.propGame span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popRemove { margin-left: 14px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--ui-radius); color: var(--dim); font-size: 14px; line-height: 1; cursor: pointer; }
 .popRemove:hover { background: color-mix(in srgb, var(--ui-danger, #e0645c) 28%, transparent); color: var(--ui-danger, #e0645c); }
 
