@@ -10,7 +10,7 @@ export { LOOK_KINDS, type LookKind };
 
 export interface VignetteState { enabled: boolean; strength: number; size: number; softness: number; roundness: number; color: string }
 export interface AberrationState { enabled: boolean; strength: number }
-export interface GrainState { enabled: boolean; amount: number; size: number; shadows: number; colored: boolean }
+export interface GrainState { enabled: boolean; amount: number; size: number; shadows: number; colored: boolean; animated: boolean; speed: number }
 export interface GradeState { enabled: boolean; exposure: number; contrast: number; saturation: number; temperature: number; tint: number }
 export interface BloomState { enabled: boolean; intensity: number; threshold: number; radius: number }
 export interface DistortionState { enabled: boolean; amount: number }
@@ -76,12 +76,14 @@ export const LOOK_DEFS: Record<LookKind, LookDef> = {
   },
   grain: {
     title: "Noise over the picture, like film",
-    defaults: { enabled: true, amount: 0.18, size: 1, shadows: 0.5, colored: false } satisfies GrainState,
+    defaults: { enabled: true, amount: 0.18, size: 1, shadows: 0.5, colored: false, animated: false, speed: 24 } satisfies GrainState,
     controls: [
       { key: "amount", label: "Amount", title: "How strong the noise is", type: "range", min: 0, max: 1, step: 0.01, digits: 2 },
-      { key: "size", label: "Size", title: "The size of a grain, relative to the picture (a screenshot has the same grain as the view)", type: "range", min: 0.5, max: 4, step: 0.05, digits: 2 },
+      { key: "size", label: "Size", title: "The size of a grain, relative to the picture (a screenshot has the same grain as the view); 1 is a pixel of a 1080-high picture, and a grain is never smaller than a pixel of the one drawn", type: "range", min: 0.1, max: 4, step: 0.05, digits: 2 },
       { key: "shadows", label: "In shadows", title: "How much more the dark parts have of it than the bright ones", type: "range", min: 0, max: 1, step: 0.01, digits: 2 },
       { key: "colored", label: "Colour noise", title: "Every colour has its own noise (off: one grey noise)", type: "check" },
+      { key: "animated", label: "Animated", title: "The grain changes over time, as film's does from frame to frame (in the view and in a video; a screenshot has one frame of it)", type: "check" },
+      { key: "speed", label: "Changes / s", title: "How many times a second animated grain changes (24: film's frame rate)", type: "range", min: 1, max: 60, step: 1, digits: 0 },
     ],
   },
   grade: {
@@ -226,6 +228,11 @@ export function parseLook<K extends LookKind>(kind: K, raw: unknown): NonNullabl
   return out as unknown as NonNullable<LookStates[K]>;
 }
 
+/** The grain seed at a time (ms): animated grain changes `speed` times a second; still grain keeps seed 0. */
+export function grainSeed(grain: GrainState | undefined, nowMs: number): number {
+  return grain?.enabled && grain.animated ? Math.floor((nowMs / 1000) * Math.max(1, grain.speed)) % 4096 : 0;
+}
+
 /** The uniforms of the look effects, shared by the live picture and the screenshots (the picture size and the bloom texture are theirs). */
 export function createLookUniforms() {
   return {
@@ -233,6 +240,8 @@ export function createLookUniforms() {
     uVig: { value: new THREE.Vector4() },
     uVigColor: { value: new THREE.Color(0x000000) },
     uGrain: { value: new THREE.Vector4() },
+    /** Which grain is shown (animated grain changes it over time; see grainSeed). */
+    uGrainSeed: { value: 0 },
     uGradeOn: { value: 0 },
     uGrade: { value: new THREE.Vector4() },
     uGradeWB: { value: new THREE.Vector3(1, 1, 1) },
@@ -307,6 +316,7 @@ uniform float uAberr;
 uniform vec4 uVig;       // strength, where the clear middle ends, where it is fully dark, roundness
 uniform vec3 uVigColor;
 uniform vec4 uGrain;     // amount, grain size (relative), more in the shadows, coloured
+uniform float uGrainSeed; // which grain (animated grain: a new one every so often)
 uniform float uGradeOn;
 uniform vec4 uGrade;     // exposure (stops), contrast, saturation
 uniform vec3 uGradeWB;   // the colour of the light (temperature and tint)
@@ -322,6 +332,8 @@ uniform vec3 uLeakColor;
 uniform vec4 uDust;      // amount, speck size, seed, opacity
 uniform vec3 uDustColor;
 uniform float uDither;
+/** Where in the noise a grain seed starts (far apart, so no two seeds share grain). */
+vec2 grainOffset(float seed) { return vec2(mod(seed * 113.0, 2039.0), mod(seed * 271.0, 3011.0)) * 37.0; }
 float lookHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -416,7 +428,8 @@ vec3 lookColor(vec3 c, vec2 uv, float cover) {
     c *= mix(1.0, 1.0 - uScan.x * 0.9, pow(line, 1.5) * cover) ;
   }
   if (uGrain.x > 0.0) {
-    vec2 cell = floor(uv * uLookRes / (uGrain.y * max(uLookRes.y, 1.0) / 1080.0));
+    // (a grain is never smaller than a pixel: a cell of under one is the pixel's own)
+    vec2 cell = floor(uv * uLookRes / max(uGrain.y * max(uLookRes.y, 1.0) / 1080.0, 1.0)) + grainOffset(uGrainSeed);
     vec3 n = vec3(lookHash(cell + 17.0), lookHash(cell + 53.0), lookHash(cell + 91.0));
     n = (uGrain.w > 0.5 ? n : vec3(n.x)) * 2.0 - 1.0;
     vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));
