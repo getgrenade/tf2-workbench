@@ -831,6 +831,23 @@ impl AnimSet {
         vec![0.0; self.pose_params.len()]
     }
 
+    /// How fast a sequence carries the character over the ground at its fastest, in units per second (`Studio_SeqGroundSpeed` at the
+    /// edge of its blend grid, the multiplayer animation state's `GetCurrentMaxGroundSpeed`): the greatest of its animations' ground speeds,
+    /// each the distance its movement (`mstudiomovement_t`) covers over a cycle divided by the cycle's time. 0 for a sequence that stays put.
+    pub fn ground_speed(&self, seq: usize) -> f32 {
+        if seq >= self.seqs.len() { return 0.0; }
+        let (g, sv) = self.seq_view(seq);
+        let mut best = 0f32;
+        for y in 0..sv.groupsize(1).max(1) {
+            for x in 0..sv.groupsize(0).max(1) {
+                if let Some(a) = self.anim_for_seq(g, sv.anim(x, y)) {
+                    best = best.max(a.ground_speed());
+                }
+            }
+        }
+        best
+    }
+
     fn seq_view(&self, seq: usize) -> (usize, Seq<'_>) {
         let (g, l) = self.seqs[seq];
         let grp = &self.groups[g];
@@ -1605,6 +1622,21 @@ impl AnimDesc<'_> {
     }
     fn numframes(&self) -> i32 {
         i32at(self.d(), self.base + 16)
+    }
+
+    /// The animation's speed over the ground: the distance (in the ground plane) its last movement piece reaches, over its cycle's time.
+    fn ground_speed(&self) -> f32 {
+        let d = self.d();
+        let count = i32at(d, self.base + 20);
+        let index = i32at(d, self.base + 24);
+        let (frames, fps) = (self.numframes(), self.fps());
+        if count <= 0 || index == 0 || frames <= 1 || fps <= 0.0 { return 0.0; }
+        let last = rel(self.base, index) + (count as usize - 1) * 44;
+        if last + 44 > d.len() { return 0.0; }
+        let (x, y) = (f32at(d, last + 32), f32at(d, last + 36));
+        let time = (frames - 1) as f32 / fps;
+        let speed = x.hypot(y) / time;
+        if speed.is_finite() { speed } else { 0.0 }
     }
 
     /// `mstudioanimdesc_t::pAnim`: byte position of the first per-bone entry for `*frame`, adjusting

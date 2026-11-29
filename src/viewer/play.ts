@@ -27,13 +27,14 @@ import {
   nextSlot,
   bodyYawDegrees,
   stepFeet,
-  speedFraction,
+  movementPlaybackRate,
   stepMotion,
   PLAY_ACTIONS,PLAY_DAMAGE_ACTIONS,type PlayDamageAction,
   type Locomotion,
   type PlayAction,
   type Motion,
   type PlaySlot,
+  normalizeAngle,
   type RawPose,
 } from "./playLogic";
 
@@ -156,7 +157,7 @@ export class PlayController {
   private readonly host: PlayHost;
   private readonly motion: Motion;
   private readonly keys = new Set<string>();
-  private readonly seqInfo = new Map<number, { frames: number; fps: number; name: string }>();
+  private readonly seqInfo = new Map<number, { frames: number; fps: number; name: string; groundSpeed: number }>();
   private readonly seqNames = new Map<string, number>();
   /** The sequences by their authored activity (upper case, `ACT_MP_THROW`). */
   private readonly seqActs = new Map<string, number[]>();
@@ -197,6 +198,14 @@ export class PlayController {
   private poseAsked = 0;
   private poseShown = 0;
   private pitchRange = { start: -45, end: 90 };
+  /**
+   * What has been worked out to show, newest last: where the character was and its pose, at the time the frame asked for it. Shown a little
+   * behind the clock (see present), blended between the two around that moment, so poses that come back from the engine side unevenly
+   * still play evenly.
+   */
+  private readonly shown: { t: number; x: number; y: number; z: number; yaw: number; pose: RawPose }[] = [];
+  /** How long a pose takes to come back (ms, smoothed): how far behind the clock the character is shown. */
+  private latency = 16;
   private readonly off: (() => void)[] = [];
 
   constructor(host: PlayHost) {
@@ -207,7 +216,7 @@ export class PlayController {
     a.setTilt(0, 0);
     this.motion = newMotion(0, 0, a.yaw);
     for (const s of host.anim.info?.sequences ?? []) {
-      this.seqInfo.set(s.index, { frames: s.frames, fps: s.fps, name: s.name.toLowerCase() });
+      this.seqInfo.set(s.index, { frames: s.frames, fps: s.fps, name: s.name.toLowerCase(), groundSpeed: s.groundSpeed ?? 0 });
       this.seqNames.set(s.name.toLowerCase(), s.index);
       if (s.activity) { const act = s.activity.toUpperCase(); this.seqActs.set(act, [...(this.seqActs.get(act) ?? []), s.index]); }
     }
@@ -222,6 +231,7 @@ export class PlayController {
   start() {
     if (this.running) return;
     this.running = true;
+    this.shown.length = 0;
     const generation = ++this.captureGeneration;
     this.wheelDelta = 0;
     this.resetWeaponInput();
@@ -283,6 +293,7 @@ export class PlayController {
       const dt = Math.min((now - this.last) / 1000, 0.05);
       this.last = now;
       this.frame(dt);
+      this.present(now);
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -292,6 +303,10 @@ export class PlayController {
     if (!this.running) return;
     this.running = false;
     cancelAnimationFrame(this.raf);
+    // (it stays where it last got to, not where it was shown a moment behind)
+    const last = this.shown[this.shown.length - 1];
+    if (last && !this.taunting) this.host.actor.setPlacement(last.x, last.y, last.z, last.yaw);
+    this.shown.length = 0;
     for (const f of this.off.splice(0)) f();
     this.host.onInputCapture?.(false);
     this.keys.clear();
@@ -744,10 +759,14 @@ export class PlayController {
         forward: still ? 0 : (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0),
         right: still ? 0 : (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0),
         crouch: !still && key("ControlLeft", "ControlRight"),
-        jump: !still && (this.jumpQueued || key("Space")),
+        // (pressed, as in the game: holding Space does not jump again on landing)
+        jump: !still && this.jumpQueued,
       },
       dt,
       run,
+      1,
+      // the Scout jumps a second time in the air
+      { airJumps: this.host.gameClass === "scout" ? 1 : 0 },
     );
     this.jumpQueued = false;
     // TF2 cancels rifle zoom when the player jumps.
@@ -775,15 +794,17 @@ export class PlayController {
       m.h = Math.max(0, y - ground);
       if (m.h > 0 && m.vy === 0 && onGround) m.vy = -1e-3;
     }
-    this.host.actor.setPlacement(o.x + m.x, this.floorY + m.h, o.z + m.z, m.feetYaw);
-    // (where it aims: what the first-person camera looks along)
+    const place = { x: o.x + m.x, y: this.floorY + m.h, z: o.z + m.z, yaw: m.feetYaw };
+    // (placed with its pose as it is shown; at once until there is a pose to show it with, and while taunting)
+    if (this.taunting || !this.shown.length) this.host.actor.setPlacement(place.x, place.y, place.z, place.yaw);
+    // (where it aims, at once: what the first-person camera looks along)
     this.host.actor.aimView = { yaw: m.yaw, pitch: m.pitch };
     this.host.onFrame?.(o.x + m.x, o.z + m.z, m.yaw);
 
-    if (this.taunting) return; // (the taunt's clip is the pose)
+    if (this.taunting) { this.shown.length = 0; return; } // (the taunt's clip is the pose)
     this.chooseAnimation(run);
-    this.advance(dt, run);
-    void this.pose(run);
+    this.advance(dt);
+    void this.pose(run, place, performance.now());
   }
 
   /** Picks the movement animation for the state of the motion (the game's jump / land / crouch / run activities). */
@@ -824,9 +845,10 @@ export class PlayController {
     this.cur = { seq, cycle: keep, loco: want };
   }
 
-  private advance(dt: number, run: number) {
+  private advance(dt: number) {
     const m = this.motion;
-    const rate = (p: Playing) => (p.loco === "run" || p.loco === "crouch_walk" ? Math.max(speedFraction(m, run), 0.25) : 1);
+    // a movement animation's 9-way blend carries the speed; its clock runs faster only past its own ground speed (the game's playback rate)
+    const rate = (p: Playing) => (p.loco === "run" || p.loco === "crouch_walk" ? movementPlaybackRate(m, this.seqInfo.get(p.seq)?.groundSpeed ?? 0) : 1);
     for (const p of [this.cur, this.prev]) {
       if (!p) continue;
       const info = this.seqInfo.get(p.seq);
@@ -860,7 +882,9 @@ export class PlayController {
     const { info, encoded } = this.host.anim;
     const out = encoded.slice();
     const info2 = info?.poseParams ?? [];
-    const { moveX, moveY } = moveParams(this.motion, run);
+    // (in units of the movement animation's own ground speed: the stride it is drawn with is the speed it moves)
+    const moving = this.cur && (this.cur.loco === "run" || this.cur.loco === "crouch_walk") ? this.seqInfo.get(this.cur.seq)?.groundSpeed ?? 0 : 0;
+    const { moveX, moveY } = moveParams(this.motion, run, 1, moving);
     const set = (name: string, value: number) => {
       const i = info2.findIndex((p) => p.name.toLowerCase() === name);
       if (i >= 0) out[i] = encodeParam(value, info2[i].start, info2[i].end);
@@ -905,7 +929,31 @@ export class PlayController {
     return [seq, cycle, layers, base, armBase];
   }
 
-  private async pose(run: number) {
+  /**
+   * Shows the character as it was a little before now (by about how long a pose takes to come back): its place and pose blended between the
+   * two worked out around that moment, so it moves at an even pace whatever the engine side's timing.
+   */
+  private present(now: number) {
+    if (!this.running || this.taunting || this.host.isDamaged?.() || !this.shown.length) return;
+    const delay = Math.min(Math.max(this.latency + 8, 12), 80);
+    const at = now - delay;
+    const list = this.shown;
+    let i = list.length - 1;
+    while (i > 0 && list[i].t > at) i--;
+    const a = list[i];
+    const b = list[Math.min(i + 1, list.length - 1)];
+    const k = b === a || b.t <= a.t ? 0 : Math.min(Math.max((at - a.t) / (b.t - a.t), 0), 1);
+    const yaw = a.yaw + normalizeAngle(b.yaw - a.yaw) * k;
+    const actor = this.host.actor;
+    actor.setPlacement(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k, yaw);
+    const n = a.pose.pos.length;
+    if (b.pose.pos.length !== n) { actor.setLive(a.pose); return; }
+    actor.setLive(k > 0 ? blendPoses(a.pose, b.pose, k, { pos: new Float32Array(n), quat: new Float32Array(a.pose.quat.length) }) : a.pose);
+    // (what is behind the moment shown is no longer needed)
+    if (i > 1) list.splice(0, i - 1);
+  }
+
+  private async pose(run: number, place: { x: number; y: number; z: number; yaw: number }, asked: number) {
     if (this.inFlight >= 3 || !this.cur) return;
     const a = this.host.actor;
     const path = this.host.anim.modelPath;
@@ -928,7 +976,12 @@ export class PlayController {
       if (requests.length > 1) pose = blendPoses(at(1), at(0), 1 - fade, { pos: new Float32Array(nb * 3), quat: new Float32Array(nb * 4) });
       const out = this.tauntFade;
       if (out && out.left > 0 && out.pose.pos.length === pose.pos.length) pose = blendPoses(out.pose, pose, 1 - out.left / TAUNT_FADE, { pos: new Float32Array(nb * 3), quat: new Float32Array(nb * 4) });
-      a.setLive({ pos: pose.pos.slice(), quat: pose.quat.slice() });
+      // kept to be shown with where the character was when it was asked for (see present)
+      this.latency = this.latency * 0.9 + (performance.now() - asked) * 0.1;
+      this.shown.push({ t: asked, ...place, pose: { pos: pose.pos.slice(), quat: pose.quat.slice() } });
+      this.shown.sort((p, q) => p.t - q.t);
+      if (this.shown.length > 12) this.shown.splice(0, this.shown.length - 12);
+      if (this.shown.length === 1) { a.setLive(this.shown[0].pose); a.setPlacement(place.x, place.y, place.z, place.yaw); }
     } catch (err) {
       console.error(err);
       this.host.onExit();
