@@ -939,6 +939,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
     // the prop entities attached to something (by its name): the ones on a door move with it
     let mut prop_parents: Vec<(usize, String)> = Vec::new();
     let (mut exposure_min, mut exposure_max) = (None, None);
+    // the brushes area portal windows fade in from far away (a picture of what is behind the portal, drawn while the game does not draw
+    // that: pd_galleria's shop fronts): never seen from near, where the view is, so not drawn
+    let portal_pictures: std::collections::HashSet<String> = entities
+        .iter()
+        .filter(|e| e.get("classname").is_some_and(|c| c == "func_areaportalwindow"))
+        .filter_map(|e| e.get("target").map(|t| t.to_ascii_lowercase()))
+        .collect();
     for e in &entities {
         // the outputs that set the auto exposure's limits (target, input, parameter, delay, times; split by commas or ESC)
         for (k, v) in e {
@@ -1026,7 +1033,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>) -> Resul
         }
         let Some(model) = e.get("model") else { continue };
         if let Some(n) = model.strip_prefix('*') {
-            if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
+            let portal_picture = e.get("targetname").is_some_and(|n| portal_pictures.contains(&n.to_ascii_lowercase()));
+            if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && !portal_picture {
                 if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles)); }
             }
         } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
