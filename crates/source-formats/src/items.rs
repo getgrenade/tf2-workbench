@@ -206,6 +206,43 @@ pub struct ItemDb {
     /// war-painted weapon (the Warhawk is Elite on the Rocket Launcher, Assassin on the Flame Thrower) and by `"<paint kit>"` for a war
     /// paint that goes on any weapon; the collection's grade name (`common` Civilian ... `ancient` Elite).
     pub paintkit_grades: BTreeMap<String, String>,
+    /// The collection of each war paint (keyed as `paintkit_grades`): its name (the case or contract it came in: `Jungle Jackpot War Paint
+    /// Collection`), the update that brought it (`Jungle Inferno`, `Scream Fortress 2018`) and when that came (`update_order`).
+    pub paintkit_collections: BTreeMap<String, (String, String, u32)>,
+}
+
+/// When an update came, as a number that sorts them (year and month: `Jungle Inferno` 201710), for "date added" orders; 0 unknown.
+pub fn update_order(update: &str) -> u32 {
+    let year = update.rsplit(' ').next().and_then(|y| y.parse::<u32>().ok()).filter(|y| (2007..2100).contains(y));
+    match (update, year) {
+        ("Gun Mettle", _) => 201507,
+        ("Tough Break", _) => 201512,
+        ("Invasion", _) => 201510,
+        ("Jungle Inferno", _) => 201710,
+        (u, Some(y)) if u.starts_with("Summer") => y * 100 + 7,
+        (u, Some(y)) if u.starts_with("Scream Fortress") || u.starts_with("Halloween") => y * 100 + 10,
+        (u, Some(y)) if u.starts_with("Smissmas") => y * 100 + 12,
+        (_, Some(y)) => y * 100 + 6,
+        _ => 0,
+    }
+}
+
+/// The update a collection of the game came in, by its key in `item_collections` (`Halloween2018Paintkits_collection`: Scream Fortress
+/// 2018; `Campaign3Paintkits_case1_collection`: Jungle Inferno, the third campaign).
+pub fn collection_update(key: &str) -> String {
+    let k = key.to_ascii_lowercase();
+    let year = |season: &str| k.split(season).nth(1).and_then(|r| r.get(..4)).filter(|y| y.chars().all(|c| c.is_ascii_digit())).map(str::to_string);
+    if ["concealed", "craftsmann", "teufort", "powerhouse", "gunmettle", "gun_mettle"].iter().any(|p| k.contains(p)) { return "Gun Mettle".into() }
+    if k.contains("tough_break") || k.contains("toughbreak") { return "Tough Break".into() }
+    if k.contains("campaign3") { return "Jungle Inferno".into() }
+    if k.contains("invasion") { return "Invasion".into() }
+    // (the Saxton Select and the Mann Co. Events collections came with the Jungle Inferno's)
+    if k.starts_with("uniqueskins") || k.starts_with("uniquefreeskins") { return "Jungle Inferno".into() }
+    if let Some(y) = year("halloween") { return format!("Scream Fortress {y}") }
+    if let Some(y) = year("winter") { return format!("Smissmas {y}") }
+    if let Some(y) = year("summer") { return format!("Summer {y}") }
+    // (the rest: their own name, as the game keys it)
+    key.trim_end_matches("_collection").replace('_', " ")
 }
 
 fn find<'a>(nodes: &'a [Node], key: &str) -> Option<&'a Node> {
@@ -928,19 +965,23 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
         }
     }
     let mut paintkit_grades = BTreeMap::new();
+    let mut paintkit_collections = BTreeMap::new();
     if let Some(collections) = get_block(game, "item_collections") {
-        for c in collections.iter().filter_map(|c| c.block()) {
+        for node in collections {
+            let Some(c) = node.block() else { continue };
+            let title = get_str(c, "name").map(|n| names.get(&n.trim_start_matches('#').to_ascii_lowercase()).cloned().unwrap_or_else(|| n.trim_start_matches('#').to_string())).unwrap_or_else(|| node.key.clone());
             for grade in get_block(c, "items").unwrap_or(&[]) {
                 let Some(listed) = grade.block() else { continue };
                 for entry in listed {
                     let Some((kit, weapon)) = paintkit_items.get(&entry.key.to_ascii_lowercase()) else { continue };
                     let key = match weapon { Some(w) => format!("{kit}/{w}"), None => kit.clone() };
-                    paintkit_grades.entry(key).or_insert_with(|| grade.key.to_ascii_lowercase());
+                    paintkit_grades.entry(key.clone()).or_insert_with(|| grade.key.to_ascii_lowercase());
+                    paintkit_collections.entry(key).or_insert_with(|| { let update = collection_update(&node.key); let order = update_order(&update); (title.clone(), update, order) });
                 }
             }
         }
     }
-    Ok(ItemDb { items, weapons, taunts, paints, equip_conflicts, paintkit_weapons, paintkit_grades })
+    Ok(ItemDb { items, weapons, taunts, paints, equip_conflicts, paintkit_weapons, paintkit_grades, paintkit_collections })
 }
 
 /// Loads the cosmetics database from the TF2 install (loose files, falling back to VPK contents).
