@@ -71,7 +71,7 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "reload" | "reloadStart" | "reloadEnd") => void;
+  onViewmodel?: (action: "fire" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
   setHeldHidden?: (hidden: boolean) => void;
   /** Eating and drinking (a lunchbox is a taunt): the moments the app has to show something for. */
@@ -336,7 +336,7 @@ export class PlayController {
     if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     if (document.getElementById("view")?.hidden) return;
     const code = ev.code;
-    const mine = /^(Key[WASDQERGKLJV]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|Escape)$/.test(code);
+    const mine = /^(Key[WASDQERGKLJVF]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|Escape)$/.test(code);
     if (!mine || ev.altKey || ev.metaKey) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
@@ -351,7 +351,11 @@ export class PlayController {
     else if (code === "KeyQ") this.cycleWeapon(1);
     else if (code === "KeyE") this.cycleWeapon(-1);
     else if (code === "KeyR") this.trigger("reload");
+<<<<<<< HEAD
     else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
+=======
+    else if (code === "KeyF") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
+>>>>>>> viewmodel
     else if (code === "KeyG") { if (this.taunting) this.stopTaunt(); else void this.startTaunt(true); }
     else if (/^Digit[1-4]$/.test(code)) this.selectSlot(PLAY_SLOTS[Number(code.slice(5)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
     else if (code === "KeyK" || code === "KeyJ" || code === "KeyL") {

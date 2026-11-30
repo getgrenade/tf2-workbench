@@ -63,7 +63,8 @@ export class ActorEffects {
       const own = settings.items ?? [];
       const weapon = settings.weaponEffect && settings.weaponItem ? settings.weaponItem : null;
       const catalog = settings.hatEffect || settings.tauntEffect || weapon || own.length ? await loadUnusualCatalog() : [];
-      effect.world = !(settings.arctic && !settings.tauntEffect);
+      // (a viewmodel's effects run in its own space, carried with the hands as the game draws them, not left behind as the view moves)
+      effect.world = !(settings.arctic && !settings.tauntEffect) && !actor.rootOverride;
       effect.updateFrame();
       // what plays: the hat effect (on the hat picked), the taunt effect, and the effect each worn item always shows (on that item)
       const lanes: { kind: "hat" | "taunt"; item: number | null; selected: number | undefined; system?: string; attachment?: string; colors?: number[]; preset: UnusualId | null; chosen: boolean; weapon?: boolean }[] = [
