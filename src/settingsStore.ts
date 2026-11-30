@@ -15,7 +15,7 @@ export const DEFAULTS: Settings = {
   behindDistance: 1.6,
   behindHeight: 0,
   behindFov: 75,
-  firstPersonFov: 65,
+  firstPersonFov: 90,
   restoreLastScene: true,
   confirmCloseScene: true,
   allowOverlappingCosmetics: false,

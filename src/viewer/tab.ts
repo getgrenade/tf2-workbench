@@ -2695,7 +2695,9 @@ export function createViewTab(els: Els) {
     v.cameras.restoreViewOnExit = s.restoreViewportOnCameraExit;
     v.setScrollStrength(s.scrollStrength);
     v.setBehindCamera(s.behindDistance, s.behindHeight, s.behindFov);
-    v.setFirstPersonFov(s.firstPersonFov);
+    // (65 was the default when it was counted across the view: the game's 90 now, counted as the game counts it)
+    if (s.firstPersonFov === 65) void updateSetting("firstPersonFov", 90).catch(() => {});
+    v.setFirstPersonFov(s.firstPersonFov === 65 ? 90 : s.firstPersonFov);
     if ((v.following?.mode === "behind" || v.following?.mode === "first") && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
     v.setNavButtons();
     v.setHitReactions(pendingDamage ?? s.playHitReactions);
