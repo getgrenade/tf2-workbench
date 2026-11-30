@@ -1,3 +1,4 @@
+import { Precipitation, type WeatherState } from "./weather";
 import {HitReactions} from "./hitReactions";
 import { SOURCE_TO_VIEWER } from "./animator";
 
@@ -241,6 +242,8 @@ export class Viewer {
   private shadowParams: ShadowParams[] = [{ ...DEFAULT_SHADOW }];
   /** The ground plane (it has a colour, so it is kept out of the passes that draw the casters, the marks and the picks, like the decals of the shadows). */
   private ground!: GroundPlane;
+  /** Rain or snow over the scene (World → Weather). */
+  private precipitation!: Precipitation;
   private groundState: GroundState = { ...DEFAULT_GROUND };
   private shadowQuads(): THREE.Object3D[] { return [...this.groundShadows.map((s) => s.quad), this.ground.mesh, this.reflection.mesh]; }
   private readonly presentScene = new THREE.Scene();
@@ -836,6 +839,7 @@ void main() {
     this.buildEntityGizmo();
     this.floorGrid = new FloorGrid(this.scene);
     this.ground = new GroundPlane(this.scene);
+    this.precipitation = new Precipitation(this.scene);
     this.reflection = new FloorReflection(this.scene);
     this.floorGrid.visible = false;
     this.facingMarker = this.buildFacingMarker();
@@ -929,6 +933,7 @@ void main() {
       if (this.floorGrid.visible) this.floorGrid.update(this.center.x, this.center.z, floorY, this.radius);
       this.facingMarker.position.y = floorY + 0.14;
       this.ground.update(world ? { ...this.groundState, enabled: false } : this.groundState, this.center.x, this.center.z, floorY, Math.max(1, this.actorList.reduce((h, a) => Math.max(h, a.bindHeight), 0)));
+      this.precipitation.update(this.camera, dt, floorY);
       this.updateShadows(floorY, moved);
       if (world) {
         // the map's floors take the characters' shadow themselves (the decal would lie flat at the characters' feet, through the map)
@@ -3521,6 +3526,11 @@ void main() {
     if (!this.world) return;
     if (on && this.world.parent !== this.scene) this.scene.add(this.world);
     else if (!on && this.world.parent === this.scene) this.scene.remove(this.world);
+  }
+
+  /** Rain or snow over the scene, or none. */
+  setWeather(state: WeatherState) {
+    this.precipitation.set(state);
   }
 
   setGround(state: GroundState) {

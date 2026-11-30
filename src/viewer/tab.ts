@@ -73,6 +73,8 @@ import { createReflectionUi } from "./reflectionUi";
 import { CUBEMAP_MATERIAL, loadCubemapTexture } from "./reflection";
 import { DEFAULT_REFLECTION, type ReflectionState } from "./reflectionState";
 import { createGroundUi } from "./groundUi";
+import { createWeatherUi } from "./weatherUi";
+import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene } from "./mapScene";
@@ -543,6 +545,14 @@ export function createViewTab(els: Els) {
   }
   const worldPicker = createBackdropPicker({ get: worldBackground, set: (b) => setWorldBackground(b), picture: true });
   document.getElementById("worldBackdrop")?.append(worldPicker.el);
+  /** Rain or snow over the scene (World → Weather; saved with the scene). */
+  let weather: WeatherState = { ...DEFAULT_WEATHER };
+  let weatherUi: ReturnType<typeof createWeatherUi> | null = null;
+  function setWeatherState(next: WeatherState) {
+    weather = { ...next };
+    weatherUi?.sync();
+    viewer?.setWeather(weather);
+  }
   let ground: GroundState = { ...DEFAULT_GROUND };
   let groundUi: ReturnType<typeof createGroundUi> | null = null;
   // Whether the ground plane shows is a choice of the app's, like the grid and the outline (remembered, the same in every scene); its look
@@ -2930,6 +2940,7 @@ export function createViewTab(els: Els) {
       void applySky().catch(() => {});
       void applyReflection().catch(() => {});
       viewer.setGround(ground);
+      viewer.setWeather(weather);
       viewer.setBackdropColor(bgInput.value);
       viewer.setWorldBackdrop(worldBackdrop);
       viewer.setSpacing(+els.entities.spacing.value);
@@ -9082,6 +9093,7 @@ export function createViewTab(els: Els) {
       ...(worldMap ? { map: worldMap.name, ...(worldMap.hiddenPropList.length ? { mapMoved: worldMap.hiddenPropList } : {}) } : {}),
       reflection: { ...reflection },
       ground: { ...ground },
+      ...(weather.kind !== "none" ? { weather: { ...weather } } : {}),
       background: bgInput.value,
       ...(worldBackdrop ? { backdrop: worldBackdrop } : {}),
       wireframe: els.wire.checked,
@@ -9271,6 +9283,7 @@ export function createViewTab(els: Els) {
     });
     void setReflectionState(scene.reflection ?? DEFAULT_REFLECTION).catch(() => {});
     setGroundState(scene.ground ?? DEFAULT_GROUND);
+    setWeatherState(scene.weather ?? DEFAULT_WEATHER);
     setBackgroundColor(scene.background ?? DEFAULT_BACKGROUND);
     // (a picture is loaded before it is painted)
     worldBackdrop = scene.backdrop ?? null;
@@ -9456,6 +9469,7 @@ export function createViewTab(els: Els) {
     void setSkyState(DEFAULT_SKY);
     void setReflectionState(DEFAULT_REFLECTION).catch(() => {});
     setGroundState(DEFAULT_GROUND);
+    setWeatherState(DEFAULT_WEATHER);
     for (const e of [...entities]) v.removeActor(e.actor);
     entities.length = 0;
     groups = [];
@@ -11463,6 +11477,10 @@ export function createViewTab(els: Els) {
   reflectionUi = createReflectionUi(document.querySelector<HTMLElement>("#lightPane .worldReflection")!, {
     get: () => reflection,
     set: async (next) => { await setReflectionState(next); },
+  });
+  weatherUi = createWeatherUi(document.querySelector<HTMLElement>("#lightPane .worldWeather")!, {
+    get: () => weather,
+    set: (next) => setWeatherState(next),
   });
   groundUi = createGroundUi(document.querySelector<HTMLElement>("#lightPane .worldGround")!, {
     get: () => ground,
