@@ -209,6 +209,8 @@ export type FollowMode = "static" | "behind" | "first";
  * the time of the last frame, and the static view to go back to from behind it (camera and orbit centre, from the character).
  */
 interface FollowState {
+  /** The first-person camera's height over the feet now (it goes to the crouched one and back as the game's view does). */
+  eyeHeight?: number;
   actor: Actor;
   at: THREE.Vector3;
   mode: FollowMode;
@@ -4101,9 +4103,15 @@ void main() {
     // measured from a camera that has moved too, and the character would run away from the mouse.
     if (this.movingByHand(f.actor)) { f.at.copy(f.actor.offset); return; }
     if (f.mode === "first") {
-      // from its eyes (the middle of them, else its head), looking where it aims in Play mode (else where it faces)
+      // from its eyes, looking where it aims in Play mode (else where it faces). A class's are where the game has them: over its feet at its
+      // view height (VEC_DUCK_VIEW crouched, the view going down and up as the game's does), still as the body breathes and walks
       f.at.copy(f.actor.offset);
-      const eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
+      let eye: THREE.Vector3;
+      if (f.actor.viewHeight !== null) {
+        const want = f.actor.crouched ? 45 : f.actor.viewHeight;
+        f.eyeHeight = f.eyeHeight === undefined ? want : f.eyeHeight + (want - f.eyeHeight) * (1 - Math.exp(-dt / 0.06));
+        eye = f.actor.offset.clone().add(new THREE.Vector3(0, f.eyeHeight * f.actor.scale.y, 0));
+      } else eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
       const aim = f.actor.aimView;
       const yaw = aim?.yaw ?? f.actor.yaw;
       const pitch = ((aim?.pitch ?? 0) * Math.PI) / 180;
