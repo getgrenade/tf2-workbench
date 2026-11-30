@@ -172,7 +172,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
         const icon = card.querySelector<HTMLElement>(".equipIcon")!;
         void itemIcon(image).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
       }
-      card.onclick = (ev) => { if ((ev.target as HTMLElement).classList.contains("x")) pick(w); };
+      // (a click on it opens its options: a canteen's power-up, the ConTracker's style)
+      card.onclick = (ev) => { if ((ev.target as HTMLElement).classList.contains("x")) pick(w); else hooks.options(w, card.getBoundingClientRect()); };
       card.oncontextmenu = (ev) => {
         ev.preventDefault();
         showContextMenu(ev.clientX, ev.clientY, [{ label: "Inspect", run: () => hooks.inspect(w) }]);

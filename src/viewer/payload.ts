@@ -291,6 +291,8 @@ export interface ItemStyleInfo {
   skinBlu: number | null;
   image: string | null;
   bodygroups: Record<string, number>;
+  /** The model drawn of the item's own first body group (the Neon Annihilator's sign whole or broken). */
+  heldBody?: number;
 }
 
 export interface ItemInfo {
@@ -450,10 +452,13 @@ export function itemImageFor(item: ItemInfo, style = 0): string | null {
   return item.styles[style]?.image ?? item.image;
 }
 
-/** The browser category of a loadout slot: PDAs, sappers, toolboxes and the disguise kit are all "utility". */
+/**
+ * The browser category of a loadout slot: the action items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the
+ * Grappling Hook) and the PDAs, sappers, toolboxes and the disguise kit are all "utility" (the "Action item" tab).
+ */
 export type WeaponCategory = "primary" | "secondary" | "melee" | "utility";
 export function weaponCategory(slot: string): WeaponCategory {
-  return slot === "pda" || slot === "pda2" || slot === "building" ? "utility" : (slot as WeaponCategory);
+  return slot === "pda" || slot === "pda2" || slot === "building" || slot === "action" ? "utility" : (slot as WeaponCategory);
 }
 
 /** The loadout slot of an item for a class (`primary`, `secondary`, `melee`, ...): the per-class override, else its own. */
