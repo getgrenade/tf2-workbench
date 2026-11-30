@@ -168,7 +168,7 @@ fn weapons_are_collected_with_slots_animation_slots_and_existing_models() {
     let Some(vpk) = steam::find_tf2().map(|p| VpkSet::open_folder(&p).unwrap()) else { return };
     let db = items::load(&vpk).unwrap();
     assert!(db.weapons.len() > 300, "only {} weapons", db.weapons.len());
-    assert!(db.weapons.iter().all(|w| matches!(w.slot.as_str(), "primary" | "secondary" | "melee" | "pda" | "pda2" | "building")));
+    assert!(db.weapons.iter().all(|w| matches!(w.slot.as_str(), "primary" | "secondary" | "melee" | "pda" | "pda2" | "building" | "action")));
     assert!(db.weapons.iter().all(|w| w.model.iter().chain(w.per_class.values()).all(|m| vpk.contains(m))));
     let pan = db.weapons.iter().find(|w| w.name == "Frying Pan").expect("Frying Pan");
     assert_eq!((pan.slot.as_str(), pan.anim_slot.as_str()), ("melee", "MELEE_ALLCLASS"));
@@ -243,14 +243,16 @@ fn stock_template_duplicates_are_removed_but_unique_utility_items_stay() {
     assert_eq!(named("TF_WEAPON_PDA_ENGINEER_BUILD"), 0, "the duplicate construction PDA");
     assert_eq!(named("Upgradeable TF_WEAPON_PDA_ENGINEER_BUILD"), 1);
     // The gray weapon-skin copies (normal quality, same model as the base weapon) are gone as well.
-    assert!(db.weapons.iter().all(|w| w.quality != "normal" || w.id < 100), "a normal-quality skin copy remains");
+    // (the Grappling Hook, an action item, is a normal-quality item of its own: no copy)
+    assert!(db.weapons.iter().all(|w| w.quality != "normal" || w.id < 100 || w.slot == "action"), "a normal-quality skin copy remains");
     // Items with no twin stay: the disguise kit, the destruction PDA and the toolbox.
     assert_eq!(named("TF_WEAPON_PDA_SPY"), 1);
     assert_eq!(named("TF_WEAPON_PDA_ENGINEER_DESTROY"), 1);
     assert_eq!(named("TF_WEAPON_BUILDER"), 1);
     // No duplicate model entries are left among the normal-quality weapons.
     for w in db.weapons.iter().filter(|w| w.quality == "normal") {
-        assert!(!db.weapons.iter().any(|v| v.id != w.id && v.quality != "normal" && v.model == w.model && v.per_class == w.per_class && w.classes.iter().all(|c| v.classes.contains(c))), "{} is still a duplicate", w.name);
+        // (of the same slot: the Fists and the Secret Diary, an action item, both have no model of their own)
+        assert!(!db.weapons.iter().any(|v| v.id != w.id && v.quality != "normal" && v.slot == w.slot && v.model == w.model && v.per_class == w.per_class && w.classes.iter().all(|c| v.classes.contains(c))), "{} is still a duplicate", w.name);
     }
     // Every class still has weapons in each slot it had.
     for class in ["scout", "soldier", "pyro", "demoman", "heavy", "engineer", "medic", "sniper", "spy"] {
