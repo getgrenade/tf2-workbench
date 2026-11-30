@@ -5948,8 +5948,7 @@ export function createViewTab(els: Els) {
     const shown = mine.filter((e) => (!libraryFilter || e.file.kind === libraryFilter) && (!query || e.name.toLowerCase().includes(query)));
     P.count.textContent = `${shown.length} of ${mine.length} ${mine.length === 1 ? "pose" : "poses"}`;
     if (shown.length === 0) {
-      const who = classLabelOf(cls);
-      P.library.innerHTML = '<div class="dim hint">' + (mine.length === 0 ? `No saved poses for the ${who} yet. Capture one with the buttons above.` : "Nothing like that.") + "</div>";
+      P.library.innerHTML = '<div class="dim hint">' + (mine.length === 0 ? "No saved poses." : "No matches.") + "</div>";
       return;
     }
     for (const { name, file } of shown) {
@@ -10175,9 +10174,9 @@ export function createViewTab(els: Els) {
   els.capture.menu.onclick = () => openMenu(els.capture.menu, [
     { label: "New scene", children: [
       { label: "Copy", hint: "of this scene", run: () => void newSceneCopy() },
-      { label: "Default", hint: "a fresh scene", run: () => void newSceneDefault() },
+      { label: "Default", hint: undefined, run: () => void newSceneDefault() },
     ] },
-    { label: "New promo board", hint: "blank, to fill by hand", run: () => newBlankBoard() },
+    { label: "New promo board", hint: undefined, run: () => newBlankBoard() },
     (() => {
       const boards = tabs.filter((t) => t.board && sessions.has(t.board.session));
       return {
@@ -10513,12 +10512,12 @@ export function createViewTab(els: Els) {
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
     // (the list read again: a map downloaded since, from the workshop or a server, is in it)
-    if (mapNames) children.unshift({ label: "Refresh the list", hint: "new downloads", run: () => { mapNamesLoading = null; mapNames = null; void fetchMapNames(); } });
+    if (mapNames) children.unshift({ label: "Refresh the list", hint: undefined, run: () => { mapNamesLoading = null; mapNames = null; void fetchMapNames(); } });
     if (worldMap) {
       if (children[0]) children[0] = { ...children[0], separator: true };
       children.unshift({ label: `Remove ${mapLabel(worldMap.name)}`, run: () => removeWorldMap() });
     }
-    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : "one at a time", separator: true, children };
+    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
   }
   /** A map's own name (the last part of a custom or workshop map's path). */
   function mapLabel(name: string): string { return name.split("/").pop() ?? name; }
@@ -10538,13 +10537,13 @@ export function createViewTab(els: Els) {
   }
   els.entities.add.onclick = () => {
     openMenu(els.entities.add, [
-      { label: "Character", icon: ICON.character, hint: "Ctrl: copy of the selected · drag into the view", drag: { type: ADD_DRAG_TYPE, data: "character" }, run: ({ ctrl }) => void addEntity(ctrl) },
+      { label: "Character", icon: ICON.character, hint: "Ctrl: copy", drag: { type: ADD_DRAG_TYPE, data: "character" }, run: ({ ctrl }) => void addEntity(ctrl) },
       {
         label: "All classes",
         icon: ICON.classes,
         children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 6, run: () => void addAllClasses(start) })),
       },
-      { label: "Heads", icon: ICON.heads, hint: "all nine classes, heads only", run: () => void addHeads() },
+      { label: "Heads", icon: ICON.heads, run: () => void addHeads() },
       {
         label: "Buildable",
         icon: ICON.buildable,
@@ -10592,7 +10591,7 @@ export function createViewTab(els: Els) {
           },
         ],
       },
-      { label: "Prop…", icon: ICON.prop, hint: "opens the prop browser", run: () => document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: "props" })) },
+      { label: "Prop…", icon: ICON.prop, run: () => document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: "props" })) },
       {
         label: "Light",
         icon: ICON.light,
@@ -10603,7 +10602,7 @@ export function createViewTab(els: Els) {
           { label: "Spot", icon: ICON.spot, run: () => addLightFromMenu("spot") },
           { label: "Area", icon: ICON.area, run: () => addLightFromMenu("area") },
           // (it takes three of the scene's lights)
-          ...(() => { const room = MAX_LIGHTS - currentLights().lights.length; return [{ label: "Three-point", icon: ICON.sun, separator: true, hint: room >= 3 ? "key, fill and rim in a folder" : `needs 3 free lights (${Math.max(0, room)} of ${MAX_LIGHTS} left)`, disabled: room < 3, run: () => addThreePointRig() }]; })(),
+          ...(() => { const room = MAX_LIGHTS - currentLights().lights.length; return [{ label: "Three-point", icon: ICON.sun, separator: true, hint: room >= 3 ? undefined : `needs 3 free lights (${Math.max(0, room)} of ${MAX_LIGHTS} left)`, disabled: room < 3, run: () => addThreePointRig() }]; })(),
         ],
       },
       { label: "Camera", icon: ICON.camera, run: () => addCameraFromView() },

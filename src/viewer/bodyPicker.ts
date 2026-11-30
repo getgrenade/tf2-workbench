@@ -21,9 +21,9 @@ export interface BodyHost {
 /** The tools that hide triangles by hand over the 3D view. */
 export type HideTool = "box" | "lasso" | "brush";
 export const HIDE_TOOLS: { id: HideTool; label: string; title: string; hint: string }[] = [
-  { id: "box", label: "Box", title: "Box: drag a rectangle over the view; what it covers is hidden", hint: "Drag a box over it: what it covers is hidden (Shift: shown again)" },
-  { id: "lasso", label: "Lasso", title: "Lasso: draw a free shape over the view; what it encloses is hidden", hint: "Draw around what to hide (Shift: shown again)" },
-  { id: "brush", label: "Brush", title: "Brush: paint over the view; what you paint over is hidden at once", hint: "Paint over what to hide (Shift: paint it back)" },
+  { id: "box", label: "Box", title: "Box: drag a rectangle over the view; what it covers is hidden", hint: "Shift: show again" },
+  { id: "lasso", label: "Lasso", title: "Lasso: draw a free shape over the view; what it encloses is hidden", hint: "Shift: show again" },
+  { id: "brush", label: "Brush", title: "Brush: paint over the view; what you paint over is hidden at once", hint: "Shift: paint back" },
 ];
 
 export interface HideToolsHost {
