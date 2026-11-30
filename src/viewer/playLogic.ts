@@ -56,7 +56,7 @@ export const PLAY_DAMAGE_ACTIONS:{id:PlayDamageAction;label:string;key:string}[]
   {id:"resetDamage",label:"Reset damage",key:"8"},{id:"toggleDamage",label:"Damage",key:"9"},
 ];
 
-export const PLAY_SLOTS = ["primary", "secondary", "melee", "utility"] as const;
+export const PLAY_SLOTS = ["primary", "secondary", "melee", "pda", "action"] as const;
 /** A weapon slot, or the taunt the character has on (it is scrolled to like a weapon; clicking plays it). */
 export type PlaySlot = (typeof PLAY_SLOTS)[number] | "taunt";
 

@@ -382,6 +382,8 @@ interface Entity {
   held: ItemInfo | null;
   /** The weapons worn besides it (a shield, the Razorback, the Gunboats: one a slot), as picked. */
   wornWeapons: ItemInfo[];
+  /** The style picked for a weapon or a worn weapon (item id: its index in the item's styles): the broken Neon Annihilator, a canteen's power-up. */
+  weaponStyles?: Map<number, number>;
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
@@ -1312,8 +1314,9 @@ export function createViewTab(els: Els) {
     }
     // (a promo shot's weapon can be held for its pose and not drawn: see ShotSpec.weaponHidden)
     // (and the weapons worn besides the held one: a shield, the Razorback, worn as the cosmetics are)
-    const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: 0 }));
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : [...loadout, ...wornWeapons];
+    const styleOf = (w: ItemInfo) => e.weaponStyles?.get(w.id) ?? 0;
+    const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: styleOf(w) }));
+    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null, followBone?: string) => {
       let data = models.get(path);
@@ -1350,7 +1353,11 @@ export function createViewTab(els: Els) {
         continue;
       }
       const path = itemModelFor(it, cls, style);
-      if (!path) continue;
+      if (!path) {
+        // (an item with no model of its own, only one it brings: the Secret Diary's book)
+        for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
+        continue;
+      }
       if (it.slot === "taunt") {
         // A prop with its own intro scene is a separate entity (tf_taunt_prop). One without replaces the weapon's world model,
         // which the engine bonemerges: it follows the class's prop bones and plays its own animation on the bones the class lacks.
@@ -1442,6 +1449,8 @@ export function createViewTab(els: Els) {
     // and the props attached to it
     list.push(...(await attachedSpecs(e)));
     if (token !== e.loadoutToken || !entities.includes(e)) return;
+    // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
+    e.actor.setHeldBodyState(weapon && !e.weaponHidden ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
     e.actor.setCosmetics(list);
     e.actor.setProp(prop);
     syncSheen(e, forced ?? weapon);
@@ -1554,7 +1563,7 @@ export function createViewTab(els: Els) {
     if (!weaponPop) return;
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
-    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon)) return closeWeaponPop();
+    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon) && weapon.styles.length < 2) return closeWeaponPop();
     if (weaponPopTitle) weaponPopTitle.textContent = weapon.displayName;
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
@@ -1563,6 +1572,7 @@ export function createViewTab(els: Els) {
     refreshFestive();
     refreshPackOnly();
     refreshWeaponUnusual();
+    refreshWeaponStyle(weapon);
     weaponPop.hidden = false;
     weaponPopFor = weapon.id;
     const place = () => {
@@ -4057,6 +4067,29 @@ export function createViewTab(els: Els) {
   if (weaponUnusualPicker) weaponUnusualPicker.onchange = () => setWeaponUnusual(weaponUnusualPicker.value);
   if (weaponUnusualClear) weaponUnusualClear.onclick = () => setWeaponUnusual("");
 
+  // --- a weapon's style (the Neon Annihilator whole or broken, a canteen's power-up, the ConTracker's), in its options ---
+  const weaponStyleSection = document.getElementById("weaponStyleSection");
+  const weaponStylePicker = document.getElementById("weaponStyle") as HTMLSelectElement | null;
+  let weaponStyleItem: ItemInfo | null = null;
+  function refreshWeaponStyle(weapon: ItemInfo | null) {
+    weaponStyleItem = weapon;
+    if (!weaponStyleSection || !weaponStylePicker) return;
+    const styles = weapon?.styles ?? [];
+    weaponStyleSection.hidden = styles.length < 2;
+    if (styles.length < 2) return;
+    weaponStylePicker.replaceChildren(...styles.map((s, i) => new Option(s.name || `Style ${i + 1}`, String(i))));
+    weaponStylePicker.value = String(selected?.weaponStyles?.get(weapon!.id) ?? 0);
+  }
+  if (weaponStylePicker) weaponStylePicker.onchange = () => {
+    const e = selected, w = weaponStyleItem;
+    if (!e || !w) return;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && (x.held?.id === w.id || x.wornWeapons.some((y) => y.id === w.id))))) {
+      t.weaponStyles ??= new Map();
+      t.weaponStyles.set(w.id, Number(weaponStylePicker.value));
+      void applyLoadout(t, t.applied);
+    }
+  };
+
   // --- the Festivized switch of the Weapons panel: shown while the held weapon can take a Festivizer ---
   const festiveRow = document.getElementById("weaponFestive");
   const festiveBox = festiveRow?.querySelector("input") ?? null;
@@ -4968,6 +5001,7 @@ export function createViewTab(els: Els) {
       e.held = source.held;
       e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
+      if (source.weaponStyles) e.weaponStyles = new Map(source.weaponStyles);
       if (source.packOnly) e.packOnly = new Set(source.packOnly);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
       if (source.weaponUnusuals) e.weaponUnusuals = new Map(source.weaponUnusuals);
@@ -5493,7 +5527,7 @@ export function createViewTab(els: Els) {
 
   /** Play mode's taunt picker (G held), over the view. */
   const tauntPicker = new TauntPicker(els.wrap);
-  /** Play mode's stock weapon of each slot a class has (the utility slot: its main PDA). */
+  /** Play mode's stock weapon of each slot a class has (the PDA slot: its main PDA). */
   function playDefaults(db: ItemDb, cls: string): Map<PlaySlot, ItemInfo> {
     const bySlot = new Map<PlaySlot, ItemInfo[]>();
     for (const w of db.weapons) {
@@ -5505,8 +5539,8 @@ export function createViewTab(els: Els) {
     for (const slot of PLAY_SLOTS) {
       const stock = bySlot.get(slot)?.filter((w) => w.baseItem);
       if (stock?.length) {
-        // The utility category combines several game slots: prefer the class's main PDA.
-        const rank = (w: ItemInfo) => slot === "utility" ? ["pda", "pda2", "building"].indexOf(slotForClass(w, cls)) : 0;
+        // The PDA category combines several game slots: prefer the class's main PDA.
+        const rank = (w: ItemInfo) => slot === "pda" ? ["pda", "pda2", "building"].indexOf(slotForClass(w, cls)) : 0;
         defaults.set(slot, stock.sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0]);
       }
     }
@@ -8976,12 +9010,12 @@ export function createViewTab(els: Els) {
     const withAnim = ents.filter((e) => e.anim.info);
     if (!withAnim.length) return { label: "Animation", icon, hint: ents.length ? "loading…" : "select characters first", disabled: true };
     // every sequence of the characters by name (as one: a name in more than one of them is one entry, played on each that has it)
-    const byName = new Map<string, { name: string; looping: boolean; frames: number; special?: string; unofficial?: boolean; count: number }>();
+    const byName = new Map<string, { name: string; looping: boolean; frames: number; special?: string; unofficial?: boolean; hidden?: boolean; count: number }>();
     for (const e of withAnim) for (const s of e.anim.info!.sequences) {
       const key = s.name.toLowerCase();
       const had = byName.get(key);
       if (had) had.count++;
-      else byName.set(key, { name: s.name, looping: s.looping, frames: s.frames, special: s.special, unofficial: s.unofficial, count: 1 });
+      else byName.set(key, { name: s.name, looping: s.looping, frames: s.frames, special: s.special, unofficial: s.unofficial, hidden: s.hidden, count: 1 });
     }
     const all = withAnim.length;
     const playing = all === 1 ? withAnim[0].anim.seqName.toLowerCase() : "";
@@ -9013,7 +9047,8 @@ export function createViewTab(els: Els) {
       entry("competitive_loserstate_idle", "Competitive: loser"),
       entry("selectionMenu_Idle", "Class select menu"),
       entry("stand_LOSER", "Humiliated (loser)"),
-      ...[...byName.values()].filter((s) => s.unofficial).map((s) => entry(s.name)),
+      // (not a set whose poses are listed one by one, its whole left out; nor a set's layer copy)
+      ...[...byName.values()].filter((s) => s.unofficial && !s.hidden && !s.name.endsWith(" (layer)")).map((s) => entry(s.name)),
     ].filter((x): x is MenuItem => !!x);
     // the favourites: a sequence at a frame each, held paused there; the bookmark on the title adds the one the character shown plays now
     const active = selected && withAnim.includes(selected) ? selected : withAnim[0];
@@ -9323,6 +9358,7 @@ export function createViewTab(els: Els) {
         ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
+        ...(e.weaponStyles?.size ? { weaponStyles: Object.fromEntries(e.weaponStyles) } : {}),
         ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
         ...(isBuildingCls(e.cls) ? { building: { ...e.fx } } : {}),
         flex: Object.fromEntries(e.flex),
@@ -9418,6 +9454,7 @@ export function createViewTab(els: Els) {
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
+      e.weaponStyles = s.weaponStyles ? new Map(Object.entries(s.weaponStyles).map(([id, v]) => [Number(id), v])) : undefined;
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
       if (s.building) e.fx = { ...s.building };
       e.flex = new Map(Object.entries(s.flex));

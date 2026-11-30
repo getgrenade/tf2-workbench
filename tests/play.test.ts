@@ -5,9 +5,9 @@ import { blendPoses, findSequence, grounded, moveParams, newMotion, nextSlot, sp
 const idle: MoveInput = { forward: 0, right: 0, crouch: false, jump: false };
 
 test("weapon slots cycle through the ones the class has", () => {
-  assert.equal(nextSlot("primary", ["primary", "secondary", "melee", "utility"]), "secondary");
-  assert.equal(nextSlot("melee", ["primary", "secondary", "melee", "utility"]), "utility");
-  assert.equal(nextSlot("utility", ["primary", "secondary", "melee", "utility"]), "primary");
+  assert.equal(nextSlot("primary", ["primary", "secondary", "melee", "pda"]), "secondary");
+  assert.equal(nextSlot("melee", ["primary", "secondary", "melee", "pda"]), "pda");
+  assert.equal(nextSlot("pda", ["primary", "secondary", "melee", "pda"]), "primary");
   assert.equal(nextSlot("secondary", ["secondary", "melee"]), "melee");
   assert.equal(nextSlot("melee", ["secondary", "melee"]), "secondary");
   assert.equal(nextSlot(null, ["melee"]), "melee");

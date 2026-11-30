@@ -471,6 +471,8 @@ struct StyleJson<'a> {
     skin_blu: Option<i32>,
     image: Option<&'a str>,
     bodygroups: &'a std::collections::BTreeMap<String, i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_body: Option<i32>,
 }
 
 /// A particle effect an item always shows: by the game's effect id, or a system by name at an attachment of the item.
@@ -527,6 +529,10 @@ struct ItemJson<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     particles: Vec<ParticleJson<'a>>,
     medal: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    halloween: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pyroland: bool,
     quality: &'a str,
     /// The localized item type and description (what the search looks in besides the name).
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -642,6 +648,8 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         material_override: i.material_override.as_deref(),
         particles: i.particles.iter().map(|p| ParticleJson { effect: p.effect, system: p.system.as_deref(), attachment: p.attachment.as_deref() }).collect(),
         medal: i.is_medal(),
+        halloween: i.halloween,
+        pyroland: i.pyroland,
         quality: &i.quality,
         type_name: &i.type_name,
         description: &i.description,
@@ -663,7 +671,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         styles: i
             .styles
             .iter()
-            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups })
+            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups, held_body: s.held_body })
             .collect(),
     }
 }

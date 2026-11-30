@@ -7,7 +7,7 @@ import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
 import { spellPaints, spellSwatch } from "./spellPaints";
 import { onSettingsChange, settings } from "../settingsStore";
 import { itemIcon } from "./itemIcons";
-import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
+import { createBrowserSort, createBrowserView, createRestrictedToggle, isRestricted, makeTile, setTileImage } from "./browserView";
 import { itemImageFor, itemUsableBy, newestFirst, styleLabel, type ItemDb, type ItemInfo, type PaintInfo } from "./payload";
 import { UNUSUAL_ICON } from "./unusualIcon";
 
@@ -162,6 +162,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
   onSettingsChange(() => { if (db) renderList(); });
   createBrowserView(els.foot, els.list, "cosmetics");
   const sorter = createBrowserSort(els.foot, "cosmetics", "newest", () => renderList());
+  const restricted = createRestrictedToggle(els.foot, () => renderList());
   const scopeButtons = [...els.scopes.querySelectorAll<HTMLButtonElement>("button")];
 
   async function ensureDb() {
@@ -541,7 +542,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     const base = db.items.filter((i) => all.every((c) => itemUsableBy(i, c)) && (showMedals || !i.medal) && !(hideRobots && isRobotOnlyItem(i)) && (shownScope === "workshop" ? i.workshop : !i.workshop && (shownScope === "solo" ? isSolo(i) : !isSolo(i))));
     renderRegions(base);
     const matches = base
-      .filter((i) => (!region || i.equipRegions.includes(region)) && (!q || itemMatches(i, q)))
+      .filter((i) => (!region || i.equipRegions.includes(region)) && (!q || itemMatches(i, q)) && !(restricted.hides() && isRestricted(i)))
       .sort(SORTS[sorter.order()]);
     iconObserver?.disconnect();
     iconObserver = new IntersectionObserver(
@@ -569,6 +570,8 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
         sub: it.slot,
         paintable: it.paintable,
         edited: editedItems.has(it.id),
+        halloween: it.halloween,
+        pyroland: it.pyroland,
       });
       if (picking) {
         const ok = picking.accept(it);

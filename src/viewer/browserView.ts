@@ -171,7 +171,31 @@ export function addGrouped(select: HTMLSelectElement, groups: [label: string, op
 }
 
 /** One item of a browser: a picture, its name and a line under it (the list shows both; thumbnails show the name when large). */
-export function makeTile(opts: { title: string; quality: string; on: boolean; name: string; sub: string; paintable?: boolean; edited?: boolean }): HTMLElement {
+/** The marks of an item only usable sometimes: worn only at Halloween or a full moon, seen only in Pyroland (the Mann-ual's icons). */
+const HALLOWEEN_ICON = new URL("../assets/halloween.webp", import.meta.url).href;
+const PYROLAND_ICON = new URL("../assets/pyroland.webp", import.meta.url).href;
+export const isRestricted = (item: { halloween?: boolean; pyroland?: boolean }) => !!(item.halloween || item.pyroland);
+
+/** The "Hide restricted" switch of a list (Halloween and Pyroland items left out), kept between sessions; one setting for every list. */
+export function createRestrictedToggle(host: HTMLElement, changed: () => void) {
+  const key = "tf2workbench.browser.hideRestricted";
+  const label = document.createElement("label");
+  label.className = "hideRestricted";
+  label.title = "Leave out the items only worn at Halloween or a full moon, and those only seen in Pyroland";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  try { box.checked = localStorage.getItem(key) === "1"; } catch { /* off */ }
+  label.append(box, " Hide restricted");
+  box.onchange = () => {
+    try { localStorage.setItem(key, box.checked ? "1" : "0"); } catch { /* not kept */ }
+    for (const other of document.querySelectorAll<HTMLInputElement>(".hideRestricted input")) other.checked = box.checked;
+    changed();
+  };
+  host.append(label);
+  return { hides: () => box.checked };
+}
+
+export function makeTile(opts: { title: string; quality: string; on: boolean; name: string; sub: string; paintable?: boolean; edited?: boolean; halloween?: boolean; pyroland?: boolean }): HTMLElement {
   const tile = document.createElement("div");
   tile.className = "tile" + (opts.on ? " on" : "");
   tile.style.setProperty("--q", opts.quality);
@@ -190,6 +214,19 @@ export function makeTile(opts: { title: string; quality: string; on: boolean; na
     paint.className = "tilePaint";
     paint.title = "Paintable";
     tile.append(paint);
+  }
+  if (opts.halloween || opts.pyroland) {
+    const marks = document.createElement("span");
+    marks.className = "tileMarks";
+    for (const [on, icon, title] of [[opts.halloween, HALLOWEEN_ICON, "Halloween / Full Moon restricted"], [opts.pyroland, PYROLAND_ICON, "Only seen in Pyroland"]] as const) {
+      if (!on) continue;
+      const img = document.createElement("img");
+      img.src = icon;
+      img.alt = "";
+      img.title = title;
+      marks.append(img);
+    }
+    tile.append(marks);
   }
   if (opts.edited) {
     const mark = document.createElement("i");
