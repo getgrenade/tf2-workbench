@@ -136,6 +136,8 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .panel select[size] option.unofficial { color: #e8b04a; }
 /* a pose the program adds to a model's list (the TF2 website pose) */
 .panel select[size] option.special { color: #e8b04a; }
+/* (picked, on the highlight: dark text, to be read) */
+.panel select[size] option.unofficial:checked, .panel select[size] option.special:checked { color: #000; }
 .panel label.inline { display: inline; margin: 0 0 0 4px; }
 .panel input[type="range"] { width: 100%; accent-color: var(--dim); }
 .panel h3 span { display: flex; gap: 4px; }
