@@ -432,7 +432,10 @@ interface Entity {
 
 /** The "Viewer" tab: class picker, light controls and the 3D view. */
 /** The next way of following a character (C, and the follow chip): static, from behind (third person), its own eyes (first person). */
-const nextFollowMode = (mode: FollowMode | undefined): FollowMode => (mode === "static" ? "behind" : mode === "behind" ? "first" : "static");
+/** g_TFClassViewVectors: how high each class's eyes are over its feet, standing (crouched, all at VEC_DUCK_VIEW: 45). */
+const CLASS_VIEW_HEIGHT: Record<string, number> = { scout: 65, soldier: 68, pyro: 68, demoman: 68, heavy: 75, engineer: 68, medic: 75, sniper: 75, spy: 75 };
+/** (Behind it, third person, is a Play mode camera: outside it the next after static is first person.) */
+const nextFollowMode = (mode: FollowMode | undefined, playing = true): FollowMode => (mode === "static" ? (playing ? "behind" : "first") : mode === "behind" ? "first" : "static");
 
 /** A mouse with its left or right button lit (as Blender's status bar draws them). */
 function mouseGlyph(button: "LMB" | "RMB" | "MMB"): SVGSVGElement {
@@ -3088,7 +3091,7 @@ export function createViewTab(els: Els) {
       if (followChip) {
         followChip.querySelector<HTMLButtonElement>(".followStop")!.onclick = () => viewer?.stopFollowing();
         const modeBtn = followChip.querySelector<HTMLButtonElement>(".followMode")!;
-        modeBtn.onclick = () => viewer?.setFollowMode(nextFollowMode(viewer.following?.mode));
+        modeBtn.onclick = () => viewer?.setFollowMode(nextFollowMode(viewer.following?.mode, !!play?.active));
         // in first person the animation panel shows the hands' animations (and their settings above them); back to the character's after
         viewer.onViewmodelShown = (shown) => {
           vmRowSync();
@@ -3164,6 +3167,8 @@ export function createViewTab(els: Els) {
   /** Loads a character's class model and starts its default animation. */
   async function show(e: Entity, cls: string, preset?: AnimPreset) {
     e.cls = cls;
+    // the height of its eyes, as the game has it (the first-person camera's: still, whatever the body does)
+    e.actor.viewHeight = isBuildingCls(cls) ? null : CLASS_VIEW_HEIGHT[gameClassOf(cls)] ?? null;
     // the Spy smokes by default: a character that becomes a Spy lights the cigarette (once for the class: it can be put out in the effects)
     const game = gameClassOf(cls);
     const becameSpy = game === "spy" && e.classSeen !== "spy";
@@ -6044,8 +6049,8 @@ export function createViewTab(els: Els) {
     if (document.getElementById("view")?.hidden || !viewer) return;
     const who = playing ? playActor : selected?.actor ?? null;
     const now = viewer.following;
-    if (now && (!playing || now.actor === who)) viewer.setFollowMode(nextFollowMode(now.mode));
-    else if (who) viewer.focusActor(who, "behind");
+    if (now && (!playing || now.actor === who)) viewer.setFollowMode(nextFollowMode(now.mode, playing));
+    else if (who) viewer.focusActor(who, playing ? "behind" : "first");
     else return;
     ev.preventDefault();
   });
