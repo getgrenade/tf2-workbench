@@ -333,7 +333,7 @@ export class PlayController {
     if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     if (document.getElementById("view")?.hidden) return;
     const code = ev.code;
-    const mine = /^(Key[WASDQERG]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-689]|Escape)$/.test(code);
+    const mine = /^(Key[WASDQERGV]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-689]|Escape)$/.test(code);
     if (!mine || ev.altKey || ev.metaKey) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
@@ -348,6 +348,7 @@ export class PlayController {
     else if (code === "KeyQ") this.cycleWeapon(1);
     else if (code === "KeyE") this.cycleWeapon(-1);
     else if (code === "KeyR") this.trigger("reload");
+    else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
     else if (code === "KeyG") { if (this.taunting) this.stopTaunt(); else void this.startTaunt(true); }
     else if (code.startsWith("Digit")) {
       const damage=PLAY_DAMAGE_ACTIONS.find(a=>a.key===code.slice(5));if(damage){this.damage(damage.id);return;}
@@ -374,6 +375,9 @@ export class PlayController {
       if (next === "taunt") void this.startTaunt(false);
     }
   }
+
+  /** Flying through everything (V), as the game's noclip. */
+  private noclip = false;
 
   private resetWeaponInput() {
     this.meleeHits=[];
@@ -752,6 +756,17 @@ export class PlayController {
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
     if (moving) this.moveTaunt(dt, (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0));
+    else if (this.noclip) {
+      // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
+      const fwd = (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), side = (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0);
+      const p = (m.pitch * Math.PI) / 180, cp = Math.cos(p);
+      let wx = Math.sin(m.yaw) * cp * fwd - Math.cos(m.yaw) * side, wy = Math.sin(p) * fwd, wz = Math.cos(m.yaw) * cp * fwd + Math.sin(m.yaw) * side;
+      const len = Math.hypot(wx, wy, wz), speed = run * 3;
+      if (len > 0) { wx *= speed / len; wy *= speed / len; wz *= speed / len; }
+      const k = 1 - Math.exp(-dt * 8);
+      m.vx += (wx - m.vx) * k; m.vy += (wy - m.vy) * k; m.vz += (wz - m.vz) * k;
+      m.x += m.vx * dt; m.z += m.vz * dt; m.h += m.vy * dt;
+    }
     else stepMotion(
       m,
       {
@@ -776,9 +791,9 @@ export class PlayController {
     // the height is over the floor under the feet: the start's, or a map's where the character is
     this.floorY ??= o.y;
     let y = this.floorY + m.h;
-    const blocked = this.host.collide?.(o.x + m.x, y, o.z + m.z, m.vx, m.vz);
+    const blocked = this.noclip ? null : this.host.collide?.(o.x + m.x, y, o.z + m.z, m.vx, m.vz);
     if (blocked) { m.x = blocked.x - o.x; m.z = blocked.z - o.z; }
-    const ground = this.host.ground?.(o.x + m.x, y, o.z + m.z);
+    const ground = this.noclip ? null : this.host.ground?.(o.x + m.x, y, o.z + m.z);
     if (ground !== undefined && ground !== null) {
       const onGround = grounded(m);
       if (ground >= y) {
