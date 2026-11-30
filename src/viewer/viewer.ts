@@ -3568,8 +3568,12 @@ void main() {
   /** Gives every character's meshes their light for this frame (with a map shown; without, the light settings'). */
   private applyActorWorldLights() {
     const shown = !!this.world?.visible;
-    for (const actor of this.actorList) {
-      const light = shown ? this.actorWorldLights.get(actor) ?? this.worldLight : null;
+    // (the viewmodel is lit as the game lights it: by the light where the player stands, the one whose eyes it is at)
+    const player = this.firstPersonActor;
+    const actors = this.vmActor && player ? [...this.actorList, this.vmActor] : this.actorList;
+    for (const actor of actors) {
+      const owner = actor === this.vmActor && player ? player : actor;
+      const light = shown ? this.actorWorldLights.get(owner) ?? this.worldLight : null;
       for (const mesh of actor.meshes()) {
         mesh.userData.worldLight = light;
         if (!mesh.userData.worldLightHooked) {
