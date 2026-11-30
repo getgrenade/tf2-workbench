@@ -70,6 +70,8 @@ export interface PlayHost {
   onInputError?: (message: string) => void;
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
+  /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
+  onViewmodel?: (action: "fire" | "reload" | "reloadStart" | "reloadEnd") => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
   setHeldHidden?: (hidden: boolean) => void;
   /** Eating and drinking (a lunchbox is a taunt): the moments the app has to show something for. */
@@ -471,6 +473,8 @@ export class PlayController {
   }
 
   private weaponEvent(event: WeaponEvent) {
+    // (the viewmodel plays it too: the shot, each step of a reload)
+    this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
       if (!this.weapon?.profile.continuous || !this.fight?.looping) {

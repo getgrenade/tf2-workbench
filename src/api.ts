@@ -130,7 +130,15 @@ export interface ProjectileProfile {
   model: string; trail: string; speed: number; gravity: number; lifetime: number; spin: boolean; team: number;
   impact?: string; impactAir?: string; damageRadius?:number; speedMax?: number; gravityMin?: number; /** A factor on the model's size (the healing bolt is the syringe, three times as big). */ scale?: number; armTime?: number; maxActive?: number; detonateMode?: number; spriteTrail?: string;
 }
+/** A weapon's first-person view: the arms model (the class's, or the weapon's own v_model), whether the weapon goes on them, and the arms' sequence for each action. */
+export interface ViewmodelInfo {
+  hands: string;
+  attached: boolean;
+  sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd", string>>;
+}
+
 export interface WeaponProfile {
+  viewmodel?: ViewmodelInfo;
   itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;
   reloadPlaybackRate?: number;
