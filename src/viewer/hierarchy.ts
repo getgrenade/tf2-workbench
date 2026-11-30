@@ -33,7 +33,7 @@ export interface OutlinerNode extends Pick {
   /** Cameras: the view is through it. */
   viewing?: boolean;
   /** Characters: how the view follows it (null: it does not). */
-  follow?: "static" | "behind" | null;
+  follow?: "static" | "behind" | "first" | null;
 }
 
 export interface HierarchyHooks {
@@ -403,12 +403,14 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       const follow = n.follow ?? null;
       const followTag = button(
         "entFollow" + (follow ? " on" : ""),
-        follow === "behind"
-          ? "The view follows this character from behind (third person; C: static). Click: let go (the camera stays where it is)"
+        follow === "first"
+          ? "The view is this character's own eyes (first person; C: static). Click: let go (the camera stays where it is)"
+          : follow === "behind"
+          ? "The view follows this character from behind (third person; C: first person). Click: let go (the camera stays where it is)"
           : follow === "static"
             ? "The view follows this character, turned as it is (C: from behind). Click: let go (the camera stays where it is)"
             : "Not followed. Click: the view follows this character, the way the last one was followed (C switches static / behind)",
-        follow === "behind" ? "Behind" : follow === "static" ? "Static" : "Follow",
+        follow === "first" ? "First" : follow === "behind" ? "Behind" : follow === "static" ? "Static" : "Follow",
         () => hooks.cycleFollow(Number(n.id)),
         !!follow,
       );

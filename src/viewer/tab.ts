@@ -113,7 +113,7 @@ import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBu
 import { bakeClip, blendingTaunts, createAnimUi, newAnimState, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
-import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type LightState, type PointLightState } from "./viewer";
+import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
 import { blankUnusuals, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
@@ -402,6 +402,9 @@ interface Entity {
 }
 
 /** The "Viewer" tab: class picker, light controls and the 3D view. */
+/** The next way of following a character (C, and the follow chip): static, from behind (third person), its own eyes (first person). */
+const nextFollowMode = (mode: FollowMode | undefined): FollowMode => (mode === "static" ? "behind" : mode === "behind" ? "first" : "static");
+
 export function createViewTab(els: Els) {
   let viewer: Viewer | null = null;
   let pendingLight: LightState = { ...DEFAULT_LIGHT, rig: defaultLightingRig(DEFAULT_LIGHT) };
@@ -2303,7 +2306,8 @@ export function createViewTab(els: Els) {
     v.cameras.restoreViewOnExit = s.restoreViewportOnCameraExit;
     v.setScrollStrength(s.scrollStrength);
     v.setBehindCamera(s.behindDistance, s.behindHeight, s.behindFov);
-    if (v.following?.mode === "behind" && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
+    v.setFirstPersonFov(s.firstPersonFov);
+    if ((v.following?.mode === "behind" || v.following?.mode === "first") && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
     v.setNavButtons();
     v.setHitReactions(pendingDamage ?? s.playHitReactions);
   }
@@ -2484,16 +2488,17 @@ export function createViewTab(els: Els) {
       if (followChip) {
         followChip.querySelector<HTMLButtonElement>(".followStop")!.onclick = () => viewer?.stopFollowing();
         const modeBtn = followChip.querySelector<HTMLButtonElement>(".followMode")!;
-        modeBtn.onclick = () => viewer?.setFollowMode(viewer.following?.mode === "behind" ? "static" : "behind");
+        modeBtn.onclick = () => viewer?.setFollowMode(nextFollowMode(viewer.following?.mode));
         viewer.onFollowChange = (actor, mode) => {
           const e = actor ? entities.find((x) => x.actor === actor) : null;
-          followChip.hidden = !e;
+          // (only in Play mode: outside it, following is the view's own business, with the outliner's label for it)
+          followChip.hidden = !e || !play;
           if (e) followChip.querySelector(".followName")!.textContent = e.name || classLabelOf(e.cls);
-          modeBtn.textContent = mode === "behind" ? "Behind" : "Static";
+          modeBtn.textContent = mode === "first" ? "First person" : mode === "behind" ? "Behind" : "Static";
           // (the field of view slider: the camera behind a character has its own, the view's comes back after it)
           els.fov.value = String(Math.round(viewer!.fovSetting));
           syncFov();
-          modeBtn.title = mode === "behind" ? "Third-person camera behind the character. Click: keep the camera turned as it is instead (static)" : "The camera keeps its angle and moves with the character. Click: follow from behind instead (third person)";
+          modeBtn.title = mode === "first" ? "First-person camera: the character's own eyes, looking where it aims in Play mode. Click: keep the camera turned as it is instead (static)" : mode === "behind" ? "Third-person camera behind the character. Click: the character's own eyes instead (first person)" : "The camera keeps its angle and moves with the character. Click: follow from behind instead (third person)";
           renderEntities(); // (the outliner's follow label)
         };
       }
@@ -2530,6 +2535,7 @@ export function createViewTab(els: Els) {
       viewer.setFov(+els.fov.value);
       // (the field of view slider edits the camera behind a followed character's own while it is in use: that is a setting)
       viewer.onBehindFov = (d) => { if (d !== settings().behindFov) void updateSetting("behindFov", d).catch(() => {}); };
+      viewer.onFirstFov = (d) => { if (d !== settings().firstPersonFov) void updateSetting("firstPersonFov", d).catch(() => {}); };
       pushPost();
       void applySky().catch(() => {});
       void applyReflection().catch(() => {});
@@ -5086,10 +5092,17 @@ export function createViewTab(els: Els) {
     if (!held && available.length > 0) takeWeapon(available[0]);
     else if (e.held) takeWeapon(held!);
     play.start();
+    syncFollowChip();
     if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
     else if (heldSlotOf(e) === "taunt") void play.startTaunt(false); // (its slot is the taunt playing)
     void v.startProps(); // the props with collision fall, are shoved and push back until play mode ends
     syncHud();
+  }
+
+  /** The follow chip shows only in Play mode, while the view follows someone. */
+  function syncFollowChip() {
+    const chip = document.getElementById("viewFollow");
+    if (chip) chip.hidden = !play || !viewer?.following;
   }
 
   /** Leaves play mode: the character stays where it stands and keeps its pose (held, like after leaving pose mode). */
@@ -5099,6 +5112,10 @@ export function createViewTab(els: Els) {
     if (!p) return;
     play = null;
     playActor = null;
+    // the camera behind or in the eyes of the player is Play mode's: the view lets go of it (where it is), and its own field of view comes back
+    const followed = viewer?.following;
+    if (followed && followed.mode !== "static") viewer?.stopFollowing();
+    syncFollowChip();
     viewer?.stopProps();
     viewer?.setFacingMarker(null);viewer?.freezeHitReactions();viewer?.setConditionsPaused(true);
     const pose = e?.actor.snapshotPose() ?? null;
@@ -5248,7 +5265,7 @@ export function createViewTab(els: Els) {
     if (document.getElementById("view")?.hidden || !viewer) return;
     const who = playing ? playActor : selected?.actor ?? null;
     const now = viewer.following;
-    if (now && (!playing || now.actor === who)) viewer.setFollowMode(now.mode === "behind" ? "static" : "behind");
+    if (now && (!playing || now.actor === who)) viewer.setFollowMode(nextFollowMode(now.mode));
     else if (who) viewer.focusActor(who, "behind");
     else return;
     ev.preventDefault();
