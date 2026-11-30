@@ -254,12 +254,12 @@ fn gameinfo_title(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     if let Ok(nodes) = crate::kv::parse(&text) {
         let info = nodes.iter().find_map(|n| n.block());
-        if let Some(title) = info.and_then(|b| crate::kv::find(b, "game")).and_then(|n| n.as_str()).map(str::trim).filter(|t| !t.is_empty()) {
-            return Some(title.to_string());
-        }
+        // (read: its own "game" key or none; a search path's "Game" inside FileSystem is not its title, as in the Source SDK's launcher)
+        return info.and_then(|b| crate::kv::find(b, "game")).and_then(|n| n.as_str()).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
     }
     for line in text.lines() {
         let line = line.trim();
+        if line.trim_matches('"').eq_ignore_ascii_case("FileSystem") { break; }
         let mut parts = line.splitn(2, char::is_whitespace);
         if parts.next()?.trim_matches('"').eq_ignore_ascii_case("game") {
             let title = parts.next()?.trim().trim_matches('"').trim();

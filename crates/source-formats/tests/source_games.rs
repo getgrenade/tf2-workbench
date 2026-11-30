@@ -3,6 +3,12 @@
 
 use source_formats::VpkSet;
 
+/// The games found for `tf`, those made under `root` only (the machine's own Steam libraries, found through the registry, are looked in too).
+fn here(root: &std::path::Path, tf: &std::path::Path) -> Vec<source_formats::steam::SourceGame> {
+    let base = std::fs::canonicalize(root).unwrap();
+    source_formats::steam::source_games(tf).into_iter().filter(|g| std::fs::canonicalize(&g.dir).unwrap_or(g.dir.clone()).starts_with(&base)).collect()
+}
+
 #[test]
 fn finds_the_other_source_games_by_their_gameinfo() {
     let root = std::env::temp_dir().join(format!("source-games-{}", std::process::id()));
@@ -33,7 +39,7 @@ fn finds_the_other_source_games_by_their_gameinfo() {
     std::fs::create_dir_all(&mod_dir).unwrap();
     std::fs::write(mod_dir.join("gameinfo.txt"), "GameInfo { game \"My Mod\" }").unwrap();
 
-    let found = source_formats::steam::source_games(&tf);
+    let found = here(&root, &tf);
     let titles: Vec<Option<String>> = found.iter().map(|g| g.title.clone()).collect();
     assert_eq!(titles, [Some("Left 4 Dead 2".to_string()), Some("Team Fortress 2 Classified".to_string()), Some("My Mod".to_string())]);
     let l = &found[0];
@@ -74,7 +80,7 @@ fn reads_classifieds_own_gameinfo() {
     std::fs::create_dir_all(tf2c.join("vpks")).unwrap();
     for v in ["tf2c_assets", "mb2_tf_content", "mb2_shared_content", "tf2c_overrides"] { std::fs::write(tf2c.join(format!("vpks/{v}_dir.vpk")), b"").unwrap(); }
     std::fs::write(tf2c.join("gameinfo.txt"), text).unwrap();
-    let found = source_formats::steam::source_games(&tf);
+    let found = here(&root, &tf);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].title.as_deref(), Some("Team Fortress 2 Classified"));
     let names: Vec<String> = found[0].vpks.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
