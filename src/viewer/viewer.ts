@@ -3862,6 +3862,9 @@ void main() {
     const now = performance.now();
     const dt = Math.min(0.1, Math.max(0, (now - f.t) / 1000));
     f.t = now;
+    // moved by hand (the gizmo, or a mouse transform): the view stays where it is. Carried along with it, the drag's next step would be
+    // measured from a camera that has moved too, and the character would run away from the mouse.
+    if (this.movingByHand(f.actor)) { f.at.copy(f.actor.offset); return; }
     if (f.mode === "first") {
       // from its eyes (the middle of them, else its head), looking where it aims in Play mode (else where it faces)
       f.at.copy(f.actor.offset);
@@ -3895,6 +3898,12 @@ void main() {
     f.at.copy(f.actor.offset);
     this.camera.position.add(moved);
     this.controls.target.add(moved);
+  }
+
+  /** Whether a character is being moved by the gizmo or a mouse transform now (it, or the group it carries). */
+  private movingByHand(actor: Actor): boolean {
+    if (!this.entityDragging() && !this.entityModal) return false;
+    return actor === this.gizmoActor || this.gizmoFollowers.includes(actor);
   }
 
   // --- fly mode: the game's noclip flight (wasd along the view, q / e down and up, the mouse aims) --------------------------------
