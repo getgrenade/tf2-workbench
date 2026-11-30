@@ -582,9 +582,10 @@ impl AnimSet {
     }
 
     /// The unofficial poses of this model listed on their own, with the sequence each holds a frame of.
-    /// Whether a sequence is an unofficial set whose poses are listed on their own (see `pose_holds`): the whole of it is left out.
+    /// Whether a sequence is an unofficial set whose poses are listed on their own (see `pose_holds`: AndyO's sets, the WAR! item
+    /// previews): the whole of it is left out.
     pub fn is_held_set(&self, seq: usize) -> bool {
-        self.pose_holds().iter().any(|&(h, s)| s == seq && h.sequence.contains("AndyO"))
+        self.pose_holds().iter().any(|&(_, s)| s == seq)
     }
 
     pub fn pose_holds(&self) -> Vec<(&'static crate::unofficial_poses::Hold, usize)> {

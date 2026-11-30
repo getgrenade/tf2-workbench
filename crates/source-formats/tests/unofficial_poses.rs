@@ -75,7 +75,7 @@ fn andy_weapon_poses_resolve() {
     let items = source_formats::items::load(&vpk).expect("items");
     let known: std::collections::HashSet<u32> = items.weapons.iter().chain(items.items.iter()).map(|i| i.id).collect();
     let mut seen = 0;
-    for class in ["scout", "soldier", "pyro"] {
+    for class in ["scout", "soldier", "pyro", "demo"] {
         let set = AnimSet::load(&vpk, &format!("models/player/{class}.mdl")).unwrap();
         for (hold, seq) in set.pose_holds() {
             if !hold.sequence.contains("AndyO") { continue; }
@@ -91,5 +91,5 @@ fn andy_weapon_poses_resolve() {
             }
         }
     }
-    assert_eq!(seen, 72);
+    assert_eq!(seen, 80);
 }
