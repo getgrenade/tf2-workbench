@@ -428,6 +428,8 @@ interface Entity {
   autoHeld?: boolean;
   /** The worn weapons a pose put on (the Demoman WAR pose's Chargin' Targe): taken off again when another sequence is picked. */
   autoWorn?: Set<number>;
+  /** What a pose holds in the other hand (the Engineer's toolbox besides his wrench): put away when another sequence is picked. */
+  leftHeld?: ItemInfo | null;
   /** The weapon held before a taunt was picked (the one a taunt that takes out a weapon of its slot uses: tauntWeaponFor). */
   weaponBeforeTaunt?: ItemInfo | null;
   /** The held weapon is held but not drawn (a promo shot's Models: see ShotSpec.weaponHidden). */
@@ -829,10 +831,11 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
-    // what the pose before put on comes off (the WAR pose's Chargin' Targe), as its held weapon is put away
-    if (e.autoWorn?.size) {
-      const off = e.autoWorn;
+    // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
+    if (e.autoWorn?.size || e.leftHeld) {
+      const off = e.autoWorn ?? new Set<number>();
       e.autoWorn = undefined;
+      e.leftHeld = null;
       e.wornWeapons = e.wornWeapons.filter((w) => !off.has(w.id));
       if (e === selected) weapons.loadWorn(e.wornWeapons);
       await applyLoadout(e, e.applied);
@@ -872,6 +875,7 @@ export function createViewTab(els: Els) {
     const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
     const weapon = pose.weapon !== undefined ? byId(pose.weapon) : null;
     const worn = (pose.worn ?? []).map(byId).filter((w): w is ItemInfo => !!w);
+    e.leftHeld = pose.left !== undefined ? byId(pose.left) : null;
     if (weapon) {
       e.held = weapon;
       e.autoHeld = true;
@@ -1409,6 +1413,13 @@ export function createViewTab(els: Els) {
       }
       // Models that travel with the item (a weapon's backpack, an attached part) share its paint and skin.
       for (const extra of it.extraModels ?? []) if (!packOnly || packModels(it).includes(extra)) await add(extra, rgb, skin, null, it.id);
+      // a pose with a weapon in the other hand (the Engineer's toolbox)
+      if (held(it) && e.leftHeld && itemUsableBy(e.leftHeld, cls)) {
+        const other = itemModelFor(e.leftHeld, cls, 0);
+        const before = list.length;
+        if (other) await add(other, null, team, null, e.leftHeld.id);
+        if (list.length > before) list[list.length - 1].leftHand = true;
+      }
       // a pose with a ball in the other hand (AndyO's Sandman poses): the Sandman's baseball, or the Wrap Assassin's ornament
       const ball = held(it) && e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.ball ? BALLS[it.id] : undefined;
       if (ball) await add(ball, rgb, skin, null, it.id, false, false, undefined, null, undefined, null, "weapon_bone_L");

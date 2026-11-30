@@ -75,7 +75,7 @@ fn andy_weapon_poses_resolve() {
     let items = source_formats::items::load(&vpk).expect("items");
     let known: std::collections::HashSet<u32> = items.weapons.iter().chain(items.items.iter()).map(|i| i.id).collect();
     let mut seen = 0;
-    for class in ["scout", "soldier", "pyro", "demo"] {
+    for class in ["scout", "soldier", "pyro", "demo", "heavy", "engineer"] {
         let set = AnimSet::load(&vpk, &format!("models/player/{class}.mdl")).unwrap();
         for (hold, seq) in set.pose_holds() {
             if !hold.sequence.contains("AndyO") { continue; }
@@ -84,6 +84,7 @@ fn andy_weapon_poses_resolve() {
             let clip = set.bake(seq, &set.default_pose_params());
             assert!(hold.frame <= (clip.frames - 1) as f32, "{}: frame {} of {}", hold.name, hold.frame, clip.frames);
             if let Some(w) = hold.weapon { assert!(known.contains(&w), "{}: item {w}", hold.name); }
+            if let Some(w) = hold.left { assert!(known.contains(&w), "{}: item {w} in the other hand", hold.name); }
             if hold.frame.fract() != 0.0 {
                 let (a, b, mid) = (clip.hold(hold.frame.floor()), clip.hold(hold.frame.ceil()), clip.hold(hold.frame));
                 let halfway = mid.pos.iter().zip(a.pos.iter().zip(&b.pos)).all(|(m, (x, y))| (m - (x + y) / 2.0).abs() < 1e-3);
@@ -91,5 +92,5 @@ fn andy_weapon_poses_resolve() {
             }
         }
     }
-    assert_eq!(seen, 80);
+    assert_eq!(seen, 90);
 }

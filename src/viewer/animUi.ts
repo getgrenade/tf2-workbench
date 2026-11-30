@@ -157,7 +157,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       // (and an unofficial pose set's layer copy)
       if (s.unofficial && s.name.endsWith(" (layer)") && s.index !== seq) continue;
       // (and a pose set whose poses are listed one by one, for their weapons: the long, unedited whole of it)
-      if (s.unofficial && s.hidden && s.index !== seq) continue;
+      if (s.unofficial && s.hidden) continue;
       if (q && !s.name.toLowerCase().includes(q)) continue;
       // the junk is left out, but the sequence that is playing stays in the list
       if (els.junk.checked && s.index !== seq && isJunkSequence(s.name)) continue;
