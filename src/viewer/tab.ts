@@ -6079,7 +6079,8 @@ export function createViewTab(els: Els) {
     const back = playReturn;
     playReturn = null;
     if (back && viewer) {
-      if (back.follow && entities.some((x) => x.actor === back.follow!.actor)) viewer.focusActor(back.follow.actor, back.follow.mode);
+      // (in its eyes again when it was; otherwise the view exactly where it was, as near or as far: framing it again would zoom in)
+      if (back.follow?.mode === "first" && entities.some((x) => x.actor === back.follow!.actor)) viewer.focusActor(back.follow.actor, "first");
       else viewer.glideBack(back.view);
     }
     syncFollowChip();
