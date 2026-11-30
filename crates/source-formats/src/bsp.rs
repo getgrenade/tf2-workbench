@@ -469,7 +469,42 @@ struct Leaf {
     sample_count: usize,
 }
 
+/// What a player collides with (MASK_PLAYERSOLID): solid, window, grate, moveable, player clip and monster.
+const MASK_PLAYERSOLID: i32 = 0x1 | 0x2 | 0x8 | 0x4000 | 0x10000 | 0x2000000;
+
 impl MapLight {
+    /**
+     * What a player moves against, as one binary blob (little endian): counts (planes, brushes, sides, triangles: u32 each), the planes
+     * (normal and distance: 4 f32), the world's brushes a player collides with (first side and side count: 2 u32), the brush sides
+     * (plane: u32; their bevels too, which a box trace needs), and the triangles of the solid displacements and the static props'
+     * collision (9 f32 each). Map units.
+     */
+    pub fn player_collision(&self) -> Vec<u8> {
+        // the world's brushes: those of the leaves under its head node (not the brush entities')
+        let mut world = vec![false; self.brushes.len()];
+        let mut stack = vec![self.head];
+        while let Some(n) = stack.pop() {
+            if n < 0 {
+                if let Some(leaf) = self.leaves.get((-1 - n) as usize) {
+                    for i in leaf.first_brush..leaf.first_brush + leaf.brush_count {
+                        if let Some(&b) = self.leaf_brushes.get(i) { if let Some(w) = world.get_mut(b as usize) { *w = true; } }
+                    }
+                }
+            } else if let Some(&(_, children)) = self.nodes.get(n as usize) {
+                stack.extend(children);
+            }
+        }
+        let brushes: Vec<&(i32, usize, usize, bool)> = self.brushes.iter().enumerate().filter(|(i, b)| world[*i] && b.0 & MASK_PLAYERSOLID != 0).map(|(_, b)| b).collect();
+        let tris: Vec<&[[f32; 3]; 3]> = self.disps.iter().flat_map(|d| d.2.iter()).chain(self.props.tris.iter()).collect();
+        let mut out = Vec::new();
+        for n in [self.planes.len(), brushes.len(), self.sides.len(), tris.len()] { out.extend_from_slice(&(n as u32).to_le_bytes()); }
+        for (n, d) in &self.planes { for v in [n[0], n[1], n[2], *d] { out.extend_from_slice(&v.to_le_bytes()); } }
+        for b in &brushes { out.extend_from_slice(&(b.1 as u32).to_le_bytes()); out.extend_from_slice(&(b.2 as u32).to_le_bytes()); }
+        for (plane, _) in &self.sides { out.extend_from_slice(&(*plane as u32).to_le_bytes()); }
+        for t in tris { for p in t { for v in p { out.extend_from_slice(&v.to_le_bytes()); } } }
+        out
+    }
+
     fn leaf_at(&self, p: [f32; 3]) -> Option<usize> {
         let mut node = self.head;
         for _ in 0..4096 {

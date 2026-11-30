@@ -202,6 +202,12 @@ pub async fn load_map(state: State<'_, AppState>, name: String) -> Result<tauri:
     Ok(tauri::ipc::Response::new(workbench_core::map::load_map(&state, &name)?))
 }
 
+/// What a player moves against in the loaded map (brushes and triangles, see `MapLight::player_collision`).
+#[tauri::command]
+pub async fn map_collision(name: String) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(workbench_core::map::player_collision(&name)))
+}
+
 /// The light of the loaded map at points: per point an ambient cube and a key light, as the game would light a character there.
 #[tauri::command]
 pub async fn map_light_at(name: String, points: Vec<[f32; 3]>) -> Result<serde_json::Value, String> {

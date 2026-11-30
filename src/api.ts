@@ -320,6 +320,8 @@ export const listMaps = () => invoke<string[]>("list_maps");
 export const loadMap = (name: string) => invoke<ArrayBuffer>("load_map", { name });
 /** The light of the loaded map at points (map units): per point its ambient cube (+X -X +Y -Y +Z -Z) and its key light. */
 export interface MapLightAt { cube: [number, number, number][]; key: { dir: [number, number, number]; color: [number, number, number] } | null }
+/** What a player moves against in the loaded map (see map_collision): a binary blob, empty without a map. */
+export const mapCollision = (name: string) => invoke<ArrayBuffer>("map_collision", { name });
 export const mapLightAt = (name: string, points: [number, number, number][]) => invoke<MapLightAt[] | null>("map_light_at", { name, points });
 /** A model as a map places it: posed by its first sequence (binary, as loadModel). */
 export const loadMapModel = (path: string) => invoke<ArrayBuffer>("load_map_model", { path });
