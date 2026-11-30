@@ -34,6 +34,7 @@ fn main() {
             commands::load_texture_frames,
             commands::load_particle_asset,
             commands::load_overlay_font,
+            commands::list_system_fonts,
             commands::list_unusual_effects,
             commands::list_cubemaps,
             commands::cubemaps_dir,

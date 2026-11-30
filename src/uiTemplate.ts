@@ -10,11 +10,22 @@ import { onSettingsChange } from "./settingsStore";
 export const UI_TEMPLATES = [
   { id: "", label: "Default" },
   { id: "tf2", label: "Team Fortress 2" },
+  { id: "spotify", label: "Spotify" },
+  { id: "steam", label: "Steam" },
+  { id: "steam-classic", label: "Steam (Classic)" },
 ] as const;
+
+/** The colour templates: the default look in another base and highlight colour. */
+const COLOURS: Record<string, { uiBase: string; uiAccent: string }> = {
+  spotify: { uiBase: "#121212", uiAccent: "#1ed760" },
+  steam: { uiBase: "#282d35", uiAccent: "#1a9fff" },
+  "steam-classic": { uiBase: "#4c5844", uiAccent: "#beab58" },
+};
 
 /** What picking a template changes besides the template itself. */
 export function templateSettings(id: string): Partial<Settings> {
   if (id === "tf2") return { uiTemplate: "tf2", uiFont: "tf2", uiBase: "#292526", uiAccent: "#cf6a32" };
+  if (COLOURS[id]) return { uiTemplate: id, uiFont: "", ...COLOURS[id] };
   return { uiTemplate: "", uiFont: "", uiBase: DEFAULT_BASE, uiAccent: DEFAULT_ACCENT };
 }
 
