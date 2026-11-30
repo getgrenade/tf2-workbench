@@ -41,6 +41,8 @@ import {
 /** What happens while a lunchbox is used: the Scout's drink starts its effect, a Heavy takes a bite (the first is the bitten one), the food is thrown out. */
 export type MealEvent = { type: "drink" } | { type: "bite"; n: number } | { type: "end" } | { type: "drop"; direction: THREE.Vector3 };
 
+type Xyz = { x: number; y: number; z: number };
+
 export interface PlayHost {
   actor: Actor;
   anim: AnimState;
@@ -61,6 +63,14 @@ export interface PlayHost {
   collide?: (x: number, y: number, z: number, vx: number, vz: number) => { x: number; z: number } | null;
   /** With a map: how high its floor is under a point (view units, looked for from a step above `y` down); null: the flat floor. */
   ground?: (x: number, y: number, z: number) => number | null;
+  /**
+   * With a map whose solid world is known: the player's move through it as the game moves him (his hull swept and slid along what it
+   * meets, up steps, kept on the ground), from where his feet are (view units) at a velocity (view units a second) for `dt` seconds;
+   * null when there is none (the floor's raycasts are used then).
+   */
+  worldMove?: (feet: Xyz, vel: Xyz, dt: number, ducked: boolean, onGround: boolean) => (Xyz & { vel: Xyz; onGround: boolean }) | null;
+  /** Whether the standing hull fits where the feet are (a ducked player stands up only where it does). */
+  canStand?: (feet: Xyz) => boolean;
   /** Called every frame with where the character is on the floor (viewer units) and the way it faces. */
   onFrame?: (x: number, z: number, yaw: number) => void;
   /** Play mode ended by the player (Escape). */
@@ -868,7 +878,12 @@ export class PlayController {
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
     if (moving) this.moveTaunt(dt, (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0));
-    else if (this.noclip) {
+    const o = this.startPose;
+    this.floorY ??= o.y;
+    // (with the map's world: the move is the world's; the motion's height is only "in the air or not", kept high so it never lands on its own)
+    const world = !moving && !this.noclip && !!this.host.worldMove;
+    const before = { x: m.x, z: m.z, h: world && !grounded(m) ? (m.h = 1e5) : m.h, crouching: m.crouching };
+    if (!moving && this.noclip) {
       // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
       const fwd = (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), side = (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0);
       const p = (m.pitch * Math.PI) / 180, cp = Math.cos(p);
@@ -877,9 +892,12 @@ export class PlayController {
       if (len > 0) { wx *= speed / len; wy *= speed / len; wz *= speed / len; }
       const k = 1 - Math.exp(-dt * 8);
       m.vx += (wx - m.vx) * k; m.vy += (wy - m.vy) * k; m.vz += (wz - m.vz) * k;
-      m.x += m.vx * dt; m.z += m.vz * dt; m.h += m.vy * dt;
+      m.x += m.vx * dt; m.z += m.vz * dt;
+      // (with the map's world moving him, his height is where his feet are, floorY: flying moves that, he is in the air over it)
+      if (this.host.worldMove) { this.floorY += m.vy * dt; m.h = Math.max(m.h, 1e-3); }
+      else m.h += m.vy * dt;
     }
-    else stepMotion(
+    else if (!moving) stepMotion(
       m,
       {
         // (a taunt holds the player where he stands)
@@ -899,13 +917,29 @@ export class PlayController {
     // TF2 cancels rifle zoom when the player jumps.
     if (this.scoped && !grounded(m)) this.scoped = false;
     if (!moving) stepFeet(m, isMoving(m, run), dt);
-    const o = this.startPose;
+    let moved = false;
+    if (world && dt > 0) {
+      // standing up from a duck only where there is room
+      if (before.crouching && !m.crouching && !this.host.canStand?.({ x: o.x + before.x, y: this.floorY, z: o.z + before.z })) m.crouching = true;
+      const feet = { x: o.x + before.x, y: this.floorY, z: o.z + before.z };
+      const vel = { x: (m.x - before.x) / dt, y: (m.h - before.h) / dt, z: (m.z - before.z) / dt };
+      const r = this.host.worldMove!(feet, vel, dt, m.crouching, before.h <= 0);
+      if (r) {
+        moved = true;
+        m.x = r.x - o.x; m.z = r.z - o.z;
+        m.vx = r.vel.x; m.vz = r.vel.z;
+        // (a ceiling stops the rise)
+        if (m.vy > 0 && r.vel.y < vel.y - 1) m.vy = Math.max(0, r.vel.y);
+        this.floorY = r.y;
+        if (r.onGround && m.vy <= 0) { m.h = 0; m.vy = 0; }
+        else { m.h = 1e-3; if (m.vy === 0) m.vy = -1e-3; }
+      } else m.h = Math.max(0, before.h >= 1e5 ? 1e-3 : m.h);
+    }
     // the height is over the floor under the feet: the start's, or a map's where the character is
-    this.floorY ??= o.y;
     let y = this.floorY + m.h;
-    const blocked = this.noclip ? null : this.host.collide?.(o.x + m.x, y, o.z + m.z, m.vx, m.vz);
+    const blocked = moved || this.noclip ? null : this.host.collide?.(o.x + m.x, y, o.z + m.z, m.vx, m.vz);
     if (blocked) { m.x = blocked.x - o.x; m.z = blocked.z - o.z; }
-    const ground = this.noclip ? null : this.host.ground?.(o.x + m.x, y, o.z + m.z);
+    const ground = moved || this.noclip ? null : this.host.ground?.(o.x + m.x, y, o.z + m.z);
     if (ground !== undefined && ground !== null) {
       const onGround = grounded(m);
       if (ground >= y) {
