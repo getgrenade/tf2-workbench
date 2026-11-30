@@ -604,6 +604,13 @@ export const shotEffectsOf = (fx: ShotEffects): ShotEffects => {
  * clicks; the shadow and the glow are not part of it.
  */
 export const solidOf = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+/**
+ * A shot with particle effects (a hat's unusual effect, smoke) taken again without them: the character alone, for its bounds and clicks.
+ * (Not what is drawn: `solidOf` keeps the effects, so a shot drawn over its shadow still has them.)
+ */
+export const boundsOf = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+/** What of a shot counts as the character for its bounds and clicks: without its shadow, its glow and its particle effects. */
+export const solidForBounds = (image: HTMLCanvasElement) => boundsOf.get(image) ?? solidOf.get(image) ?? image;
 
 /**
  * A shot's ground shadow on its own (black, with the shadow's alpha), for a shot made with a shadow and no look: the picture draws the
@@ -821,7 +828,7 @@ export function layerRect(l: PromoLayer): { x: number; y: number; w: number; h: 
 /** Measures where a layer's visible pixels are (and, for a centred one, their middle), after its image was taken. */
 export function measureContent(l: PromoLayer) {
   // (a shot's shadow and the glow of its look are not what is measured)
-  const solid = solidOf.get(l.image) ?? l.image;
+  const solid = solidForBounds(l.image);
   const { width: w, height: h } = solid;
   const data = solid.getContext("2d", { willReadFrequently: true })?.getImageData(0, 0, w, h).data;
   if (!data) return;

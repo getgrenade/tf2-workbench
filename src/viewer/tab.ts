@@ -1,6 +1,6 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
-import { shadowApart, shadowLayer, shadowOf, shotRegions, solidOf, type ShotEffects, type ShotEnv } from "./promo";
+import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
 import { partsOf } from "./promoMask";
 import { boardPsd, picturePsd } from "./promoPsd";
@@ -7142,7 +7142,8 @@ export function createViewTab(els: Els) {
         // with particles in the shot (smoke, a hat's effect), the character alone too: its bounds and clicks are not those of the smoke
         if (v.hasParticles(actors)) {
           const alone = await v.withoutParticles(() => v.capture(1, true, { camera: cam, only: actors, size: { w: W, h: H }, canvas: true }));
-          solidOf.set(shot.canvas!, alone.canvas!);
+          // (kept apart from the shot without its shadow, which is drawn over the shadow and keeps the effects: a thumbnail's)
+          boundsOf.set(shot.canvas!, alone.canvas!);
         }
         return shot.canvas!;
       });
@@ -9232,7 +9233,7 @@ export function createViewTab(els: Els) {
       sizes: () => (session?.pictures ?? []).flatMap((p) => p.layers.filter((l) => l.shot).map((l) => `${p.kind}/${l.name}: ${l.image.width}×${l.image.height}`)),
       /** How much of its slot each shot of the open promo fills: the silhouette's width and height, as shares of the slot's (a test of the framing). */
       fill: () => (session?.pictures ?? []).flatMap((p) => p.layers.filter((l) => l.shot).map((l) => {
-        const solid = solidOf.get(l.image) ?? l.image;
+        const solid = solidForBounds(l.image);
         const { width, height } = solid;
         const data = solid.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, width, height).data;
         let x0 = width, y0 = height, x1 = -1, y1 = -1;
