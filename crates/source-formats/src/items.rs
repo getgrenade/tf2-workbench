@@ -117,6 +117,9 @@ pub struct Item {
     /// Seen only in Pyroland (`vision_filter_flags` with the Pyro filter: the Rainblower, the Lollichop, Balloonicorn), not the
     /// Pyrovision Goggles that let one see it.
     pub pyroland: bool,
+    /// What the item turns into in Pyroland (`model_vision_filtered`: the Jingle Belt's, A Whiff of the Old Brimstone's and the
+    /// Captain's Cocktails' baby bottle).
+    pub vision_model: Option<String>,
     /// Selectable styles in game order (empty for items without any).
     pub styles: Vec<ItemStyle>,
     /// `item_quality` of the definition, lowercase (`unique`, `vintage`, `selfmade`, ...); `unique` when unset.
@@ -611,6 +614,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         added: 0,
         extra_models: extra_models(nodes),
         festive_models: festive_models(nodes),
+        vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
         pyroland: get_str(nodes, "vision_filter_flags").and_then(|v| v.trim().parse::<i64>().ok()).is_some_and(|f| f & 1 != 0)
             // (or the attribute that says so: "pyrovision only", the Rainblower's; the goggles' is "pyrovision opt in")
@@ -808,6 +812,32 @@ fn drop_promo_copies(items: &mut Vec<Item>) {
         i += 1;
         !copies[i - 1]
     });
+}
+
+/// The number added to a cosmetic's own for its Pyroland look listed besides it (see `add_pyroland_looks`).
+pub const PYROLAND_LOOK: u32 = 0x4000_0000;
+
+/// The cosmetics that turn into something else in Pyroland (the Jingle Belt, A Whiff of the Old Brimstone, the Captain's Cocktails: a
+/// baby bottle) get that look listed besides them as an item of its own ("Jingle Belt (Pyroland)"), marked as seen only in Pyroland.
+fn add_pyroland_looks(items: &mut Vec<Item>) {
+    let looks: Vec<Item> = items
+        .iter()
+        .filter_map(|i| {
+            let model = i.vision_model.clone()?;
+            Some(Item {
+                id: i.id + PYROLAND_LOOK,
+                name: format!("{} (Pyroland)", i.name),
+                display_name: format!("{} (Pyroland)", i.display_name),
+                model: Some(model),
+                per_class: BTreeMap::new(),
+                styles: Vec::new(),
+                pyroland: true,
+                vision_model: None,
+                ..i.clone()
+            })
+        })
+        .collect();
+    items.extend(looks);
 }
 
 /// Removes the duplicate entries from the weapon list. The schema carries a stock "template" entry for every basic weapon
@@ -1041,6 +1071,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
 
     drop_duplicate_weapons(&mut weapons);
     drop_promo_copies(&mut items);
+    add_pyroland_looks(&mut items);
 
     let mut equip_conflicts = BTreeMap::new();
     if let Some(block) = get_block(game, "equip_conflicts") {
