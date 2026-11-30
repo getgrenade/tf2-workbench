@@ -2217,6 +2217,9 @@ export function createViewTab(els: Els) {
     if (was !== next && !isBuildingCls(e.cls)) (e.heldByClass ??= new Map()).set(was, e.held?.id ?? null);
     const back = e.heldByClass?.has(next) ? e.heldByClass.get(next) ?? null : undefined;
     if (back !== undefined && back !== (e.held?.id ?? null)) e.held = back === null ? null : heldById.get(back) ?? e.held;
+    // a class not played before takes its own weapon (the one held does not come with it unless the class can use it: a Frying Pan)
+    const fresh = back === undefined && !isBuildingCls(mdl) && (!e.held || !itemUsableBy(e.held, next));
+    if (fresh) e.held = null;
     e.cls = mdl;
     weapons.load(e.held);
     void warPaintUi.refresh();
@@ -2226,7 +2229,7 @@ export function createViewTab(els: Els) {
     renderEntities();
     renderBuildingPanel();
     viewer?.setBuildingFx(e.actor, null, e.fx);
-    void show(e, mdl);
+    void show(e, mdl).then(() => { if (fresh && e.cls === mdl) giveIdleWeapon(e); });
   }
 
   /** The scoreboard class icons of the install (materials/hud/leaderboard_class_*), drawn once the TF2 folder is indexed. */
