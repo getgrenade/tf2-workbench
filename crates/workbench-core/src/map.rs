@@ -171,6 +171,11 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// What a player moves against in the loaded map (see `MapLight::player_collision`); empty when no map is loaded or it is another.
+pub fn player_collision(name: &str) -> Vec<u8> {
+    LIGHT.lock().unwrap().as_ref().filter(|(n, _)| n == name).map(|(_, l)| l.player_collision()).unwrap_or_default()
+}
+
 /// The light of the loaded map at points (map units): per point its ambient cube (+X -X +Y -Y +Z -Z, linear) and its key light (the
 /// direction toward it and its colour), as the game would light a character there; null when no map is loaded or it is another.
 pub fn light_at(name: &str, points: &[[f32; 3]]) -> Result<serde_json::Value, String> {

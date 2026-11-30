@@ -1,0 +1,14 @@
+//! A map's player collision: the world's solid brushes and the solid triangles a player moves against.
+#[test]
+fn a_map_has_the_brushes_a_player_collides_with() {
+    let path = std::path::Path::new("/mnt/user-data/uploads/tf/maps/koth_slime.bsp");
+    let Ok(file) = std::fs::read(path) else { return };
+    let map = source_formats::bsp::read(&file).unwrap();
+    let blob = map.light.player_collision();
+    let u = |i: usize| u32::from_le_bytes(blob[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
+    let (planes, brushes, sides, tris) = (u(0), u(1), u(2), u(3));
+    eprintln!("planes {planes} brushes {brushes} sides {sides} tris {tris} bytes {}", blob.len());
+    assert!(planes > 100 && brushes > 50 && sides > brushes * 4);
+    assert_eq!(blob.len(), 16 + planes * 16 + brushes * 8 + sides * 4 + tris * 36);
+    if let Ok(out) = std::env::var("COLLISION_OUT") { std::fs::write(out, &blob).unwrap(); }
+}

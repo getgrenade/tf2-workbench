@@ -20,7 +20,8 @@ import { propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, refreshCustomContent, mountMap } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, refreshCustomContent, mountMap } from "../api";
+import { WorldCollision, worldMove, solidAt, unstick, HULL_MAX, type Vec3 } from "./worldCollision";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
@@ -487,6 +488,15 @@ export function createViewTab(els: Els) {
   let sky: SkyState = { ...DEFAULT_SKY };
   /** The map in the scene (one at a time), and the sky from before it brought its own. */
   let worldMap: MapScene | null = null;
+  /** What a player moves against in the map's world (its brushes, displacements and static props), once read. */
+  let worldSolid: { map: MapScene; collision: WorldCollision; linear: THREE.Matrix3; inverseLinear: THREE.Matrix3; inverse: THREE.Matrix4 } | null = null;
+  /** The map's solid world in the view's terms (null: none): moves the player through it, and tells where he fits. */
+  function worldSolidNow() {
+    const w = worldSolid;
+    return w && w.map === worldMap ? w : null;
+  }
+  const toSrc = (w: NonNullable<typeof worldSolid>, p: { x: number; y: number; z: number }): Vec3 => { const v = new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(w.inverse); return [v.x, v.y, v.z]; };
+  const fromSrc = (w: NonNullable<typeof worldSolid>, p: Vec3) => new THREE.Vector3(...p).applyMatrix4(w.map.group.matrix);
   let skyBeforeMap: SkyState | null = null;
   /** The game's maps: the list from the last session at once (the game is indexed only seconds after the start), then read again once
    * the game is indexed (see onIndexed) and kept for the next start. */
@@ -5587,6 +5597,20 @@ export function createViewTab(els: Els) {
         return at ? { x: at.x, z: at.z } : null;
       },
       ground: (x, y, z) => v.groundAt(x, y, z),
+      worldMove: (feet, vel, dt, ducked, onGround) => {
+        const w = worldSolidNow();
+        if (!w) return null;
+        const from = unstick(w.collision, toSrc(w, feet), ducked);
+        const vs = new THREE.Vector3(vel.x, vel.y, vel.z).applyMatrix3(w.inverseLinear);
+        const r = worldMove(w.collision, from, [vs.x, vs.y, vs.z], dt, ducked, onGround);
+        const at = fromSrc(w, r.pos);
+        const rv = new THREE.Vector3(...r.vel).applyMatrix3(w.linear);
+        return { x: at.x, y: at.y, z: at.z, vel: { x: rv.x, y: rv.y, z: rv.z }, onGround: r.onGround };
+      },
+      canStand: (feet) => {
+        const w = worldSolidNow();
+        return !w || !solidAt(w.collision, toSrc(w, feet), HULL_MAX);
+      },
       setHeldHidden: (hidden) => e.actor.setHeldHidden(hidden),
       onMeal: (event, profile) => {
         const c = profile.consumable;
@@ -10373,6 +10397,14 @@ export function createViewTab(els: Els) {
     });
     worldSounds = sounds;
     v.setWorld(map.group, 1e5, map.skyboxDraw);
+    // the world a player walks in, as the game's (read in the background; until then the floor's raycasts)
+    worldSolid = null;
+    void mapCollision(name).then((buffer) => {
+      if (worldMap !== map || !buffer || !buffer.byteLength) return;
+      map.group.updateMatrix();
+      const inverse = map.group.matrix.clone().invert();
+      worldSolid = { map, collision: new WorldCollision(buffer), linear: new THREE.Matrix3().setFromMatrix4(map.group.matrix), inverseLinear: new THREE.Matrix3().setFromMatrix4(inverse), inverse };
+    }).catch((err) => console.warn("map collision", err));
     v.setSkyExposure(1);
     v.worldRaycast = (o, d, max) => map.raycast(o, d, max);
     // every frame: the eye for its reflections, the characters' shadow on its floors, and (now and then) its light where each stands
@@ -10472,6 +10504,7 @@ export function createViewTab(els: Els) {
     worldSounds = null;
     worldMap.dispose();
     worldMap = null;
+    worldSolid = null;
     mapStatus = "";
     viewer?.setWorld(null);
     viewer?.setSkyExposure(1);
