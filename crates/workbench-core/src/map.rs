@@ -44,6 +44,19 @@ pub fn list_maps(state: &AppState) -> Result<Vec<String>, String> {
             out.extend(bsps(&dir.join(&id).join("maps")).into_iter().chain(bsps(&dir.join(&id))).map(|n| format!("sfm-workshop/{id}/{n}")));
         }
     }
+    // the other Source games' maps (those whose content is mounted, as for the props), of a version the map reader reads (19 to 21)
+    let readable = |p: &std::path::Path| -> bool {
+        use std::io::Read;
+        let mut head = [0u8; 8];
+        std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head[..4] == b"VBSP" && (19..=21).contains(&u32::from_le_bytes([head[4], head[5], head[6], head[7]]))
+    };
+    for m in vpk.custom_mounts().into_iter().filter(|m| m.game) {
+        let (Some(dir), Some(install)) = (m.root.file_name(), m.root.parent().and_then(|p| p.file_name())) else { continue };
+        let (dir, install) = (dir.to_string_lossy().into_owned(), install.to_string_lossy().into_owned());
+        if dir.contains('/') || install.contains('/') { continue; }
+        let maps = m.root.join("maps");
+        out.extend(bsps(&maps).into_iter().filter(|n| readable(&maps.join(format!("{n}.bsp")))).map(|n| format!("game/{install}/{dir}/{n}")));
+    }
     if let Some(steam) = source_formats::vpk::steam_workshop(root) {
         for id in subdirs(&steam) {
             out.extend(bsps(&steam.join(&id)).into_iter().map(|n| format!("steam-workshop/{id}/{n}")));

@@ -10681,8 +10681,24 @@ export function createViewTab(els: Els) {
     // the game's own maps by their mode (cp, koth, ...); the custom ones (a server's downloads, the custom folders') and the workshop's
     // in groups of their own, each by mode too
     const official = new Map<string, string[]>(), custom = new Map<string, string[]>(), workshop = new Map<string, string[]>(), sfm = new Map<string, string[]>();
+    // the other Source games' maps, by game (its install folder, and its content folder when the install has several: hl2, episodic, ...)
+    const games = new Map<string, Map<string, string[]>>();
+    const gameKey = (name: string) => {
+      const [, install, dir] = name.split("/");
+      const dirs = new Set((mapNames ?? []).filter((n) => n.startsWith(`game/${install}/`)).map((n) => n.split("/")[2]));
+      return dirs.size > 1 ? `${install} · ${dir}` : install;
+    };
     for (const name of mapNames ?? []) {
       const kind = mapKind(name);
+      if (kind === "other") {
+        const key = gameKey(name);
+        const into = games.get(key) ?? new Map<string, string[]>();
+        games.set(key, into);
+        const base = mapLabel(name);
+        const mode = base.includes("_") ? base.slice(0, base.indexOf("_")) : "other";
+        into.set(mode, [...(into.get(mode) ?? []), name]);
+        continue;
+      }
       const into = kind === "sfm" ? sfm : kind === "workshop" ? workshop : kind === "custom" ? custom : official;
       const base = mapLabel(name);
       const mode = base.includes("_") ? base.slice(0, base.indexOf("_")) : "other";
@@ -10701,6 +10717,10 @@ export function createViewTab(els: Els) {
           ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, children: modes(custom) }] : []),
           ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, children: modes(workshop) }] : []),
           ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, children: modes(sfm) }] : []),
+          ...(games.size ? [{
+            label: "Other games", hint: String([...games.values()].reduce((n, g) => n + Number(count(g)), 0)), separator: !custom.size && !workshop.size && !sfm.size,
+            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), children: modes(groups) })),
+          }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
     // (the list read again: a map downloaded since, from the workshop or a server, is in it)
@@ -10714,7 +10734,8 @@ export function createViewTab(els: Els) {
   /** A map's own name (the last part of a custom or workshop map's path). */
   function mapLabel(name: string): string { return name.split("/").pop() ?? name; }
   /** Where a map comes from: the game's, a custom one (a server's download, a custom folder's) or the workshop's. */
-  function mapKind(name: string): "game" | "custom" | "workshop" | "sfm" {
+  function mapKind(name: string): "game" | "custom" | "workshop" | "sfm" | "other" {
+    if (name.startsWith("game/")) return "other";
     if (name.startsWith("sfm/") || name.startsWith("sfm-workshop/")) return "sfm";
     return name.startsWith("maps/workshop/") || name.startsWith("steam-workshop/") ? "workshop" : name.includes("/") ? "custom" : "game";
   }
@@ -10722,6 +10743,7 @@ export function createViewTab(els: Els) {
   function mapSource(name: string): string | undefined {
     const p = name.split("/");
     if (p[0] === "download") return "download";
+    if (p[0] === "game") return p[1];
     if (p[0] === "sfm-workshop") return p[1];
     if (p[0] === "custom") return p[1];
     if (p[0] === "steam-workshop" || (p[0] === "maps" && p.length > 3)) return p[p.length - 2];

@@ -766,9 +766,21 @@ impl VpkSet {
             ["steam-workshop", id, map] => Some(steam_workshop(root)?.join(id).join(format!("{map}.bsp"))),
             // Source Filmmaker's workshop: the maps of the items it unpacked, and of those Steam keeps (in their maps folder or not)
             ["sfm", map] => crate::steam::sfm_workshop_dirs(root).into_iter().map(|d| d.join("maps").join(format!("{map}.bsp"))).find(|p| p.is_file()),
+            // another Source game's maps, by its install folder and content folder (`game/Half-Life 2/hl2/d1_trainstation_01`)
+            ["game", install, dir, map] => Some(self.game_maps_dir(install, dir)?.join(format!("{map}.bsp"))),
             ["sfm-workshop", id, map] => crate::steam::sfm_workshop_dirs(root).into_iter().flat_map(|d| [d.join(id).join("maps").join(format!("{map}.bsp")), d.join(id).join(format!("{map}.bsp"))]).find(|p| p.is_file()),
             _ => None,
         }
+    }
+
+    /// The `maps` folder of another Source game whose content is mounted (see [`Self::mount_game`]), by the folder it is installed in and
+    /// its content folder.
+    pub fn game_maps_dir(&self, install: &str, dir: &str) -> Option<PathBuf> {
+        self.custom.read().unwrap().iter()
+            .filter(|m| m.game)
+            .find(|m| m.root.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(dir))
+                && m.root.parent().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(install)))
+            .map(|m| m.root.join("maps"))
     }
 
     /// A file of one mounted map's own files (see [`Self::mount_map`]), not of the others.
