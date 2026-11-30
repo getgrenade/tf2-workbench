@@ -10,7 +10,7 @@ import { showContextMenu } from "./contextMenu";
 import { rotateLightDirection } from "./lighting";
 import { FOV_MAX, FOV_MIN, horizontalFov, verticalFov } from "./cameraData";
 import { oldShadowShots } from "./promoStore";
-import { shotEffectsOf, SHADOW_BLENDS, type ShadowBlend, DEFAULT_SHOT_EFFECTS, LINEUP_SPACING, PROMO_FOV, shadowApart, shadowOf, shadowOff, solidOf } from "./promo";
+import { shotEffectsOf, SHADOW_BLENDS, type ShadowBlend, DEFAULT_SHOT_EFFECTS, LINEUP_SPACING, PROMO_FOV, shadowApart, shadowOf, shadowOff, solidForBounds, solidOf } from "./promo";
 import { createBackdropPicker } from "./backdropPicker";
 import { DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, flipStudio, parseStudio, randomStudio, type StudioLight } from "./studioLight";
 import { createStudioSphere } from "./studioSphere";
@@ -1497,7 +1497,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       const px = Math.floor(((x - b.x) / b.w) * l.image.width), py = Math.floor(((y - b.y) / b.h) * l.image.height);
       // a few pixels round the point, so a thin part can be caught
       // (on the shot without its shadow and glow: those are not the character)
-      const r = 4, ctx = (solidOf.get(l.image) ?? l.image).getContext("2d", { willReadFrequently: true });
+      const r = 4, ctx = solidForBounds(l.image).getContext("2d", { willReadFrequently: true });
       if (!ctx) return true;
       const data = ctx.getImageData(Math.max(0, px - r), Math.max(0, py - r), r * 2 + 1, r * 2 + 1).data;
       for (let i = 3; i < data.length; i += 4) if (data[i] > 24) return true;
