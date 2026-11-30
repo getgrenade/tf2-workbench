@@ -37,7 +37,7 @@ test("the Shred Alert plays its riff and lightning when it starts, at the feet w
   assert.deepEqual(plan.sounds.map((s) => [s.name, s.start]), [["Taunt.GuitarRiff", 0]]);
   assert.deepEqual(plan.particles, [{ start: 0, system: "bl_killtaunt", attachment: null, follow: false }]);
   // not taunting (the sequence is something else): none of the item's
-  assert.deepEqual(planTauntFx([], { "taunt.guitarriff": { name: "Taunt.GuitarRiff", waves: ["a.wav"] } }, shred, [], false), { sounds: [], particles: [], propHidden: [], invisible: [] });
+  assert.deepEqual(planTauntFx([], { "taunt.guitarriff": { name: "Taunt.GuitarRiff", waves: ["a.wav"] } }, shred, [], false), { sounds: [], particles: [], propHidden: [], invisible: [], weaponHidden: [] });
 });
 
 test("a taunt's success sound loop and a worn item's taunt sound are heard while taunting", () => {

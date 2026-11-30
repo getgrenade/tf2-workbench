@@ -40,10 +40,12 @@ export interface TauntFxPlan {
   propHidden: TauntSpan[];
   /** The equipped taunt's: when the character is invisible (AE_TAUNT_ADD_ATTRIBUTE `taunt_attr_player_invis_percent <amount> <seconds>`). */
   invisible: TauntSpan[];
+  /** A class taunt played with its weapon: when the weapon is put away (AE_WPN_HIDE ... AE_WPN_UNHIDE: the guitar smashed at the end). */
+  weaponHidden: TauntSpan[];
 }
 
 /** The equipped taunt's hiding events (see TauntFxPlan), as `CTFPlayer::FireEvent` and the taunt attribute handle them. */
-export function tauntHiding(events: readonly AnimEvent[]): Pick<TauntFxPlan, "propHidden" | "invisible"> {
+export function tauntHiding(events: readonly AnimEvent[]): { propHidden: TauntSpan[]; invisible: TauntSpan[] } {
   const propHidden: TauntSpan[] = [], invisible: TauntSpan[] = [];
   let from: number | null = null;
   for (const e of [...events].sort((a, b) => a.time - b.time)) {
@@ -103,8 +105,8 @@ export function parseParticleEvent(options: string, start: number): TauntParticl
  * What a character playing a sequence hears and shows: the sequence's own events, then, when it is a taunt, the taunt item's sounds and
  * attack and the worn items' taunt sounds. `entries` are the sound script entries by lower case name.
  */
-export function planTauntFx(events: readonly AnimEvent[], entries: Readonly<Record<string, SoundEntry>>, taunt: ItemInfo | null, worn: readonly ItemInfo[], taunting: boolean): TauntFxPlan {
-  const plan: TauntFxPlan = { sounds: [], particles: [], ...(taunting && taunt ? tauntHiding(events) : { propHidden: [], invisible: [] }) };
+export function planTauntFx(events: readonly AnimEvent[], entries: Readonly<Record<string, SoundEntry>>, taunt: ItemInfo | null, worn: readonly ItemInfo[], taunting: boolean, weaponTaunt = false): TauntFxPlan {
+  const plan: TauntFxPlan = { sounds: [], particles: [], ...(taunting && taunt ? tauntHiding(events) : { propHidden: [], invisible: [] }), weaponHidden: weaponTaunt ? tauntHiding(events).propHidden : [] };
   const sound = (name: string, start: number, looping = false) => {
     const waves = entries[name.toLowerCase()]?.waves ?? [];
     if (waves.length) plan.sounds.push({ start, name, waves, looping });
@@ -164,11 +166,11 @@ export class TauntFxDriver {
     private readonly buffers: (AudioBuffer | null)[],
     private readonly audible: (pb: Playback) => boolean,
     private readonly particles: (running: RunningParticle[]) => void,
-    private readonly hiding: (body: boolean, prop: boolean) => void = () => {},
+    private readonly hiding: (body: boolean, prop: boolean, weapon: boolean) => void = () => {},
   ) {}
 
   /** Whether the plan hides anything (else it needs no driver for that). */
-  get hides(): boolean { return this.plan.invisible.length > 0 || this.plan.propHidden.length > 0; }
+  get hides(): boolean { return this.plan.invisible.length > 0 || this.plan.propHidden.length > 0 || this.plan.weaponHidden.length > 0; }
 
   run(pb: Playback) {
     const { time, pass } = sequenceClock(pb);
@@ -181,9 +183,9 @@ export class TauntFxDriver {
       syncVoice(this.owner, String(i), buffer, offset, audible);
     });
     if (this.hides) {
-      const body = within(this.plan.invisible, time), prop = within(this.plan.propHidden, time);
-      const hidden = `${body}|${prop}`;
-      if (hidden !== this.lastHidden) { this.lastHidden = hidden; this.hiding(body, prop); }
+      const body = within(this.plan.invisible, time), prop = within(this.plan.propHidden, time), weapon = within(this.plan.weaponHidden, time);
+      const hidden = `${body}|${prop}|${weapon}`;
+      if (hidden !== this.lastHidden) { this.lastHidden = hidden; this.hiding(body, prop, weapon); }
     }
     const running = runningParticles(this.plan, time, pass);
     const signature = running.map((p) => `${p.id}@${p.key}`).join("|");
@@ -196,7 +198,7 @@ export class TauntFxDriver {
     stopAll(this.owner);
     if (this.lastParticles) this.particles([]);
     this.lastParticles = "";
-    if (this.lastHidden) this.hiding(false, false);
+    if (this.lastHidden) this.hiding(false, false, false);
     this.lastHidden = "";
   }
 }

@@ -92,6 +92,7 @@ import { boardFileText, forgetBoard, loadBoards, readBoardFile, saveBoard, type 
 import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
 import { weaponForSequence } from "./sequenceWeapon";
+import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, tauntWeaponIds } from "./tauntWeapons";
 import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
 import type { JiggleParams } from "./jiggle";
@@ -428,8 +429,8 @@ interface Entity {
   autoWorn?: Set<number>;
   /** What a pose holds in the other hand (the Engineer's toolbox besides his wrench): put away when another sequence is picked. */
   leftHeld?: ItemInfo | null;
-  /** The revolver is drawn as its old world model (the Spy's website and main menu poses: see applyLoadout). */
-  oldRevolver?: boolean;
+  /** The held weapon is drawn as another model for what is played (the Spy's website and main menu poses' w_revolver, the Frontier Justice's taunt guitar: see applyLoadout). */
+  heldSwapped?: boolean;
   /** The weapon held before a taunt was picked (the one a taunt that takes out a weapon of its slot uses: tauntWeaponFor). */
   weaponBeforeTaunt?: ItemInfo | null;
   /** The held weapon is held but not drawn (a promo shot's Models: see ShotSpec.weaponHidden). */
@@ -832,8 +833,8 @@ export function createViewTab(els: Els) {
    */
   async function holdForSequence(e: Entity, sequence: string) {
     // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
-    if (e.autoWorn?.size || e.leftHeld || e.oldRevolver) {
-      e.oldRevolver = false;
+    if (e.autoWorn?.size || e.leftHeld || e.heldSwapped) {
+      e.heldSwapped = false;
       const off = e.autoWorn ?? new Set<number>();
       e.autoWorn = undefined;
       e.leftHeld = null;
@@ -857,6 +858,23 @@ export function createViewTab(els: Els) {
     }
     // the class select menu's animations come with the weapon of the class's picture there (the Engineer's wrench, the Spy's knife), as the
     // program's own poses do
+    // a class taunt comes with a weapon that plays it (the one held, when it is one of them; else the stock one: the Engineer's taunt02 his
+    // pistol, taunt07 the Frontier Justice), and it is played with that weapon's model for it (the guitar)
+    const tauntIds = isBuildingCls(e.cls) ? [] : tauntWeaponIds(gameClassOf(e.cls), sequence);
+    if (tauntIds.length) {
+      const db = await loadItemDb();
+      const game = gameClassOf(e.cls);
+      const weapon = e.held && tauntIds.includes(e.held.id) ? e.held : tauntIds.map((id) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game))).find((w) => !!w) ?? null;
+      if (weapon) {
+        if (weapon !== e.held) {
+          e.held = weapon;
+          e.autoHeld = true;
+          if (e === selected) weapons.load(weapon);
+        }
+        await applyLoadout(e, e.applied);
+      }
+      return;
+    }
     // (and the competitive win idle with the class's weapon it was made for, wherever it is picked from)
     if (/^(selectionmenu_|competitive_winnerstate_idle$)/i.test(sequence) && !isBuildingCls(e.cls)) {
       const db = await loadItemDb();
@@ -1375,8 +1393,10 @@ export function createViewTab(els: Els) {
       }
       // the Spy's website and main menu poses were posed with the old world model of the revolver (w_revolver: another rig than c_revolver's)
       const oldRevolver = it === weapon && cls === "spy" && (it.id === 24 || it.id === 210) && specialPoses(modelPath(e)).some((p) => p.index === e.anim.seq);
-      if (it === weapon) e.oldRevolver = oldRevolver;
-      const path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : itemModelFor(it, cls, style);
+      // and the Frontier Justice is a guitar while the Engineer plays its taunt
+      const guitar = it === weapon && cls === "engineer" && FRONTIER_JUSTICES.includes(it.id) && e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.name.toLowerCase() === "taunt07";
+      if (it === weapon) e.heldSwapped = oldRevolver || guitar;
+      const path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : guitar ? FRONTIER_JUSTICE_GUITAR : itemModelFor(it, cls, style);
       if (!path) continue;
       if (it.slot === "taunt") {
         // A prop with its own intro scene is a separate entity (tf_taunt_prop). One without replaces the weapon's world model,
@@ -6760,8 +6780,10 @@ export function createViewTab(els: Els) {
     const worn = e.applied.map((x) => x.item).filter((it) => it.slot !== "taunt" && (it.tauntSounds?.length ?? 0) > 0);
     const entries = { ...(own?.sounds ?? {}), ...(taunting ? await soundsNamed(tauntSoundNames(taunt, worn)) : {}) };
     if (token !== e.tauntFxToken) return;
-    const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting);
-    if (!plan.sounds.length && !plan.particles.length && !plan.invisible.length && !plan.propHidden.length) return;
+    // a class taunt played with its weapon puts it away where the taunt does (the guitar smashed)
+    const weaponTaunt = !taunt && !!e.held && tauntWeaponIds(gameClassOf(e.cls), seqName).includes(e.held.id);
+    const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting, weaponTaunt);
+    if (!plan.sounds.length && !plan.particles.length && !plan.invisible.length && !plan.propHidden.length && !plan.weaponHidden.length) return;
     viewer.warmTauntParticles(plan.particles.map((p) => p.system));
     const buffers = await Promise.all(plan.sounds.map((s) => loadVoice(waveFor(e, s))));
     if (token !== e.tauntFxToken) return;
@@ -6769,7 +6791,7 @@ export function createViewTab(els: Els) {
     const driver = new TauntFxDriver(`tauntfx${e.id}`, plan, buffers,
       (pb) => pb.playing && !!pb.clip && e === selected && !e.hidden,
       (running) => v.setTauntParticles(e.actor, e.hidden ? [] : running),
-      (body, prop) => e.actor.setTauntHidden(body, prop));
+      (body, prop, weapon) => e.actor.setTauntHidden(body, prop, weapon));
     e.tauntFx = driver;
     e.actor.fxDriver = (pb) => driver.run(pb);
   }
