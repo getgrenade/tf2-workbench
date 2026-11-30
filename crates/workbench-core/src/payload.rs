@@ -376,6 +376,17 @@ struct SeqJson {
     /// How fast it carries the character over the ground at its fastest (units / s; see `AnimSet::ground_speed`), 0 when it stays put.
     #[serde(skip_serializing_if = "speed_is_zero")]
     ground_speed: f32,
+    /// Not the game's: an unofficial pose shipped with the program (see `source_formats::unofficial_poses`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unofficial: bool,
+    /// What an unofficial pose comes with: the weapon held (an item id) and the items worn with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weapon: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    worn: Vec<u32>,
+    /// An unofficial sequence's note on its frames (which weapons each pose is for).
+    #[serde(skip_serializing_if = "str::is_empty")]
+    note: &'static str,
 }
 
 #[derive(Serialize)]
@@ -407,7 +418,12 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index) } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), unofficial: set.is_unofficial(s.index), weapon: None, worn: Vec::new(), note: set.unofficial_note(s.index) } })
+            // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
+            .chain(set.pose_holds().into_iter().enumerate().map(|(k, (hold, seq))| {
+                let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
+                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, unofficial: true, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "" }
+            }))
             .collect(),
         pose_params: set
             .pose_params
@@ -470,6 +486,8 @@ struct ParticleJson<'a> {
 #[serde(rename_all = "camelCase")]
 struct ItemJson<'a> {
     anim_slot: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    particle_suffix: &'a str,
     base_item: bool,
     pose_params: &'a std::collections::BTreeMap<String, f32>,
     extra_models: &'a [String],
@@ -488,6 +506,9 @@ struct ItemJson<'a> {
     bodygroups: &'a std::collections::BTreeMap<String, i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wm_bodygroup: Option<[i32; 2]>,
+    /// A weapon that is worn, not held (a shield, the Razorback): it goes on besides the held weapon.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    worn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     skin_red: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -587,6 +608,7 @@ struct ItemDbJson<'a> {
     equip_conflicts: &'a std::collections::BTreeMap<String, Vec<String>>,
     paintkit_weapons: &'a std::collections::BTreeMap<u32, String>,
     paintkit_grades: &'a std::collections::BTreeMap<String, String>,
+    paintkit_collections: &'a std::collections::BTreeMap<String, (String, String, u32)>,
 }
 
 fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
@@ -596,6 +618,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         display_name: &i.display_name,
         slot: &i.slot,
         anim_slot: &i.anim_slot,
+        particle_suffix: &i.particle_suffix,
         base_item: i.base_item,
         pose_params: &i.pose_params,
         extra_models: &i.extra_models,
@@ -607,6 +630,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         image: i.image.as_deref(),
         bodygroups: &i.bodygroups,
         wm_bodygroup: i.wm_bodygroup,
+        worn: i.worn_weapon(),
         skin_red: i.skin_red,
         skin_blu: i.skin_blu,
         equip_regions: &i.equip_regions,
@@ -651,5 +675,5 @@ pub fn encode_items(db: &source_formats::items::ItemDb) -> Vec<u8> {
         .iter()
         .map(|p| PaintJson { id: p.id, name: &p.name, display_name: &p.display_name, rgb: p.rgb, rgb2: p.rgb2 })
         .collect();
-    serde_json::to_vec(&ItemDbJson { items, weapons, taunts, paints, equip_conflicts: &db.equip_conflicts, paintkit_weapons: &db.paintkit_weapons, paintkit_grades: &db.paintkit_grades }).expect("items json")
+    serde_json::to_vec(&ItemDbJson { items, weapons, taunts, paints, equip_conflicts: &db.equip_conflicts, paintkit_weapons: &db.paintkit_weapons, paintkit_grades: &db.paintkit_grades, paintkit_collections: &db.paintkit_collections }).expect("items json")
 }

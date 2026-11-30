@@ -372,7 +372,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     folder.innerHTML = icon(g.rig ? "bulb" : "folder");
     if (g.rig && selectedRig === g.id) row.classList.add("selected", "primary");
     row.append(chevron, folder, span("hierLabel", g.name), span("hierCount", String(item.count)));
-    row.append(button("hierTool hierRemove", "Delete the folder (what is in it stays, outside of it)", icon("cross"), () => hooks.removeGroup(g.id)));
+    row.append(button("hierTool hierRemove", "Delete the folder and everything in it (Ctrl+Z brings it back)", icon("cross"), () => hooks.removeGroup(g.id, true)));
     row.append(button("hierEye", g.hidden ? "Show the folder" : "Hide the folder (its characters hide, its lights go off)", icon(g.hidden ? "hidden" : "eye"), () => hooks.toggleGroupHidden(g.id), !!g.hidden));
     const rename = () => startRename(row.querySelector<HTMLElement>(".hierLabel")!, g.name, (n) => (n ? hooks.renameGroup(g.id, n) : redraw()));
     row.onclick = () => {
@@ -388,8 +388,8 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
         { label: g.hidden ? "Show" : "Hide", run: () => hooks.toggleGroupHidden(g.id) },
         { label: "New folder inside", run: () => newGroupIn(g.id) },
         ...(g.parent ? [{ label: "Move out of the folder", run: () => hooks.nestGroup(g.id, groups.find((p) => p.id === g.parent)?.parent) }] : []),
-        { label: "Delete folder (keep what is in it)", run: () => hooks.removeGroup(g.id) },
         { label: "Delete folder and everything in it", run: () => hooks.removeGroup(g.id, true) },
+        { label: "Delete folder only (keep what is in it)", run: () => hooks.removeGroup(g.id) },
       ]);
     };
     row.draggable = true;

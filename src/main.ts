@@ -249,9 +249,11 @@ app.innerHTML = `
               </div>
             </div>
           </div>
+          <div class="weaponPopSection" id="weaponUnusualSection" hidden title="The held weapon's unusual effect (Hot, Isotope, Cool, Energy Orb), made for its kind of weapon as in game"><div class="weaponPopHead">Unusual effect</div><div class="particlePickerRow"><select id="unusualWeapon" aria-label="Weapon unusual effect"><option value="">None</option></select><button id="unusualWeaponClear" title="Remove weapon effect" aria-label="Remove weapon effect" disabled>×</button></div></div>
           <div class="weaponPopSection" id="tauntUnusualSection" hidden title="The taunt's unusual effect: it plays while the character taunts"><div class="weaponPopHead">Unusual effect</div><div class="particlePickerRow"><select id="unusualTaunt" aria-label="Taunt unusual effect"><option value="">None</option><option value="arctic">Arctic Delight</option></select><button id="unusualTauntClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div></div>
           <div id="hatUnusualSection" class="paintUnusual" hidden title="The unusual effect over this cosmetic (one per character)"><div class="weaponPopHead">Unusual effect</div><div class="particlePickerRow"><select id="unusualHat" aria-label="Hat unusual effect"><option value="">None</option><option value="silver">Silver Serenade</option></select><button id="unusualHatClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div></div>
           <label id="weaponFestive" class="festiveRow weaponPopSection" hidden title="Put a Festivizer on the held weapon: its string of lights, as in game"><input type="checkbox" /> Festivized</label>
+          <label id="weaponPackOnly" class="festiveRow weaponPopSection" hidden title="Leave the held weapon out of the picture but keep the backpack that comes with it (the Quick-Fix's, the Vaccinator's, a banner's); the pose stays the weapon's"><input type="checkbox" /> Hide weapon, keep backpack</label>
         </div>
         <div id="weaponList" class="itemlist"></div>
         <div class="itemFoot" id="weaponFoot"><span id="weaponCount" class="dim hint"></span></div>

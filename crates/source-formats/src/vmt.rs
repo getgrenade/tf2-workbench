@@ -86,7 +86,9 @@ fn dx_condition(key: &str) -> Option<bool> {
     } else {
         ("==", k.as_str())
     };
-    let level: i32 = rest.strip_prefix("dx")?.parse().ok()?;
+    // (a shader model after the level, as in `>=dx90_20b`, HL2's for pixel shader 2.0b cards: the level is what is compared)
+    let digits: String = rest.strip_prefix("dx")?.chars().take_while(char::is_ascii_digit).collect();
+    let level: i32 = digits.parse().ok()?;
     Some(match op {
         ">=" => DX_LEVEL >= level,
         "<=" => DX_LEVEL <= level,
@@ -104,6 +106,22 @@ fn apply(params: &mut HashMap<String, String>, nodes: &[Node]) {
             // A satisfied conditional block overrides the parameters declared before it.
             apply(params, block);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dx_blocks_with_a_shader_model_apply() {
+        // HL2's Combine soldier keeps its base texture in such a block
+        let (_, nodes) = parse("\"VertexLitGeneric\" { \"$bumpmap\" \"n\" \">=dx90_20b\" { \"$baseTexture\" \"a\" } \"<dx90_20b\" { \"$baseTexture\" \"b\" } }").unwrap();
+        let mut params = HashMap::new();
+        apply(&mut params, &nodes);
+        assert_eq!(params.get("$basetexture").map(String::as_str), Some("a"));
+        assert_eq!(dx_condition(">=DX90"), Some(true));
+        assert_eq!(dx_condition("<dx90_20b"), Some(false));
     }
 }
 

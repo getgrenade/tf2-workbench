@@ -3,6 +3,10 @@ import type { Actor } from "./actor";
 import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
 import type { Viewer } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
+import { poseToClip, sampleClip } from "./poseRig";
+import { lineupPose, type LineupClass } from "./websiteLineup";
+import { WEBSITE_LINEUP } from "./websiteLineupData";
+import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 
 export interface AnimEls {
   search: HTMLInputElement;
@@ -22,6 +26,30 @@ export interface AnimEls {
 }
 
 const BIND_POSE = -1;
+/**
+ * A pose the program adds to a class's list (the TF2 website pose, the main menu pose): its number in the list (under -1, the bind pose),
+ * its name, the pose, and what it is (its tooltip).
+ */
+export interface SpecialPose {
+  index: number;
+  name: string;
+  entry: LineupClass;
+  note: string;
+}
+
+/** The poses the program adds to a model's list: a class's (`models/player/medic.mdl`, its HWM model too), else none. */
+export function specialPoses(path: string): SpecialPose[] {
+  const m = /^models\/player\/(?:hwm\/)?(\w+)\.mdl$/i.exec(path.replace(/\\/g, "/"));
+  if (!m) return [];
+  const cls = m[1].toLowerCase();
+  const out: SpecialPose[] = [];
+  const website = WEBSITE_LINEUP.find((c) => c.cls === cls);
+  if (website) out.push({ index: -2, name: "TF2 website pose", entry: website, note: "The class's pose in the TF2 website's group picture (Valve's SFM session of it), with its weapon" });
+  MAIN_MENU_POSES.filter((c) => c.cls === cls).forEach((entry, i) =>
+    out.push({ index: -3 - i, name: entry.variant ? `Main menu pose (${entry.variant})` : "Main menu pose", entry, note: "The class's main menu picture, as AndyO posed it (unofficial), with its weapon" }),
+  );
+  return out;
+}
 /** First match wins; classes differ in which weapon slot they idle with (the Spy has no primary). */
 const DEFAULT_SEQUENCES = ["stand_primary", "stand_secondary", "stand_melee"];
 
@@ -94,7 +122,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     const token = ++state.token;
     state.seqName = state.info?.sequences.find((s) => s.index === state.seq)?.name ?? String(state.seq);
     try {
-      const clip = await bakeClip(state.modelPath, state.seq, state.encoded, state.targetPath);
+      const clip = state.seq < BIND_POSE ? await specialPose(actor, state) : await bakeClip(state.modelPath, state.seq, state.encoded, state.targetPath);
       if (token !== state.token) return; // superseded by a newer selection
       viewer.setClip(actor, clip, keepTime);
       if (state === cur) {
@@ -106,6 +134,17 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     }
   }
 
+  /** A pose the program adds (the TF2 website pose...) as a clip of one frame: the reference pose with its bone rotations (see lineupPose). */
+  async function specialPose(actor: Actor, state: AnimState): Promise<ClipData> {
+    const entry = specialPoses(state.modelPath).find((p) => p.index === state.seq)?.entry;
+    const ref = state.info?.sequences.find((s) => s.name.toLowerCase() === "ref") ?? state.info?.sequences.find((s) => s.index >= 0);
+    if (!entry || !ref) throw new Error("no such pose for this model");
+    const base = await bakeClip(state.modelPath, ref.index, state.encoded, state.targetPath);
+    const names = actor.boneNames;
+    if (names.length !== base.numBones) return base;
+    return poseToClip(lineupPose(entry, names, sampleClip(base, 0)).pose);
+  }
+
   function fillList() {
     const { info, seq } = cur;
     els.list.innerHTML = "";
@@ -115,11 +154,19 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     for (const s of info.sequences) {
       // `layer_*` sequences are the overlay copies of the full-body ones (taunt03 / layer_taunt03): hidden as clutter.
       if (s.name.toLowerCase().startsWith("layer_") && s.index !== seq) continue;
+      // (and an unofficial pose set's layer copy)
+      if (s.unofficial && s.name.endsWith(" (layer)") && s.index !== seq) continue;
       if (q && !s.name.toLowerCase().includes(q)) continue;
       // the junk is left out, but the sequence that is playing stays in the list
       if (els.junk.checked && s.index !== seq && isJunkSequence(s.name)) continue;
       const label = `${s.name}${s.looping ? " ↻" : ""}  ·  ${s.frames}f`;
-      els.list.add(new Option(label, String(s.index)));
+      const option = new Option(label, String(s.index));
+      // (a pose that is not the game's stands out: an unofficial one, or one the program adds)
+      if (s.unofficial || s.special) {
+        option.className = s.unofficial ? "unofficial" : "special";
+        option.title = s.special ?? (s.note ? `Unofficial: AndyO's poses, one per frame (pick one with the frame slider). ${s.note}` : "Unofficial: not in the game (AndyO's revival of the WAR! update's item preview poses)");
+      }
+      els.list.add(option);
     }
     const idx = [...els.list.options].findIndex((o) => Number(o.value) === seq);
     els.list.selectedIndex = idx >= 0 ? idx : 0;
@@ -230,6 +277,8 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       try {
         const info = parseAnimInfo(await listSequences(path));
         if (state.token !== token) return;
+        // a class's poses the program adds (of the TF2 website's group picture, of its main menu picture), at the end of its list
+        for (const p of specialPoses(path)) info.sequences.push({ index: p.index, name: p.name, frames: 1, fps: 30, looping: false, hidden: false, special: p.note });
         state.info = info;
         infos.set(path, state.info);
       } catch (e) {
@@ -278,6 +327,12 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     const actor = getActor();
     if (!actor) return;
     select(actor, cur, Number(els.list.value));
+    // an unofficial pose set is a pose a frame: it waits on its first, for the frame slider, instead of running through them
+    if (cur.info?.sequences.find((s) => s.index === Number(els.list.value))?.note) {
+      actor.playback.playing = false;
+      actor.playback.time = 0;
+      els.play.textContent = "Play";
+    }
     // (a sequence the user picked from the list, not one a weapon or a taunt switched to)
     onPicked(actor, cur.info?.sequences.find((s) => s.index === Number(els.list.value))?.name ?? "");
   };

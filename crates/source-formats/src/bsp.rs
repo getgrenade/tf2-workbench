@@ -1162,6 +1162,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let mut sprites: Vec<(MapSprite, String)> = Vec::new();
     let mut beams: Vec<(MapBeam, String)> = Vec::new();
     let (mut exposure_min, mut exposure_max) = (None, None);
+    // the brushes area portal windows fade in from far away (a picture of what is behind the portal, drawn while the game does not draw
+    // that: pd_galleria's shop fronts): never seen from near, where the view is, so not drawn
+    let portal_pictures: std::collections::HashSet<String> = entities
+        .iter()
+        .filter(|e| e.get("classname").is_some_and(|c| c == "func_areaportalwindow"))
+        .filter_map(|e| e.get("target").map(|t| t.to_ascii_lowercase()))
+        .collect();
     for e in &entities {
         // the outputs that set the auto exposure's limits (target, input, parameter, delay, times; split by commas or ESC): only those
         // fired as the map starts (logic_auto's), not a relay's (sd_doomsday's flash sets them to 8..10 for a moment)
@@ -1302,7 +1309,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             continue;
         }
         if let Some(n) = model.strip_prefix('*') {
-            if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
+            let portal_picture = e.get("targetname").is_some_and(|n| portal_pictures.contains(&n.to_ascii_lowercase()));
+            if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && !portal_picture {
                 if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e))); }
             }
         } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
@@ -2215,6 +2223,11 @@ pub struct MapMaterial {
 /// The most frames of an animated map texture kept.
 const MAP_ANIMATION_FRAMES: usize = 64;
 
+/// The cubemap nearest a point (an index into `cubemaps`), as the engine gives a model the one nearest its lighting origin.
+pub fn nearest_cubemap(cubemaps: &[[i32; 3]], at: [f32; 3]) -> Option<usize> {
+    cubemaps.iter().enumerate().map(|(i, c)| (i, (0..3).map(|k| (c[k] as f32 - at[k]).powi(2)).sum::<f32>())).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+}
+
 /// The parameters of a map material the viewer reads.
 const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$translucent", "$alphatest", "$alphatestreference", "$additive", "$nocull", "$color", "$color2", "$fogcolor", "$basetexturetransform",
@@ -2229,7 +2242,15 @@ const MAP_MATERIAL_PARAMS: &[&str] = &[
 /// The biggest face of a material's cubemap (reflections are blurry).
 const CUBE_FACE: u32 = 128;
 
-pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32) -> std::result::Result<MapMaterial, String> {
+/// Whether a map material reflects "the cubemap of the level" (`$envmap env_cubemap`): the engine gives a model's the cubemap nearest
+/// where it stands (the map's own faces have a patch material naming theirs).
+pub fn reflects_level_cubemap(vpk: &crate::VpkSet, name: &str) -> bool {
+    let path = format!("materials/{}.vmt", name.trim_start_matches('/').trim_end_matches(".vmt"));
+    crate::vmt::load(vpk, &path).is_ok_and(|vmt| vmt.get("$envmap").is_some_and(|e| e.trim().eq_ignore_ascii_case("env_cubemap")))
+}
+
+/// A map material, with `level_cubemap` the cubemap its `$envmap env_cubemap` reflects (the one nearest a prop: `maps/<map>/c<x>_<y>_<z>`).
+pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>) -> std::result::Result<MapMaterial, String> {
     let path = format!("materials/{}.vmt", name.trim_start_matches('/').trim_end_matches(".vmt"));
     let vmt = crate::vmt::load(vpk, &path).map_err(|e| e.to_string())?;
     let mut textures = Vec::new();
@@ -2271,7 +2292,8 @@ pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32) -> std::resu
         }
     }
     // the cubemap it reflects: its own, or the map's nearest (a patch material of the map names that one in place of env_cubemap)
-    if let Some(env) = vmt.get("$envmap").filter(|e| !e.eq_ignore_ascii_case("env_cubemap")) {
+    let env = vmt.get("$envmap").and_then(|e| if e.trim().eq_ignore_ascii_case("env_cubemap") { level_cubemap } else { Some(e) });
+    if let Some(env) = env {
         let base = vtf_of(env);
         let hdr = base.replace(".vtf", ".hdr.vtf");
         for path in [base, hdr] {
@@ -2287,7 +2309,15 @@ pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32) -> std::resu
             }
         }
     }
-    let params = MAP_MATERIAL_PARAMS.iter().filter_map(|k| vmt.get(k).map(|v| (k.to_string(), v.to_string()))).collect();
+    let mut params: HashMap<String, String> = MAP_MATERIAL_PARAMS.iter().filter_map(|k| vmt.get(k).map(|v| (k.to_string(), v.to_string()))).collect();
+    // and the material's own variables its proxies read (pd_galleria's ice: an Equals proxy copies its "$aTo" 0 into $alpha)
+    for proxy in &vmt.proxies {
+        for v in proxy.params.values() {
+            let v = v.trim().to_ascii_lowercase();
+            if !v.starts_with('$') || params.contains_key(&v) { continue }
+            if let Some(value) = vmt.get(&v) { params.insert(v, value.to_string()); }
+        }
+    }
     Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, proxies: vmt.proxies.clone() })
 }
 

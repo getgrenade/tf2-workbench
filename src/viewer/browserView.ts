@@ -126,6 +126,50 @@ export function createBrowserSort(bar: HTMLElement, key: string, fallback: Brows
   return { order: () => order };
 }
 
+/**
+ * A "Sort by" menu for a list (the war paints, the unusual effects): its orders, the one shown first, kept between sessions as the
+ * browsers' sort is.
+ */
+export function createSortSelect<T extends string>(host: HTMLElement, key: string, orders: readonly (readonly [T, string])[], fallback: T, changed: () => void) {
+  const storeKey = `tf2workbench.browser.${key}.sortBy`;
+  const select = document.createElement("select");
+  select.className = "sortBy";
+  select.title = "Sort by";
+  for (const [value, label] of orders) select.add(new Option(label, value));
+  let order: T = fallback;
+  try {
+    const saved = localStorage.getItem(storeKey);
+    if (saved && orders.some(([v]) => v === saved)) order = saved as T;
+  } catch {
+    /* the default stays */
+  }
+  select.value = order;
+  select.onchange = () => {
+    order = select.value as T;
+    try {
+      localStorage.setItem(storeKey, order);
+    } catch {
+      /* the choice just is not kept */
+    }
+    changed();
+  };
+  host.append(select);
+  return { order: () => order, element: select };
+}
+
+/**
+ * Fills a `<select>` with options in groups (`<optgroup>` labels), in the order given; an empty label leaves its options out of a group.
+ */
+export function addGrouped(select: HTMLSelectElement, groups: [label: string, options: HTMLOptionElement[]][]) {
+  for (const [label, options] of groups) {
+    if (!label) { options.forEach((o) => select.add(o)); continue; }
+    const group = document.createElement("optgroup");
+    group.label = label;
+    group.append(...options);
+    select.append(group);
+  }
+}
+
 /** One item of a browser: a picture, its name and a line under it (the list shows both; thumbnails show the name when large). */
 export function makeTile(opts: { title: string; quality: string; on: boolean; name: string; sub: string; paintable?: boolean; edited?: boolean }): HTMLElement {
   const tile = document.createElement("div");

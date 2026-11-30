@@ -61,7 +61,7 @@ import { FOG_GLSL, MAX_FOGS, applyFogUniforms, type FogState } from "./fog";
 import { paintBackdrop, type Backdrop as BackdropState } from "./promo";
 import { AO_APPLY_GLSL, DEFAULT_AO, aoTintRgb, type AoState } from "./aoMath";
 import { AoPass } from "./aoPass";
-import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, type LookStates } from "./look";
+import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, grainSeed, type LookStates } from "./look";
 import { DofPass, MotionAccumulator, subframeOffsets } from "./lookPasses";
 import { FloorReflection } from "./floorReflection";
 import { DEFAULT_RIM_LIGHT, MAX_RIM_LIGHTS, parseRimLight, type RimLightState } from "./rimLight";
@@ -825,7 +825,8 @@ void main() {
     this.facingMarker = this.buildFacingMarker();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
+    // a drag turns the view at once; the inertia that carries it on after the mouse is let go is a setting (Spin with inertia)
+    this.controls.enableDamping = false;
     // grabbing the view yourself ends a running snap to an axis
     this.controls.addEventListener("start", () => this.viewAnim++);
     this.rig = new RigOverlay(this.camera, this.renderer.domElement, this.controls, this.scene);
@@ -937,6 +938,8 @@ void main() {
       this.updateFogWorld(floorY, now / 1000);
       this.updateAo();
       this.onPostRender();
+      // (animated grain: a new grain every so often, by the clock the scene runs on, a video's too)
+      this.lookUniforms.uGrainSeed.value = grainSeed(this.look.grain, now);
       this.updateLook();
       this.renderer.render(this.presentScene, this.presentCamera);
     };
@@ -1350,9 +1353,9 @@ void main() {
   }
 
   async setUnusuals(actor: Actor, settings: UnusualSettings, restart = false, seed = 0): Promise<void> {
-    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !settings.items?.length) { this.clearUnusuals(actor); return; }
+    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { this.clearUnusuals(actor); return; }
     // (the model each item with an effect of its own wears too: a style is another model, and its effect is made again on it)
-    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), settings]);
+    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), settings]);
     const previous = this.unusualEffects.get(actor);
     if (previous?.key === key && !restart) return previous.pending;
     this.clearUnusuals(actor);
@@ -3735,7 +3738,14 @@ void main() {
 
   private viewAnim = 0;
 
+  /** Whether moving the view to a place (focus, an axis of the navigation gizmo) eases there, or jumps at once. */
+  private smoothing = true;
   setCameraSmoothing(enabled: boolean) {
+    this.smoothing = enabled;
+  }
+
+  /** Whether the view carries on turning for a moment after a drag (OrbitControls' damping), or stops where the mouse stops. */
+  setOrbitInertia(enabled: boolean) {
     if (this.controls.enableDamping === enabled) return;
     this.controls.enableDamping = enabled;
     // Finish pending orbit deltas once, then stop accumulating inertia.
@@ -4105,7 +4115,7 @@ void main() {
     const step = (now: number) => {
       if (token !== this.viewAnim) return;
       // camera smoothing can be switched off while it glides: it then ends at once
-      const t = this.controls.enableDamping ? Math.min((now - start) / 240, 1) : 1;
+      const t = this.smoothing ? Math.min((now - start) / 240, 1) : 1;
       if (t >= 1) { finish(); return; }
       const e = t * t * (3 - 2 * t);
       this.camera.position.lerpVectors(fromPosition, position, e);
@@ -4198,7 +4208,7 @@ void main() {
     const to = dir.clone().normalize();
     // straight above or below the orbit controls have no up direction: lean a hair to one side
     if (Math.abs(to.y) > 0.999) to.set(0, Math.sign(to.y) * 0.9999, 0.0141).normalize();
-    if (!this.controls.enableDamping) {
+    if (!this.smoothing) {
       this.camera.position.copy(target).addScaledVector(to, dist);
       this.controls.update();
       return;
@@ -4207,7 +4217,7 @@ void main() {
     const start = performance.now();
     const step = (now: number) => {
       if (token !== this.viewAnim) return;
-      const t = this.controls.enableDamping ? Math.min((now - start) / 220, 1) : 1;
+      const t = this.smoothing ? Math.min((now - start) / 220, 1) : 1;
       const e = t * t * (3 - 2 * t);
       const q = new THREE.Quaternion().slerp(turn, e);
       this.camera.position.copy(target).addScaledVector(from.clone().applyQuaternion(q), dist);

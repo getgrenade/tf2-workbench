@@ -1,0 +1,102 @@
+//! Poses that are not in the game, shipped with the program: the Soldier's and the Demoman's WAR! update poses (Valve's item preview
+//! poses, later removed), brought back by AndyO, and AndyO's own pose sets. In the game his mod replaces the class's `<class>_user_animations.mdl`; here each file is
+//! read besides the game's, so its sequences come as new ones, and each pose it holds is listed on its own (a hold of one frame).
+
+/// An unofficial animation model: its bytes, and (for one that stands in for a sequence of the game's, `selectionMenu_StartPose` or
+/// `item_preview`) the name its sequence is listed by, so it comes as a new sequence besides the game's, with a note on its frames.
+pub struct Unofficial {
+    pub bytes: &'static [u8],
+    pub name: Option<&'static str>,
+    pub note: &'static str,
+}
+
+macro_rules! file {
+    ($file:literal) => { include_bytes!(concat!("../assets/unofficial_poses/", $file)) as &[u8] };
+}
+
+const fn named(bytes: &'static [u8], name: &'static str, note: &'static str) -> Unofficial {
+    Unofficial { bytes, name: Some(name), note }
+}
+
+/// The unofficial animation models read besides an animation file the class models include
+/// (`models/player/soldier_user_animations.mdl`, `models/player/soldier_animations.mdl`).
+///
+/// AndyO's pose sets: in the game each replaces the class's `selectionMenu_StartPose` (in `<class>_animations.mdl`) or its
+/// `item_preview` (in `<class>_user_animations.mdl`), its frames each a pose for some weapons (from his read-mes).
+pub fn for_include(path: &str) -> Vec<Unofficial> {
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    let path = path.strip_prefix("models/").unwrap_or(&path);
+    let Some(file) = path.strip_prefix("player/") else { return Vec::new() };
+    match file {
+        "soldier_user_animations.mdl" => vec![
+            Unofficial { bytes: file!("soldier_war.mdl"), name: None, note: "" },
+            named(file!("soldier_andy_rocketlauncher.mdl"), "Soldier rocket launcher pose (AndyO)", "Any rocket launcher. Scroll the frames for the pose."),
+            named(file!("soldier_andy_shotgun.mdl"), "Soldier shotgun pose (AndyO)", "The shotguns; frame 50 for the Righteous Bison."),
+            named(file!("soldier_andy_casual.mdl"), "Soldier casual poses (AndyO)", "Two casual poses, for no weapon in particular."),
+        ],
+        "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "" }],
+        "scout_user_animations.mdl" => vec![named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament.")],
+        "medic_user_animations.mdl" => vec![named(file!("medic_andy_casual.mdl"), "Medic casual poses (AndyO)", "Frames 11 and 12 for the melee weapons; the rest for the syringe guns, or a casual stand with no weapon in mind.")],
+        "scout_animations.mdl" => vec![
+            named(file!("scout_andy.mdl"), "Scout poses (AndyO)", "Frame 0: Scout's melee weapons. 1: all-class melee weapons. 2: the scatterguns. 3: the Force-a-Nature and the Soda Popper. 4: the pistols (the Shortstop too)."),
+            named(file!("scout_andy_2.mdl"), "Scout poses 2 (AndyO)", "Frame 0: the lever action primaries. 1: the Force-a-Nature and the Soda Popper."),
+        ],
+        "soldier_animations.mdl" => vec![
+            named(file!("soldier_andy.mdl"), "Soldier poses (AndyO)", "Frame 0: the shotguns. 1: the rocket launchers. 2 to 4: the melee weapons."),
+            named(file!("soldier_andy_2.mdl"), "Soldier poses 2 (AndyO)", "Frames 5 to 9 are for beard cosmetics (they can make a coat's collar look odd): 0 to 4 otherwise."),
+            named(file!("soldier_andy_3.mdl"), "Soldier poses 3 (AndyO)", "Frames 5 to 9 are for beard cosmetics (they can make a coat's collar look odd): 0 to 4 otherwise."),
+            named(file!("soldier_andy_4.mdl"), "Soldier poses 4 (AndyO)", "Frames 9 and 10: the stock Rocket Launcher closer to his shoulder (on 10 his hand goes deeper into his face, for helmets and hats with brims)."),
+        ],
+        "pyro_animations.mdl" => vec![
+            named(file!("pyro_andy.mdl"), "Pyro poses (AndyO)", "Frame 2 holds the flamethrower upside down. 4: the Phlogistinator. 5: Pyro's melee weapons."),
+            named(file!("pyro_andy_2.mdl"), "Pyro melee poses (AndyO)", "Taller and shorter melee weapons. Frame 5: the Lollichop. 19: the Postal Pummeler."),
+            named(file!("pyro_andy_melee_alt.mdl"), "Pyro melee poses, alt (AndyO)", "Only frames 4, 5, 6, 7 and 10: the others are broken."),
+            named(file!("pyro_andy_shotgun.mdl"), "Pyro shotgun poses (AndyO)", "Only frames 4, 5, 6, 7 and 10."),
+        ],
+        "demo_animations.mdl" => vec![named(file!("demo_andy.mdl"), "Demoman poses (AndyO)", "Frames 0 and 1: the grenade launchers. 2 to 6: the swords and the axe (3: the Persian Persuader; 4: the Eyelander and the Half-Zatoichi; 5: the Claidheamh Mòr; 6: the Scotsman's Skullcutter). 7: the stickybomb launchers.")],
+        "heavy_animations.mdl" => vec![named(file!("heavy_andy.mdl"), "Heavy poses (AndyO)", "Frames 0 and 1: the stock Minigun, Natascha and the Iron Curtain. 2 and 3: the Tomislav. 4: the minigun on the ground.")],
+        "engineer_animations.mdl" => vec![
+            named(file!("engineer_andy.mdl"), "Engineer poses (AndyO)", "Frames 0 and 1: the wrenches. 2 and 3: the primary weapons (1 and 3 fit the Texas Half-Pants). 4 to 9: the secondary weapons (4: the Pistol; 5: the Lugermorph; 6: the C.A.P.P.E.R)."),
+            named(file!("engineer_andy_shotgun.mdl"), "Engineer shotgun poses (AndyO)", "The shotguns."),
+        ],
+        "medic_animations.mdl" => vec![
+            named(file!("medic_andy.mdl"), "Medic poses (AndyO)", "Frame 0: the melee weapons (not the Solemn Vow). 1: the syringe guns and the Crusader's Crossbow."),
+            named(file!("medic_andy_2.mdl"), "Medic poses 2 (AndyO)", "One new pose."),
+        ],
+        "sniper_animations.mdl" => vec![
+            named(file!("sniper_andy.mdl"), "Sniper poses (AndyO)", "Frame 0: the primary weapons (not the Shooting Star). 1: the Machina. 2: the Huntsman and the Fortified Compound."),
+            named(file!("sniper_andy_2.mdl"), "Sniper poses 2 (AndyO)", "The primary weapons (not the Shooting Star). Frame 7: for the Crocodile Dandy, with the Sydney Sleeper or the Sniper Rifle."),
+        ],
+        "spy_animations.mdl" => vec![named(file!("spy_andy.mdl"), "Spy poses (AndyO)", "Frame 0: the revolvers. 1: the knives.")],
+        _ => Vec::new(),
+    }
+}
+
+/// A pose listed on its own: a frame of an unofficial sequence held, the name it is listed by, and what the character holds in it (a
+/// weapon's item id) and wears with it (the Demoman's Chargin' Targe, a shield, is worn).
+pub struct Hold {
+    pub sequence: &'static str,
+    pub frame: usize,
+    pub name: &'static str,
+    pub weapon: Option<u32>,
+    pub worn: &'static [u32],
+}
+
+const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
+    Hold { sequence, frame, name, weapon, worn }
+}
+
+/// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
+/// Launcher (205), the Buff Banner (129), the Shovel (196); the Eyelander (132) and the Chargin' Targe (131), the Stickybomb Launcher (207).
+pub const HOLDS: &[Hold] = &[
+    hold("item_preview_soldier", 5, "Soldier WAR pose 1", None, &[]),
+    hold("item_preview_soldier", 9, "Soldier WAR pose 2", None, &[]),
+    hold("item_preview_soldier", 10, "Soldier WAR pose 3", None, &[]),
+    hold("item_preview_soldier", 11, "Soldier WAR pose 4", Some(205), &[]),
+    hold("item_preview_soldier", 12, "Soldier WAR pose 5", Some(129), &[]),
+    hold("item_preview_soldier", 14, "Soldier WAR pose 6", Some(196), &[]),
+    hold("item_preview_demo", 6, "Demoman WAR pose 1", Some(132), &[131]),
+    hold("item_preview_demo", 9, "Demoman WAR pose 2", Some(207), &[]),
+    hold("item_preview_demo", 10, "Demoman WAR pose 3", None, &[]),
+    hold("item_preview_demo", 11, "Demoman WAR pose 4", None, &[]),
+];

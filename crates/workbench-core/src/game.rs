@@ -4,7 +4,73 @@ use serde::Serialize;
 use source_formats::VpkSet;
 
 #[derive(Serialize)]
-pub struct UnusualEffectDto { pub id: u32, pub name: String, pub system: String, pub kind: String, pub file: Option<String>, pub attachment: String, pub root_bone: bool, pub refire: f64 }
+pub struct UnusualEffectDto { pub id: u32, pub name: String, pub system: String, pub kind: String, pub file: Option<String>, pub attachment: String, pub root_bone: bool, pub refire: f64,
+    /// The update that brought it (`Scream Fortress 2018`, `Series 2 (August 2011)`) and the case, crate or Unusualifier it comes in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub case: Option<String> }
+
+/// Where the game's unusual effects come from, by effect: the update and the case of the first of its sets (`random_attribute_templates`:
+/// `unusual_hat_effects_series_2`, `unusual_hat_chance_halloween2018_case`, `taunt_unusualifier_smissmas2020_effects`) that lists it.
+fn unusual_effect_origins(root: &[source_formats::kv::Node], names: &std::collections::HashMap<String, String>) -> std::collections::HashMap<u32, (String, String)> {
+    use source_formats::kv;
+    let mut out = std::collections::HashMap::new();
+    let Some(templates) = kv::find(root, "random_attribute_templates").and_then(kv::Node::block) else { return out };
+    // the cases by the event they belong to (`tool` `restriction` `halloween2018`), and the Unusualifiers by the set they give
+    let mut cases = std::collections::HashMap::new();
+    let mut unusualifiers = std::collections::HashMap::new();
+    let localized = |item: &[kv::Node]| kv::find(item, "item_name").and_then(kv::Node::as_str).map(|n| names.get(&n.trim_start_matches('#').to_ascii_lowercase()).cloned().unwrap_or_else(|| n.to_string()))
+        .or_else(|| kv::find(item, "name").and_then(kv::Node::as_str).map(str::to_string));
+    if let Some(items) = kv::find(root, "items").and_then(kv::Node::block) {
+        for item in items.iter().filter_map(kv::Node::block) {
+            let prefab = kv::find(item, "prefab").and_then(kv::Node::as_str).unwrap_or("");
+            if let Some(r) = kv::find(item, "tool").and_then(kv::Node::block).and_then(|t| kv::find(t, "restriction")).and_then(kv::Node::as_str) {
+                if prefab.contains("case") { if let Some(n) = localized(item) { cases.entry(r.to_ascii_lowercase()).or_insert(n); } }
+            }
+            if let Some(t) = kv::find(item, "static_attrs").and_then(kv::Node::block).and_then(|a| kv::find(a, "unusualifier_attribute_template_name")).and_then(kv::Node::as_str) {
+                if let Some(n) = localized(item) { unusualifiers.entry(t.to_ascii_lowercase()).or_insert(n); }
+            }
+        }
+    }
+    let season = |s: &str| -> Option<(String, String)> {
+        for (key, title) in [("halloween", "Scream Fortress"), ("smissmas", "Smissmas"), ("winter", "Smissmas"), ("summer", "Summer")] {
+            let Some(rest) = s.split(key).nth(1) else { continue };
+            let y = rest.trim_start_matches('_');
+            if y.len() >= 4 && y[..4].chars().all(|c| c.is_ascii_digit()) { return Some((format!("{title} {}", &y[..4]), format!("{key}{}", &y[..4]))) }
+        }
+        None
+    };
+    for t in templates {
+        let Some(block) = t.block() else { continue };
+        let Some(attrs) = kv::find(block, "is_even_chance_attr").and_then(kv::Node::block) else { continue };
+        let key = t.key.to_ascii_lowercase();
+        let (update, case) = if let Some(n) = key.strip_prefix("unusual_hat_effects_series_") {
+            let update = match n { "1" => "Series 1 (Mann-Conomy, 2010)".to_string(), "2" => "Series 2 (August 2011)".to_string(), "3" => "Series 3 (June 2013)".to_string(), n => format!("Series {n}") };
+            (update, format!("Crates and cases (series {n})"))
+        } else if key == "unusual_taunt_effects_series_1" {
+            ("Taunt effects, series 1".to_string(), "Unusual taunts".to_string())
+        } else if let Some((update, event)) = season(&key) {
+            let case = unusualifiers.get(&key).cloned()
+                .or_else(|| cases.get(&event).cloned())
+                .or_else(|| cases.get(&event.replace("smissmas", "winter")).cloned())
+                .unwrap_or_else(|| if key.starts_with("unusual_hat_effects_") { format!("{update} crates") } else { update.clone() });
+            (update, case)
+        } else if key.contains("robo") {
+            ("Robo effects (2013)".to_string(), "Robo crates".to_string())
+        } else if key.contains("etol") {
+            ("End of the Line".to_string(), "End of the Line".to_string())
+        } else if key.contains("invasion") {
+            ("Invasion".to_string(), cases.get("invasion").cloned().unwrap_or_else(|| "Invasion".to_string()))
+        } else { continue };
+        for a in attrs.iter().filter(|a| a.key.contains("unusual effect")) {
+            if let Some(id) = a.as_str().and_then(|v| v.trim().parse::<u32>().ok()) {
+                out.entry(id).or_insert_with(|| (update.clone(), case.clone()));
+            }
+        }
+    }
+    out
+}
 
 pub fn weapon_profile(vpk: &VpkSet, id: u32, class: &str, team: u32) -> Result<serde_json::Value,String> {
     use source_formats::{items,kv,weapon,anim::AnimSet};
@@ -354,10 +420,11 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
             }
         }
     }
+    let mut origins = unusual_effect_origins(root, &names);
     let mut result = Vec::new();
     // ("other": the effects some items always show, such as the Cheater's Lament's halo; not offered as an unusual effect, but found by id)
     // ("killstreak_eyeglows": a Professional Killstreak's eye effects, found by system as the items' own are)
-    for (category, kind) in [("cosmetic_unusual_effects", "hat"), ("taunt_unusual_effects", "taunt"), ("other_particles", "other"), ("killstreak_eyeglows", "other")] {
+    for (category, kind) in [("cosmetic_unusual_effects", "hat"), ("taunt_unusual_effects", "taunt"), ("weapon_unusual_effects", "weapon"), ("other_particles", "other"), ("killstreak_eyeglows", "other")] {
         let Some(entries) = kv::find(particles, category).and_then(kv::Node::block) else {
             if category == "killstreak_eyeglows" { continue; }
             return Err("Missing unusual category".into());
@@ -368,8 +435,25 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
             let name = names.get(&format!("attrib_particle{id}")).cloned().unwrap_or_else(|| system.to_owned());
             let block = entry.block().unwrap();
             let value = |key| kv::find(block, key).and_then(kv::Node::as_str).unwrap_or("");
-            result.push(UnusualEffectDto { id, name, system: system.to_owned(), kind: kind.to_owned(), file: files.get(system).cloned(),
-                attachment: value("attachment").to_owned(), root_bone: value("attach_to_rootbone") == "1", refire: value("refire_time").parse().unwrap_or(0.0) });
+            result.push(UnusualEffectDto { id, name, system: system.to_owned(), kind: kind.to_owned(),
+                // (a weapon's effect is a system per kind of weapon, `<system>_<suffix>`: its file is the one with the base version)
+                file: files.get(system).or_else(|| files.get(&format!("{system}_base"))).cloned(),
+                attachment: value("attachment").to_owned(), root_bone: value("attach_to_rootbone") == "1", refire: value("refire_time").parse().unwrap_or(0.0),
+                update: origins.get(&id).map(|o| o.0.clone()), case: origins.get(&id).map(|o| o.1.clone()) });
+        }
+    }
+    // an effect no case drops (a retired or event one, the BLU of a team-coloured one) came with the effects numbered around it (they are
+    // numbered as they were added): from the case-era ones on (the Invasion's, 91, and every taunt's), the update of the one listed
+    // before it; the older ones are the game's other effects
+    {
+        let mut listed: Vec<u32> = origins.keys().copied().collect();
+        listed.sort_unstable();
+        for e in result.iter_mut().filter(|e| (e.kind == "hat" || e.kind == "taunt") && e.update.is_none()) {
+            let before = listed.iter().rev().find(|&&id| id < e.id && (id >= 3000) == (e.id >= 3000)).and_then(|id| origins.get(id));
+            let update = match before { Some((u, _)) if e.id >= 91 => u.clone(), _ => "Other effects".to_string() };
+            e.update = Some(update.clone());
+            e.case = Some("Not in a case".to_string());
+            origins.entry(e.id).or_insert((update, "Not in a case".to_string()));
         }
     }
     // the systems items attach by name (`visuals/attached_particlesystems`: the Earbuds' notes), as entries of their own, found by system
@@ -390,7 +474,7 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
     named.insert(("cig_burn".to_owned(), "cig_smoke".to_owned()));
     for (i, (system, attachment)) in named.into_iter().enumerate() {
         if result.iter().any(|e| e.system == system) { continue; }
-        result.push(UnusualEffectDto { id: 1_000_000 + i as u32, name: system.clone(), kind: "other".to_owned(), file: files.get(&system).cloned(), attachment, root_bone: false, refire: 0.0, system });
+        result.push(UnusualEffectDto { id: 1_000_000 + i as u32, name: system.clone(), kind: "other".to_owned(), file: files.get(&system).cloned(), attachment, root_bone: false, refire: 0.0, update: None, case: None, system });
     }
     result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     Ok(result)

@@ -24,14 +24,17 @@ export interface SceneEntity {
   cls: string;
   /** A merc drawn with its HWM model (models/player/hwm). */
   hwm?: boolean;
-  /** A colour it is marked with in the outliner (#rrggbb). */
-  tag?: string;
+  /** A merc drawn with another model as its body (`models/....mdl`), wearing its class's cosmetics. */
+  body?: string;
   /** A prop's paint (0xRRGGBB) on its tintable materials. */
   tint?: number;
   /** (while the app runs, for undo) the id of the character a prop is attached to. */
   attachedTo?: number;
   /** In a scene file: the place in the list of the character a prop is attached to. */
   attachIndex?: number;
+  /** A colour it is marked with in the outliner (#rrggbb). */
+  tag?: string;
+  /** An attached prop held by one bone of the character (no bone of its own is the character's), the model's space into the bone's. */
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The name given in the hierarchy (absent: the class). */
@@ -46,16 +49,22 @@ export interface SceneEntity {
   activeItem: number | null;
   /** The held weapon or taunt. */
   held: number | null;
+  /** The weapons worn besides it (a shield, the Razorback), by item id. */
+  wornWeapons?: number[];
   /** The killstreaks of its weapons, by item id (see killstreak.ts). */
   killstreaks?: Record<string, Killstreak>;
   /** The war paint of each weapon the character has held, by item id. */
   warPaints?: Record<string, { kit: number; wear: number; seed: string }>;
+  /** Each weapon's unusual effect (by item id: the effect's id). */
+  weaponUnusuals?: Record<string, number>;
   /** The weapon held as each class (by game class). */
   heldByClass?: Record<string, number | null>;
   /** (Older scenes: the held weapon's war paint.) */
   warPaint?: { kit: number; wear: number; seed: string };
   /** The weapons it has festivized (a Festivizer's lights on them). */
   festive?: number[];
+  /** The weapons shown as their backpack alone (the weapon held but not drawn). */
+  packOnly?: number[];
   /** Flex controller values by name. */
   flex: Record<string, number>;
   anim: { sequence: string | null; encoded: number[] };
@@ -192,6 +201,7 @@ export function parseScene(text: string): SceneFile {
         : [],
       activeItem: isNum(e.activeItem) ? e.activeItem : null,
       held: isNum(e.held) ? e.held : null,
+      ...(Array.isArray(e.wornWeapons) && e.wornWeapons.length && e.wornWeapons.every(isNum) ? { wornWeapons: e.wornWeapons } : {}),
       ...(() => {
         const out: Record<string, Killstreak> = {};
         if (e.killstreaks && typeof e.killstreaks === "object") for (const [id, k] of Object.entries(e.killstreaks as object)) { const v = parseKillstreak(k); if (v && /^\d+$/.test(id)) out[id] = v; }
@@ -200,9 +210,11 @@ export function parseScene(text: string): SceneFile {
       // (the held weapon's war paint: its seed is kept as text, a 64-bit number)
       ...(warPaintOf(e.warPaint) ? { warPaint: warPaintOf(e.warPaint)! } : {}),
       // each weapon's war paint, by item id, and the weapon each class held
+      ...(e.weaponUnusuals && typeof e.weaponUnusuals === "object" ? { weaponUnusuals: Object.fromEntries(Object.entries(e.weaponUnusuals).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...(e.warPaints && typeof e.warPaints === "object" ? { warPaints: Object.fromEntries(Object.entries(e.warPaints).filter(([id]) => /^\d+$/.test(id)).flatMap(([id, p]) => (warPaintOf(p) ? [[id, warPaintOf(p)!]] : []))) } : {}),
       ...(e.heldByClass && typeof e.heldByClass === "object" ? { heldByClass: Object.fromEntries(Object.entries(e.heldByClass).filter(([, v]) => v === null || isNum(v))) as Record<string, number | null> } : {}),
       ...(Array.isArray(e.festive) && e.festive.every(isNum) && e.festive.length ? { festive: e.festive } : {}),
+      ...(Array.isArray(e.packOnly) && e.packOnly.every(isNum) && e.packOnly.length ? { packOnly: e.packOnly } : {}),
       inspectOnly: e.inspectOnly === true ? true : undefined,
       bodyTris: e.bodyTris && typeof e.bodyTris === "object" ? Object.fromEntries(Object.entries(e.bodyTris).filter(([, v]) => typeof v === "string")) : undefined,
       itemTris: e.itemTris && typeof e.itemTris === "object" ? Object.fromEntries(Object.entries(e.itemTris).filter(([, v]) => typeof v === "string")) : undefined,

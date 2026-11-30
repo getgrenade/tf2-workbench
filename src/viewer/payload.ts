@@ -223,6 +223,15 @@ export interface SequenceInfo {
   onClock?: boolean;
   /** How fast the sequence carries the character over the ground at its fastest (units / s): absent for one that stays put. */
   groundSpeed?: number;
+  /** Not the game's: an unofficial pose shipped with the program (AndyO's revival of the WAR! update's item preview poses). */
+  unofficial?: boolean;
+  /** An unofficial pose set's note on its frames (which weapons each is for). */
+  note?: string;
+  /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
+  weapon?: number;
+  worn?: number[];
+  /** A pose the program adds to the list, not one of the model's (the TF2 website pose): what it is, for its tooltip. */
+  special?: string;
 }
 
 export interface PoseParamInfo {
@@ -285,12 +294,16 @@ export interface ItemStyleInfo {
 export interface ItemInfo {
   /** Stock loadout weapon, read from the game's baseitem schema designation. */
   baseItem?: boolean;
+  /** A weapon that is worn, not held (the Demoman's shields, the Razorback, the Gunboats): it goes on besides the held weapon. */
+  worn?: boolean;
   /** Pose parameters the item sets while held (`r_hand_grip: 16`), by lowercase name, in the parameter's own units. */
   poseParams: Record<string, number>;
   /** Models shown with the item: its backpack (`extra_wearable`) and attached parts. */
   extraModels: string[];
   /** What a Festivizer adds to the weapon (its lights); absent when it can't be festivized. */
   festiveModels?: string[];
+  /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
+  particleSuffix?: string;
   /** `anim_slot` (uppercase): the animation set a weapon uses (`MELEE_ALLCLASS`, `ITEM1`, ...); empty = by slot. */
   animSlot: string;
   /** Per-class slot overrides (`engineer: "primary"` for the shotgun family). */
@@ -387,6 +400,8 @@ export interface ItemDb {
   paintkitWeapons?: Record<string, string>;
   /** Each war paint's grade (`rare`), by "<paint kit>/<weapon>" for a war-painted weapon and by "<paint kit>" for one that fits any weapon. */
   paintkitGrades?: Record<string, string>;
+  /** Each war paint's collection (keyed as the grades): its name, the update that brought it, and when that came (a number that sorts). */
+  paintkitCollections?: Record<string, [collection: string, update: string, order: number]>;
 }
 
 export function parseItems(buf: ArrayBuffer): ItemDb {
@@ -397,6 +412,14 @@ export function parseItems(buf: ArrayBuffer): ItemDb {
  * The model an item (in the given style) shows for a class: the style's per-class model, else the style's model,
  * else the item's own (`CEconItemView::GetPlayerDisplayModel`).
  */
+/**
+ * The backpack a held weapon brings with it (the Buff Banner's, the Concheror's, the Quick-Fix's, the Vaccinator's, the Thermal
+ * Thruster's): its extra models that are worn on the back, not the attached parts (a pilot light, a Botkiller's head). Empty: none.
+ */
+export function packModels(item: Pick<ItemInfo, "extraModels">): string[] {
+  return (item.extraModels ?? []).filter((m) => /pack[^/]*\.mdl$/i.test(m));
+}
+
 export function itemModelFor(item: ItemInfo, gameClass: string, style = 0): string | null {
   const s = item.styles[style];
   return s?.perClass[gameClass] ?? s?.model ?? item.perClass[gameClass] ?? item.model;

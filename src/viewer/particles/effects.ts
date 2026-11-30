@@ -61,13 +61,16 @@ export class ActorEffects {
       if (!data) throw new Error("Character is still loading");
       const model = await loadParticleModel(data.path);
       const own = settings.items ?? [];
-      const catalog = settings.hatEffect || settings.tauntEffect || own.length ? await loadUnusualCatalog() : [];
+      const weapon = settings.weaponEffect && settings.weaponItem ? settings.weaponItem : null;
+      const catalog = settings.hatEffect || settings.tauntEffect || weapon || own.length ? await loadUnusualCatalog() : [];
       effect.world = !(settings.arctic && !settings.tauntEffect);
       effect.updateFrame();
       // what plays: the hat effect (on the hat picked), the taunt effect, and the effect each worn item always shows (on that item)
-      const lanes: { kind: "hat" | "taunt"; item: number | null; selected: number | undefined; system?: string; attachment?: string; colors?: number[]; preset: UnusualId | null; chosen: boolean }[] = [
+      const lanes: { kind: "hat" | "taunt"; item: number | null; selected: number | undefined; system?: string; attachment?: string; colors?: number[]; preset: UnusualId | null; chosen: boolean; weapon?: boolean }[] = [
         { kind: "hat", item: settings.hatItem, selected: settings.hatEffect, preset: settings.silver ? "silver" : null, chosen: true },
         { kind: "taunt", item: null, selected: settings.tauntEffect, preset: settings.arctic ? "arctic" : null, chosen: true },
+        // the held weapon's unusual effect: at its unusual_0 attachment, the system named for the weapon (weapon_unusual_hot_medigun)
+        ...(weapon ? [{ kind: "hat" as const, item: weapon, selected: settings.weaponEffect, preset: null, chosen: false, weapon: true }] : []),
         ...own.map((x) => ({ kind: "hat" as const, item: x.item, selected: x.effect, system: x.system, attachment: x.attachment, colors: x.colors, preset: null, chosen: false })),
       ];
       // one effect that cannot be shown (a system the compatibility simulator lacks an operator for, without the native helper) is
@@ -81,17 +84,20 @@ export class ActorEffects {
         const hatModel = hat ? await loadParticleModel(hat.path) : null;
         // a chosen effect is of its kind's list; an item's own effect is found by its id alone (some are filed among the taunt effects),
         // or by the name of its system
-        const config = selected ? catalog.find((e) => e.id === selected && (!lane.chosen || e.kind === kind))
+        const config = lane.weapon ? catalog.find((e) => e.id === selected && e.kind === "weapon")
+          : selected ? catalog.find((e) => e.id === selected && (!lane.chosen || e.kind === kind))
           : lane.system ? catalog.find((e) => e.system === lane.system) : UNUSUALS[id!];
         if (!config?.file) throw new Error(`Particle definition not installed for ${kind} effect ${selected !== undefined ? `#${selected}` : lane.system ?? id}`);
         const attachmentName = lane.attachment ?? ("attachment" in config ? config.attachment : "unusual");
         // an effect an item always shows plays at an attachment of its model: a style whose model has none (the cigarette left out) shows no effect,
         // not one from the middle of the head
-        if (!lane.chosen && kind === "hat" && lane.item !== null && hatModel && !hatModel.attachments.some((x) => x.name.toLowerCase() === attachmentName.toLowerCase())) continue;
+        if (!lane.chosen && !lane.weapon && kind === "hat" && lane.item !== null && hatModel && !hatModel.attachments.some((x) => x.name.toLowerCase() === attachmentName.toLowerCase())) continue;
         const rootBoneFallback = "root_bone" in config ? config.root_bone : true;
-        const root = particleSystemForTeam(config.system, actor.particleTeam);
+        let root = particleSystemForTeam(config.system, actor.particleTeam);
         const file = catalog.find((e) => e.system === root)?.file ?? config.file;
         const definitions = await loadDefinitions(file);
+        // (a weapon's effect is made for its kind of weapon: `use_suffix_name`; one without a version of its own takes the base one)
+        if (lane.weapon) root = weaponEffectSystem(root, settings.weaponSuffix ?? "", definitions);
         if (!definitions.has(root)) throw new Error(`Particle definition missing: ${root}`);
         const cp = new THREE.Matrix4();
         const queries: ParticleQueries = {
@@ -107,8 +113,17 @@ export class ActorEffects {
           sampleModel: (random, scale, bias) => sampleHitbox(actor, model, random, scale, bias),
         };
         // Keep the visually confirmed Arctic backend; new effects use Valve's complete operator set.
+        // (a weapon's effect runs along the weapon: its control points 1 to 5 at the unusual_1..unusual_5 attachments, as the schema says)
+        const second = new THREE.Matrix4();
+        const points: number[] = [];
+        if (lane.weapon) for (let k = 1; k <= 5 && hatModel?.attachments.some((a) => a.name.toLowerCase() === `unusual_${k}`); k++) points.push(k);
+        const target = points.length ? () => points.flatMap((k) => {
+          hatControlPoint(actor, lane.item, hat, hatModel, `unusual_${k}`, rootBoneFallback, second);
+          const at = effect.world ? effect.inWorld(second) : second;
+          return [at.elements[12], at.elements[13], at.elements[14]];
+        }) : () => [];
         const native = !(settings.arctic && !selected && kind === "taunt")
-          ? await NativeSimulation.create(definitions, queries.controlPoint, onError, file, root, () => nativeHitboxes(actor, model, effect.world ? effect.toWorld : undefined), "refire" in config ? config.refire : 0, [], lane.colors ?? [], 1, () => [], () => [], () => (effect.world ? floor() : null), (273 + seed) >>> 0) : null;
+          ? await NativeSimulation.create(definitions, queries.controlPoint, onError, file, root, () => nativeHitboxes(actor, model, effect.world ? effect.toWorld : undefined), "refire" in config ? config.refire : 0, [], lane.colors ?? [], 1, () => [], target, () => (effect.world ? floor() : null), (273 + seed) >>> 0) : null;
         if (native && id === "silver") effect.nativeSilver = true;
         if (!native) validateDefinitions(definitions, root);
         const sim = native ?? new ParticleSimulation(definitions.get(root)!, definitions, queries, ((selected ?? ("id" in config ? config.id : id === "silver" ? 273 : 3141)) + seed) >>> 0);
@@ -193,6 +208,12 @@ export function bodyControlPoint(actor: Actor, model: ParticleModelInfo, attachm
   const headIndex = actor.boneNames.findIndex((name) => /^(bip_head|head)$/i.test(name));
   const head = actor.particleBoneFrame(headIndex);
   return head ? out.copy(head) : out;
+}
+
+/** The system of a weapon unusual effect on a weapon: `<system>_<particle_suffix>`, else `<system>_base`, else the system itself. */
+export function weaponEffectSystem(system: string, suffix: string, definitions: { has(name: string): boolean }): string {
+  for (const name of [suffix && `${system}_${suffix}`, `${system}_base`]) if (name && definitions.has(name)) return name;
+  return system;
 }
 
 export function hatControlPoint(actor: Actor, itemId: number | null, hat: Actor["particleModel"], model: ParticleModelInfo | null,

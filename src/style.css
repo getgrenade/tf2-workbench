@@ -132,6 +132,10 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .panel input.text { width: 100%; height: var(--ui-h); padding: 0 6px; margin: 6px 0 4px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--ui-radius); }
 .panel select[size] { width: 100%; padding: 2px; font: 11px Consolas, monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
 .panel select[size] option { padding: 1px 4px; }
+/* a pose that is not the game's (an unofficial one shipped with the program) */
+.panel select[size] option.unofficial { color: #e8b04a; }
+/* a pose the program adds to a model's list (the TF2 website pose) */
+.panel select[size] option.special { color: #e8b04a; }
 .panel label.inline { display: inline; margin: 0 0 0 4px; }
 .panel input[type="range"] { width: 100%; accent-color: var(--dim); }
 .panel h3 span { display: flex; gap: 4px; }
@@ -174,6 +178,11 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 /* the weapons pane's Hide multi-class switch, beside Clear */
 .weaponsOneClass { white-space: nowrap; }
 .weaponsOneClass.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+/* a merc's own body (any model), and the class a prop wears the cosmetics of */
+.customBody { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+.customBody span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.customBody button { padding: 0 8px; }
+.customBody select { flex: 1 1 auto; min-width: 0; }
 #dockRight { display: flex; flex-direction: column; min-height: 0; }
 #dockRight .itemlist { flex: 1 1 auto; }
 .animCol:last-child { overflow-x: hidden; }
@@ -1836,3 +1845,9 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wsDescBox { width: 655px; margin-top: 5px; padding: 10px 0 8px; background: linear-gradient(to bottom, rgba(54, 85, 110, 0.35), rgba(27, 40, 56, 0) 85%); border-top: 1px solid #2f4357; }
 .wsDescTitle { margin: 3px 0 16px; font-size: 11px; color: #61696d; text-transform: uppercase; }
 .wsDesc { margin-top: 10px; padding: 0 8px 16px 0; line-height: 20px; color: #acb2b8; }
+/* a list's "Sort by" menu (browserView.ts createSortSelect) */
+select.sortBy { flex: none; max-width: 10em; font-size: 12px; }
+/* a list's section titles (a war paint's case, an effect's update) keep the text colour: the closed list takes the chosen paint's grade colour */
+select optgroup { color: var(--fg); font-style: normal; }
+.warPaintSort { display: flex; }
+.warPaintSort > select { flex: 1; }

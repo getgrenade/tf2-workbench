@@ -1,3 +1,4 @@
+import { ERROR_MODEL } from "./missingAssets";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { shadowApart, shadowLayer, shadowOf, shotRegions, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
@@ -22,7 +23,7 @@ import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, refreshCustomContent, mountMap } from "../api";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
-import { gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
+import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { createWarPaintUi } from "./warPaintUi";
 import { getWeaponProfile, importEffectZip, removeCustomEffect, type WeaponProfile, type UnusualEffectInfo } from "../api";
@@ -53,7 +54,7 @@ import { unpackRgb } from "./proxies";
 import { spellPaints } from "./spellPaints";
 import { PlayController, type TauntPart, type TauntPlan } from "./play";
 import { createNavGizmo } from "./navGizmo";
-import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
+import { addGrouped, createBrowserView, createSortSelect, makeTile, setTileImage } from "./browserView";
 import { createCameraUi } from "./cameraUi";
 import { createSceneTabs } from "./sceneTabs";
 import { gizmoKey } from "./gizmos";
@@ -102,7 +103,7 @@ import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
-import { newestFirst, itemMaterialOverride, itemModelFor, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData } from "./payload";
+import { newestFirst, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -110,7 +111,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { bakeClip, blendingTaunts, createAnimUi, newAnimState, type AnimEls, type AnimState } from "./animUi";
+import { bakeClip, blendingTaunts, createAnimUi, newAnimState, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
@@ -134,12 +135,15 @@ import { PART_LABEL, PART_SUFFIX, parseLightsFile, parsePostFile, partFilter, pa
 import { LOOK_KINDS, defaultLook, parseLook, type LookKind, type LookStates } from "./look";
 import { createLookEditors } from "./lookUi";
 import { DEFAULT_RIM_LIGHT, parseRimLight, type RimLightState } from "./rimLight";
+import { lineupPose, type LineupClass } from "./websiteLineup";
+import { WEBSITE_LINEUP } from "./websiteLineupData";
+import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 
 /** What the characters of Add > All classes start in, with its label in the menu. */
-type ClassesStart = "ref" | "winner" | "loser" | "menu" | "primary" | "secondary" | "melee";
+type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "primary" | "secondary" | "melee";
 const ALL_CLASSES_STARTS: [ClassesStart, string][] = [
   ["ref", "Reference pose"], ["winner", "Competitive winner"], ["loser", "Competitive loser"], ["menu", "Selection menu idle"],
-  ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
+  ["website", "TF2 website lineup"], ["mainmenu", "Main menu poses"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
 ];
 /** The classes of Add > All classes, left to right (as they stand in the game's group pictures). */
 /**
@@ -162,7 +166,12 @@ const HEADS_KEY = "tf2workbench.headsLayout";
 
 /** Label, model file name under models/player, and the class name items_game.txt uses. */
 /** The model a character is drawn with: a merc's HWM model when it is set to (see Entity.hwm), else its class's or the building's or prop's. */
-const modelPath = (e: { cls: string; hwm?: boolean }, cls = e.cls) => (e.hwm && CLASSES.some(([, m]) => m === cls) ? `models/player/hwm/${cls}.mdl` : classPath(cls));
+const modelPath = (e: { cls: string; hwm?: boolean; body?: string }, cls = e.cls) => {
+  const merc = CLASSES.some(([, m]) => m === cls);
+  // (a merc with a body of its own, any model: it wears the class's cosmetics, which follow the bones of the same names)
+  if (merc && e.body) return e.body;
+  return e.hwm && merc ? `models/player/hwm/${cls}.mdl` : classPath(cls);
+};
 
 const CLASSES: [label: string, mdl: string, gameClass: string][] = [
   // (the game's own order: the class menu's and the scoreboard's)
@@ -322,6 +331,8 @@ interface SavedAnimation {
 interface Entity {
   /** The war paint of each weapon the character has held, by item id: each weapon keeps its own, whatever the others have. */
   warPaints?: Map<number, WarPaint>;
+  /** Each weapon's unusual effect (item id: effect id), shown while it is held. */
+  weaponUnusuals?: Map<number, number>;
   /** The weapon held as each class (by game class; null: empty hands), so switching class and back brings the weapon back. */
   heldByClass?: Map<string, number | null>;
   /** The war paint's skin on the held weapon now, with what it was made from. */
@@ -346,8 +357,11 @@ interface Entity {
   cls: string;
   /** A merc drawn with its HWM model (models/player/hwm: the high-detail head, with more face flexes), not the game's own. */
   hwm?: boolean;
-  /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
-  tag?: string;
+  /**
+   * A merc drawn with any model as its body (`models/....mdl`: a workshop character such as a buff Pyro), wearing the class's cosmetics and
+   * weapons, which are merged onto its bones by their names (a model of the game's skeleton takes them as the class's own does).
+   */
+  body?: string;
   /** A prop's paint (0xRRGGBB) on its tintable materials (ItemTintColor, Garry's Mod's PlayerColor), as a worn item's; absent: none. */
   tint?: number;
   /**
@@ -355,6 +369,8 @@ interface Entity {
    * (as a worn item's do), and its own copy is hidden.
    */
   attachedTo?: number;
+  /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
+  tag?: string;
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The cosmetics browser's state (the full loadout, including items the class cannot wear right now). */
@@ -363,10 +379,14 @@ interface Entity {
   applied: Equipped[];
   /** The picked weapon or taunt, as picked. */
   held: ItemInfo | null;
+  /** The weapons worn besides it (a shield, the Razorback, the Gunboats: one a slot), as picked. */
+  wornWeapons: ItemInfo[];
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
   festive?: Set<number>;
+  /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
+  packOnly?: Set<number>;
   anim: AnimState;
   /** Buildings only: what the building is doing (see buildingFx.ts). */
   fx: BuildingFx;
@@ -754,6 +774,20 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
+    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
+    if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
+    // a pose the program adds (the TF2 website pose, the main menu pose) comes with the class's weapon of its picture
+    const website = specialPoses(modelPath(e)).find((p) => p.name === sequence)?.entry ?? null;
+    if (website && !isBuildingCls(e.cls)) {
+      const db = await loadItemDb();
+      const weapon = website.weapon !== null ? db.weapons.find((w) => w.id === website.weapon && itemUsableBy(w, gameClassOf(e.cls))) ?? null : null;
+      e.held = weapon;
+      e.autoHeld = !!weapon;
+      if (e === selected) weapons.load(weapon);
+      await applyLoadout(e, e.applied); // (the pose picked stays)
+      return;
+    }
     if (!settings().autoStockWeapon || isBuildingCls(e.cls) || (e.held && !e.autoHeld)) return;
     const game = gameClassOf(e.cls);
     const db = await loadItemDb();
@@ -764,6 +798,33 @@ export function createViewTab(els: Els) {
     e.autoHeld = !!stock;
     if (e === selected) weapons.load(stock);
     await applyLoadout(e, e.applied); // (the sequence picked stays: no idle is switched to)
+  }
+  /**
+   * Puts an unofficial pose's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
+   * puts away) and the ones it wears (in place of the worn weapons of their slots). A pose of none empties the hands of a stand-in.
+   */
+  async function holdPoseWeapons(e: Entity, pose: SequenceInfo) {
+    const db = await loadItemDb();
+    const game = gameClassOf(e.cls);
+    const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
+    const weapon = pose.weapon !== undefined ? byId(pose.weapon) : null;
+    const worn = (pose.worn ?? []).map(byId).filter((w): w is ItemInfo => !!w);
+    if (weapon) {
+      e.held = weapon;
+      e.autoHeld = true;
+    } else if (e.autoHeld) {
+      e.held = null;
+      e.autoHeld = false;
+    }
+    if (worn.length) {
+      const slots = new Set(worn.map((w) => slotForClass(w, game)));
+      e.wornWeapons = [...e.wornWeapons.filter((w) => !(itemUsableBy(w, game) && slots.has(slotForClass(w, game)))), ...worn];
+    }
+    if (e === selected) {
+      weapons.loadWorn(e.wornWeapons);
+      weapons.load(e.held);
+    }
+    await applyLoadout(e, e.applied); // (the pose picked stays: no idle is switched to)
   }
   const flex = createFlexUi(els.flex, (globals) => {
     selected?.actor.setFlexControllers(globals);
@@ -864,6 +925,7 @@ export function createViewTab(els: Els) {
       items: { loadout: [], activeId: null },
       applied: [],
       held: null,
+      wornWeapons: [],
       anim: newAnimState(),
       fx: defaultFx(),
       flex: new Map(),
@@ -933,11 +995,9 @@ export function createViewTab(els: Els) {
   let unusualCatalog: UnusualEffectInfo[] = [];
   let catalogLoading: Promise<void> | null = null;
   /** Newest first: the custom effects by the day they were loaded, the game's by their number (they are numbered as they were added). */
-  const EFFECT_SORTS = {
-    newest: (a: UnusualEffectInfo, b: UnusualEffectInfo) => (b.added ?? 0) - (a.added ?? 0) || b.id - a.id || a.name.localeCompare(b.name),
-    alpha: (a: UnusualEffectInfo, b: UnusualEffectInfo) => a.name.localeCompare(b.name) || a.id - b.id,
-  };
-  const effectSort = createBrowserSort(els.unusual.bar, "effects", "newest", () => filterUnusualCatalog());
+  const newestEffect = (a: UnusualEffectInfo, b: UnusualEffectInfo) => (b.added ?? 0) - (a.added ?? 0) || b.id - a.id || a.name.localeCompare(b.name);
+  const effectSort = createSortSelect(els.unusual.bar, "effects", [["newest", "Date added"], ["alpha", "A–Z"], ["update", "Update added"], ["case", "Case"]] as const, "newest", () => filterUnusualCatalog());
+  els.unusual.bar.prepend(effectSort.element); // (before the filter box, which takes the rest of the row)
   function filterUnusualCatalog() {
     const query = els.unusual.search.value.trim().toLowerCase();
     for (const kind of ["hat", "taunt"] as const) {
@@ -947,15 +1007,27 @@ export function createViewTab(els: Els) {
       picker.replaceChildren(new Option("None", ""));
       const custom = document.createElement("optgroup");
       custom.label = "Custom effects";
-      for (const effect of unusualCatalog.filter((e) => e.kind === kind).sort(EFFECT_SORTS[effectSort.order()])) {
+      // by update or by case: in groups, the newest first (by their newest effect), each A–Z
+      const order = effectSort.order();
+      const groupOf = (e: UnusualEffectInfo) => (order === "update" ? e.update : order === "case" ? e.case : "") ?? "Other effects";
+      const groups = new Map<string, HTMLOptionElement[]>();
+      const newestIn = new Map<string, number>();
+      const effects = unusualCatalog.filter((e) => e.kind === kind).sort(order === "newest" ? newestEffect : (a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+      for (const e of effects) if (!e.custom) newestIn.set(groupOf(e), Math.max(newestIn.get(groupOf(e)) ?? 0, e.id));
+      for (const effect of effects) {
         const key = effect.system === "unusual_sheetmusic_silver_parent" ? "silver"
           : effect.system === "utaunt_innerblizzard_purple_parent" ? "arctic" : `effect:${effect.id}`;
         if (query && key !== selectedValue && !`${effect.name} ${effect.id} ${effect.system}`.toLowerCase().includes(query)) continue;
         const available = !!effect.file;
         const option = new Option(effect.custom ? `${effect.name} (${effect.custom})` : `${effect.name} (#${effect.id})${available ? "" : " — definition not installed"}`, key);
         option.disabled = !available;
-        if (effect.custom) custom.append(option); else picker.add(option);
+        if (effect.custom) custom.append(option);
+        else {
+          const group = groupOf(effect);
+          groups.set(group, [...(groups.get(group) ?? []), option]);
+        }
       }
+      addGrouped(picker, [...groups].sort((a, b) => (newestIn.get(b[0]) ?? 0) - (newestIn.get(a[0]) ?? 0)));
       if (custom.children.length) picker.insertBefore(custom, picker.children[1] ?? null);
       picker.value = selectedValue;
     }
@@ -1036,7 +1108,9 @@ export function createViewTab(els: Els) {
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
       ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
     const chosen = e.unusuals;
-    const settings: UnusualSettings = { ...chosen, ...(own.length ? { items: own } : {}) };
+    const weaponEffect = e.held ? e.weaponUnusuals?.get(e.held.id) : undefined;
+    const settings: UnusualSettings = { ...chosen, ...(own.length ? { items: own } : {}),
+      ...(weaponEffect && e.held && !e.weaponHidden ? { weaponEffect, weaponItem: e.held.id, weaponSuffix: e.held.particleSuffix ?? "" } : {}) };
     e.unusualError = "";
     try { await viewer.setUnusuals(e.actor, settings, restart); }
     catch (err) {
@@ -1175,7 +1249,9 @@ export function createViewTab(els: Els) {
       }
     }
     // (a promo shot's weapon can be held for its pose and not drawn: see ShotSpec.weaponHidden)
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : loadout;
+    // (and the weapons worn besides the held one: a shield, the Razorback, worn as the cosmetics are)
+    const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: 0 }));
+    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : [...loadout, ...wornWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null) => {
       let data = models.get(path);
@@ -1185,7 +1261,10 @@ export function createViewTab(els: Els) {
           models.set(path, data);
         } catch (err) {
           els.items.count.textContent = `failed to load ${path}: ${String(err)}`;
-          return;
+          // the engine's ERROR model in its place (it has none of the character's bones, so it stands at its feet, as in the game)
+          const error = await errorModel();
+          if (!error) return;
+          data = error;
         }
       }
       // at a lower LOD every item is drawn at that LOD too (one with fewer LODs at its own last)
@@ -1249,11 +1328,15 @@ export function createViewTab(els: Els) {
       // Circuit's arm_attach_R onto the forearm; without it the gauntlet floats at its bind pose)
       if (!weaponClip) { weaponClip = await cosmeticIdleClip(path, e.cls); idle = !!weaponClip; }
       // an item drawn in one material of its own whatever its model says (the Golden Wrench's gold)
-      await add(path, rgb, skin, weaponClip, it.id, idle, loop, itemMaterialOverride(it) ?? undefined, tauntClip, paint?.spell, buildClip);
-      if (buildClip && pose && list.length) list[list.length - 1].buildPose = pose;
-      if (held(it) && list.length) list[list.length - 1].weapon = true;
+      // (a weapon with a backpack can be shown as the backpack alone)
+      const packOnly = held(it) && e.packOnly?.has(it.id) && packModels(it).length > 0;
+      if (!packOnly) {
+        await add(path, rgb, skin, weaponClip, it.id, idle, loop, itemMaterialOverride(it) ?? undefined, tauntClip, paint?.spell, buildClip);
+        if (buildClip && pose && list.length) list[list.length - 1].buildPose = pose;
+        if (held(it) && list.length) list[list.length - 1].weapon = true;
+      }
       // Models that travel with the item (a weapon's backpack, an attached part) share its paint and skin.
-      for (const extra of it.extraModels ?? []) await add(extra, rgb, skin, null, it.id);
+      for (const extra of it.extraModels ?? []) if (!packOnly || packModels(it).includes(extra)) await add(extra, rgb, skin, null, it.id);
       // a festivized weapon: the Festivizer's lights, on the weapon's bones (they are not painted)
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
@@ -1302,7 +1385,7 @@ export function createViewTab(els: Els) {
     void syncConditions(e);
     refreshTextures(); // (the panel lists every character's models, not only the selected one's)
     if (e === selected) renderJiggles();
-    if (e === selected) refreshFestive();
+    if (e === selected) { refreshFestive(); refreshPackOnly(); refreshWeaponUnusual(); }
     if (imported) {
       const target = modelPath(e);
       if (e.anim.modelPath !== imported.animation || e.anim.targetPath !== target) {
@@ -1375,8 +1458,8 @@ export function createViewTab(els: Els) {
   const warPaintHooks: Parameters<typeof createWarPaintUi>[1] = {
     current: () => ({ weapon: selected?.held ? warPaintWeaponOf(selected.held) : null, paint: (selected?.held && selected.warPaints?.get(selected.held.id)) || null }),
     kits: async (weapon) => {
-      const grades = (await loadItemDb()).paintkitGrades;
-      return [...(await warPaintDefs()).kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: gradeOf(grades, k.id, weapon) })).sort((a, b) => a.name.localeCompare(b.name));
+      const { paintkitGrades: grades, paintkitCollections: collections } = await loadItemDb();
+      return [...(await warPaintDefs()).kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: gradeOf(grades, k.id, weapon), collection: collectionOf(collections, k.id, weapon) })).sort((a, b) => a.name.localeCompare(b.name));
     },
     set: (paint) => {
       const e = selected;
@@ -1406,13 +1489,15 @@ export function createViewTab(els: Els) {
     if (!weaponPop) return;
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
-    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length) return closeWeaponPop();
+    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon)) return closeWeaponPop();
     if (weaponPopTitle) weaponPopTitle.textContent = weapon.displayName;
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
     if (taunt) { if (!unusualCatalog.length) void loadUnusualCatalog(); syncUnusuals(); }
     refreshKillstreak();
     refreshFestive();
+    refreshPackOnly();
+    refreshWeaponUnusual();
     weaponPop.hidden = false;
     weaponPopFor = weapon.id;
     const place = () => {
@@ -1561,6 +1646,12 @@ export function createViewTab(els: Els) {
       if (weaponPopFor === weapon.id && !weaponPop?.hidden) closeWeaponPop();
       else openWeaponOptions(weapon, { under: card });
     },
+    wornChanged: () => {
+      const e = selected;
+      if (!e) return;
+      e.wornWeapons = weapons.getWorn();
+      void applyLoadout(e, e.applied);
+    },
     changed: (weapon, picked) => {
       const e = selected;
       if (!picked || !e) return; // class switches reapply the loadout through the cosmetics browser
@@ -1576,7 +1667,10 @@ export function createViewTab(els: Els) {
       void warPaintUi.refresh();
       // in pose mode (or on a held pose) the weapon changes in the hands without touching the pose: no idle sequence is switched to; nor
       // in a promo shot being edited, whose pose (a selection screen's, a competitive one) is part of the shot (a taunt still plays)
-      const keepsPose = e.actor.isPosing || e.actor.holdsPose || (!!promoEditing?.ents.includes(e) && weapon?.slot !== "taunt");
+      // nor on one of the program's own poses (the TF2 website pose, a main menu pose: special poses, numbered below the bind pose's -1),
+      // or an unofficial one (AndyO's: a pose set's frame is a pose for a weapon), which keeps holding whatever weapon is given to it
+      const specialPose = (e.anim.seq < -1 || !!e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.unofficial) && weapon?.slot !== "taunt";
+      const keepsPose = e.actor.isPosing || e.actor.holdsPose || specialPose || (!!promoEditing?.ents.includes(e) && weapon?.slot !== "taunt");
       if (!keepsPose) playWeaponAnimation(e, weapon);
       if (weapon?.slot !== "taunt") {
         const before = e.beforeTaunt;
@@ -1704,10 +1798,70 @@ export function createViewTab(els: Els) {
     void show(e, e.cls, { seq: e.anim.seq, seqName: e.anim.seqName, encoded: e.anim.encoded.slice(), playback: resume, pose });
   };
 
+  // A body of its own for a merc (any model: a workshop character), shown with an × to go back to the class's; and, on a prop, the class
+  // whose cosmetics it is to wear (it becomes a merc of that class with the prop's model as its body)
+  const bodyRow = document.createElement("div");
+  bodyRow.className = "customBody";
+  const bodyName = document.createElement("span");
+  const bodyClear = document.createElement("button");
+  bodyClear.textContent = "×";
+  bodyClear.title = "Draw this merc with its class's own model again";
+  bodyRow.append("Custom body: ", bodyName, bodyClear);
+  hwmToggle.after(bodyRow);
+  bodyClear.onclick = () => {
+    const e = selected;
+    if (!e?.body) return;
+    stopPlay();
+    e.body = undefined;
+    markSelected();
+    void show(e, e.cls, { seq: e.anim.seq, seqName: e.anim.seqName, encoded: e.anim.encoded.slice(), playback: () => e.actor.playback });
+  };
+  const wearRow = document.createElement("label");
+  wearRow.className = "customBody wearAs";
+  wearRow.title = "Wear the cosmetics and weapons of a class on this model: it becomes a merc of that class with this model as its body. The items follow its bones by name, so a model made on the class's skeleton (a workshop character) wears them as the class does";
+  const wearSelect = document.createElement("select");
+  wearRow.append("Wear cosmetics as ", wearSelect);
+  document.getElementById("propSkins")?.after(wearRow);
+  wearSelect.onchange = () => {
+    const e = selected;
+    const cls = wearSelect.value;
+    wearSelect.value = "";
+    if (!e || !cls || !isBuildingCls(e.cls)) return;
+    wearCosmeticsAs(e, cls);
+  };
+  /** Makes a prop a merc of a class, with the prop's model as its body: it wears that class's cosmetics and weapons. */
+  function wearCosmeticsAs(e: Entity, cls: string) {
+    stopPlay();
+    e.body = classPath(e.cls);
+    e.hwm = false;
+    // (a merc now: no longer attached as a prop)
+    if (e.attachedTo !== undefined) attachProp(e, null);
+    e.cls = cls;
+    markSelected();
+    renderEntities();
+    renderBuildingPanel();
+    applyProps();
+    void show(e, cls);
+  }
+
   function markSelected() {
     for (const [mdl, b] of buttons) b.classList.toggle("on", mdl === selected?.cls);
     const merc = !!selected && CLASSES.some(([, m]) => m === selected!.cls);
-    hwmToggle.hidden = !merc;
+    bodyRow.hidden = !merc || !selected?.body;
+    if (merc && selected?.body) {
+      bodyName.textContent = selected.body.replace(/^models\//, "").replace(/\.mdl$/, "");
+      bodyName.title = selected.body;
+    }
+    // a prop (or an NPC; not a building) can wear a class's cosmetics; the class its name says (buffpyro: the Pyro) comes first
+    const prop = !!selected && isBuildingCls(selected.cls) && !buildingOf(selected.cls);
+    wearRow.hidden = !prop;
+    if (prop) {
+      const name = selected!.cls.toLowerCase();
+      const guess = CLASSES.find(([, m, game]) => name.includes(m) || name.includes(game))?.[1];
+      wearSelect.replaceChildren(new Option("— a class —", ""), ...CLASSES.map(([label, m]) => new Option(m === guess ? `${label} (its name)` : label, m)));
+      wearSelect.value = "";
+    }
+    hwmToggle.hidden = !merc || !!selected?.body;
     hwmToggle.classList.toggle("on", merc && !!selected!.hwm);
     hwmToggle.setAttribute("aria-pressed", String(merc && !!selected!.hwm));
     syncPropExtras();
@@ -1934,6 +2088,20 @@ export function createViewTab(els: Els) {
     }
     const zombie = e.zombie ? zombieFamily(data.skinCount, e.team) : null;
     if (zombie !== null) await ensureMaterials(data, zombie);
+  }
+
+  /** Source's ERROR model (models/error.mdl), loaded once, for a model that cannot be: null when even it cannot be read. */
+  async function errorModel(): Promise<ModelData | null> {
+    let data = models.get(ERROR_MODEL);
+    if (!data) {
+      try {
+        data = parsePayload(await loadModel(ERROR_MODEL));
+        models.set(ERROR_MODEL, data);
+      } catch {
+        return null;
+      }
+    }
+    return data;
   }
 
   /** Loads the materials the model uses in the given team skin (families a model lacks fall back to RED). */
@@ -2476,6 +2644,7 @@ export function createViewTab(els: Els) {
     v.setFlashColor(s.flashColor.toLowerCase() === "#e08a3c" ? accentHex() : s.flashColor);
     v.setSelectionOpacity(s.selectionOpacity);
     v.setCameraSmoothing(s.cameraSmoothing);
+    v.setOrbitInertia(s.orbitInertia);
     v.studioLightsOnMap = s.studioLightsOnMap;
     v.cameras.restoreViewOnExit = s.restoreViewportOnCameraExit;
     v.setScrollStrength(s.scrollStrength);
@@ -2750,6 +2919,7 @@ export function createViewTab(els: Els) {
     const token = ++e.showToken;
     const path = modelPath(e, cls);
     let data = models.get(path);
+    let missingModel = false;
     if (!data) {
       if (e === selected) els.info.textContent = `Loading ${path}…`;
       try {
@@ -2757,11 +2927,20 @@ export function createViewTab(els: Els) {
         const map = bossOf(cls)?.map;
         if (map) await mountMap(map);
         data = parsePayload(await loadModel(path));
+        models.set(path, data);
       } catch (err) {
-        if (e === selected) els.info.textContent = `Failed to load ${path}:\n${String(err)}`;
-        return;
+        if (e === selected) els.info.textContent = `Failed to load ${path}:\n${String(err)}\nDrawn as the ERROR model in its place.`;
+        // the engine's ERROR model in its place, as the game draws a model it cannot find (not kept under the path: tried again next time)
+        const error = await errorModel();
+        if (!error) return;
+        data = error;
+        missingModel = true;
       }
-      models.set(path, data);
+    }
+    // a merc with a body of its own still has its class's model at hand: the items are fitted, posed and grouped by the class's skeleton
+    const classModel = classPath(cls);
+    if (e.body && classModel !== path && !models.has(classModel)) {
+      try { models.set(classModel, parsePayload(await loadModel(classModel))); } catch { /* (the body alone is drawn) */ }
     }
     await ensureClassMaterials(e, data);
     await ensureGroupMaterials(e, { ...e.bodyItems, ...Object.fromEntries(e.bodyManual) }); // the models body groups switch on, from a restored scene
@@ -2783,7 +2962,7 @@ export function createViewTab(els: Els) {
     // a prop that has several skins says which it wears in the outliner (known now that the model is)
     if (skinsOf(e) > 1) renderEntities();
     if (e === selected) {
-      els.info.textContent = "";
+      if (!missingModel) els.info.textContent = "";
       syncSkins();
       syncPropExtras();
       renderBodygroups();
@@ -2793,7 +2972,7 @@ export function createViewTab(els: Els) {
     // the item being built is shown on the model that is now there
     if (compilerOn && e === selected) compiler.selectionChanged();
     // A fresh class starts on its default sequence; a held weapon then picks its own.
-    await anim.attach(e.actor, e.anim, path, preset ? { seq: preset.seq, seqName: preset.seqName, encoded: preset.encoded } : undefined);
+    await anim.attach(e.actor, e.anim, missingModel ? ERROR_MODEL : path, preset ? { seq: preset.seq, seqName: preset.seqName, encoded: preset.encoded } : undefined);
     if (token !== e.showToken || !entities.includes(e)) return;
     // the clock goes on where it was at once (not after the loadout below: frames of the sequence's start would show in between)
     const resumed = preset?.playback?.();
@@ -2868,6 +3047,7 @@ export function createViewTab(els: Els) {
     if (uiStale && e === selected) return;
     e.items = itemsUi.getState();
     e.held = weapons.getHeld();
+    e.wornWeapons = weapons.getWorn();
     e.flex = e.face?.showing() && e.heldFlex ? e.heldFlex : flex.state();
   }
 
@@ -3656,6 +3836,7 @@ export function createViewTab(els: Els) {
     bodyPicker?.sync();
     void warPaintUi.refresh();
     itemsUi.load(e.items);
+    weapons.loadWorn(e.wornWeapons);
     weapons.load(e.held);
     flex.restore(e.flex, models.get(modelPath(e)) ?? null);
     e.heldFlex = undefined;
@@ -3747,6 +3928,67 @@ export function createViewTab(els: Els) {
     }
   };
 
+  // --- the "Hide weapon, keep backpack" switch: shown while the held weapon has a backpack of its own (issue #58) ---
+  const packOnlyRow = document.getElementById("weaponPackOnly");
+  const packOnlyBox = packOnlyRow?.querySelector("input") ?? null;
+  function refreshPackOnly() {
+    if (!packOnlyRow || !packOnlyBox) return;
+    const weapon = selected?.held;
+    const can = !!weapon && packModels(weapon).length > 0;
+    packOnlyRow.hidden = !can;
+    packOnlyBox.checked = can && !!selected!.packOnly?.has(weapon!.id);
+  }
+  if (packOnlyBox) packOnlyBox.onchange = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const on = packOnlyBox.checked;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      t.packOnly ??= new Set();
+      if (on) t.packOnly.add(weapon.id); else t.packOnly.delete(weapon.id);
+      void applyLoadout(t, t.applied);
+    }
+  };
+  // --- the held weapon's unusual effect (next to its war paint): the game's weapon effects, each made for the kind of weapon ---
+  const weaponUnusualSection = document.getElementById("weaponUnusualSection");
+  const weaponUnusualPicker = document.getElementById("unusualWeapon") as HTMLSelectElement | null;
+  const weaponUnusualClear = document.getElementById("unusualWeaponClear") as HTMLButtonElement | null;
+  /** Whether a weapon can show an unusual effect: a held weapon of a class's (not a taunt, a building or a wearable). */
+  function canWeaponUnusual(weapon: ItemInfo) {
+    return ["primary", "secondary", "melee", "pda", "pda2"].includes(weapon.slot);
+  }
+  function refreshWeaponUnusual() {
+    if (!weaponUnusualSection || !weaponUnusualPicker) return;
+    const weapon = selected?.held;
+    const can = !!weapon && canWeaponUnusual(weapon);
+    weaponUnusualSection.hidden = !can;
+    if (!can) return;
+    if (!unusualCatalog.length) void loadUnusualCatalog().then(() => refreshWeaponUnusual());
+    const effects = unusualCatalog.filter((x) => x.kind === "weapon").sort((a, b) => a.id - b.id);
+    const value = String(selected!.weaponUnusuals?.get(weapon!.id) ?? "");
+    if (weaponUnusualPicker.options.length !== effects.length + 1) {
+      weaponUnusualPicker.replaceChildren(new Option("None", ""), ...effects.map((x) => {
+        const o = new Option(x.name, String(x.id));
+        o.disabled = !x.file;
+        o.title = x.file ? `#${x.id}` : "Its particles are not installed";
+        return o;
+      }));
+    }
+    weaponUnusualPicker.value = value;
+    if (weaponUnusualClear) weaponUnusualClear.disabled = !value;
+  }
+  const setWeaponUnusual = (value: string) => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      t.weaponUnusuals ??= new Map();
+      if (value) t.weaponUnusuals.set(weapon.id, Number(value)); else t.weaponUnusuals.delete(weapon.id);
+      void applyUnusuals(t);
+    }
+    refreshWeaponUnusual();
+  };
+  if (weaponUnusualPicker) weaponUnusualPicker.onchange = () => setWeaponUnusual(weaponUnusualPicker.value);
+  if (weaponUnusualClear) weaponUnusualClear.onclick = () => setWeaponUnusual("");
+
   // --- the Festivized switch of the Weapons panel: shown while the held weapon can take a Festivizer ---
   const festiveRow = document.getElementById("weaponFestive");
   const festiveBox = festiveRow?.querySelector("input") ?? null;
@@ -3790,6 +4032,7 @@ export function createViewTab(els: Els) {
     restoreUi(e);
     refreshKillstreak();
     refreshFestive();
+    refreshPackOnly();
     if (e.held?.id !== weaponPopFor) closeWeaponPop();
     renderEntities();
   }
@@ -4645,6 +4888,7 @@ export function createViewTab(els: Els) {
     e.group = hierarchy().activeGroup() ?? (copy ? base?.group : undefined);
     if (copy && base) e.actor.setScale(base.actor.scale);
     if (base?.hwm && e.cls === base.cls) e.hwm = true; // (a new merc of the selected one's class is drawn the same)
+    if (base?.body && e.cls === base.cls) e.body = base.body;
     if (copy && base) e.actor.setEyesFollowCamera(base.actor.followsCamera);
     if (copy && base && inPlace) v.copyPlacement(base.actor, e.actor);
     // Ctrl + Add: a copy with the same cosmetics, paints, styles, weapon, expression and animation
@@ -4653,8 +4897,11 @@ export function createViewTab(els: Els) {
       e.unusuals = { ...source.unusuals };
       e.items = { loadout: source.items.loadout.map((x) => ({ ...x })), activeId: source.items.activeId };
       e.held = source.held;
+      e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
+      if (source.packOnly) e.packOnly = new Set(source.packOnly);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
+      if (source.weaponUnusuals) e.weaponUnusuals = new Map(source.weaponUnusuals);
       if (source.killstreaks) e.killstreaks = new Map(source.killstreaks);
       e.flex = new Map(source.flex);
       e.fx = { ...source.fx };
@@ -4673,15 +4920,23 @@ export function createViewTab(els: Els) {
   /**
    * Adds the nine classes in a row, left to right as in the game's group pictures (Pyro, Engineer, Spy, Heavy, Sniper, Scout, Soldier,
    * Demoman, Medic), in the team of the selected character, each starting in the same sequence: the reference pose, a competitive
-   * win or loss idle (with the stock weapon it is made for in hand), or holding its stock primary, secondary or melee weapon in its idle.
+   * win idle (with the stock weapon it is made for in hand) or loss idle (empty handed), or holding its stock primary, secondary or melee weapon in its idle.
    */
   async function addAllClasses(start: ClassesStart) {
+    if (start === "website") return addPoseSet(WEBSITE_LINEUP, "TF2 website lineup");
+    if (start === "mainmenu") {
+      // the main menu poses side by side as the other poses of all classes are (the Spy with his revolver)
+      const order = CLASSES.map(([, mdl]) => mdl);
+      const set = MAIN_MENU_POSES.filter((c) => !c.variant || c.variant === "revolver").sort((a, b) => order.indexOf(a.cls) - order.indexOf(b.cls));
+      const gap = ensureViewer().getSpacing();
+      return addPoseSet(set.map((c, i) => ({ ...c, at: [0, (i - (set.length - 1) / 2) * gap] as [number, number] })), "Main menu poses");
+    }
     const v = ensureViewer();
     if (selected) saveUi(selected);
     const allGroup = spawnGroup("All classes");
-    // (the competitive win and loss idles are made for a weapon of each class: see COMPETITIVE_SLOT)
-    const slot = (mdl: string) => (start === "ref" ? null : start === "menu" ? MENU_SLOT[mdl] ?? "primary" : start === "winner" || start === "loser" ? COMPETITIVE_SLOT[mdl] ?? "primary" : start);
-    const db = start !== "ref" ? await loadItemDb().catch(() => null) : null;
+    // (the competitive win idles are made for a weapon of each class, see COMPETITIVE_SLOT; the losers stand empty handed)
+    const slot = (mdl: string) => (start === "ref" || start === "loser" ? null : start === "menu" ? MENU_SLOT[mdl] ?? "primary" : start === "winner" ? COMPETITIVE_SLOT[mdl] ?? "primary" : start);
+    const db = start !== "ref" && start !== "loser" ? await loadItemDb().catch(() => null) : null;
     const team = selected && !isBuildingCls(selected.cls) ? selected.team : 0;
     const made: Entity[] = [];
     for (const mdl of ALL_CLASSES_ORDER) {
@@ -4708,6 +4963,47 @@ export function createViewTab(els: Els) {
     // (into an empty scene: the first of them is the one the panels work on)
     if (!selected && made[0] && entities.includes(made[0])) selectEntity(made[0]);
     // the camera on all of them (not when the view looks through a camera of the scene)
+    if (!v.cameras.active) v.focusAll(true);
+    else v.charactersChanged();
+  }
+
+  /**
+   * Adds the classes of a set of poses (the TF2 website's group picture, Valve's SFM session of it; the main menu pictures, AndyO's):
+   * each in its pose with its weapon, in its place in the row, in a folder of their own (`title`), behind the characters already in the
+   * scene. The poses are held (as a pose applied from the library is), so they can be edited in pose mode.
+   */
+  async function addPoseSet(lineup: LineupClass[], title: string) {
+    const v = ensureViewer();
+    if (selected) saveUi(selected);
+    const folder = spawnGroup(title);
+    const db = await loadItemDb().catch(() => null);
+    const team = selected && !isBuildingCls(selected.cls) ? selected.team : 0;
+    const made: [Entity, LineupClass][] = [];
+    for (const entry of lineup) {
+      const e = newEntity(v.addActor(), entry.cls, team);
+      e.group = folder;
+      e.held = (entry.weapon !== null && db?.weapons.find((w) => w.id === entry.weapon)) || null;
+      entities.push(e);
+      made.push([e, entry]);
+    }
+    // where each stands (the view's frame: x across, y up, z toward the camera; Source's y is across and x toward the camera)
+    const others = entities.filter((e) => !made.some(([m]) => m === e));
+    const depth = others.length ? Math.min(0, ...others.map((e) => e.actor.offset.z)) - ROW_BEHIND - Math.max(...lineup.map((c) => c.at[0])) : 0;
+    for (const [e, entry] of made) v.placeActor(e.actor, entry.at[1], 0, depth + entry.at[0], 0);
+    markTeams();
+    renderEntities();
+    recordAdd(`Add the ${title}`, made.map(([e]) => ({ kind: "character" as const, id: String(e.id) })));
+    for (const [e, entry] of made) {
+      await show(e, e.cls, { seqName: "ref" });
+      if (!entities.includes(e)) continue;
+      const base = e.actor.snapshotPose() ?? e.actor.bindPose();
+      if (!base) continue;
+      const { pose } = lineupPose(entry, e.actor.boneNames, base);
+      e.actor.usePose(pose);
+      e.actor.endPose();
+    }
+    if (!selected && made[0] && entities.includes(made[0][0])) selectEntity(made[0][0]);
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     if (!v.cameras.active) v.focusAll(true);
     else v.charactersChanged();
   }
@@ -6069,8 +6365,9 @@ export function createViewTab(els: Els) {
     while (extras.length < s.copies - 1) {
       const e = newEntity(v.addActor(), base.cls, base.team);
       e.hwm = base.hwm;
-      e.tag = base.tag;
+      e.body = base.body;
       e.tint = base.tint;
+      e.tag = base.tag;
       e.group = base.group;
       e.actor.setScale(base.actor.scale);
       e.held = base.held;
@@ -8761,9 +9058,10 @@ export function createViewTab(els: Els) {
       return {
         cls: e.cls,
         ...(e.hwm ? { hwm: true } : {}),
-        ...(e.tag ? { tag: e.tag } : {}),
+        ...(e.body ? { body: e.body } : {}),
         ...(e.tint !== undefined ? { tint: e.tint } : {}),
         ...(e.attachedTo !== undefined ? { attachedTo: e.attachedTo } : {}),
+        ...(e.tag ? { tag: e.tag } : {}),
         team: e.team,
         ...(e.name ? { name: e.name } : {}),
         ...(e.group ? { group: e.group } : {}),
@@ -8772,10 +9070,13 @@ export function createViewTab(els: Els) {
         loadout: e.items.loadout.map((l) => ({ item: l.item.id, paint: l.paint?.id ?? null, style: l.style, ...(l.hidden ? { hidden: true } : {}), ...(l.skin !== undefined ? { skin: l.skin } : {}), ...(l.pose ? { pose: l.pose } : {}) })),
         activeItem: e.items.activeId,
         held: e.held?.id ?? null,
+        ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].map(([id, p]) => [id, { ...p }])) } : {}),
+        ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
+        ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
         ...(isBuildingCls(e.cls) ? { building: { ...e.fx } } : {}),
         flex: Object.fromEntries(e.flex),
         anim: { sequence: e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name ?? null, encoded: e.anim.encoded },
@@ -8834,9 +9135,10 @@ export function createViewTab(els: Els) {
     const v = ensureViewer();
     const e = newEntity(v.addActor(), s.cls, s.team, id);
       e.hwm = s.hwm === true;
-      e.tag = typeof s.tag === "string" && /^#[0-9a-f]{6}$/i.test(s.tag) ? s.tag.toLowerCase() : undefined;
+      e.body = typeof s.body === "string" && /^models\/[^\\:]+\.mdl$/i.test(s.body) && !s.body.split("/").includes("..") ? s.body.toLowerCase() : undefined;
       e.tint = typeof s.tint === "number" && Number.isInteger(s.tint) && s.tint >= 0 && s.tint <= 0xffffff ? s.tint : undefined;
       e.attachedTo = typeof s.attachedTo === "number" ? s.attachedTo : undefined;
+      e.tag = typeof s.tag === "string" && /^#[0-9a-f]{6}$/i.test(s.tag) ? s.tag.toLowerCase() : undefined;
       e.name = s.name;
       e.group = s.group;
       e.hidden = s.hidden === true;
@@ -8860,13 +9162,16 @@ export function createViewTab(els: Els) {
       });
       e.items = { loadout, activeId: loadout.some((x) => x.item.id === s.activeItem) ? s.activeItem : loadout.at(-1)?.item.id ?? null };
       e.held = s.held !== null ? byId.get(s.held) ?? null : null;
+      e.wornWeapons = (s.wornWeapons ?? []).map((id) => byId.get(id)).filter((w): w is ItemInfo => !!w);
       e.killstreaks = s.killstreaks ? new Map(Object.entries(s.killstreaks).map(([id, k]) => [Number(id), k])) : undefined;
       e.spyMask = s.spyMask ?? null;
       e.warPaints = new Map(Object.entries(s.warPaints ?? {}).map(([id, p]) => [Number(id), { ...p }]));
+      e.weaponUnusuals = s.weaponUnusuals ? new Map(Object.entries(s.weaponUnusuals).map(([id, v]) => [Number(id), v])) : undefined;
       // (a scene from before each weapon kept its own: its one war paint was the held weapon's)
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
+      e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
       if (s.building) e.fx = { ...s.building };
       e.flex = new Map(Object.entries(s.flex));
       const cls = gameClassOf(e.cls);
@@ -10190,7 +10495,7 @@ export function createViewTab(els: Els) {
       {
         label: "All classes",
         icon: ICON.classes,
-        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 4, run: () => void addAllClasses(start) })),
+        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 6, run: () => void addAllClasses(start) })),
       },
       { label: "Heads", icon: ICON.heads, hint: "all nine classes, heads only", run: () => void addHeads() },
       {

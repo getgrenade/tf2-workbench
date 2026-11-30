@@ -289,6 +289,13 @@ struct Group {
     master_seq: Vec<usize>,
     master_anim: Vec<usize>,
     master_pose: Vec<usize>,
+    /// Where the model's external animation file (`.ani`, the HL2 models' `$animblocksize`) starts in `data`, which it is appended to,
+    /// and the start of each of its blocks in that file (block 0 is the model itself). Empty when the model keeps all its animation.
+    ani_base: usize,
+    anim_blocks: Vec<usize>,
+    /// The name an unofficial file's sequence is listed by (see `unofficial_poses::Unofficial`): its sequences and animations are named
+    /// after it, so they come besides the game's of the same name instead of standing for them.
+    rename: Option<&'static str>,
 }
 
 impl Group {
@@ -300,11 +307,18 @@ impl Group {
     }
     fn seq_name(&self, i: usize) -> String {
         let b = self.seq_base(i);
-        cstr(&self.data, rel(b, i32at(&self.data, b + 4)))
+        let name = cstr(&self.data, rel(b, i32at(&self.data, b + 4)));
+        match self.rename {
+            // (the layer an item preview comes with besides its sequence)
+            Some(to) if name.to_ascii_lowercase().starts_with("layer_") => format!("{to} (layer)"),
+            Some(to) => to.to_string(),
+            None => name,
+        }
     }
     fn anim_name(&self, i: usize) -> String {
         let b = self.anim_base(i);
-        cstr(&self.data, rel(b, i32at(&self.data, b + 4)))
+        let name = cstr(&self.data, rel(b, i32at(&self.data, b + 4)));
+        match self.rename { Some(to) => format!("@{to}/{name}"), None => name }
     }
     fn seq_flags(&self, i: usize) -> i32 {
         i32at(&self.data, self.seq_base(i) + 12)
@@ -358,11 +372,33 @@ fn parse_group_header(data: Vec<u8>) -> Result<(Group, Vec<String>)> {
         bones,
         bone_map: Vec::new(),
         master_bone: Vec::new(),
+        rename: None,
         master_seq: Vec::new(),
         master_anim: Vec::new(),
         master_pose: Vec::new(),
+        ani_base: 0,
+        anim_blocks: Vec::new(),
     };
     Ok((group, includes))
+}
+
+/// Reads a model's external animation file (`studiohdr_t::szanimblockname`, `models/x.ani`, which HL2's models keep most of their
+/// animation in) onto the end of its data, and the start of each of its blocks (`mstudioanimblock_t::datastart`). A model without one,
+/// or whose file cannot be read, is left as it is (its animations then hold the reference pose, as before).
+fn attach_animation_blocks(vpk: &VpkSet, group: &mut Group) {
+    let d = &group.data;
+    if d.len() < 364 { return; }
+    let name_index = i32at(d, 348);
+    let count = i32at(d, 352);
+    let block_index = i32at(d, 356);
+    if name_index <= 0 || count <= 1 || count > 100_000 || block_index <= 0 { return; }
+    let name = cstr(d, name_index as usize).replace('\\', "/");
+    if name.is_empty() { return; }
+    let starts: Vec<usize> = (0..count as usize).map(|i| i32at(d, block_index as usize + i * 8).max(0) as usize).collect();
+    let Ok(ani) = vpk.read(&name) else { return };
+    group.ani_base = group.data.len();
+    group.data.extend_from_slice(&ani);
+    group.anim_blocks = starts;
 }
 
 /// An animatable model: the main MDL plus everything it `$includemodel`s, merged like the
@@ -375,6 +411,10 @@ pub struct AnimSet {
     poses: Vec<(usize, usize)>,
     pub pose_params: Vec<PoseParam>,
     autoplay: Vec<usize>,
+    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial, with a note on their frames.
+    unofficial: Vec<(usize, &'static str)>,
+    /// (while loading) the unofficial animation models to read once the game's files are in
+    pending_unofficial: Vec<crate::unofficial_poses::Unofficial>,
 }
 
 /// An animation event of a sequence (see [`AnimSet::events_with_options`]).
@@ -442,6 +482,15 @@ pub struct Clip {
     pub quat: Vec<f32>,
 }
 
+impl Clip {
+    /// One frame of the clip, held (a pose of an unofficial sequence listed on its own).
+    pub fn hold(&self, frame: usize) -> Clip {
+        let f = frame.min(self.frames.saturating_sub(1));
+        let nb = self.num_bones;
+        Clip { fps: self.fps, looping: false, frames: 1, num_bones: nb, pos: self.pos[f * nb * 3..(f + 1) * nb * 3].to_vec(), quat: self.quat[f * nb * 4..(f + 1) * nb * 4].to_vec() }
+    }
+}
+
 impl AnimSet {
     /// Loads `mdl_path` and its (recursive) `$includemodel` files from the VPKs.
     pub fn load(vpk: &VpkSet, mdl_path: &str) -> Result<AnimSet> {
@@ -452,9 +501,18 @@ impl AnimSet {
             poses: Vec::new(),
             pose_params: Vec::new(),
             autoplay: Vec::new(),
+            unofficial: Vec::new(),
+            pending_unofficial: Vec::new(),
         };
         let data = vpk.read(mdl_path).map_err(|e| ParseError(e.to_string()))?;
         set.add_group(vpk, data, true)?;
+        // the unofficial poses, after all of the game's (whose sequences keep their places)
+        for extra in std::mem::take(&mut set.pending_unofficial) {
+            let gi = set.groups.len();
+            if set.add_group_with(vpk, extra.bytes.to_vec(), false, false, extra.name).is_ok() {
+                set.unofficial.push((gi, extra.note));
+            }
+        }
         for (i, _) in set.seqs.iter().enumerate() {
             let (g, l) = set.seqs[i];
             if set.groups[g].seq_flags(l) & STUDIO_AUTOPLAY != 0 {
@@ -465,7 +523,15 @@ impl AnimSet {
     }
 
     fn add_group(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool) -> Result<()> {
-        let (group, includes) = parse_group_header(data)?;
+        self.add_group_with(vpk, data, is_root, true, None)
+    }
+
+    /// `add_group`, following the file's own includes or not.
+    fn add_group_with(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool, follow_includes: bool, rename: Option<&'static str>) -> Result<()> {
+        let (mut group, includes) = parse_group_header(data)?;
+        group.rename = rename;
+        let includes = if follow_includes { includes } else { Vec::new() };
+        attach_animation_blocks(vpk, &mut group);
         let gi = self.groups.len();
         self.groups.push(group);
         self.append_sequences(gi);
@@ -474,6 +540,13 @@ impl AnimSet {
         self.append_pose_params(gi);
         for inc in includes {
             let path = inc.replace('\\', "/");
+            // the unofficial poses read besides it (once the game's files are all in: see load)
+            self.pending_unofficial.extend(crate::unofficial_poses::for_include(&path));
+            // the fixed competitive idles go ahead of the class's animation file, so theirs are the ones its sequences and animations
+            // of those names find (each fix's own include, the game's file, is the one read next)
+            for fix in crate::competitive_fixes::for_include(&path) {
+                let _ = self.add_group_with(vpk, fix.to_vec(), false, false, None);
+            }
             let Ok(bytes) = vpk.read(&path) else { continue };
             // Unreadable includes are skipped like missing models in the engine.
             if self.add_group(vpk, bytes, false).is_err() {
@@ -481,6 +554,28 @@ impl AnimSet {
             }
         }
         Ok(())
+    }
+
+    /// Whether a sequence is not the game's (an unofficial pose shipped with the program).
+    pub fn is_unofficial(&self, seq: usize) -> bool {
+        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _)| u == g))
+    }
+
+    /// An unofficial sequence's note on its frames (which weapons each pose is for), or "".
+    pub fn unofficial_note(&self, seq: usize) -> &'static str {
+        self.seqs.get(seq).and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _)| u == g)).map_or("", |&(_, note)| note)
+    }
+
+    /// The unofficial poses of this model listed on their own, with the sequence each holds a frame of.
+    pub fn pose_holds(&self) -> Vec<(&'static crate::unofficial_poses::Hold, usize)> {
+        let seqs = self.sequences();
+        crate::unofficial_poses::HOLDS
+            .iter()
+            .filter_map(|h| {
+                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(h.sequence) && self.is_unofficial(s.index))?;
+                Some((h, s.index))
+            })
+            .collect()
     }
 
     fn append_sequences(&mut self, gi: usize) {
@@ -1640,7 +1735,13 @@ impl AnimDesc<'_> {
         };
         match block {
             0 => Some(rel(self.base, index)),
-            _ => None, // -1 = needs recompile, >0 = external .ani block (unsupported)
+            // in the external .ani file (appended to the group's data): from the start of its block
+            b if b > 0 => {
+                let start = *self.grp.anim_blocks.get(b as usize)?;
+                let at = self.grp.ani_base + start + usize::try_from(index).ok()?;
+                (at < self.d().len()).then_some(at)
+            }
+            _ => None, // -1: needs recompiling
         }
     }
 }
