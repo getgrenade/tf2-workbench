@@ -13,6 +13,7 @@ export const UI_TEMPLATES = [
   { id: "spotify", label: "Spotify" },
   { id: "steam", label: "Steam" },
   { id: "steam-classic", label: "Steam (Classic)" },
+  { id: "wurlmon", label: "Wurlmon" },
 ] as const;
 
 /** The colour templates: the default look in another base and highlight colour. */
@@ -20,6 +21,7 @@ const COLOURS: Record<string, { uiBase: string; uiAccent: string }> = {
   spotify: { uiBase: "#121212", uiAccent: "#1ed760" },
   steam: { uiBase: "#282d35", uiAccent: "#1a9fff" },
   "steam-classic": { uiBase: "#4c5844", uiAccent: "#beab58" },
+  wurlmon: { uiBase: "#f3b9cf", uiAccent: "#ae3761" },
 };
 
 /** What picking a template changes besides the template itself. */
