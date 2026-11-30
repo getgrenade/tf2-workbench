@@ -1160,6 +1160,7 @@ export function createViewTab(els: Els) {
     const settings: UnusualSettings = { ...chosen, ...(own.length ? { items: own } : {}),
       ...(weaponEffect && e.held && !e.weaponHidden ? { weaponEffect, weaponItem: e.held.id, weaponSuffix: e.held.particleSuffix ?? "" } : {}) };
     e.unusualError = "";
+    if (viewer.firstPersonActor === e.actor) void refreshViewmodel(); // (the first-person weapon's effect too)
     try { await viewer.setUnusuals(e.actor, settings, restart); }
     catch (err) {
       if (e.unusuals === chosen) e.unusualError = `Could not preview effects: ${String(err)}`;
@@ -1608,7 +1609,7 @@ export function createViewTab(els: Els) {
   const vm = (() => {
     const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
     return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
-      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "" };
+      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true };
   })();
   let armsModels: string[] = [];
   let vmRowSync = () => {};
@@ -1670,11 +1671,12 @@ export function createViewTab(els: Els) {
     v.viewmodelOn = vm.on;
     v.viewmodelFov = vm.fov;
     const e = vmEntity();
-    if (!e || !vm.on) return;
+    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
     const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null]);
-    if (key === vm.key && !force) return;
+    // (the same arms and weapon: only what goes on the weapon may have changed)
+    if (key === vm.key && !force) { await vmExtras(e, held, vm.token); return; }
     vm.key = key;
     const token = ++vm.token;
     const profile = held ? await getWeaponProfile(held.id, cls, e.team).catch(() => null) : null;
@@ -1689,20 +1691,11 @@ export function createViewTab(els: Els) {
       const actor = v.viewmodelActor();
       actor.setSkin(e.team);
       v.setViewmodelModel(data, materials);
-      // the weapon on the arms (bonemerged, as on the character), unless the arms are its own model
-      const list: CosmeticSpec[] = [];
-      const weaponPath = held && (info?.attached ?? true) ? itemModelFor(held, cls, 0) : null;
-      if (weaponPath) {
-        let w = models.get(weaponPath);
-        if (!w) { w = parsePayload(await loadModel(weaponPath)); models.set(weaponPath, w); }
-        const skin = itemSkinFor(held!, e.team, 0) ?? e.team;
-        await ensureMaterials(w, skin);
-        list.push({ data: w, paint: null, skin, clip: null, itemId: held!.id, weapon: true });
-      }
+      // the weapon on the arms, with what goes with it (see vmExtras)
+      vm.extrasKey = "";
+      vm.attached = info?.attached ?? true;
+      await vmExtras(e, held, token);
       if (token !== vm.token) return;
-      actor.setCosmetics(list);
-      // its war paint, as on the character
-      actor.setHeldSkin(held && e.warPaintSkin && e.warPaintSkin.key === warPaintKey(e) ? e.warPaintSkin.tex : null);
       vm.info = info;
       vm.hands = hands;
       // the hands' sequences in the Animation panel's state of their own; the weapon drawn
@@ -1715,6 +1708,49 @@ export function createViewTab(els: Els) {
     } catch (err) {
       console.error("viewmodel", hands, err);
     }
+  }
+  /**
+   * The weapon on the viewmodel's arms (bonemerged, as on the character), unless the arms are its own model, with everything it has on
+   * the character: its extra models (attachments), its Festivizer's lights, its war paint, its killstreak sheen and its unusual effect.
+   * Made again only when one of them changed.
+   */
+  async function vmExtras(e: Entity, held: ItemInfo | null, token: number) {
+    const v = viewer;
+    if (!v) return;
+    const cls = gameClassOf(e.cls);
+    const k = held ? e.killstreaks?.get(held.id) : undefined;
+    const effect = held ? e.weaponUnusuals?.get(held.id) : undefined;
+    const festive = !!held && !!e.festive?.has(held.id);
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown]);
+    if (key === vm.extrasKey) return;
+    vm.extrasKey = key;
+    const load = async (path: string, skin: number) => {
+      let d = models.get(path);
+      if (!d) { d = parsePayload(await loadModel(path)); models.set(path, d); }
+      await ensureMaterials(d, skin < d.skinCount ? skin : 0);
+      return d;
+    };
+    const list: CosmeticSpec[] = [];
+    try {
+      const weaponPath = held && vm.attached ? itemModelFor(held, cls, 0) : null;
+      if (held && weaponPath) {
+        const skin = itemSkinFor(held, e.team, 0) ?? e.team;
+        list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
+        for (const extra of held.extraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
+        if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
+      }
+    } catch (err) {
+      console.error("viewmodel weapon", err);
+    }
+    if (token !== vm.token) return;
+    const actor = v.viewmodelActor();
+    actor.setCosmetics(list);
+    actor.setHeldSkin(held && e.warPaintSkin && e.warPaintSkin.key === warPaintKey(e) ? e.warPaintSkin.tex : null);
+    const tint = k ? sheenTint(k.sheen, e.team) : null;
+    actor.setSheen(tint && k && held ? { tint, index: /australium/i.test(held.name) ? 1 : 0, wait: sheenWait(k), ...(k.speed ? { speed: k.speed } : {}) } : null);
+    // its unusual effect, while the hands show (the effects are not tied to the model's being drawn)
+    if (effect && held && v.viewmodelShown) await v.setUnusuals(actor, { ...blankUnusuals(), weaponEffect: effect, weaponItem: held.id, weaponSuffix: held.particleSuffix ?? "" }).catch(() => {});
+    else v.clearViewmodelEffects();
   }
   /**
    * A sequence of the hands picked in the Animation panel comes with a weapon that plays it, as a character's do: the activity it is of
@@ -3056,6 +3092,7 @@ export function createViewTab(els: Els) {
         // in first person the animation panel shows the hands' animations (and their settings above them); back to the character's after
         viewer.onViewmodelShown = (shown) => {
           vmRowSync();
+          void refreshViewmodel(); // (its weapon's effect on or off with it)
           if (shown) anim.show(vmAnim, viewer!.viewmodelActor());
           else if (selected) anim.show(selected.anim, selected.actor);
         };
@@ -4107,6 +4144,7 @@ export function createViewTab(els: Els) {
     const k = weapon ? e.killstreaks?.get(weapon.id) : undefined;
     const tint = k ? sheenTint(k.sheen, e.team) : null;
     e.actor.setSheen(tint && k ? { tint, index: /australium/i.test(weapon!.name) ? 1 : 0, wait: sheenWait(k), ...(k.speed ? { speed: k.speed } : {}) } : null);
+    if (viewer?.firstPersonActor === e.actor) void refreshViewmodel(); // (and the first-person weapon's)
   }
   /** Whether a weapon can have a killstreak: a weapon of a slot that fires or swings (not a taunt, a PDA, a watch or a building). */
   const canKillstreak = (w: ItemInfo | null | undefined) => !!w && ["primary", "secondary", "melee"].includes(w.slot);
