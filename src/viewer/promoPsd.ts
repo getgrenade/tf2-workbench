@@ -104,7 +104,7 @@ async function typeLayer(l: PromoLayer, t: TextSpec, k = 1): Promise<Layer> {
       text: t.text.replace(/\n/g, "\r"),
       transform: [c, s, -s, c, x, y],
       shapeType: "point",
-      style: { font: { name: PSD_FONT[t.font] ?? "ArialMT" }, fontSize: size, fillColor: rgb(t.color), fauxBold: t.weight >= 800, autoLeading: false, leading: lh },
+      style: { font: { name: PSD_FONT[t.font] ?? (t.font.startsWith("sys:") ? t.font.slice(4).replace(/\s+/g, "") : "ArialMT") }, fontSize: size, fillColor: rgb(t.color), fauxBold: t.weight >= 800, autoLeading: false, leading: lh },
       paragraphStyle: { justification: t.align },
     },
   };

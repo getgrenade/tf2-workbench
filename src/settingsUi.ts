@@ -5,7 +5,7 @@ import { appVersion, checkForUpdates, RELEASES_PAGE } from "./updates";
 import { loadSettings, onSettingsChange, settings as currentSettings, updateSetting, updateSettings } from "./settingsStore";
 import { DEFAULT_ACCENT, DEFAULT_BASE, normaliseAccent, normaliseBase } from "./theme";
 import { SYSTEM_FONT, UI_FONTS } from "./uiFont";
-import { listSystemFonts } from "./api";
+import { addSystemFonts } from "./systemFonts";
 import { templateSettings, UI_TEMPLATES } from "./uiTemplate";
 import { createHotkeysSection } from "./hotkeysUi";
 import { createRigSettings } from "./rig/rigSettings";
@@ -177,10 +177,8 @@ export async function createSettingsUi(root: HTMLElement) {
   function fontRow(): HTMLElement {
     const select = document.createElement("select");
     for (const f of UI_FONTS) select.add(new Option(f.label, f.id));
-    // then every font installed on the computer, each shown in itself
-    const installed = document.createElement("optgroup");
-    installed.label = "Installed fonts";
-    select.append(installed);
+    // then every font installed on the computer, each shown in itself (read the first time the menu is about to open)
+    const installed = addSystemFonts(select, (family) => SYSTEM_FONT + family, () => sync());
     const sync = () => {
       const id = currentSettings().uiFont;
       if (id.startsWith(SYSTEM_FONT) && ![...select.options].some((o) => o.value === id)) {
@@ -190,15 +188,6 @@ export async function createSettingsUi(root: HTMLElement) {
       }
       select.value = [...select.options].some((o) => o.value === id) ? id : "";
     };
-    void listSystemFonts().then((families) => {
-      for (const family of families) {
-        if ([...installed.children].some((o) => (o as HTMLOptionElement).value === SYSTEM_FONT + family)) continue;
-        const o = new Option(family, SYSTEM_FONT + family);
-        o.style.fontFamily = `"${family.replace(/["\\]/g, "")}"`;
-        installed.append(o);
-      }
-      sync();
-    }).catch(() => {});
     select.onchange = async () => {
       settings = { ...settings, uiFont: select.value };
       try { await updateSetting("uiFont", select.value); } catch (e) { failed(e); }

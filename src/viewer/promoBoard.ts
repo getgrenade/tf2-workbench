@@ -20,6 +20,7 @@ import { listSkies, skyLabel } from "./skybox";
 import { openTextureBrowser, overlayImage } from "./promoOverlay";
 import type { ShotEnv } from "./promo";
 import type { RimLightState } from "./rimLight";
+import { addSystemFonts } from "../systemFonts";
 import { DEFAULT_CHART, DEFAULT_GLOW, DEFAULT_STROKE, DEFAULT_TEXT, TEXT_FONTS, layerPivot, layerRect, turnPoint, measureContent, opaqueRect, loadBackdropPictures, randomBackdrop, refreshText, textLayer, type ChartCellRect, renderPicture, type Backdrop, type BoardLook, type PromoLayer, type PromoPicture, type ShotSpec } from "./promo";
 
 export interface BoardHost {
@@ -2622,6 +2623,9 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     field(layerBox, "Says", area);
     const font = document.createElement("select");
     for (const [path, label] of TEXT_FONTS) font.add(new Option(label, path));
+    // then every font installed on the computer (read the first time the menu is about to open); one the text has from before is listed already
+    const installed = addSystemFonts(font, (family) => `sys:${family}`);
+    if (t.font.startsWith("sys:") && ![...font.options].some((o) => o.value === t.font)) installed.append(new Option(t.font.slice(4), t.font));
     font.value = t.font;
     font.onchange = () => { setAll((x) => (x.font = font.value)); changed(); };
     field(layerBox, "Font", font);
