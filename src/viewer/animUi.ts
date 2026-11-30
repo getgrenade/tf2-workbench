@@ -105,15 +105,15 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   let rebakeTimer: number | undefined;
   let scrubbing = false;
 
-  // --- the list's tabs: Animation (the game's sequences), Taunt, Pose (the program's and AndyO's poses, the competitive win and lose) ---
+  // --- the list's tabs: Gameplay (the game's sequences), Taunt (with the Secondrate Sorcery, not named a taunt), Pose (the program's and AndyO's poses, the competitive win and lose, the class select menu's) ---
   type AnimTab = "animation" | "taunt" | "pose";
   const tabOf = (s: { name: string; unofficial?: boolean; special?: string }): AnimTab =>
-    s.unofficial || s.special || /^competitive_/i.test(s.name) ? "pose" : /taunt/i.test(s.name) ? "taunt" : "animation";
+    s.unofficial || s.special || /^(competitive_|selectionmenu_)/i.test(s.name) ? "pose" : /taunt|secondrate_sorcery/i.test(s.name) ? "taunt" : "animation";
   let tab: AnimTab = "animation";
   try { const saved = localStorage.getItem("tf2workbench.animTab"); if (saved === "taunt" || saved === "pose") tab = saved; } catch { /* the first */ }
   const tabBar = document.createElement("div");
   tabBar.className = "slotBtns animTabs";
-  const tabButtons = ([["animation", "Animation"], ["taunt", "Taunt"], ["pose", "Pose"]] as const).map(([id, label]) => {
+  const tabButtons = ([["animation", "Gameplay"], ["taunt", "Taunt"], ["pose", "Pose"]] as const).map(([id, label]) => {
     const b = document.createElement("button");
     b.textContent = label;
     b.onclick = () => {
