@@ -344,6 +344,10 @@ export interface ItemInfo {
   particles?: { effect?: number; system?: string; attachment?: string }[];
   /** Medals and badges (thousands of tournament / community medals); hidden by default in the browser. */
   medal: boolean;
+  /** Worn only at Halloween or a full moon. */
+  halloween?: boolean;
+  /** Seen only in Pyroland (the Rainblower, the Lollichop, Balloonicorn). */
+  pyroland?: boolean;
   /** Definition quality (`unique`, `vintage`, `selfmade`, ...), lowercase. */
   quality: string;
   /** The localized item type ("Hat", "Cosmetic Robot") and description, as the backpack shows them. */
@@ -453,12 +457,12 @@ export function itemImageFor(item: ItemInfo, style = 0): string | null {
 }
 
 /**
- * The browser category of a loadout slot: the action items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the
- * Grappling Hook) and the PDAs, sappers, toolboxes and the disguise kit are all "utility" (the "Action" tab).
+ * The browser category of a loadout slot: the PDAs, sappers, toolboxes and the disguise kit are all "pda" (the PDA tab); the action
+ * items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the Grappling Hook) "action".
  */
-export type WeaponCategory = "primary" | "secondary" | "melee" | "utility";
+export type WeaponCategory = "primary" | "secondary" | "melee" | "pda" | "action";
 export function weaponCategory(slot: string): WeaponCategory {
-  return slot === "pda" || slot === "pda2" || slot === "building" || slot === "action" ? "utility" : (slot as WeaponCategory);
+  return slot === "pda" || slot === "pda2" || slot === "building" ? "pda" : (slot as WeaponCategory);
 }
 
 /** The loadout slot of an item for a class (`primary`, `secondary`, `melee`, ...): the per-class override, else its own. */

@@ -5534,8 +5534,8 @@ export function createViewTab(els: Els) {
     for (const slot of PLAY_SLOTS) {
       const stock = bySlot.get(slot)?.filter((w) => w.baseItem);
       if (stock?.length) {
-        // The utility category combines several game slots: prefer the class's main PDA.
-        const rank = (w: ItemInfo) => slot === "utility" ? ["pda", "pda2", "building"].indexOf(slotForClass(w, cls)) : 0;
+        // The PDA category combines several game slots: prefer the class's main PDA.
+        const rank = (w: ItemInfo) => slot === "pda" ? ["pda", "pda2", "building"].indexOf(slotForClass(w, cls)) : 0;
         defaults.set(slot, stock.sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0]);
       }
     }

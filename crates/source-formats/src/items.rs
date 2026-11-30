@@ -112,6 +112,11 @@ pub struct Item {
     pub extra_models: Vec<String>,
     /// `visuals/attached_models_festive`: what a Festivizer adds to the weapon (its string of lights), for the weapons that can be festivized.
     pub festive_models: Vec<String>,
+    /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
+    pub halloween: bool,
+    /// Seen only in Pyroland (`vision_filter_flags` with the Pyro filter: the Rainblower, the Lollichop, Balloonicorn), not the
+    /// Pyrovision Goggles that let one see it.
+    pub pyroland: bool,
     /// Selectable styles in game order (empty for items without any).
     pub styles: Vec<ItemStyle>,
     /// `item_quality` of the definition, lowercase (`unique`, `vintage`, `selfmade`, ...); `unique` when unset.
@@ -606,6 +611,12 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         added: 0,
         extra_models: extra_models(nodes),
         festive_models: festive_models(nodes),
+        halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
+        pyroland: get_str(nodes, "vision_filter_flags").and_then(|v| v.trim().parse::<i64>().ok()).is_some_and(|f| f & 1 != 0)
+            // (or the attribute that says so: "pyrovision only", the Rainblower's; the goggles' is "pyrovision opt in")
+            || ["attributes", "static_attrs"].iter().filter_map(|b| get_block(nodes, b)).flatten().any(|n| {
+                n.key.eq_ignore_ascii_case("pyrovision only DISPLAY ONLY") || n.block().and_then(|b| get_str(b, "attribute_class")).is_some_and(|c| c.eq_ignore_ascii_case("pyrovision_only_display"))
+            }),
         pose_params: get_block(nodes, "visuals")
             .and_then(|v| get_block(v, "player_poseparam"))
             .map(|b| b.iter().filter_map(|n| Some((n.key.to_ascii_lowercase(), n.as_str()?.trim().parse::<f32>().ok()?))).collect())

@@ -3,7 +3,7 @@ import { isRobotOnlyItem } from "./robotItems";
 import { onSettingsChange, settings } from "../settingsStore";
 import { showContextMenu } from "./contextMenu";
 import { itemIcon, trimmedItemIcon } from "./itemIcons";
-import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
+import { createBrowserSort, createBrowserView, createRestrictedToggle, isRestricted, makeTile, setTileImage } from "./browserView";
 import { loadItemDb } from "./itemCatalog";
 import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
 import { itemImageFor, itemUsableBy, newestFirst, slotForClass, weaponCategory, type ItemDb, type ItemInfo } from "./payload";
@@ -61,7 +61,7 @@ const QUALITY_COLOR: Record<string, string> = {
 /** Text made safe to put in HTML. */
 const escapeText = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-const SLOT_ORDER: Record<string, number> = { primary: 0, secondary: 1, melee: 2, utility: 3 };
+const SLOT_ORDER: Record<string, number> = { primary: 0, secondary: 1, melee: 2, pda: 3, action: 4 };
 
 /** Where the "Hide multi-class" switch is kept between sessions. */
 const ONE_CLASS_KEY = "tf2workbench.weaponsOneClass";
@@ -109,7 +109,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const matches = (category === "taunt"
       ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(order)
       : db.weapons
-      .filter((w) => itemUsableBy(w, cls) && weaponCategory(slotForClass(w, cls)) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
+      .filter((w) => itemUsableBy(w, cls) && weaponCategory(slotForClass(w, cls)) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)) && !(restricted.hides() && isRestricted(w)))
             .sort((a, b) => (SLOT_ORDER[weaponCategory(slotForClass(a, cls))] ?? 9) - (SLOT_ORDER[weaponCategory(slotForClass(b, cls))] ?? 9) || order(a, b)));
 
     iconObserver = new IntersectionObserver(
@@ -137,6 +137,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
         name: w.displayName,
         sub: category === "taunt" ? "taunt" : w.worn ? `${slotForClass(w, cls)} · worn` : slotForClass(w, cls),
         edited: editedItems.has(w.id),
+        halloween: w.halloween,
+        pyroland: w.pyroland,
       });
       if (category === "taunt") tile.classList.add("tauntTile");
       tile.onclick = () => pick(w);
@@ -230,6 +232,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
 
   createBrowserView(els.foot, els.list, "weapons");
   const sorter = createBrowserSort(els.foot, "weapons", "alpha", () => render());
+  const restricted = createRestrictedToggle(els.foot, () => render());
   els.search.oninput = render;
   // Hide multi-class: the all-class taunts and the weapons several classes share leave the list
   const oneClassBtn = document.createElement("button");
