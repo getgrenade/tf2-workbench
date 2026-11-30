@@ -116,7 +116,10 @@ export class SourceMaterials {
     const num = (k: string, d: number) => (p[k] !== undefined && !Number.isNaN(Number(p[k])) ? Number(p[k]) : d);
     const black = this.white;
     const cornea = this.texture(m, "cornea");
-    const iris = this.texture(m, "base");
+    // the older Eyes shader: its $basetexture is the white of the eye, its $iris the pupil over it
+    const classic = m.shader === "eyes";
+    const iris = classic ? this.texture(m, "iris") : this.texture(m, "base");
+    const sclera = classic ? this.texture(m, "base") : null;
     const ao = this.texture(m, "ao");
     const warp = this.texture(m, "warp");
     const cube = this.cubemap(m);
@@ -130,6 +133,8 @@ export class SourceMaterials {
         tCornea: { value: cornea ?? black },
         tIris: { value: iris ?? black },
         tAO: { value: ao ?? black },
+        uClassic: { value: classic },
+        tSclera: { value: sclera ?? black },
         tWarp: { value: warp ?? black },
         tCube: { value: cube ?? this.emptyCube },
         uHasWarp: { value: !!warp },
@@ -153,7 +158,7 @@ export class SourceMaterials {
    * the eyeball's own constants. Shared materials are never disposed (their textures are cached anyway).
    */
   material(m: MaterialData | null, eye?: EyeballData, paint: Rgb | null = null, fx?: MaterialEffects, skin?: THREE.Texture | null): THREE.ShaderMaterial {
-    if (m && eye && m.shader === "eyerefract") return this.makeMaterial(m, eye, paint);
+    if (m && eye && (m.shader === "eyerefract" || m.shader === "eyes")) return this.makeMaterial(m, eye, paint);
     const key = `${m?.path ?? ""}|${paint ? paint.join(",") : ""}${fx ? `|${JSON.stringify(fx)}` : ""}${skin ? `|skin:${skin.uuid}` : ""}`;
     let mat = this.cache.get(key);
     if (!mat) {
@@ -256,7 +261,7 @@ export class SourceMaterials {
   /** Builds the Source-style material for a VMT (or a flat gray fallback). */
   /** `skin`: a base texture in place of the material's own (a war-painted weapon's, see warPaintCompositor.ts). */
   makeMaterial(m: MaterialData | null, eye?: EyeballData, paint: Rgb | null = null, fx?: MaterialEffects, skin?: THREE.Texture | null): THREE.ShaderMaterial {
-    if (m && eye && m.shader === "eyerefract") return this.makeEyeMaterial(m, eye);
+    if (m && eye && (m.shader === "eyerefract" || m.shader === "eyes")) return this.makeEyeMaterial(m, eye);
     const p = m?.params ?? {};
     // the engine reads a switch as a whole number (GetIntValue): "$phong" ".5" is 0, off
     const flag = (k: string) => Math.trunc(Number(p[k] ?? 0)) !== 0;
