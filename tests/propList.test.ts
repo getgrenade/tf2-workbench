@@ -1,7 +1,7 @@
 // Run with: node --test "tests/*.test.ts"
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterProps, parsePropPaths, propFolders, propLabel } from "../src/props/propList.ts";
+import { filterProps, parsePropPaths, propFolders, propLabel, subfolders } from "../src/props/propList.ts";
 
 const files = [
   "models/props_c17/barrel001.mdl", "models/props_c17/barrel001.vvd", "models/props_c17/barrel001.dx90.vtx",
@@ -92,4 +92,14 @@ test("the games of one install are listed together or one by one", async () => {
   const { gameMatches } = await import("../src/props/propList.ts");
   assert.ok(gameMatches("custom:Source SDK Base 2013 Singleplayer · Half-Life 2: Episode One", "install:Source SDK Base 2013 Singleplayer"));
   assert.ok(!gameMatches("custom:Team Fortress 2 Classified", "install:Source SDK Base 2013 Singleplayer"));
+});
+
+test("every model can be listed, and a folder's own subfolders are what the explorer shows", () => {
+  const files = ["models/props_2fort/a.mdl", "models/player/scout.mdl", "models/weapons/c_models/c_bat.mdl", "models/weapons/w_models/w_bat.mdl", "models/error.mdl"];
+  assert.deepEqual(parsePropPaths(files).map((e) => e.cls), ["props_2fort/a"]);
+  const all = parsePropPaths(files, true);
+  assert.equal(all.length, 5);
+  assert.deepEqual(subfolders(all, "").map((f) => f.path), ["player", "props_2fort", "weapons"]);
+  assert.deepEqual(subfolders(all, "weapons").map((f) => [f.name, f.count]), [["c_models", 1], ["w_models", 1]]);
+  assert.deepEqual(subfolders(all, "weapons/c_models"), []);
 });

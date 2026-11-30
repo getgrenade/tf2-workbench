@@ -1227,6 +1227,8 @@ div.setRow:hover { background: none; }
 .propFolder { flex: none; text-align: left; border: 0; background: transparent; color: var(--dim); padding: 2px 8px; font-size: var(--ui-fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: var(--ui-radius); }
 .propFolder:hover { color: var(--fg); background: var(--ui-accent-soft); }
 .propFolder.on { color: var(--fg); background: var(--ui-accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.propBack { color: var(--fg); }
+.propHere { flex: none; padding: 2px 8px 4px; font-size: var(--ui-fs-small); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
 .propGrid { flex: 1; min-width: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--ui-radius); background: var(--bg); display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--ui-2); padding: 3px; align-content: start; }
 .propTile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px; border: 1px solid transparent; border-radius: var(--ui-radius); cursor: grab; user-select: none; }
 .propTile:hover { background: var(--ui-accent-soft); }
