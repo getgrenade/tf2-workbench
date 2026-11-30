@@ -24,8 +24,8 @@ export interface PropEntry {
 /** A file the catalogue is made of: its path, and the game it comes from when that is known. */
 export type PropFile = string | { path: string; game?: string };
 
-/** The catalogue of a file list: the `.mdl` files of the prop folders, by folder and then name. */
-export function parsePropPaths(files: readonly PropFile[]): PropEntry[] {
+/** The catalogue of a file list: the `.mdl` files of the prop folders (with `everything`, every model there is), by folder and then name. */
+export function parsePropPaths(files: readonly PropFile[], everything = false): PropEntry[] {
   const out: PropEntry[] = [];
   const seen = new Set<string>();
   for (const file of files) {
@@ -38,7 +38,7 @@ export function parsePropPaths(files: readonly PropFile[]): PropEntry[] {
     // the game's props are those of its prop folders; whatever is in a folder the user mounted is a prop, if it is in a folder of its own
     // (a model straight in models/ would be taken for a class)
     const custom = game.startsWith("custom:");
-    if (custom ? !below.includes("/") : !PROP_ROOTS.some((r) => lower.startsWith(r))) continue;
+    if (!everything && (custom ? !below.includes("/") : !PROP_ROOTS.some((r) => lower.startsWith(r)))) continue;
     if (seen.has(lower)) continue;
     seen.add(lower);
     const at = below.lastIndexOf("/");
@@ -73,6 +73,12 @@ export function propFolders(entries: readonly PropEntry[]): PropFolder[] {
   return [...counts]
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([path, count]) => ({ path, name: path.slice(path.lastIndexOf("/") + 1), depth: path.split("/").length - 1, count }));
+}
+
+/** The folders straight inside one (`""`: the top ones), with the number of props in each and below. */
+export function subfolders(entries: readonly PropEntry[], folder: string): PropFolder[] {
+  const depth = folder ? folder.split("/").length : 0;
+  return propFolders(entries).filter((f) => f.depth === depth && (folder === "" || f.path.startsWith(`${folder}/`)));
 }
 
 /**
