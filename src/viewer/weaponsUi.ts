@@ -3,7 +3,7 @@ import { isRobotOnlyItem } from "./robotItems";
 import { onSettingsChange, settings } from "../settingsStore";
 import { showContextMenu } from "./contextMenu";
 import { itemIcon, trimmedItemIcon } from "./itemIcons";
-import { createBrowserSort, createBrowserView, createRestrictedFilter, makeTile, setTileImage } from "./browserView";
+import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
 import { loadItemDb } from "./itemCatalog";
 import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
 import { itemImageFor, itemUsableBy, newestFirst, slotForClass, weaponCategory, type ItemDb, type ItemInfo } from "./payload";
@@ -107,9 +107,9 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const order = sorter.order() === "newest" ? newestFirst : (a: ItemInfo, b: ItemInfo) => a.displayName.localeCompare(b.displayName);
     const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w)) && (!q || w.displayName.toLowerCase().includes(q) || w.name.toLowerCase().includes(q));
     const matches = (category === "taunt"
-      ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t) && restricted.shows(t)).sort(order)
+      ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(order)
       : db.weapons
-      .filter((w) => itemUsableBy(w, cls) && weaponCategory(slotForClass(w, cls)) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)) && restricted.shows(w))
+      .filter((w) => itemUsableBy(w, cls) && weaponCategory(slotForClass(w, cls)) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
             .sort((a, b) => (SLOT_ORDER[weaponCategory(slotForClass(a, cls))] ?? 9) - (SLOT_ORDER[weaponCategory(slotForClass(b, cls))] ?? 9) || order(a, b)));
 
     iconObserver = new IntersectionObserver(
@@ -232,7 +232,6 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
 
   createBrowserView(els.foot, els.list, "weapons");
   const sorter = createBrowserSort(els.foot, "weapons", "alpha", () => render());
-  const restricted = createRestrictedFilter(els.foot, () => render());
   els.search.oninput = render;
   // Hide multi-class: the all-class taunts and the weapons several classes share leave the list
   const oneClassBtn = document.createElement("button");
