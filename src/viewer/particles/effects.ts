@@ -4,7 +4,7 @@ import { loadDefinitions, loadUnusualCatalog, loadParticleMaterial, loadParticle
 import { ParticleDraw } from "./render";
 import { ParticleRopeDraw } from "./rope";
 import { ParticleSimulation, validateDefinitions, type ModelSample, type ParticleQueries } from "./simulation";
-import { NativeSimulation } from "./native";
+import { NativeSimulation, nativeControlPoint } from "./native";
 import { SOURCE_TO_VIEWER } from "../animator";
 
 const TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -82,6 +82,8 @@ export class ActorEffects {
         if (!id && !selected && !lane.system) continue;
         const hat = kind === "hat" ? actor.particleCosmetic(lane.item) : null;
         const hatModel = hat ? await loadParticleModel(hat.path) : null;
+        // a weapon's effect needs the weapon: without it (another class, nothing held) it would play from the character's root or head
+        if (lane.weapon && !hatModel) continue;
         // a chosen effect is of its kind's list; an item's own effect is found by its id alone (some are filed among the taunt effects),
         // or by the name of its system
         const config = lane.weapon ? catalog.find((e) => e.id === selected && e.kind === "weapon")
@@ -113,17 +115,18 @@ export class ActorEffects {
           sampleModel: (random, scale, bias) => sampleHitbox(actor, model, random, scale, bias),
         };
         // Keep the visually confirmed Arctic backend; new effects use Valve's complete operator set.
-        // (a weapon's effect runs along the weapon: its control points 1 to 5 at the unusual_1..unusual_5 attachments, as the schema says)
+        // (a weapon's effect runs along the weapon: its control points 1 to 5 at the unusual_1..unusual_5 attachments, as the schema says,
+        // turned as they are: the game attaches them with their orientation (PATTACH_POINT_FOLLOW), and the glows thrown from control point 1
+        // go in the directions of its own axes)
         const second = new THREE.Matrix4();
         const points: number[] = [];
         if (lane.weapon) for (let k = 1; k <= 5 && hatModel?.attachments.some((a) => a.name.toLowerCase() === `unusual_${k}`); k++) points.push(k);
         const target = points.length ? () => points.flatMap((k) => {
           hatControlPoint(actor, lane.item, hat, hatModel, `unusual_${k}`, rootBoneFallback, second);
-          const at = effect.world ? effect.inWorld(second) : second;
-          return [at.elements[12], at.elements[13], at.elements[14]];
+          return nativeControlPoint(effect.world ? effect.inWorld(second) : second);
         }) : () => [];
         const native = !(settings.arctic && !selected && kind === "taunt")
-          ? await NativeSimulation.create(definitions, queries.controlPoint, onError, file, root, () => nativeHitboxes(actor, model, effect.world ? effect.toWorld : undefined), "refire" in config ? config.refire : 0, [], lane.colors ?? [], 1, () => [], target, () => (effect.world ? floor() : null), (273 + seed) >>> 0) : null;
+          ? await NativeSimulation.create(definitions, queries.controlPoint, onError, file, root, () => nativeHitboxes(actor, model, effect.world ? effect.toWorld : undefined), "refire" in config ? config.refire : 0, [], lane.colors ?? [], 1, () => [], target, () => (effect.world ? floor() : null), (273 + seed) >>> 0, points.length > 0) : null;
         if (native && id === "silver") effect.nativeSilver = true;
         if (!native) validateDefinitions(definitions, root);
         const sim = native ?? new ParticleSimulation(definitions.get(root)!, definitions, queries, ((selected ?? ("id" in config ? config.id : id === "silver" ? 273 : 3141)) + seed) >>> 0);

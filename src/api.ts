@@ -120,8 +120,9 @@ export interface NativeParticleNode {
 export const resetNativeParticles = () => invoke<number>("native_particle_reset");
 export const startNativeParticles = (cp: number[], generation: number, file: string, system: string, boxes: number[][] = [], refire = 0, slots = 1, seed = 273) =>
   invoke<{ handle: number; nodes: NativeParticleNode[] } | null>("native_particle_start", { cp, generation, file, system, boxes, refire, slots, seed });
-export const stepNativeParticles = (handle: number, ticks: number, cp: number[], boxes: number[][] = [], action = 0, flame: number[] = [], colors: number[] = [], instances: number[][] = [], target: number[] = [], floor: number | null = null) =>
-  invoke<ArrayBuffer>("native_particle_step", { handle, ticks, cp, boxes, action, flame, colors, instances, target, floor });
+/** `oriented`: the control points after the first are twelve numbers each (as `cp`: with their orientation), not positions. */
+export const stepNativeParticles = (handle: number, ticks: number, cp: number[], boxes: number[][] = [], action = 0, flame: number[] = [], colors: number[] = [], instances: number[][] = [], target: number[] = [], floor: number | null = null, oriented = false) =>
+  invoke<ArrayBuffer>("native_particle_step", { handle, ticks, cp, boxes, action, flame, colors, instances, target, floor, oriented });
 export interface ProjectileProfile {
   kind: "rocket" | "grenade" | "energy" | "syringe" | "sticky" | "cannon" | "arrow" | "jar" | "cleaver" | "plate";
   model: string; trail: string; speed: number; gravity: number; lifetime: number; spin: boolean; team: number;

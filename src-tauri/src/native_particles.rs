@@ -33,6 +33,8 @@ enum Frame { Json(Vec<NativeNode>), Binary(Vec<u8>) }
 struct Helper {
     /// The floor of the viewer (z in the space of the control points) that the helper's world traces hit, if there is one.
     floor: Option<f64>,
+    /// Whether the control points after the first come with their orientation (twelve numbers each, as the first) rather than as positions.
+    oriented: bool,
     child: Child,
     input: ChildStdin,
     frames: mpsc::Receiver<Result<Frame, String>>,
@@ -109,7 +111,7 @@ impl Helper {
                 }
             }
         });
-        Ok(Self { floor: None, child, input, frames })
+        Ok(Self { floor: None, oriented: false, child, input, frames })
     }
 
     fn frame(&self, timeout: Duration) -> Result<Vec<NativeNode>, String> {
@@ -151,7 +153,8 @@ impl Helper {
         self.frame_binary(Duration::from_secs(3))
     }
     fn send_step(&mut self,ticks:u32,cp:&[f64;12],boxes:&[[f64;18]],action:u32,flame:&[f64],colors:&[f64],instances:&[Vec<f64>],target:&[f64],binary:bool)->Result<(),String> {
-        if target.len()>15 || target.len()%3!=0 || target.iter().any(|v|!v.is_finite()) {return Err("Invalid beam target".into());}
+        let stride = if self.oriented { 12 } else { 3 };
+        if target.len()>stride*5 || target.len()%stride!=0 || target.iter().any(|v|!v.is_finite()) {return Err("Invalid beam target".into());}
         if instances.len()>32 || instances.iter().any(|row| row.len()!=13 || row.iter().any(|v| !v.is_finite()) || ![0.,1.,2.,3.].contains(&row[12])) {return Err("Invalid projectile particle instances".into());}
         if (!colors.is_empty() && colors.len()!=6) || colors.iter().any(|v| !v.is_finite() || *v<0. || *v>1.) { return Err("Invalid particle colors".into()); }
         if (!flame.is_empty() && flame.len()!=10) || flame.iter().any(|v|!v.is_finite() || v.abs()>100000.) {return Err("Invalid flame manager settings".into());}
@@ -169,7 +172,9 @@ impl Helper {
         for value in colors {line.push(' ');line.push_str(&value.to_string());}
         line.push(' '); line.push_str(&instances.len().to_string());
         for value in instances.iter().flatten() {line.push(' ');line.push_str(&value.to_string());}
-        line.push(' ');line.push_str(&target.len().to_string());for value in target {line.push(' ');line.push_str(&value.to_string());}
+        // (with their orientation: the count is sent negative)
+        let count = if self.oriented && !target.is_empty() { -(target.len() as i64) } else { target.len() as i64 };
+        line.push(' ');line.push_str(&count.to_string());for value in target {line.push(' ');line.push_str(&value.to_string());}
         match self.floor { Some(z) if z.is_finite() => {line.push_str(" 1 ");line.push_str(&z.to_string());} _ => line.push_str(" 0") }
         line.push_str(if binary { " 1" } else { " 0" });
         writeln!(self.input, "{line}").and_then(|_| self.input.flush()).map_err(|e| e.to_string())
@@ -302,13 +307,14 @@ pub async fn native_particle_start(app: tauri::AppHandle, state: State<'_, AppSt
 
 #[tauri::command]
 pub async fn native_particle_step(native: State<'_, NativeParticles>, handle: u64, ticks: u32,
-    cp: [f64; 12], boxes: Vec<[f64; 18]>, action: Option<u32>, flame: Option<Vec<f64>>, colors: Option<Vec<f64>>, instances: Option<Vec<Vec<f64>>>,target:Option<Vec<f64>>,floor:Option<f64>) -> Result<tauri::ipc::Response, String> {
+    cp: [f64; 12], boxes: Vec<[f64; 18]>, action: Option<u32>, flame: Option<Vec<f64>>, colors: Option<Vec<f64>>, instances: Option<Vec<Vec<f64>>>,target:Option<Vec<f64>>,floor:Option<f64>,oriented:Option<bool>) -> Result<tauri::ipc::Response, String> {
     let pool = native.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let helper = pool.lock().map_err(|e| e.to_string())?.helpers.get(&handle).cloned().ok_or("Native effect has been removed")?;
         let result = {
             let mut helper = helper.lock().map_err(|e| e.to_string())?;
             helper.floor = floor;
+            helper.oriented = oriented.unwrap_or(false);
             helper.step_target_binary(ticks, &cp, &boxes, action.unwrap_or(0), &flame.unwrap_or_default(), &colors.unwrap_or_default(), &instances.unwrap_or_default(),&target.unwrap_or_default())
         };
         if result.is_err() { pool.lock().map_err(|e| e.to_string())?.helpers.remove(&handle); }

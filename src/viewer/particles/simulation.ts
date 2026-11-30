@@ -71,8 +71,10 @@ export interface ParticleRenderSource {
 }
 
 /** How far ahead of its state a particle is drawn: its step of the last tick, in proportion to `lead` (not for one that jumped). */
-export function leadOffset(p: RenderParticle, lead: number, stepTime: number, out: THREE.Vector3): THREE.Vector3 {
-  if (!(lead > 0) || !p.previous || !(stepTime > 0)) return out.set(0, 0, 0);
+export function leadOffset(p: RenderParticle, lead: number, stepTime: number, out: THREE.Vector3, age = Infinity): THREE.Vector3 {
+  // (one born in the last step: its previous position is where it was placed from, not a motion. A sphere initializer on another control
+  // point than the first, as a weapon unusual effect's glows, leaves the distance between the two points in it: 7.5 units a tick)
+  if (!(lead > 0) || !p.previous || !(stepTime > 0) || age < stepTime * 1.5) return out.set(0, 0, 0);
   out.copy(p.position).sub(p.previous);
   // a step of more than a few thousand units a second was a placement (a birth, a teleport), not a motion
   return out.lengthSq() > (stepTime * 3000) ** 2 ? out.set(0, 0, 0) : out.multiplyScalar(lead / stepTime);

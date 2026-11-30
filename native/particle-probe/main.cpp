@@ -521,10 +521,22 @@ int main(int argc, char** argv) {
                 if(command==1 || command==3) {started[i]=true;if(command==3 || slots==1) instance->Restart();instance->StartEmission();}
                 if(command==2) instance->StopEmission(false,false,true);
             }
-            // control points 1.. (a beam's target; a weapon unusual effect's unusual_1..unusual_5 attachments): three floats each
-            int targetCount=0;input>>targetCount;if(targetCount<0 || targetCount>15 || targetCount%3) return 18;
-            float target[15]{};for(int i=0;i<targetCount;i++) if(!(input>>target[i]) || !std::isfinite(target[i])) return 18;
-            for(int k=0;k<targetCount/3;k++) for(auto* instance:instances) instance->SetControlPoint(1+k,Vector(target[k*3],target[k*3+1],target[k*3+2]));
+            // control points 1.. (a beam's target; a weapon unusual effect's unusual_1..unusual_5 attachments): three floats each (a
+            // position), or, when the count is negative, twelve each (forward, right, up, position, as control point 0): the game attaches a
+            // weapon's to its attachments with their orientation, which initializers in local space (a bias, an offset) are turned by
+            int targetCount=0;input>>targetCount;
+            const bool oriented=targetCount<0;if(oriented) targetCount=-targetCount;
+            const int stride=oriented?12:3;
+            if(targetCount>stride*5 || targetCount%stride) return 18;
+            float target[60]{};for(int i=0;i<targetCount;i++) if(!(input>>target[i]) || !std::isfinite(target[i])) return 18;
+            for(int k=0;k<targetCount/stride;k++) {
+                const float* t=target+k*stride;
+                for(auto* instance:instances) {
+                    if(!oriented) {instance->SetControlPoint(1+k,Vector(t[0],t[1],t[2]));continue;}
+                    instance->SetControlPoint(1+k,Vector(t[9],t[10],t[11]));
+                    instance->SetControlPointOrientation(1+k,Vector(t[0],t[1],t[2]),Vector(t[3],t[4],t[5]),Vector(t[6],t[7],t[8]));
+                }
+            }
             // The floor of the viewer, when the caller has one (older callers send nothing).
             int floorCount=0;input>>floorCount;if(floorCount!=0 && floorCount!=1) floorCount=0;
             float floorValue=0;if(floorCount && (!(input>>floorValue) || !std::isfinite(floorValue))) return 18;

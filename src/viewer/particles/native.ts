@@ -87,7 +87,7 @@ export class NativeSimulation {
   private constructor(private readonly handle: number, private readonly nodes: NativeRenderNode[],
     private readonly cp: () => THREE.Matrix4, private readonly boxes: () => number[][],
     private readonly onError: (error: unknown) => void, private readonly flame: number[], private readonly colors: number[], private readonly instances: () => number[][],private readonly target:()=>number[],
-    private readonly floor: () => number | null) {}
+    private readonly floor: () => number | null, private readonly oriented: boolean) {}
 
   static async create(definitions: Map<string, ParticleDefinition>, cp: () => THREE.Matrix4,
     onError: (error: unknown) => void, file = "particles/smissmas2022_unusuals.pcf", system = "unusual_sheetmusic_silver_parent",
@@ -95,7 +95,9 @@ export class NativeSimulation {
     /** The height of the floor in the space of the control points: what the world traces of the effect (Collision via traces) hit. */
     floor: () => number | null = () => null,
     /** The random seed of the collections: the same seed, control points and ticks give the same particles every time. */
-    seed = 273): Promise<NativeSimulation | null> {
+    seed = 273,
+    /** The control points after the first come with their orientation (`target` gives twelve numbers each, as nativeControlPoint). */
+    oriented = false): Promise<NativeSimulation | null> {
     // A webview reload has no reliable async unload callback. Reap its helpers before starting new ones.
     documentGeneration ??= resetNativeParticles().catch((error) => { documentGeneration = null; throw error; });
     const generation = await documentGeneration;
@@ -107,7 +109,7 @@ export class NativeSimulation {
     if (target().length > 3 && multiPoints !== true) {
       if (multiPoints === undefined) {
         try {
-          await stepNativeParticles(start.handle, 0, nativeControlPoint(cp()), boxes(), 0, flame, colors, instances(), target(), floor());
+          await stepNativeParticles(start.handle, 0, nativeControlPoint(cp()), boxes(), 0, flame, colors, instances(), target(), floor(), oriented);
           multiPoints = true;
         } catch (error) {
           multiPoints = false;
@@ -117,7 +119,8 @@ export class NativeSimulation {
           if (!start) return null;
         }
       }
-      if (multiPoints === false) points = () => target().slice(0, 3);
+      // (an older helper: control point 1's position alone)
+      if (multiPoints === false) { points = oriented ? () => target().slice(9, 12) : () => target().slice(0, 3); oriented = false; }
     }
     try {
       const nodes = start.nodes.map((frame) => {
@@ -125,7 +128,7 @@ export class NativeSimulation {
         if (!definition) throw new Error(`Native particle system missing from PCF: ${frame.name}`);
         const node = new NativeRenderNode(definition, frame.capacity); node.apply(frame); return node;
       });
-      return new NativeSimulation(start.handle, nodes, cp, boxes, onError, flame, colors, instances, points, floor);
+      return new NativeSimulation(start.handle, nodes, cp, boxes, onError, flame, colors, instances, points, floor, oriented);
     } catch (error) { await stopNativeParticles(start!.handle); throw error; }
   }
 
@@ -138,7 +141,7 @@ export class NativeSimulation {
     if (this.inFlight || (!this.ticks && !this.commands.length)) return;
     const action = this.commands.shift() ?? 0;
     const ticks = this.ticks; this.ticks = 0; this.inFlight = true;
-    void stepNativeParticles(this.handle, ticks, nativeControlPoint(this.cp()), this.boxes(), action, this.flame, this.colors, this.instances(),this.target(),this.floor()).then((buffer) => {
+    void stepNativeParticles(this.handle, ticks, nativeControlPoint(this.cp()), this.boxes(), action, this.flame, this.colors, this.instances(), this.target(), this.floor(), this.oriented).then((buffer) => {
       if (this.disposed) return;
       const frames = decodeNativeFrame(buffer);
       if (frames.length !== this.nodes.length) throw new Error("Native particle graph changed unexpectedly");
@@ -161,7 +164,7 @@ export class NativeSimulation {
       ticks -= n;
       this.inFlight = true;
       try {
-        const frames = decodeNativeFrame(await stepNativeParticles(this.handle, n, nativeControlPoint(this.cp()), this.boxes(), 0, this.flame, this.colors, this.instances(), this.target(), this.floor()));
+        const frames = decodeNativeFrame(await stepNativeParticles(this.handle, n, nativeControlPoint(this.cp()), this.boxes(), 0, this.flame, this.colors, this.instances(), this.target(), this.floor(), this.oriented));
         if (this.disposed) return;
         if (frames.length !== this.nodes.length) throw new Error("Native particle graph changed unexpectedly");
         for (let i = 0; i < frames.length; ++i) this.nodes[i].applyBinary(frames[i]);

@@ -1153,7 +1153,8 @@ export function createViewTab(els: Els) {
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
       ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
     const chosen = e.unusuals;
-    const weaponEffect = e.held ? e.weaponUnusuals?.get(e.held.id) : undefined;
+    // (only while that weapon is in the hands of this class: after a class change it is gone, and its effect with it)
+    const weaponEffect = e.held && itemUsableBy(e.held, gameClassOf(e.cls)) && e.actor.particleCosmetic(e.held.id) ? e.weaponUnusuals?.get(e.held.id) : undefined;
     const settings: UnusualSettings = { ...chosen, ...(own.length ? { items: own } : {}),
       ...(weaponEffect && e.held && !e.weaponHidden ? { weaponEffect, weaponItem: e.held.id, weaponSuffix: e.held.particleSuffix ?? "" } : {}) };
     e.unusualError = "";

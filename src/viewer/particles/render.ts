@@ -234,10 +234,11 @@ export class ParticleDraw {
     for (let i = 0; i < count; i++) {
       const p = particles[i], age = sim.time + lead - p.born;
       // drawn where it is by now: its state, and the way it was going for as long as the state is behind the clock of the view
-      leadOffset(p, lead, dt, this.ahead).add(p.position);
+      const newborn = sim.time - p.born < dt * 1.5;
+      leadOffset(p, lead, dt, this.ahead, sim.time - p.born).add(p.position);
       particleDepthPosition(this.ahead, cameraLocal, depthBias, renderPosition);
       this.position.setXYZ(i, renderPosition.x, renderPosition.y, renderPosition.z);
-      if (p.previous) displacement.copy(p.position).sub(p.previous); else displacement.set(0, 0, 0);
+      if (p.previous && !newborn) displacement.copy(p.position).sub(p.previous); else displacement.set(0, 0, 0);
       let roll = p.rotation;
       if (rotate && p.previous) {
         const d = displacement;
