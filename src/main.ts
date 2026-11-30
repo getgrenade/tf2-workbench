@@ -109,7 +109,7 @@ app.innerHTML = `
             <label class="slider" title="How strongly the mist glows when you look toward the main light: shafts of haze">Light glow <output></output><input type="range" id="fogShafts" min="0" max="1" step="0.01" value="0.6" /></label>
             <label class="slider" title="0: smooth. 2 and more: the mist's thickness in flat steps, a cel-shaded fog">Cel bands <output></output><input type="range" id="fogBands" min="0" max="8" step="1" value="0" /></label>
           </div>
-          <div class="dim hint">The fog button on a character's row in the list keeps it clear of the fog.</div>
+          
         </section>
         <section class="lightCol" data-effect="ao" hidden>
           <h3>Ambient occlusion <button id="aoReset" title="Reset the occlusion settings">Reset</button></h3>
@@ -131,7 +131,7 @@ app.innerHTML = `
           <label class="slider">Spread <output></output><input type="range" id="rimSoftness" min="0" max="1" step=".01" value=".65" /></label>
           <label class="slider" title="Higher cutoff gives a thinner painted band">Line cutoff <output></output><input type="range" id="rimCutoff" min=".01" max=".99" step=".01" value=".25" /></label>
           <label class="slider" title="Zero gives a crisp edge with pixel antialiasing">Edge softness <output></output><input type="range" id="rimEdgeSoftness" min="0" max=".5" step=".01" value="0" /></label>
-          <div class="dim hint">Follows the viewport or active camera. 0° right, 90° top, ±180° left. Included in screenshots.</div>
+          
         </section>
       </div>
       <div id="camerasPane" class="camerasPane" hidden></div>
@@ -271,7 +271,7 @@ app.innerHTML = `
         <div class="row2"><button id="unusualLoadZip" title="Adds an effect from a .zip (a folder tree with particles/*.pcf and the materials it uses). It is kept by the app and shows up in both pickers under Custom effects.">Load custom effect (.zip)…</button></div>
         <div id="unusualCustom" class="particleCustom"></div>
         <div id="unusualCatalog" class="dim hint">Loading the installed unusual catalog…</div>
-      <div class="dim hint">Effects load from installed TF2. New previews use Source simulation; game lighting and world collisions may differ.</div>
+      
         <div class="row2"><button id="unusualRestart">Restart effects</button></div>
         <div id="unusualStatus" class="dim hint" role="status"></div>
       </div>

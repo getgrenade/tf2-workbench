@@ -149,7 +149,7 @@ export function createHotkeysSection(): HTMLElement {
   function refresh() {
     const layout = currentLayout();
     layoutSelect.value = layout?.id ?? "custom";
-    layoutHint.textContent = layout?.hint ?? "Some of the tool keys or mouse buttons are set by hand.";
+    layoutHint.textContent = layout?.hint ?? "Custom";
     const changed = hotkeyOverrides();
     for (const def of HOTKEYS as readonly HotkeyDef[]) {
       const entry = cards.get(def.id)!;
