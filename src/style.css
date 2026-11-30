@@ -1866,4 +1866,4 @@ select optgroup { color: var(--fg); font-style: normal; }
 .tileMarks { position: absolute; top: 2px; left: 2px; display: flex; gap: 1px; pointer-events: auto; }
 .tileMarks img { width: 15px; height: 15px; object-fit: contain; filter: drop-shadow(0 1px 0 #000); }
 .itemlist[data-view="list"] .tileMarks { top: 50%; transform: translateY(-50%); left: auto; right: 36px; }
-.hideRestricted { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
+select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }

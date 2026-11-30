@@ -428,7 +428,7 @@ fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     }
     // the other canteens: their two skins are two of its looks (an imported item has two skins at most: they stand for its styles)
     if styles.is_empty() && class == "tf_powerup_bottle" && !model.is_empty() {
-        styles = (0..2).map(|k| ItemStyle { skin_red: Some(k), skin_blu: Some(k), ..plain(&format!("Style {}", k + 1)) }).collect();
+        styles = ["Default", "Charged"].into_iter().enumerate().map(|(k, name)| ItemStyle { skin_red: Some(k as i32), skin_blu: Some(k as i32), ..plain(name) }).collect();
     }
     if class == "tf_wearable_campaign_item" && styles.len() == 4 && styles.iter().all(|s| s.name.is_empty()) {
         for (s, name) in styles.iter_mut().zip(["Default", "Bronze", "Silver", "Gold"]) { s.name = name.to_string(); }

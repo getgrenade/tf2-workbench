@@ -176,23 +176,25 @@ const HALLOWEEN_ICON = new URL("../assets/halloween.webp", import.meta.url).href
 const PYROLAND_ICON = new URL("../assets/pyroland.webp", import.meta.url).href;
 export const isRestricted = (item: { halloween?: boolean; pyroland?: boolean }) => !!(item.halloween || item.pyroland);
 
-/** The "Hide restricted" switch of a list (Halloween and Pyroland items left out), kept between sessions; one setting for every list. */
-export function createRestrictedToggle(host: HTMLElement, changed: () => void) {
-  const key = "tf2workbench.browser.hideRestricted";
-  const label = document.createElement("label");
-  label.className = "hideRestricted";
-  label.title = "Leave out the items only worn at Halloween or a full moon, and those only seen in Pyroland";
-  const box = document.createElement("input");
-  box.type = "checkbox";
-  try { box.checked = localStorage.getItem(key) === "1"; } catch { /* off */ }
-  label.append(box, " Hide restricted");
-  box.onchange = () => {
-    try { localStorage.setItem(key, box.checked ? "1" : "0"); } catch { /* not kept */ }
-    for (const other of document.querySelectorAll<HTMLInputElement>(".hideRestricted input")) other.checked = box.checked;
+/**
+ * The restricted items' filter of a list (Halloween and Pyroland items): all, without them, or only them; kept between sessions, one
+ * setting for every list. `shows(item)` says whether an item passes it.
+ */
+export function createRestrictedFilter(host: HTMLElement, changed: () => void) {
+  const key = "tf2workbench.browser.restricted";
+  const select = document.createElement("select");
+  select.className = "restrictedFilter";
+  select.title = "The items only worn at Halloween or a full moon, and those only seen in Pyroland";
+  for (const [value, label] of [["all", "Restricted: include"], ["hide", "Restricted: hide"], ["only", "Restricted: only"]]) select.add(new Option(label, value));
+  try { select.value = localStorage.getItem(key) ?? "all"; } catch { /* all */ }
+  if (!select.value) select.value = "all";
+  select.onchange = () => {
+    try { localStorage.setItem(key, select.value); } catch { /* not kept */ }
+    for (const other of document.querySelectorAll<HTMLSelectElement>("select.restrictedFilter")) other.value = select.value;
     changed();
   };
-  host.append(label);
-  return { hides: () => box.checked };
+  host.append(select);
+  return { shows: (item: { halloween?: boolean; pyroland?: boolean }) => select.value === "all" || (select.value === "only") === isRestricted(item) };
 }
 
 export function makeTile(opts: { title: string; quality: string; on: boolean; name: string; sub: string; paintable?: boolean; edited?: boolean; halloween?: boolean; pyroland?: boolean }): HTMLElement {
