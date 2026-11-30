@@ -600,6 +600,16 @@ export class Viewer {
   private groupEditId = 0;
   private entityModal: { mode: "translate" | "rotate" | "scale"; axis: "x" | "y" | "z" | null; pointer: { x: number; y: number }; position: THREE.Vector3; yaw: number; scale: THREE.Vector3; plane: THREE.Plane; hit: THREE.Vector3; screen: THREE.Vector2; angle: number; placed: boolean; grouped: boolean } | null = null;
   private readonly entityPivot = new THREE.Object3D();
+  /**
+   * The character gizmo's drag in progress (which of its gizmos), and while Shift is held during it, where on the ground the character was
+   * grabbed (its offset from the point of the ground under the pointer): see snapDragToGround.
+   */
+  private entityDrag: { role: string; control: TransformControls; grab: THREE.Vector3 | null } | null = null;
+  private shiftHeld = false;
+  /**
+   * The mouse move (Shift + W) on the ground: Shift let go after it began, then held again (`ready`); where it was grabbed, as for the gizmo.
+   */
+  private modalGround: { ready: boolean; grab: THREE.Vector3 | null } = { ready: false, grab: null };
   private gizmoActor: Actor | null = null;
   /** Other selected characters that move with the one the gizmo is on (they keep their own turn and scale). */
   private gizmoFollowers: Actor[] = [];
@@ -1617,26 +1627,83 @@ void main() {
     this.entityScale = set.controls.scale!;
     this.entityView = set.controls.view!;
     this.entityViewMove = set.controls.viewMove!;
-    set.on("dragging-changed", (_role, _control, e) => {
+    set.on("dragging-changed", (role, control, e) => {
       this.controls.enabled = !e.value;
+      this.entityDrag = e.value ? { role, control, grab: null } : null;
       if (e.value && this.gizmoActor) {
         this.beginEntityEdit(this.gizmoActor);
         this.beginGroupDrag();
       } else if (!e.value) { this.groupDrag = null; this.finishEntityEdit(true); this.frame(false); }
     });
-    set.on("objectChange", () => {
-      const a = this.gizmoActor;
-      if (!a) return;
-      // whatever the gizmos did to the pivot (move, any of the three rings, the ring about the line of sight, scale) is the character's placement
-      if (this.groupDrag) { this.applyGroupDrag(this.groupDrag); return; }
-      const turn = new THREE.Euler().setFromQuaternion(this.entityPivot.quaternion, "YXZ");
-      a.setScale(this.entityPivot.scale);
-      a.setPlacement(this.entityPivot.position.x, this.entityPivot.position.y, this.entityPivot.position.z, turn.y);
-      a.setTilt(turn.x, turn.z);
-      this.placed.add(a);
-    });
+    set.on("objectChange", () => this.applyEntityGizmo());
     set.exclusiveDrag(() => this.applyEntityParts());
     this.installEntityHotkeys();
+  }
+
+  /** What the gizmos did to the pivot (move, any of the three rings, the ring about the line of sight, scale) is the character's placement. */
+  private applyEntityGizmo() {
+    const a = this.gizmoActor;
+    if (!a) return;
+    if (this.shiftHeld) this.snapDragToGround();
+    const ground = this.shiftHeld && (this.entityDrag?.role === "move" || this.entityDrag?.role === "viewMove");
+    if (this.groupDrag) { this.applyGroupDrag(this.groupDrag); if (ground) this.groupToGround(this.groupDrag); return; }
+    const turn = new THREE.Euler().setFromQuaternion(this.entityPivot.quaternion, "YXZ");
+    a.setScale(this.entityPivot.scale);
+    a.setPlacement(this.entityPivot.position.x, this.entityPivot.position.y, this.entityPivot.position.z, turn.y);
+    a.setTilt(turn.x, turn.z);
+    this.placed.add(a);
+  }
+
+  /**
+   * Shift held while the move gizmo (its arrows, its planes or its middle ring) is dragged: the move is locked to the ground, as Source
+   * Filmmaker's is. Along the X or the Z arrow the character keeps to its line and its feet follow the floor; any other way it goes where the
+   * pointer meets the ground (held where it was grabbed). The ground is the scene's floor (height 0) without a map, the map's surfaces with one.
+   */
+  private snapDragToGround() {
+    const d = this.entityDrag;
+    if (!d || (d.role !== "move" && d.role !== "viewMove")) return;
+    this.toGround(this.entityPivot.position, d.control.axis === "X" || d.control.axis === "Z", d);
+    this.entityPivot.updateMatrixWorld(true);
+  }
+
+  /**
+   * Puts a point on the ground: along a line (the X or Z axis) only its height changes, its feet following the floor; else it goes where the
+   * pointer meets the ground, held where it was grabbed (`hold.grab`, set the first time).
+   */
+  private toGround(pos: THREE.Vector3, alongLine: boolean, hold: { grab: THREE.Vector3 | null }) {
+    let from = pos.y;
+    if (!alongLine) {
+      const ray = this.rayAt(this.entityPointer.x, this.entityPointer.y);
+      const hit = ray ? this.groundHit(ray.ray) : null;
+      if (hit) {
+        hold.grab ??= new THREE.Vector3(pos.x - hit.x, 0, pos.z - hit.z);
+        pos.x = hit.x + hold.grab.x;
+        pos.z = hit.z + hold.grab.z;
+        from = hit.y;
+      }
+    }
+    pos.y = this.groundUnder(pos.x, from, pos.z);
+  }
+
+  /** A group dragged with Shift held: each character on the ground under it (the lights and cameras stay as the gizmo put them). */
+  private groupToGround(g: NonNullable<Viewer["groupDrag"]>) {
+    for (const m of g.members) m.actor.setPlacement(m.actor.offset.x, this.groundUnder(m.actor.offset.x, m.actor.offset.y, m.actor.offset.z), m.actor.offset.z, m.actor.yaw);
+  }
+
+  /** Where the ground meets a ray of the view: the map's surface it hits, else the scene's floor (height 0); null when it looks away from both. */
+  private groundHit(ray: THREE.Ray): THREE.Vector3 | null {
+    if (this.mapShown) {
+      const hit = this.worldRaycast!(ray.origin, ray.direction, this.camera.far);
+      if (hit) return hit.point.clone();
+    }
+    return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+  }
+
+  /** The height of the ground under a point: the scene's floor (0) without a map; with one, its floor looked for from a step over `y` down. */
+  private groundUnder(x: number, y: number, z: number): number {
+    if (!this.mapShown) return 0;
+    // (a stair's height over where it is: what a step up onto a ledge or a stair can reach, not the ceiling above)
+    return this.groundAt(x, y + 44, z) ?? this.groundAt(x, y + 2000, z) ?? y;
   }
 
   /** The other selected characters, lights and cameras that the gizmo moves, turns and scales with the character it is on; the gizmo sits at their average. */
@@ -1890,6 +1957,23 @@ void main() {
     const dom = this.renderer.domElement;
     dom.addEventListener("pointerenter", () => {this.entityPointer.inside=true;});
     dom.addEventListener("pointerleave", () => {this.entityPointer.inside=false;});
+    // (Shift held or let go during a drag: on the ground at once, or the gizmo's own move again; a new hold grabs the character afresh)
+    const shift=(held:boolean)=>{
+      if(held===this.shiftHeld) return;
+      this.shiftHeld=held;
+      if(this.entityDrag) this.entityDrag.grab=null;
+      if(held&&this.entityDrag) this.applyEntityGizmo();
+      if(this.entityModal) {
+        this.modalGround.grab=null;
+        if(!held) this.modalGround.ready=true;
+        if(this.entityModal.mode==="translate"&&this.modalGround.ready) this.updateEntityModal();
+      }
+    };
+    window.addEventListener("keydown",event=>{if(event.key==="Shift")shift(true);},true);
+    window.addEventListener("keyup",event=>{if(event.key==="Shift")shift(false);},true);
+    window.addEventListener("blur",()=>shift(false));
+    // (before the gizmo's own pointermove: the drag step it makes reads where the pointer is now)
+    dom.addEventListener("pointermove", event => {this.entityPointer.x=event.clientX;this.entityPointer.y=event.clientY;shift(event.shiftKey);},true);
     dom.addEventListener("pointermove", event => {
       this.entityPointer.x=event.clientX;this.entityPointer.y=event.clientY;
       if(this.entityModal) this.updateEntityModal();
@@ -1956,6 +2040,7 @@ void main() {
       const screen=position.clone().project(this.camera),rect=dom.getBoundingClientRect();
       const point=new THREE.Vector2(rect.left+(screen.x+1)*rect.width/2,rect.top+(1-screen.y)*rect.height/2);
       this.entityModal={mode:tool==="move"?"translate":tool,axis:null,pointer:{x:this.entityPointer.x,y:this.entityPointer.y},position,yaw:actor.yaw,scale:actor.scale.clone(),plane,hit:this.entityRayHit(plane)??position.clone(),screen:point,angle:Math.atan2(this.entityPointer.y-point.y,this.entityPointer.x-point.x),placed:this.placed.has(actor),grouped};
+      this.modalGround={ready:false,grab:null};
       this.beginEntityEdit(actor);
       this.controls.enabled=false;event.preventDefault();
     });
@@ -2016,6 +2101,7 @@ void main() {
         const delta=(this.entityRayHit(m.plane)??m.hit).clone().sub(m.hit);
         if(m.axis) for(const key of ["x","y","z"] as const) if(key!==m.axis) delta[key]=0;
         this.entityPivot.position.copy(g.p0).add(delta);
+        if(this.modalOnGround()) this.toGround(this.entityPivot.position,m.axis==="x"||m.axis==="z",this.modalGround);
       } else if(m.mode==="rotate") {
         const angle=Math.atan2(this.entityPointer.y-m.screen.y,this.entityPointer.x-m.screen.x)-m.angle;
         this.entityPivot.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),angle).multiply(g.q0);
@@ -2026,13 +2112,16 @@ void main() {
       }
       this.entityPivot.updateMatrixWorld(true);
       this.applyGroupDrag(g);
+      if(m.mode==="translate"&&this.modalOnGround()) this.groupToGround(g);
       this.frame(false);
       return;
     }
     if(m.mode==="translate") {
       const delta=(this.entityRayHit(m.plane)??m.hit).clone().sub(m.hit);
       if(m.axis) for(const key of ["x","y","z"] as const) if(key!==m.axis) delta[key]=0;
-      const p=m.position.clone().add(delta);a.setPlacement(p.x,p.y,p.z,m.yaw);
+      const p=m.position.clone().add(delta);
+      if(this.modalOnGround()) this.toGround(p,m.axis==="x"||m.axis==="z",this.modalGround);
+      a.setPlacement(p.x,p.y,p.z,m.yaw);
     } else if(m.mode==="rotate") {
       const angle=Math.atan2(this.entityPointer.y-m.screen.y,this.entityPointer.x-m.screen.x)-m.angle;
       a.setPlacement(m.position.x,m.position.y,m.position.z,m.yaw+angle);
@@ -2043,6 +2132,9 @@ void main() {
     }
     this.placed.add(a);this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);this.frame(false);
   }
+
+  /** Whether the mouse move puts the character on the ground now (Shift held again after it began). */
+  private modalOnGround(): boolean { return this.shiftHeld && this.modalGround.ready; }
 
   private finishEntityModal(confirm: boolean) {
     const m=this.entityModal,a=this.gizmoActor;if(!m) return;
