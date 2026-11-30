@@ -4,7 +4,8 @@
 //! The file: a header (its size, an id, the number of solids, a checksum), then each solid as its size and data. A solid's data is
 //! `VPHY` with a version and type and a 20 byte surface header before the compact surface (older files have the surface alone). The
 //! compact surface (48 bytes: mass centre, inertia, radius, size, its ledge tree's offset, three more) is followed by its ledges until
-//! their points: each ledge is its points' offset (from it), a client value, its flags and size, its triangle count and 2 spare bytes,
+//! their points: each ledge is its points' offset (from it), a client value, its flags (the low two bits set for a hull over other
+//! ledges, which is skipped) and size, its triangle count and 2 spare bytes,
 //! then its triangles (an index word and three edges, each edge's low 16 bits its start point). Points are 16 bytes (x, y, z in metres,
 //! the physics engine's axes, and a spare float).
 
@@ -42,7 +43,9 @@ pub fn triangles(b: &[u8]) -> Vec<[[f32; 3]; 3]> {
             }
             let points = (ledge as i64 + points as i64).max(0) as usize;
             stop = stop.min(points);
-            for t in 0..count as usize {
+            // (a ledge with children is the convex hull over others, the ledge tree's, for the physics engine's broad tests: not solid)
+            let hull = u32_at(b, ledge + 8).is_some_and(|flags| flags & 3 != 0);
+            for t in 0..if hull { 0 } else { count as usize } {
                 let tri = ledge + 16 + t * 16;
                 let mut v = [[0.0f32; 3]; 3];
                 let mut ok = true;
