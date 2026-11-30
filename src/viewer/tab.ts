@@ -857,7 +857,8 @@ export function createViewTab(els: Els) {
     }
     // the class select menu's animations come with the weapon of the class's picture there (the Engineer's wrench, the Spy's knife), as the
     // program's own poses do
-    if (/^selectionmenu_/i.test(sequence) && !isBuildingCls(e.cls)) {
+    // (and the competitive win idle with the class's weapon it was made for, wherever it is picked from)
+    if (/^(selectionmenu_|competitive_winnerstate_idle$)/i.test(sequence) && !isBuildingCls(e.cls)) {
       const db = await loadItemDb();
       const weapon = weaponForSequence(db.weapons, sequence, gameClassOf(e.cls));
       if (weapon && weapon.id !== e.held?.id) {
