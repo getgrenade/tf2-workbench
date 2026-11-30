@@ -133,11 +133,10 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .panel select[size] { width: 100%; padding: 2px; font: 11px Consolas, monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
 .panel select[size] option { padding: 1px 4px; }
 /* a pose that is not the game's (an unofficial one shipped with the program) */
-.panel select[size] option.unofficial { color: #e8b04a; }
+
 /* a pose the program adds to a model's list (the TF2 website pose) */
-.panel select[size] option.special { color: #e8b04a; }
-/* (picked, on the highlight: dark text, to be read) */
-.panel select[size] option.unofficial:checked, .panel select[size] option.special:checked { color: #000; }
+
+
 .panel label.inline { display: inline; margin: 0 0 0 4px; }
 .panel input[type="range"] { width: 100%; accent-color: var(--dim); }
 .panel h3 span { display: flex; gap: 4px; }
