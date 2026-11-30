@@ -814,6 +814,9 @@ fn drop_promo_copies(items: &mut Vec<Item>) {
     });
 }
 
+/// An item picture shipped with the program (the frontend's `src/assets/<name>.png`) in place of one of the game's.
+pub const BUILTIN_ICON: &str = "builtin:";
+
 /// The number added to a cosmetic's own for its Pyroland look listed besides it (see `add_pyroland_looks`).
 pub const PYROLAND_LOOK: u32 = 0x4000_0000;
 
@@ -833,6 +836,8 @@ fn add_pyroland_looks(items: &mut Vec<Item>) {
                 styles: Vec::new(),
                 pyroland: true,
                 vision_model: None,
+                // (its own picture, the baby bottles, shipped with the program: the game has none)
+                image: Some(format!("{}baby_bottles", crate::items::BUILTIN_ICON)),
                 ..i.clone()
             })
         })
