@@ -34,6 +34,8 @@ import { layoutChart } from "./chartLayout";
 /** A key (or a mouse button: LMB, RMB) that does something now with the transform tools, as Blender's status bar lists them; `on` while held. */
 export interface TransformHint { keys: string[]; label: string; on?: boolean; before?: string }
 
+const _vmTurn = new THREE.Matrix4();
+
 export interface PaintChartOpts {
   cols: number;
   gapX: number;
@@ -908,6 +910,7 @@ void main() {
       if (this.fly) this.stepFly(dt);
       else if (!this.cameras.active) this.controls.update();
       this.fitNearPlane();
+      this.updateViewmodel(dt);
       this.aimEyesAt(this.camera);
       this.updateLight();
       this.updatePointLight();
@@ -1116,6 +1119,46 @@ void main() {
   }
 
   /** Adds a character next to the existing ones (in the first free slot of the row) and makes it the selected one. */
+  // --- the viewmodel: the first-person arms and weapon, carried by the camera while it looks from a character's eyes ---------------
+  private vmActor: Actor | null = null;
+  /** Shown while a character is followed in first person (and has a viewmodel set). */
+  viewmodelOn = false;
+  /** The viewmodel's field of view (Source's viewmodel_fov: horizontal degrees at 4:3). */
+  viewmodelFov = 54;
+  /** The viewmodel's own character (not one of the scene's: it is in no list), made at first use. */
+  viewmodelActor(): Actor {
+    if (!this.vmActor) {
+      this.vmActor = new Actor(-1, this.context);
+      this.vmActor.rootOverride = new THREE.Matrix4();
+    }
+    return this.vmActor;
+  }
+  /** Loads the arms (or a weapon's own viewmodel) into the viewmodel. */
+  setViewmodelModel(data: ModelData, materials: Map<string, MaterialData | null>) {
+    this.viewmodelActor().setModel(data, materials);
+  }
+  clearViewmodel() {
+    this.vmActor?.clear();
+  }
+  /** The followed character in first person, whose eyes the viewmodel is at (null: none). */
+  get firstPersonActor(): Actor | null { return this.followed?.mode === "first" ? this.followed.actor : null; }
+  /** Carries the viewmodel with the camera (at its eye, turned as it looks) and moves its animation on. */
+  private updateViewmodel(dt: number) {
+    const a = this.vmActor;
+    if (!a || !a.hasModel) return;
+    const shown = this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active;
+    a.setFirstPersonHidden(!shown);
+    if (!shown) return;
+    this.camera.updateMatrixWorld(true);
+    // drawn with the view's lens, made to look as it would through its own (narrower) one: squeezed across the view by as much
+    const vertical = (deg: number) => 2 * Math.atan(Math.tan((deg * Math.PI) / 360) * 0.75);
+    const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan(vertical(this.viewmodelFov) / 2);
+    // (the model's forward is the view's -z, its left the view's -x: half a turn about the vertical)
+    a.rootOverride!.copy(this.camera.matrixWorld).multiply(_vmTurn.makeScale(-k, k, -1));
+    a.step(dt);
+    a.poseBones();
+  }
+
   addActor(): Actor {
     const actor = new Actor(this.nextId++, this.context);
     const slot = freeSlot(this.slots.values());
@@ -3772,7 +3815,8 @@ void main() {
   private fitNearPlane() {
     const c = this.camera;
     if (this.cameras.active || c.isOrthographicCamera) return;
-    const want = this.fly ? 4 : THREE.MathUtils.clamp(c.position.distanceTo(this.controls.target) / 60, 0.1, 7);
+    // (the viewmodel is right in front of the eyes)
+    const want = this.viewmodelOn && this.firstPersonActor ? 0.5 : this.fly ? 4 : THREE.MathUtils.clamp(c.position.distanceTo(this.controls.target) / 60, 0.1, 7);
     if (Math.abs(c.near - want) <= want * 0.05) return;
     c.near = want;
     c.updateProjectionMatrix();

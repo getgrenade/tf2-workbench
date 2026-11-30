@@ -346,7 +346,15 @@ export class Actor {
   }
 
   /** The root matrix: the placement, and for animated poses (Source space, z up) the conversion to viewer space. */
+  /** A placement in the view that replaces the character's own (a viewmodel, carried by the camera); null: its own. */
+  rootOverride: THREE.Matrix4 | null = null;
+
   private rootMatrix(out: THREE.Matrix4, animated: boolean): THREE.Matrix4 {
+    if (this.rootOverride) {
+      out.copy(this.rootOverride);
+      if (animated) out.multiply(SOURCE_TO_VIEWER);
+      return out;
+    }
     if (animated) out.copy(SOURCE_TO_VIEWER);
     else out.identity();
     out.premultiply(_rootRot.makeScale(this.scale.x, this.scale.y, this.scale.z));

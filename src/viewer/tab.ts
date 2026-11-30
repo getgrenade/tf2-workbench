@@ -26,7 +26,7 @@ import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { createWarPaintUi } from "./warPaintUi";
-import { getWeaponProfile, importEffectZip, removeCustomEffect, type WeaponProfile, type UnusualEffectInfo } from "../api";
+import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, type AnimEvent, type SoundEntry } from "../api";
@@ -1425,6 +1425,7 @@ export function createViewTab(els: Els) {
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     e.actor.setCosmetics(list);
     e.actor.setProp(prop);
+    if (viewer?.firstPersonActor === e.actor) void refreshViewmodel(); // (the weapon in the first-person hands follows)
     syncSheen(e, forced ?? weapon);
     if (e === selected) refreshKillstreak();
     if (e === compilerTarget) void bakeCompilerVisDev();
@@ -1596,6 +1597,123 @@ export function createViewTab(els: Els) {
 
   const sequenceClips = new Map<string, Promise<ClipData | null>>();
   /** A model's own sequence by name, baked (null when it has none of that name): the looping parts an NPC carries, like the Tank's treads. */
+  // --- the first-person viewmodel (#54): the class's arms and the weapon held, at the eyes of the character followed in first person ---
+  const VM_KEY = "tf2workbench.viewmodel";
+  const vm = (() => {
+    const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
+    return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
+      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0 };
+  })();
+  const keepVm = () => { try { localStorage.setItem(VM_KEY, JSON.stringify({ on: vm.on, fov: vm.fov, arms: vm.arms })); } catch { /* not kept */ } };
+  /** The character the view follows in first person (the one whose hands show). */
+  const vmEntity = () => { const a = viewer?.firstPersonActor; return a ? entities.find((x) => x.actor === a && !isBuildingCls(x.cls)) ?? null : null; };
+  /** Puts the followed character's arms and weapon into the viewmodel (again only when something it shows changed). */
+  async function refreshViewmodel(force = false) {
+    const v = viewer;
+    if (!v) return;
+    v.viewmodelOn = vm.on;
+    v.viewmodelFov = vm.fov;
+    const e = vmEntity();
+    if (!e || !vm.on) return;
+    const cls = gameClassOf(e.cls);
+    const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
+    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null]);
+    if (key === vm.key && !force) return;
+    vm.key = key;
+    const token = ++vm.token;
+    const profile = held ? await getWeaponProfile(held.id, cls, e.team).catch(() => null) : null;
+    if (token !== vm.token) return;
+    const info = profile?.viewmodel ?? null;
+    const hands = vm.arms[cls] ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
+    try {
+      let data = models.get(hands);
+      if (!data) { data = parsePayload(await loadModel(hands)); models.set(hands, data); }
+      await ensureMaterials(data, e.team);
+      if (token !== vm.token) return;
+      const actor = v.viewmodelActor();
+      actor.setSkin(e.team);
+      v.setViewmodelModel(data, materials);
+      // the weapon on the arms (bonemerged, as on the character), unless the arms are its own model
+      const list: CosmeticSpec[] = [];
+      const weaponPath = held && (info?.attached ?? true) ? itemModelFor(held, cls, 0) : null;
+      if (weaponPath) {
+        let w = models.get(weaponPath);
+        if (!w) { w = parsePayload(await loadModel(weaponPath)); models.set(weaponPath, w); }
+        const skin = itemSkinFor(held!, e.team, 0) ?? e.team;
+        await ensureMaterials(w, skin);
+        list.push({ data: w, paint: null, skin, clip: null, itemId: held!.id, weapon: true });
+      }
+      if (token !== vm.token) return;
+      actor.setCosmetics(list);
+      vm.info = info;
+      vm.hands = hands;
+      await viewmodelPlay("draw");
+    } catch (err) {
+      console.error("viewmodel", hands, err);
+    }
+  }
+  /** The viewmodel plays an action of its weapon once, then idles (a reload's start runs into its loop, an inspection holds a while). */
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect") {
+    const v = viewer, info = vm.info;
+    if (!v || !vm.hands) return;
+    const seqs = info?.sequences ?? {};
+    const name = action === "inspect" ? seqs.inspectStart : seqs[action];
+    const token = vm.token;
+    const idle = async () => {
+      const clip = seqs.idle ? await cosmeticSequenceClip(vm.hands, seqs.idle.toLowerCase()) : null;
+      if (token !== vm.token) return;
+      const a = v.viewmodelActor();
+      a.playback.loopAll = true;
+      a.setClip(clip);
+      a.playback.playing = true;
+    };
+    clearTimeout(vm.timer);
+    if (!name) { await idle(); return; }
+    const clip = await cosmeticSequenceClip(vm.hands, name.toLowerCase());
+    if (token !== vm.token) return;
+    if (!clip) { await idle(); return; }
+    const a = v.viewmodelActor();
+    a.playback.loopAll = false;
+    a.setClip(clip);
+    a.playback.time = 0;
+    a.playback.playing = true;
+    const seconds = Math.max(0.05, (clip.frames - 1) / Math.max(1, clip.fps));
+    const next = action === "inspect" ? "inspectHold" : action === "reloadStart" ? "reload" : null;
+    vm.timer = window.setTimeout(() => {
+      if (token !== vm.token) return;
+      if (next === "inspectHold" && seqs.inspectIdle) {
+        void cosmeticSequenceClip(vm.hands, seqs.inspectIdle.toLowerCase()).then((hold) => {
+          if (token !== vm.token || !hold) return void idle();
+          a.playback.loopAll = true; a.setClip(hold); a.playback.playing = true;
+          vm.timer = window.setTimeout(() => void viewmodelPlay("inspectEnd"), 2500);
+        });
+      } else void idle();
+    }, seconds * 1000);
+  }
+  /** The Hands menu of the follow chip: shown or not, an action to play, its field of view, and the arms model (the class's, or another). */
+  function viewmodelMenu(): MenuItem[] {
+    const e = vmEntity();
+    const cls = e ? gameClassOf(e.cls) : "";
+    const seqs = vm.info?.sequences ?? {};
+    const act = (label: string, action: Parameters<typeof viewmodelPlay>[0], has: boolean) => ({ label, disabled: !has || !vm.on, run: () => void viewmodelPlay(action) });
+    const armsList = (filter: (p: string) => boolean) => armsModels.filter(filter).map((p) => ({ label: p.replace(/^models\//, "").replace(/\.mdl$/, ""), checked: vm.arms[cls] === p, run: () => { vm.arms[cls] = p; keepVm(); void refreshViewmodel(true); } }));
+    if (!armsModels.length) void listModels().then((all) => { armsModels = all.map((m) => m.path).filter((p) => /_arms\.mdl$|\/v_models\//i.test(p)).sort(); }).catch(() => {});
+    return [
+      { label: "Show hands", checked: vm.on, run: () => { vm.on = !vm.on; keepVm(); if (viewer) viewer.viewmodelOn = vm.on; void refreshViewmodel(true); } },
+      act("Draw", "draw", !!seqs.draw), act("Fire", "fire", !!seqs.fire), act("Alt fire", "fire2", !!seqs.fire2),
+      act("Reload", seqs.reloadStart ? "reloadStart" : "reload", !!(seqs.reload || seqs.reloadStart)), act("Inspect", "inspect", !!seqs.inspectStart),
+      { label: "Field of view", hint: `${vm.fov}°`, separator: true, children: [54, 60, 70, 80, 90].map((f) => ({ label: `${f}°`, hint: f === 54 ? "default" : undefined, checked: vm.fov === f, run: () => { vm.fov = f; keepVm(); if (viewer) viewer.viewmodelFov = f; } })) },
+      { label: "Arms model", hint: vm.arms[cls] ? vm.arms[cls].split("/").pop() : "default", disabled: !e, children: [
+        { label: "Class default", checked: !vm.arms[cls], run: () => { delete vm.arms[cls]; keepVm(); void refreshViewmodel(true); } },
+        ...(armsModels.length ? [
+          { label: "Arms", separator: true, children: armsList((p) => /_arms\.mdl$/i.test(p)) },
+          { label: "Old viewmodels", children: armsList((p) => /\/v_models\//i.test(p)) },
+        ] : [{ label: "Reading the models…", disabled: true }]),
+      ] },
+    ];
+  }
+  let armsModels: string[] = [];
+
   async function cosmeticSequenceClip(path: string, name: string): Promise<ClipData | null> {
     const key = `${path}|${name}`;
     let clip = sequenceClips.get(key);
@@ -2879,10 +2997,14 @@ export function createViewTab(els: Els) {
         followChip.querySelector<HTMLButtonElement>(".followStop")!.onclick = () => viewer?.stopFollowing();
         const modeBtn = followChip.querySelector<HTMLButtonElement>(".followMode")!;
         modeBtn.onclick = () => viewer?.setFollowMode(nextFollowMode(viewer.following?.mode));
+        const handsBtn = followChip.querySelector<HTMLButtonElement>(".followHands")!;
+        handsBtn.onclick = () => openMenu(handsBtn, viewmodelMenu());
         viewer.onFollowChange = (actor, mode) => {
           const e = actor ? entities.find((x) => x.actor === actor) : null;
           // (only in Play mode: outside it, following is the view's own business, with the outliner's label for it)
-          followChip.hidden = !e || !play;
+          followChip.hidden = !e || (!play && mode !== "first");
+          handsBtn.hidden = mode !== "first";
+          void refreshViewmodel();
           if (e) followChip.querySelector(".followName")!.textContent = e.name || classLabelOf(e.cls);
           modeBtn.textContent = mode === "first" ? "First person" : mode === "behind" ? "Behind" : "Static";
           // (the field of view slider: the camera behind a character has its own, the view's comes back after it)
@@ -5614,6 +5736,7 @@ export function createViewTab(els: Els) {
       heldSlot: () => heldSlotOf(e),
       switchSlot: takeWeapon,
       weaponProfile: () => e.held ? profiles.get(e.held.id) ?? null : null,
+      onViewmodel: (action) => { if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action); },
       weaponReady: () => weaponReady,
       isDamaged:()=>v.isDamaged(e.actor),
       onDamage:(action,direction)=>{
