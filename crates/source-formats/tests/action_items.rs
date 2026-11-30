@@ -41,6 +41,11 @@ fn restricted_items() {
     println!("{:?}", all.iter().filter(|i| i.halloween).take(5).map(|i| i.name.as_str()).collect::<Vec<_>>());
     assert!(by("The Rainblower").pyroland && by("The Lollichop").pyroland);
     assert!(!by("Pyrovision Goggles").pyroland && !by("Pyrovision Goggles").halloween);
+    // the cosmetics that turn into a baby bottle in Pyroland have that look listed besides them
+    for name in ["Jingle Belt", "A Whiff of the Old Brimstone", "Captain's Cocktails"] {
+        let look = db.items.iter().find(|i| i.display_name == format!("{name} (Pyroland)")).unwrap_or_else(|| panic!("{name} (Pyroland)"));
+        assert!(look.pyroland && look.model.as_deref().is_some_and(|m| m.contains("mtp_bottle")), "{name}");
+    }
     let (h, p) = (all.iter().filter(|i| i.halloween).count(), all.iter().filter(|i| i.pyroland).count());
     println!("halloween {h}, pyroland {p}");
     assert!(h > 100 && p > 5 && p < 60);
