@@ -390,6 +390,9 @@ struct SeqJson {
     /// An unofficial pose with a ball in the other hand (the Sandman's; the Wrap Assassin's ornament in its place).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     ball: bool,
+    /// What an unofficial pose holds in the other hand (the Engineer's toolbox), an item id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -421,11 +424,11 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden || set.is_held_set(s.index), activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), unofficial: set.is_unofficial(s.index), weapon: None, worn: Vec::new(), note: set.unofficial_note(s.index), ball: false } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden || set.is_held_set(s.index), activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), unofficial: set.is_unofficial(s.index), weapon: None, worn: Vec::new(), note: set.unofficial_note(s.index), ball: false, left: None } })
             // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
             .chain(set.pose_holds().into_iter().enumerate().map(|(k, (hold, seq))| {
                 let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
-                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, unofficial: true, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball }
+                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, unofficial: true, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball, left: hold.left }
             }))
             .collect(),
         pose_params: set

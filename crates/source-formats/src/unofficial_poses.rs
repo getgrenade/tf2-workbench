@@ -84,20 +84,27 @@ pub struct Hold {
     /// The pose has a ball in the other hand (on `weapon_bone_L`): the Sandman's baseball, or the Wrap Assassin's ornament when that is
     /// held in its place.
     pub ball: bool,
+    /// What the pose holds in the other hand (on `weapon_bone_L`): the Engineer's toolbox (28) besides his wrench.
+    pub left: Option<u32>,
 }
 
 const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false }
+    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None }
 }
 
 /// A pose of one of AndyO's sets, for a weapon (as told by Chickenman), listed by the weapon's name (numbered where a class has several).
 const fn andy(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None }
+}
+
+/// A pose of one of AndyO's sets with something in the other hand too (the Engineer's toolbox).
+const fn andy_with(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>, left: u32) -> Hold {
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left) }
 }
 
 /// A pose of the Scout's bat set with the Sandman's ball in his other hand.
 const fn ball(frame: f32, name: &'static str) -> Hold {
-    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true }
+    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None }
 }
 
 /// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
@@ -163,6 +170,16 @@ pub const HOLDS: &[Hold] = &[
     andy("Demoman poses (AndyO)", 5.0, "Claidheamh Mòr pose", Some(327)),
     andy("Demoman poses (AndyO)", 6.0, "Scotsman's Skullcutter pose", Some(172)),
     andy("Demoman poses (AndyO)", 7.0, "Stickybomb Launcher pose", Some(207)),
+    andy("Heavy poses (AndyO)", 0.0, "Minigun pose 1", Some(202)),
+    andy("Heavy poses (AndyO)", 1.0, "Minigun pose 2", Some(202)),
+    andy("Heavy poses (AndyO)", 2.0, "Tomislav pose 1", Some(424)),
+    andy("Heavy poses (AndyO)", 3.0, "Tomislav pose 2", Some(424)),
+    andy("Heavy poses (AndyO)", 4.0, "Minigun pose 3", Some(202)),
+    andy_with("Engineer poses (AndyO)", 0.0, "Wrench and Toolbox pose", Some(197), 28),
+    andy_with("Engineer poses (AndyO)", 2.0, "Shotgun and Toolbox pose", Some(199), 28),
+    andy("Engineer poses (AndyO)", 9.0, "Pistol pose", Some(209)),
+    andy("Engineer shotgun poses (AndyO)", 0.0, "Shotgun pose", Some(199)),
+    andy("Engineer shotgun poses (AndyO)", 1.0, "Widowmaker pose", Some(527)),
     andy("Soldier rocket launcher pose (AndyO)", 15.0, "Rocket Launcher pose 1", Some(205)),
     andy("Soldier shotgun pose (AndyO)", 15.0, "Shotgun pose 1", Some(199)),
     andy("Soldier shotgun pose (AndyO)", 50.0, "Righteous Bison pose", Some(442)),
