@@ -91,6 +91,8 @@ export interface CosmeticSpec {
   buildPose?: "down";
   /** The item this model belongs to (what a click on it picks). */
   itemId?: number;
+  /** A model without any of the class's bones held at this one (its root follows it): a ball in a pose's hand, on `weapon_bone_L`. */
+  followBone?: string;
   /** The weapon the character holds. */
   weapon?: boolean;
   /** One material every mesh of the model is drawn with, in either team (an item's `material_override`: the Golden Wrench's gold). */
@@ -1041,7 +1043,7 @@ export class Actor {
     this.boneAims.clear(); // the worn items changed; any hand-aim/override no longer refers to a bone that is on
     this.boneOverride.clear();
     const classIndex = new Map(this.classData.bones.map((b, i) => [b.name.toLowerCase(), i]));
-    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose }] of list.entries()) {
+    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose, followBone }] of list.entries()) {
       let weaponFrame: ReturnType<typeof sheenFrame> | undefined;
       const rig = new Rig(data.bones);
       const bones = data.bones.map((info) => {
@@ -1057,6 +1059,9 @@ export class Actor {
         return p < 0 ? w.clone() : rig.bindWorld[p].clone().invert().multiply(w);
       });
       const map = data.bones.map((b) => classIndex.get(b.name.toLowerCase()) ?? -1);
+      // (a model held at a bone: its roots that no class bone matches follow that bone)
+      const follow = followBone ? classIndex.get(followBone.toLowerCase()) : undefined;
+      if (follow !== undefined) data.bones.forEach((b, i) => { if (b.parent < 0 && map[i] < 0) map[i] = follow; });
       // Jiggle bones that are not merged into the class skeleton are simulated; merged ones follow the class bone.
       const jiggles = data.bones.map((b, i) => (b.jiggle && map[i] < 0 ? new JiggleBone(b.jiggle) : null));
       let own: Playback | null = null;

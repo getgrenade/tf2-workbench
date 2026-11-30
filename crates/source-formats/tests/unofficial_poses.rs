@@ -19,18 +19,18 @@ fn war_poses_are_new_sequences_and_held_poses() {
         assert!(set.is_unofficial(war.index));
         assert!(seqs.iter().filter(|s| !set.is_unofficial(s.index)).all(|s| s.index < war.index));
         // its poses, each its own and different from the others
-        let holds = set.pose_holds();
+        let holds: Vec<_> = set.pose_holds().into_iter().filter(|h| !h.0.sequence.contains("AndyO")).collect();
         assert_eq!(holds.iter().map(|h| h.0.name.to_string()).collect::<Vec<_>>(), (1..=count).map(|n| format!("{label} {n}")).collect::<Vec<_>>());
         assert!(holds.iter().all(|h| h.1 == war.index));
         let clip = set.bake(war.index, &set.default_pose_params());
         let poses: Vec<Vec<f32>> = holds.iter().map(|h| clip.hold(h.0.frame).quat).collect();
         let apart = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
         for i in 0..poses.len() { for j in i + 1..poses.len() { assert!(apart(&poses[i], &poses[j]) > 0.05, "{class}: poses {} and {} are the same", i + 1, j + 1); } }
-        assert_eq!(clip.hold(6).frames, 1);
+        assert_eq!(clip.hold(6.0).frames, 1);
     }
-    // a class without WAR poses has none held on their own
+    // a class without WAR poses has none of them
     let scout = AnimSet::load(&vpk, "models/player/scout.mdl").unwrap();
-    assert!(scout.pose_holds().is_empty());
+    assert!(scout.pose_holds().iter().all(|h| h.0.sequence.contains("AndyO")));
 }
 
 /// AndyO's pose sets come as new sequences besides the game's (the game's selectionMenu_StartPose and item_preview stay its own), each
@@ -64,4 +64,31 @@ fn andy_pose_sets_are_new_sequences() {
             assert!(apart > 0.05, "{name} is its own pose, not the game's");
         }
     }
+}
+
+/// Every pose of AndyO's sets listed for a weapon is found (its set loads for the class), its frame is in the set, and its weapon is an
+/// item of the game's; a frame between two (2.5) is the pose halfway.
+#[test]
+fn andy_weapon_poses_resolve() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let vpk = VpkSet::open_folder(&tf).expect("tf");
+    let items = source_formats::items::load(&vpk).expect("items");
+    let known: std::collections::HashSet<u32> = items.weapons.iter().chain(items.items.iter()).map(|i| i.id).collect();
+    let mut seen = 0;
+    for class in ["scout", "soldier"] {
+        let set = AnimSet::load(&vpk, &format!("models/player/{class}.mdl")).unwrap();
+        for (hold, seq) in set.pose_holds() {
+            if !hold.sequence.contains("AndyO") { continue; }
+            seen += 1;
+            let clip = set.bake(seq, &set.default_pose_params());
+            assert!(hold.frame <= (clip.frames - 1) as f32, "{}: frame {} of {}", hold.name, hold.frame, clip.frames);
+            if let Some(w) = hold.weapon { assert!(known.contains(&w), "{}: item {w}", hold.name); }
+            if hold.frame.fract() != 0.0 {
+                let (a, b, mid) = (clip.hold(hold.frame.floor()), clip.hold(hold.frame.ceil()), clip.hold(hold.frame));
+                let halfway = mid.pos.iter().zip(a.pos.iter().zip(&b.pos)).all(|(m, (x, y))| (m - (x + y) / 2.0).abs() < 1e-3);
+                assert!(halfway, "{}", hold.name);
+            }
+        }
+    }
+    assert_eq!(seen, 53);
 }

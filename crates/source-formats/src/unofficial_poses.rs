@@ -76,14 +76,28 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
 /// weapon's item id) and wears with it (the Demoman's Chargin' Targe, a shield, is worn).
 pub struct Hold {
     pub sequence: &'static str,
-    pub frame: usize,
+    /// The frame held; between two (2.5), the pose halfway.
+    pub frame: f32,
     pub name: &'static str,
     pub weapon: Option<u32>,
     pub worn: &'static [u32],
+    /// The pose has a ball in the other hand (on `weapon_bone_L`): the Sandman's baseball, or the Wrap Assassin's ornament when that is
+    /// held in its place.
+    pub ball: bool,
 }
 
 const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
-    Hold { sequence, frame, name, weapon, worn }
+    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false }
+}
+
+/// A pose of one of AndyO's sets, for a weapon (as told by Chickenman).
+const fn andy(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>) -> Hold {
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false }
+}
+
+/// A pose of the Scout's bat set with the Sandman's ball in his other hand.
+const fn ball(frame: f32, name: &'static str) -> Hold {
+    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true }
 }
 
 /// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
@@ -99,4 +113,58 @@ pub const HOLDS: &[Hold] = &[
     hold("item_preview_demo", 9, "Demoman WAR pose 2", Some(207), &[]),
     hold("item_preview_demo", 10, "Demoman WAR pose 3", None, &[]),
     hold("item_preview_demo", 11, "Demoman WAR pose 4", None, &[]),
+    // AndyO's sets: the frames that are a weapon's pose (item ids: the stock weapons' upgradeable ones)
+    andy("Scout poses (AndyO)", 0.0, "Scout pose: Bat", Some(190)),
+    andy("Scout poses (AndyO)", 2.0, "Scout pose: Scattergun", Some(200)),
+    andy("Scout poses (AndyO)", 3.0, "Scout pose: Force-a-Nature", Some(45)),
+    andy("Scout poses (AndyO)", 4.0, "Scout pose: Pistol", Some(209)),
+    andy("Scout poses 2 (AndyO)", 0.0, "Scout pose 2: Scattergun", Some(200)),
+    andy("Scout poses 2 (AndyO)", 2.0, "Scout pose 2: Force-a-Nature", Some(45)),
+    andy("Scout bat pose (AndyO)", 6.0, "Scout bat pose: Bat", Some(190)),
+    andy("Scout bat pose (AndyO)", 15.0, "Scout bat pose: Candy Cane", Some(317)),
+    andy("Scout bat pose (AndyO)", 23.0, "Scout bat pose: Batsaber", Some(30667)),
+    andy("Scout bat pose (AndyO)", 30.0, "Scout bat pose: Three-Rune Blade", Some(452)),
+    andy("Scout bat pose (AndyO)", 35.0, "Scout bat pose: Conscientious Objector", Some(474)),
+    andy("Scout bat pose (AndyO)", 40.0, "Scout bat pose: Unarmed Combat", Some(572)),
+    andy("Scout bat pose (AndyO)", 45.0, "Scout bat pose: Fan O'War", Some(355)),
+    andy("Scout bat pose (AndyO)", 50.0, "Scout bat pose: Holy Mackerel", Some(221)),
+    andy("Scout bat pose (AndyO)", 60.0, "Scout bat pose: Freedom Staff", Some(880)),
+    andy("Scout bat pose (AndyO)", 70.0, "Scout bat pose: Sun-on-a-Stick", Some(349)),
+    andy("Scout bat pose (AndyO)", 90.0, "Scout bat pose: Ham Shank", Some(1013)),
+    ball(100.0, "Scout bat pose: Sandman 1"),
+    ball(126.0, "Scout bat pose: Sandman 2"),
+    ball(130.0, "Scout bat pose: Sandman 3"),
+    ball(135.0, "Scout bat pose: Sandman 4"),
+    ball(148.0, "Scout bat pose: Sandman 5"),
+    andy("Soldier rocket launcher pose (AndyO)", 15.0, "Soldier rocket launcher pose: Rocket Launcher", Some(205)),
+    andy("Soldier shotgun pose (AndyO)", 15.0, "Soldier shotgun pose: Shotgun", Some(199)),
+    andy("Soldier shotgun pose (AndyO)", 50.0, "Soldier shotgun pose: Righteous Bison", Some(442)),
+    andy("Soldier casual poses (AndyO)", 15.0, "Soldier casual pose 1", None),
+    andy("Soldier casual poses (AndyO)", 40.0, "Soldier casual pose 2", None),
+    andy("Soldier casual poses (AndyO)", 55.0, "Soldier casual pose 3", None),
+    andy("Soldier poses (AndyO)", 0.0, "Soldier pose: Shotgun", Some(199)),
+    andy("Soldier poses (AndyO)", 2.5, "Soldier pose: Buff Banner", Some(129)),
+    andy("Soldier poses (AndyO)", 3.5, "Soldier pose: Shovel", Some(196)),
+    andy("Soldier poses 2 (AndyO)", 0.0, "Soldier pose 2: Rocket Launcher", Some(205)),
+    andy("Soldier poses 2 (AndyO)", 1.0, "Soldier pose 2: Black Box", Some(228)),
+    andy("Soldier poses 2 (AndyO)", 3.0, "Soldier pose 2: Original", Some(513)),
+    andy("Soldier poses 2 (AndyO)", 4.0, "Soldier pose 2: Cow Mangler 5000", Some(441)),
+    andy("Soldier poses 2 (AndyO)", 5.0, "Soldier pose 2: Air Strike", Some(1104)),
+    andy("Soldier poses 2 (AndyO)", 6.0, "Soldier pose 2: Liberty Launcher", Some(414)),
+    andy("Soldier poses 2 (AndyO)", 7.0, "Soldier pose 2: Beggar's Bazooka", Some(730)),
+    andy("Soldier poses 2 (AndyO)", 8.0, "Soldier pose 2: Original (alt)", Some(513)),
+    andy("Soldier poses 3 (AndyO)", 1.0, "Soldier pose 3: Rocket Launcher", Some(205)),
+    andy("Soldier poses 3 (AndyO)", 2.0, "Soldier pose 3: Beggar's Bazooka", Some(730)),
+    andy("Soldier poses 3 (AndyO)", 4.0, "Soldier pose 3: Air Strike", Some(1104)),
+    andy("Soldier poses 3 (AndyO)", 5.0, "Soldier pose 3: Rocket Jumper", Some(237)),
+    andy("Soldier poses 3 (AndyO)", 6.0, "Soldier pose 3: Liberty Launcher", Some(414)),
+    andy("Soldier poses 3 (AndyO)", 8.0, "Soldier pose 3: Cow Mangler 5000", Some(441)),
+    andy("Soldier poses 4 (AndyO)", 0.0, "Soldier pose 4: Rocket Launcher", Some(205)),
+    andy("Soldier poses 4 (AndyO)", 1.0, "Soldier pose 4: Liberty Launcher", Some(414)),
+    andy("Soldier poses 4 (AndyO)", 2.0, "Soldier pose 4: Cow Mangler 5000", Some(441)),
+    andy("Soldier poses 4 (AndyO)", 3.0, "Soldier pose 4: Direct Hit", Some(127)),
+    andy("Soldier poses 4 (AndyO)", 4.0, "Soldier pose 4: Black Box", Some(228)),
+    andy("Soldier poses 4 (AndyO)", 5.0, "Soldier pose 4: Air Strike", Some(1104)),
+    andy("Soldier poses 4 (AndyO)", 6.0, "Soldier pose 4: Beggar's Bazooka", Some(730)),
+    andy("Soldier poses 4 (AndyO)", 7.0, "Soldier pose 4: Original", Some(513)),
 ];
