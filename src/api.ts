@@ -101,6 +101,8 @@ export const listUserCubemaps = () => invoke<string[]>("list_cubemaps");
 /** The path of the cubemaps folder. */
 export const cubemapsDir = () => invoke<string>("cubemaps_dir");
 export const loadOverlayFont = (path: string) => invoke<ArrayBuffer>("load_overlay_font", { path });
+/** The family names of the fonts installed on the computer. */
+export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
 export interface UnusualEffectInfo { id: number; name: string; system: string; kind: "hat" | "taunt" | "weapon" | "other"; file: string | null; attachment: string; root_bone: boolean; refire: number;
   /** The update that brought it (`Scream Fortress 2018`) and the case, crate or Unusualifier it comes in (`Not in a case`). */
   update?: string; case?: string;

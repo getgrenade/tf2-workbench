@@ -1245,6 +1245,12 @@ pub fn delete_pose(app: tauri::AppHandle, name: String) -> Result<(), String> {
     std::fs::remove_file(pose_file(&app, &name)?).map_err(|e| e.to_string())
 }
 
+/// The family names of the fonts installed on the computer, for the interface's font.
+#[tauri::command]
+pub async fn list_system_fonts() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(source_formats::fontnames::installed_families).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn load_overlay_font(state: State<'_, AppState>, path: String) -> Result<tauri::ipc::Response, String> {
     let path = path.replace('\\', "/").to_ascii_lowercase();

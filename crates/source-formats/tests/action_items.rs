@@ -22,7 +22,7 @@ fn action_items_and_their_styles() {
     assert_eq!(by(5869).styles.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Default", "Bronze", "Silver", "Gold"]);
     assert_eq!(by(813).styles.iter().map(|s| s.held_body).collect::<Vec<_>>(), [Some(0), Some(1)]);
     assert!(db.weapons.iter().all(|w| w.id != 834), "the Promo Neon Annihilator is the Neon Annihilator");
-    for id in [30015, 30535] { assert_eq!(by(id).styles.iter().map(|s| (s.skin_red, s.skin_blu)).collect::<Vec<_>>(), [(Some(0), Some(0)), (Some(1), Some(1))]); }
+    for id in [30015, 30535] { assert_eq!(by(id).styles.iter().map(|s| (s.name.as_str(), s.skin_red, s.skin_blu)).collect::<Vec<_>>(), [("Default", Some(0), Some(0)), ("Charged", Some(1), Some(1))]); }
     // the promotional copies of cosmetics are left out: one Fear Monger, one Firefly, one Pyrovision Goggles
     for name in ["Fear Monger", "The Firefly", "Pyrovision Goggles"] {
         assert_eq!(db.items.iter().filter(|i| i.name.ends_with(name) && (i.name == name || i.name.starts_with("Promo ") || i.name.starts_with("Autogrant "))).count(), 1, "{name}");
