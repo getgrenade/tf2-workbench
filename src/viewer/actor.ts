@@ -97,6 +97,8 @@ export interface CosmeticSpec {
   leftHand?: boolean;
   /** The weapon the character holds. */
   weapon?: boolean;
+  /** A taunt's prop that rides the character in its weapon's place (put away by the taunt's AE_WPN_HIDE, as the weapon is). */
+  tauntProp?: boolean;
   /** One material every mesh of the model is drawn with, in either team (an item's `material_override`: the Golden Wrench's gold). */
   material?: string;
   /** A Halloween spell paint: the paint follows its colour cycle (`paint` is where it starts). */
@@ -405,7 +407,7 @@ export class Actor {
     this.helperGroup = new THREE.Group();
     this.modelGroup.add(this.classGroup, this.cosmeticGroup, this.helperGroup);
     this.ctx.scene.add(this.modelGroup);
-    this.modelGroup.visible = !(this.reactionHidden || this.listHidden);
+    this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
     this.bindBounds.makeEmpty();
     this.buildClassMeshes();
     this.posedTime = NaN;
@@ -1022,11 +1024,27 @@ export class Actor {
     this.applyHeldHidden();
     this.changed = true;
   }
+  /** The taunt's own prop put away for part of it (AE_WPN_HIDE ... AE_WPN_UNHIDE: the Hippocratic Hypocrite's bottle once it is drunk). */
+  private tauntPropHidden = false;
+  /**
+   * What the equipped taunt's animation events hide at this point of it: the character itself (`taunt_attr_player_invis_percent`: the
+   * Heavy gone while the Yeti plays; the separate prop stays) and the prop it holds in its weapon's place.
+   */
+  setTauntHidden(body: boolean, prop: boolean) {
+    if (this.tauntBodyHidden === body && this.tauntPropHidden === prop) return;
+    const propChanged = this.tauntPropHidden !== prop;
+    this.tauntBodyHidden = body;
+    this.tauntPropHidden = prop;
+    if (propChanged) this.applyHeldHidden();
+    this.syncHidden();
+  }
   private applyHeldHidden() {
     if (!this.cosmeticGroup) return;
     for (const child of this.cosmeticGroup.children) {
       const slot = child.userData.cosmeticSlot as number | undefined;
-      if (slot && this.cosmeticList[slot - 1]?.weapon) child.visible = !this.heldHidden;
+      const spec = slot ? this.cosmeticList[slot - 1] : undefined;
+      if (spec?.weapon) child.visible = !this.heldHidden;
+      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden;
     }
   }
 
@@ -1116,7 +1134,7 @@ export class Actor {
     this.updateFlexes();
     this.posedTime = NaN;
     this.updateCosmetics();
-    if (this.heldHidden) this.applyHeldHidden();
+    if (this.heldHidden || this.tauntPropHidden) this.applyHeldHidden();
     if (anyCondition(this.conditions)) this.applyConditions();
     this.applySheen();
     this.changed = true;
@@ -1833,9 +1851,11 @@ export class Actor {
   private propHidden = false;
   /** The taunt prop's own clock (play mode's taunt; null: the class animation's). */
   private propTime: number | null = null;
+  /** The character made invisible by its taunt (see setTauntHidden). */
+  private tauntBodyHidden = false;
   private syncHidden() {
     const hidden = this.reactionHidden || this.listHidden || this.firstPersonHidden;
-    if (this.modelGroup) this.modelGroup.visible = !hidden;
+    if (this.modelGroup) this.modelGroup.visible = !hidden && !this.tauntBodyHidden;
     if (this.prop) this.prop.group.visible = !hidden && !this.propHidden;
     this.changed = true;
   }

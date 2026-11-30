@@ -37,7 +37,7 @@ test("the Shred Alert plays its riff and lightning when it starts, at the feet w
   assert.deepEqual(plan.sounds.map((s) => [s.name, s.start]), [["Taunt.GuitarRiff", 0]]);
   assert.deepEqual(plan.particles, [{ start: 0, system: "bl_killtaunt", attachment: null, follow: false }]);
   // not taunting (the sequence is something else): none of the item's
-  assert.deepEqual(planTauntFx([], { "taunt.guitarriff": { name: "Taunt.GuitarRiff", waves: ["a.wav"] } }, shred, [], false), { sounds: [], particles: [] });
+  assert.deepEqual(planTauntFx([], { "taunt.guitarriff": { name: "Taunt.GuitarRiff", waves: ["a.wav"] } }, shred, [], false), { sounds: [], particles: [], propHidden: [], invisible: [] });
 });
 
 test("a taunt's success sound loop and a worn item's taunt sound are heard while taunting", () => {
@@ -49,7 +49,7 @@ test("a taunt's success sound loop and a worn item's taunt sound are heard while
 });
 
 test("a particle system runs from its event on, and starts again each time the sequence does", () => {
-  const plan = { sounds: [], particles: [{ start: 1, system: "a", attachment: null, follow: true }, { start: 2, system: "b", attachment: "head", follow: true }] };
+  const plan = { sounds: [], propHidden: [], invisible: [], particles: [{ start: 1, system: "a", attachment: null, follow: true }, { start: 2, system: "b", attachment: "head", follow: true }] };
   assert.deepEqual(runningParticles(plan, 0.5, 0).map((p) => p.system), []);
   assert.deepEqual(runningParticles(plan, 1.5, 0).map((p) => p.system), ["a"]);
   const later = runningParticles(plan, 2.5, 3);
@@ -63,4 +63,21 @@ test("the sequence clock counts the times a looping clip started over", () => {
   const c = sequenceClock(pb);
   assert.equal(c.pass, 2);
   assert.ok(Math.abs(c.time - 0.5) < 1e-6);
+});
+
+test("the equipped taunt hides what its events hide: the Yeti Smash's Heavy, the Hippocratic Hypocrite's bottle once drunk", () => {
+  const yeti = item({ tauntScenes: { heavy: "taunt_yeti" } });
+  const smash = planTauntFx([
+    { time: 0.042, name: "AE_WPN_HIDE", options: "" },
+    { time: 0.042, name: "AE_TAUNT_ADD_ATTRIBUTE", options: "taunt_attr_player_invis_percent 1 5.25" },
+  ], {}, yeti, [], true);
+  assert.deepEqual(smash.invisible, [{ start: 0.042, end: 0.042 + 5.25 }]);
+  const bottle = planTauntFx([
+    { time: 0, name: "AE_WPN_HIDE", options: "" },
+    { time: 0.233, name: "AE_WPN_UNHIDE", options: "" },
+    { time: 3.5, name: "AE_WPN_HIDE", options: "" },
+  ], {}, item({ tauntScenes: { medic: "taunt_hippocratic_hypocrite" } }), [], true);
+  assert.deepEqual(bottle.propHidden, [{ start: 0, end: 0.233 }, { start: 3.5, end: Infinity }]);
+  // a taunt picked from the list (no taunt equipped): nothing hidden
+  assert.deepEqual(planTauntFx([{ time: 0, name: "AE_WPN_HIDE", options: "" }], {}, null, [], true).propHidden, []);
 });

@@ -30,10 +30,35 @@ export interface TauntParticle {
   follow: boolean;
 }
 
+/** A stretch of the sequence, in seconds. */
+export interface TauntSpan { start: number; end: number }
+
 export interface TauntFxPlan {
   sounds: TauntSound[];
   particles: TauntParticle[];
+  /** The equipped taunt's: when its prop (in the weapon's place) is put away (AE_WPN_HIDE ... AE_WPN_UNHIDE, or to the end). */
+  propHidden: TauntSpan[];
+  /** The equipped taunt's: when the character is invisible (AE_TAUNT_ADD_ATTRIBUTE `taunt_attr_player_invis_percent <amount> <seconds>`). */
+  invisible: TauntSpan[];
 }
+
+/** The equipped taunt's hiding events (see TauntFxPlan), as `CTFPlayer::FireEvent` and the taunt attribute handle them. */
+export function tauntHiding(events: readonly AnimEvent[]): Pick<TauntFxPlan, "propHidden" | "invisible"> {
+  const propHidden: TauntSpan[] = [], invisible: TauntSpan[] = [];
+  let from: number | null = null;
+  for (const e of [...events].sort((a, b) => a.time - b.time)) {
+    if (e.name === "AE_WPN_HIDE") from ??= e.time;
+    else if (e.name === "AE_WPN_UNHIDE" && from !== null) { propHidden.push({ start: from, end: e.time }); from = null; }
+    else if (e.name === "AE_TAUNT_ADD_ATTRIBUTE") {
+      const m = /taunt_attr_player_invis_percent\s+([\d.]+)\s+([\d.]+)/i.exec(e.options);
+      if (m && Number(m[1]) > 0) invisible.push({ start: e.time, end: e.time + Number(m[2]) });
+    }
+  }
+  if (from !== null) propHidden.push({ start: from, end: Infinity });
+  return { propHidden, invisible };
+}
+
+const within = (spans: readonly TauntSpan[], t: number) => spans.some((s) => t >= s.start && t < s.end);
 
 /** What the game's code does for a taunt attack, where it is no more than a sound and a particle system (`CTFPlayer::DoTauntAttack`). */
 const TAUNT_ATTACKS: Record<string, { sound?: string; particle?: Omit<TauntParticle, "start"> }> = {
@@ -79,7 +104,7 @@ export function parseParticleEvent(options: string, start: number): TauntParticl
  * attack and the worn items' taunt sounds. `entries` are the sound script entries by lower case name.
  */
 export function planTauntFx(events: readonly AnimEvent[], entries: Readonly<Record<string, SoundEntry>>, taunt: ItemInfo | null, worn: readonly ItemInfo[], taunting: boolean): TauntFxPlan {
-  const plan: TauntFxPlan = { sounds: [], particles: [] };
+  const plan: TauntFxPlan = { sounds: [], particles: [], ...(taunting && taunt ? tauntHiding(events) : { propHidden: [], invisible: [] }) };
   const sound = (name: string, start: number, looping = false) => {
     const waves = entries[name.toLowerCase()]?.waves ?? [];
     if (waves.length) plan.sounds.push({ start, name, waves, looping });
@@ -132,13 +157,18 @@ export function runningParticles(plan: TauntFxPlan, time: number, pass: number):
  */
 export class TauntFxDriver {
   private lastParticles = "";
+  private lastHidden = "";
   constructor(
     readonly owner: string,
     readonly plan: TauntFxPlan,
     private readonly buffers: (AudioBuffer | null)[],
     private readonly audible: (pb: Playback) => boolean,
     private readonly particles: (running: RunningParticle[]) => void,
+    private readonly hiding: (body: boolean, prop: boolean) => void = () => {},
   ) {}
+
+  /** Whether the plan hides anything (else it needs no driver for that). */
+  get hides(): boolean { return this.plan.invisible.length > 0 || this.plan.propHidden.length > 0; }
 
   run(pb: Playback) {
     const { time, pass } = sequenceClock(pb);
@@ -150,6 +180,11 @@ export class TauntFxDriver {
       if (s.looping && offset >= 0) offset %= buffer.duration;
       syncVoice(this.owner, String(i), buffer, offset, audible);
     });
+    if (this.hides) {
+      const body = within(this.plan.invisible, time), prop = within(this.plan.propHidden, time);
+      const hidden = `${body}|${prop}`;
+      if (hidden !== this.lastHidden) { this.lastHidden = hidden; this.hiding(body, prop); }
+    }
     const running = runningParticles(this.plan, time, pass);
     const signature = running.map((p) => `${p.id}@${p.key}`).join("|");
     if (signature === this.lastParticles) return;
@@ -161,5 +196,7 @@ export class TauntFxDriver {
     stopAll(this.owner);
     if (this.lastParticles) this.particles([]);
     this.lastParticles = "";
+    if (this.lastHidden) this.hiding(false, false);
+    this.lastHidden = "";
   }
 }

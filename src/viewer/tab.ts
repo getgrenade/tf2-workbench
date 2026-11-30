@@ -1378,6 +1378,7 @@ export function createViewTab(els: Els) {
           continue;
         }
         await add(path, null, team, loaded?.clip ?? null, it.id);
+        if (list.length) list[list.length - 1].tauntProp = true;
         continue;
       }
       // A style can pick its own skin family (skin_red / skin_blu); otherwise the team decides.
@@ -6736,7 +6737,9 @@ export function createViewTab(els: Els) {
     clearTauntFx(e);
     const token = e.tauntFxToken!;
     const path = e.anim.modelPath, seq = e.anim.seq, seqName = e.anim.seqName.toLowerCase();
-    const heldTaunt = e.held?.slot === "taunt" && (e.held.tauntScenes[gameClassOf(e.cls)] ?? "").toLowerCase() === seqName;
+    // (the held taunt's sequence, as its scene names it: the Yeti Smash's yeti_taunt plays taunt_yeti)
+    const heldName = e.held?.slot === "taunt" ? tauntSequence(e.held.tauntScenes[gameClassOf(e.cls)] ?? "", gameClassOf(e.cls), anim.sequenceNames(e.anim), itemModelFor(e.held, gameClassOf(e.cls)) ?? undefined)?.toLowerCase() : undefined;
+    const heldTaunt = !!heldName && heldName === seqName;
     // a taunt: the held taunt's sequence, or one picked from the list (the class models name theirs taunt...)
     e.actor.setTaunting(seq >= 0 && (heldTaunt || seqName.startsWith("taunt") || seqName.startsWith("layer_taunt")));
     if (!viewer || isBuildingCls(e.cls) || !path || seq < 0) return;
@@ -6745,22 +6748,22 @@ export function createViewTab(els: Els) {
     if (!lookup) eventCache.set(key, (lookup = sequenceEvents(path, seq).catch(() => null)));
     const own = await lookup;
     if (token !== e.tauntFxToken) return;
-    const game = gameClassOf(e.cls);
     const held = e.held?.slot === "taunt" ? e.held : null;
-    const taunt = held && (held.tauntScenes[game] ?? "").toLowerCase() === seqName ? held : null;
+    const taunt = held && heldTaunt ? held : null;
     const taunting = !!taunt || seqName.startsWith("taunt");
     const worn = e.applied.map((x) => x.item).filter((it) => it.slot !== "taunt" && (it.tauntSounds?.length ?? 0) > 0);
     const entries = { ...(own?.sounds ?? {}), ...(taunting ? await soundsNamed(tauntSoundNames(taunt, worn)) : {}) };
     if (token !== e.tauntFxToken) return;
     const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting);
-    if (!plan.sounds.length && !plan.particles.length) return;
+    if (!plan.sounds.length && !plan.particles.length && !plan.invisible.length && !plan.propHidden.length) return;
     viewer.warmTauntParticles(plan.particles.map((p) => p.system));
     const buffers = await Promise.all(plan.sounds.map((s) => loadVoice(waveFor(e, s))));
     if (token !== e.tauntFxToken) return;
     const v = viewer;
     const driver = new TauntFxDriver(`tauntfx${e.id}`, plan, buffers,
       (pb) => pb.playing && !!pb.clip && e === selected && !e.hidden,
-      (running) => v.setTauntParticles(e.actor, e.hidden ? [] : running));
+      (running) => v.setTauntParticles(e.actor, e.hidden ? [] : running),
+      (body, prop) => e.actor.setTauntHidden(body, prop));
     e.tauntFx = driver;
     e.actor.fxDriver = (pb) => driver.run(pb);
   }
