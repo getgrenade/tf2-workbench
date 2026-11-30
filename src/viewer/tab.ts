@@ -5119,6 +5119,7 @@ export function createViewTab(els: Els) {
     renderEntities();
     if (record) recordAdd(copy ? "Copy model" : "Add model", [{ kind: "character", id: String(e.id) }]);
     await show(e, e.cls, source ? { seq: source.anim.seq, seqName: source.anim.seqName, encoded: source.anim.encoded.slice(), playback: () => source.actor.playback, pose } : undefined);
+    if (!source) giveIdleWeapon(e); // (a new merc with the weapon of the idle it stands in)
     v.charactersChanged(); // the camera stays where it is
   }
 
@@ -9637,10 +9638,19 @@ export function createViewTab(els: Els) {
     renderEntities();
     await show(e, e.cls);
     v.focusBody();
-    // the Soldier stands in stand_PRIMARY: with the stock weapon of that set in his hands (the Rocket Launcher), once the items are read
+    giveIdleWeapon(e);
+  }
+
+  /**
+   * A character spawned empty handed takes the stock weapon of the idle it stands in (stand_PRIMARY: the Soldier's Rocket Launcher, the
+   * Engineer's Shotgun), once the items are read.
+   */
+  function giveIdleWeapon(e: Entity) {
+    if (isBuildingCls(e.cls) || e.held) return;
     void loadItemDb().then(async (db) => {
-      if (!entities.includes(e) || e.held) return;
-      const stock = weaponForSequence(db.weapons, "stand_PRIMARY", gameClassOf(e.cls));
+      if (!entities.includes(e) || e.held || isBuildingCls(e.cls)) return;
+      const seqName = e.anim.seqName || "stand_PRIMARY";
+      const stock = weaponForSequence(db.weapons, /^stand_/i.test(seqName) ? seqName : "stand_PRIMARY", gameClassOf(e.cls));
       if (!stock) return;
       e.held = stock;
       e.autoHeld = true;
@@ -10485,6 +10495,7 @@ export function createViewTab(els: Els) {
       restoreUi(e);
       renderEntities();
       await show(e, e.cls);
+      giveIdleWeapon(e);
     }
     if (!activeTab) {
       // (before the boards brought back: a scene comes first in the strip)
