@@ -3759,7 +3759,10 @@ void main() {
     }
     this.camera.aspect = w / h;
     // hlmv specifies a horizontal FOV; three wants vertical.
-    this.camera.fov = this.fixedVerticalFov ?? (2 * Math.atan(Math.tan((this.fovSetting * Math.PI) / 360) / this.camera.aspect) * 180) / Math.PI;
+    // (from a character's eyes the field of view is the game's: fov_desired is across a 4:3 picture, a wider one sees more at the sides,
+    // ScaleFOVByWidthRatio; elsewhere it is across the view itself, as hlmv has it)
+    const across = this.followState?.mode === "first" ? 4 / 3 : this.camera.aspect;
+    this.camera.fov = this.fixedVerticalFov ?? (2 * Math.atan(Math.tan((this.fovSetting * Math.PI) / 360) / across) * 180) / Math.PI;
     this.camera.updateProjectionMatrix();
   }
 
@@ -3778,7 +3781,7 @@ void main() {
   /** The field of view of the camera behind a followed character (horizontal degrees; TF2's own is 90). */
   private behindFovX = 75;
   /** The field of view from a followed character's own eyes (first person: horizontal degrees). */
-  private firstFovX = 65;
+  private firstFovX = 90;
   /** The first-person field of view was changed (to keep it). */
   onFirstFov: (degrees: number) => void = () => {};
   setFirstPersonFov(fov: number) {
