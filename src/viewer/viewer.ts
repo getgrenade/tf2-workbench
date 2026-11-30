@@ -1173,6 +1173,10 @@ void main() {
   clearViewmodel() {
     this.vmActor?.clear();
   }
+  /** Takes the viewmodel's particle effects away (its weapon's unusual effect), while it is not shown. */
+  clearViewmodelEffects() {
+    if (this.vmActor) this.clearUnusuals(this.vmActor);
+  }
   /** The followed character in first person, whose eyes the viewmodel is at (null: none). */
   get firstPersonActor(): Actor | null { return this.followed?.mode === "first" ? this.followed.actor : null; }
   /** Whether the viewmodel shows now (in first person, with the hands on). */
