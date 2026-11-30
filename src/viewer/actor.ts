@@ -1065,15 +1065,18 @@ export class Actor {
   }
   /** The taunt's own prop put away for part of it (AE_WPN_HIDE ... AE_WPN_UNHIDE: the Hippocratic Hypocrite's bottle once it is drunk). */
   private tauntPropHidden = false;
+  /** The held weapon put away for part of a class taunt played with it (the Frontier Justice's guitar once smashed). */
+  private tauntWeaponHidden = false;
   /**
    * What the equipped taunt's animation events hide at this point of it: the character itself (`taunt_attr_player_invis_percent`: the
    * Heavy gone while the Yeti plays; the separate prop stays) and the prop it holds in its weapon's place.
    */
-  setTauntHidden(body: boolean, prop: boolean) {
-    if (this.tauntBodyHidden === body && this.tauntPropHidden === prop) return;
-    const propChanged = this.tauntPropHidden !== prop;
+  setTauntHidden(body: boolean, prop: boolean, weapon = false) {
+    if (this.tauntBodyHidden === body && this.tauntPropHidden === prop && this.tauntWeaponHidden === weapon) return;
+    const propChanged = this.tauntPropHidden !== prop || this.tauntWeaponHidden !== weapon;
     this.tauntBodyHidden = body;
     this.tauntPropHidden = prop;
+    this.tauntWeaponHidden = weapon;
     if (propChanged) this.applyHeldHidden();
     this.syncHidden();
   }
@@ -1082,7 +1085,7 @@ export class Actor {
     for (const child of this.cosmeticGroup.children) {
       const slot = child.userData.cosmeticSlot as number | undefined;
       const spec = slot ? this.cosmeticList[slot - 1] : undefined;
-      if (spec?.weapon) child.visible = !this.heldHidden;
+      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden;
       else if (spec?.tauntProp) child.visible = !this.tauntPropHidden;
     }
   }
@@ -1173,7 +1176,7 @@ export class Actor {
     this.updateFlexes();
     this.posedTime = NaN;
     this.updateCosmetics();
-    if (this.heldHidden || this.tauntPropHidden) this.applyHeldHidden();
+    if (this.heldHidden || this.tauntPropHidden || this.tauntWeaponHidden) this.applyHeldHidden();
     if (anyCondition(this.conditions)) this.applyConditions();
     this.applySheen();
     this.changed = true;
