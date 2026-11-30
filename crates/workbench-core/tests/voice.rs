@@ -33,6 +33,9 @@ fn a_voice_line_has_lip_sync_and_mouth_shapes_for_the_class_model() {
     let open = classes["plain"]["normal"]["593"].as_array().unwrap().clone();
     assert!(open.iter().any(|w| model.flex_controllers.iter().any(|c| c.name.eq_ignore_ascii_case(w[0].as_str().unwrap()))), "{open:?}");
     assert!(voice::read_sound(&state, "vo/heavy_laughevil01.mp3").unwrap().len() > 1000);
+    // the Demoman's mouth shapes are in expressions/player/demo (the class is "demoman" in the items, "demo" in the model and its folders)
+    let demo = voice::phoneme_classes(&state, "demoman").unwrap();
+    assert!(demo["plain"]["normal"].as_object().is_some_and(|m| !m.is_empty()), "{demo}");
 }
 
 #[test]
