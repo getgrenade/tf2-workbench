@@ -9470,6 +9470,16 @@ export function createViewTab(els: Els) {
     renderEntities();
     await show(e, e.cls);
     v.focusBody();
+    // the Soldier stands in stand_PRIMARY: with the stock weapon of that set in his hands (the Rocket Launcher), once the items are read
+    void loadItemDb().then(async (db) => {
+      if (!entities.includes(e) || e.held) return;
+      const stock = weaponForSequence(db.weapons, "stand_PRIMARY", gameClassOf(e.cls));
+      if (!stock) return;
+      e.held = stock;
+      e.autoHeld = true;
+      if (e === selected) weapons.load(stock);
+      await applyLoadout(e, e.applied);
+    }).catch(() => {});
   }
 
   /** The world settings of a new scene: the lights, the background, the field of view, the spacing and the view switches at their defaults (the scene itself is made by applyBlank). */
