@@ -489,6 +489,12 @@ function showTransformHints(hints: TransformHint[]) {
   }));
 }
 
+/** The ball a pose with one in the other hand shows for the weapon held: the Sandman's baseball, the Wrap Assassin's ornament. */
+const BALLS: Record<number, string> = {
+  44: "models/weapons/v_models/v_baseball.mdl",
+  648: "models/weapons/c_models/c_xms_festive_ornament.mdl",
+};
+
 export function createViewTab(els: Els) {
   let viewer: Viewer | null = null;
   let pendingLight: LightState = { ...DEFAULT_LIGHT, rig: defaultLightingRig(DEFAULT_LIGHT) };
@@ -1309,7 +1315,7 @@ export function createViewTab(els: Els) {
     const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: 0 }));
     const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: 0 }] : [...loadout, ...wornWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
-    const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null) => {
+    const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null, followBone?: string) => {
       let data = models.get(path);
       if (!data) {
         try {
@@ -1333,7 +1339,7 @@ export function createViewTab(els: Els) {
       if (skin >= data!.skinCount) skin = team < data!.skinCount ? team : 0;
       if (material) await loadMaterials([material]);
       else await ensureMaterials(data!, skin);
-      list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}) });
+      list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}) });
     };
     let prop: { data: ModelData; skin: number; clip: ClipData | null } | null = null;
     for (const { item: it, paint, style, skin: forced, pose } of everything) {
@@ -1393,6 +1399,9 @@ export function createViewTab(els: Els) {
       }
       // Models that travel with the item (a weapon's backpack, an attached part) share its paint and skin.
       for (const extra of it.extraModels ?? []) if (!packOnly || packModels(it).includes(extra)) await add(extra, rgb, skin, null, it.id);
+      // a pose with a ball in the other hand (AndyO's Sandman poses): the Sandman's baseball, or the Wrap Assassin's ornament
+      const ball = held(it) && e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.ball ? BALLS[it.id] : undefined;
+      if (ball) await add(ball, rgb, skin, null, it.id, false, false, undefined, null, undefined, null, "weapon_bone_L");
       // a festivized weapon: the Festivizer's lights, on the weapon's bones (they are not painted)
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);

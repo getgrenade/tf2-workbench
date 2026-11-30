@@ -483,11 +483,26 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// One frame of the clip, held (a pose of an unofficial sequence listed on its own).
-    pub fn hold(&self, frame: usize) -> Clip {
-        let f = frame.min(self.frames.saturating_sub(1));
+    /// One frame of the clip, held (a pose of an unofficial sequence listed on its own); between two frames (2.5), the pose halfway.
+    pub fn hold(&self, frame: f32) -> Clip {
+        let last = self.frames.saturating_sub(1);
+        let frame = frame.clamp(0.0, last as f32);
+        let (a, t) = (frame.floor() as usize, frame.fract());
+        let b = (a + 1).min(last);
         let nb = self.num_bones;
-        Clip { fps: self.fps, looping: false, frames: 1, num_bones: nb, pos: self.pos[f * nb * 3..(f + 1) * nb * 3].to_vec(), quat: self.quat[f * nb * 4..(f + 1) * nb * 4].to_vec() }
+        let (pa, pb) = (&self.pos[a * nb * 3..(a + 1) * nb * 3], &self.pos[b * nb * 3..(b + 1) * nb * 3]);
+        let pos = pa.iter().zip(pb).map(|(x, y)| x + (y - x) * t).collect();
+        let mut quat = Vec::with_capacity(nb * 4);
+        for k in 0..nb {
+            let qa = &self.quat[(a * nb + k) * 4..(a * nb + k) * 4 + 4];
+            let qb = &self.quat[(b * nb + k) * 4..(b * nb + k) * 4 + 4];
+            // (the shorter way round, then normalised: near enough to a slerp for poses this close)
+            let sign = if qa.iter().zip(qb).map(|(x, y)| x * y).sum::<f32>() < 0.0 { -1.0 } else { 1.0 };
+            let q: Vec<f32> = qa.iter().zip(qb).map(|(x, y)| x + (sign * y - x) * t).collect();
+            let len = q.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
+            quat.extend(q.iter().map(|v| v / len));
+        }
+        Clip { fps: self.fps, looping: false, frames: 1, num_bones: nb, pos, quat }
     }
 }
 
@@ -567,6 +582,11 @@ impl AnimSet {
     }
 
     /// The unofficial poses of this model listed on their own, with the sequence each holds a frame of.
+    /// Whether a sequence is an unofficial set whose poses are listed on their own (see `pose_holds`): the whole of it is left out.
+    pub fn is_held_set(&self, seq: usize) -> bool {
+        self.pose_holds().iter().any(|&(h, s)| s == seq && h.sequence.contains("AndyO"))
+    }
+
     pub fn pose_holds(&self) -> Vec<(&'static crate::unofficial_poses::Hold, usize)> {
         let seqs = self.sequences();
         crate::unofficial_poses::HOLDS

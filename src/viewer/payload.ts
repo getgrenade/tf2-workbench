@@ -227,6 +227,8 @@ export interface SequenceInfo {
   unofficial?: boolean;
   /** An unofficial pose set's note on its frames (which weapons each is for). */
   note?: string;
+  /** An unofficial pose with a ball in the other hand (on `weapon_bone_L`): the Sandman's, or the Wrap Assassin's ornament in its place. */
+  ball?: boolean;
   /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
   weapon?: number;
   worn?: number[];
