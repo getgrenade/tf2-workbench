@@ -2,7 +2,7 @@ import { bakeSequence, listSequences } from "../api";
 import type { Actor } from "./actor";
 import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
 import type { Viewer } from "./viewer";
-import { isJunkSequence } from "./sequenceFilter";
+import { isJunkSequence, isTauntOnlySequence } from "./sequenceFilter";
 import { poseToClip, sampleClip } from "./poseRig";
 import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
@@ -183,6 +183,8 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     for (const s of info.sequences) {
       // (each tab its own: the game's animations, the taunts, the poses)
       if (tabOf(s) !== tab) continue;
+      // (the Yeti Smash's: its taunt plays them, they are not picked)
+      if (isTauntOnlySequence(s.name) && s.index !== seq) continue;
       // `layer_*` sequences are the overlay copies of the full-body ones (taunt03 / layer_taunt03): hidden as clutter.
       if (s.name.toLowerCase().startsWith("layer_") && s.index !== seq) continue;
       // (and an unofficial pose set's layer copy)
