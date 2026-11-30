@@ -1456,9 +1456,12 @@ export function createViewTab(els: Els) {
     if ((e.warPaintSkin?.key ?? null) !== warPaintKey(e)) e.actor.setHeldSkin(null);
     // and the props attached to it
     list.push(...(await attachedSpecs(e)));
+    // Meet the Medic's heroic taunt lets doves go three seconds after its attack (TAUNTATK_MEDIC_RELEASE_DOVES)
+    const doves = weapon?.slot === "taunt" && weapon.tauntAttack === "TAUNTATK_MEDIC_HEROIC_TAUNT" ? await doveSpec(weapon.tauntAttackTime ?? 0) : null;
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     e.actor.setCosmetics(list);
     e.actor.setProp(prop);
+    e.actor.setDoves(doves);
     syncSheen(e, forced ?? weapon);
     if (e === selected) refreshKillstreak();
     if (e === compilerTarget) void bakeCompilerVisDev();
@@ -1630,6 +1633,23 @@ export function createViewTab(els: Els) {
 
   const sequenceClips = new Map<string, Promise<ClipData | null>>();
   /** A model's own sequence by name, baked (null when it has none of that name): the looping parts an NPC carries, like the Tank's treads. */
+  /** The dove of the heroic taunt (its model and its fly cycle), to be let go `attackTime` + 3 seconds into the taunt. */
+  async function doveSpec(attackTime: number): Promise<{ data: ModelData; skin: number; clip: ClipData; start: number } | null> {
+    const path = "models/props_forest/dove.mdl";
+    try {
+      let data = models.get(path);
+      if (!data) {
+        data = parsePayload(await loadModel(path));
+        models.set(path, data);
+      }
+      await ensureMaterials(data, 0);
+      const clip = await cosmeticSequenceClip(path, "fly_cycle");
+      return clip ? { data, skin: 0, clip, start: attackTime + 3 } : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function cosmeticSequenceClip(path: string, name: string): Promise<ClipData | null> {
     const key = `${path}|${name}`;
     let clip = sequenceClips.get(key);
