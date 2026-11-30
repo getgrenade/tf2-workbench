@@ -72,3 +72,24 @@ test("the models of a mounted folder are props whatever their folder, listed und
   assert.equal(gameLabel("custom:perk_machines"), "Custom: perk_machines");
   assert.ok(isCustomGame("custom:x") && !isCustomGame("tf2"));
 });
+
+test("Garry's Mod's and Source Filmmaker's addons are each a group of their own, listed together or one by one", async () => {
+  const { familyOf, gameMatches, addonName } = await import("../src/props/propList.ts");
+  assert.equal(familyOf("custom:Garry's Mod · Buff Pyro"), "gmod");
+  assert.equal(familyOf("custom:Garry's Mod"), "gmod");
+  assert.equal(familyOf("custom:Garry's Mod · Buff Pyro 2"), "gmod");
+  assert.equal(familyOf("custom:Source Filmmaker workshop · 12345"), "sfm");
+  assert.equal(familyOf("custom:perk_machines"), "folder");
+  assert.equal(familyOf("tf2"), "tf2");
+  assert.equal(familyOf("hl2"), "hl2");
+  assert.equal(addonName("custom:Garry's Mod · Buff Pyro"), "Buff Pyro");
+  assert.ok(gameMatches("custom:Garry's Mod · Buff Pyro", "group:gmod"));
+  assert.ok(!gameMatches("custom:Source Filmmaker workshop · 1", "group:gmod"));
+  assert.ok(gameMatches("tf2", "*") && gameMatches("tf2", "tf2") && !gameMatches("hl2", "tf2"));
+});
+
+test("the games of one install are listed together or one by one", async () => {
+  const { gameMatches } = await import("../src/props/propList.ts");
+  assert.ok(gameMatches("custom:Source SDK Base 2013 Singleplayer · Half-Life 2: Episode One", "install:Source SDK Base 2013 Singleplayer"));
+  assert.ok(!gameMatches("custom:Team Fortress 2 Classified", "install:Source SDK Base 2013 Singleplayer"));
+});
