@@ -89,7 +89,7 @@ import { bodyMasksLoaded } from "./bodyMasks";
 import { DEFAULT_CHART, DEFAULT_TEXT, LINEUP_SPACING, PROMO_FOV, aimDirection, layer, measureContent, openPromo, textLayer, type ChartCellRect, layerRect, renderText, renderPicture, type ChartSpec, type PromoLayer, type PromoPicture, type PromoText, type ShotSpec } from "./promo";
 import { EXPORT_SIZES, boardShotEffects, showBoard, type BoardHost, type ShownBoard } from "./promoBoard";
 import { boardFileText, forgetBoard, loadBoards, readBoardFile, saveBoard, type Written } from "./promoStore";
-import type { PaintChartOpts } from "./viewer";
+import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
 import { weaponForSequence } from "./sequenceWeapon";
 import { paramsToSetup } from "../compiler/jiggleBones";
@@ -433,6 +433,51 @@ interface Entity {
 /** The "Viewer" tab: class picker, light controls and the 3D view. */
 /** The next way of following a character (C, and the follow chip): static, from behind (third person), its own eyes (first person). */
 const nextFollowMode = (mode: FollowMode | undefined): FollowMode => (mode === "static" ? "behind" : mode === "behind" ? "first" : "static");
+
+/** A mouse with its left or right button lit (as Blender's status bar draws them). */
+function mouseGlyph(button: "LMB" | "RMB" | "MMB"): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 10 14");
+  svg.setAttribute("class", "hintMouse");
+  svg.setAttribute("aria-label", button);
+  const lit = button === "LMB" ? "M1 6V5a4 4 0 0 1 4-4v5z" : button === "RMB" ? "M9 6V5a4 4 0 0 0-4-4v5z" : "M4 2h2v3H4z";
+  svg.innerHTML = `<rect x="1" y="1" width="8" height="12" rx="4" fill="none" stroke="currentColor"/><path d="${lit}" fill="currentColor"/>`;
+  return svg;
+}
+
+/** The keys that work now with the transform tools, on the left of the view's top bar: key caps and mice, a word each (Blender's status bar). */
+function showTransformHints(hints: TransformHint[]) {
+  const header = document.getElementById("viewHeader");
+  if (!header) return;
+  let bar = document.getElementById("viewHints");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "viewHints";
+    header.prepend(bar);
+  }
+  bar.replaceChildren(...hints.map((h) => {
+    const item = document.createElement("span");
+    item.className = h.on ? "hint on" : "hint";
+    if (h.before) {
+      // (part of what to do, as the keys are: in their colour, not the result's)
+      const pre = document.createElement("span");
+      pre.className = "hintPre";
+      pre.textContent = h.before;
+      item.append(pre);
+    }
+    for (const k of h.keys) {
+      if (k === "LMB" || k === "RMB" || k === "MMB") { item.append(mouseGlyph(k)); continue; }
+      const kbd = document.createElement("kbd");
+      kbd.textContent = k;
+      item.append(kbd);
+    }
+    const label = document.createElement("span");
+    label.className = "hintLabel";
+    label.textContent = h.label;
+    item.append(label);
+    return item;
+  }));
+}
 
 export function createViewTab(els: Els) {
   let viewer: Viewer | null = null;
@@ -2785,6 +2830,7 @@ export function createViewTab(els: Els) {
         applyPoint();
       };
       viewer.onFrame = anim.onFrame;
+      viewer.onTransformHints = showTransformHints;
       viewer.onPoseEnded = syncPoseUi;
       viewer.rig.onSelect = () => syncPoseUi();
       viewer.rig.onEdit = () => {

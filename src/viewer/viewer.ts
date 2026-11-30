@@ -31,6 +31,9 @@ import { layoutChart } from "./chartLayout";
  * Layout of the paint chart. Gaps and margin are in pixels of the saved picture (`width` × `height`); a smaller picture of it (the
  * editor's preview) is the same layout scaled down. `background` is a packed 0xRRGGBB colour, or null for a transparent picture.
  */
+/** A key (or a mouse button: LMB, RMB) that does something now with the transform tools, as Blender's status bar lists them; `on` while held. */
+export interface TransformHint { keys: string[]; label: string; on?: boolean; before?: string }
+
 export interface PaintChartOpts {
   cols: number;
   gapX: number;
@@ -81,7 +84,7 @@ import { bodyMaskPass } from "./bodyMaskPass";
 import { lightDirection, parseLightingRig, rotateLightDirection, type LightingRig } from "./lighting";
 import { LightingRenderer } from "./lightingRenderer";
 import { LightGizmos } from "./lightGizmos";
-import { hotkeyMatches, mouseButtonOf, redoMatches } from "../hotkeys";
+import { binding, displayBinding, hotkeyMatches, mouseButtonOf, redoMatches } from "../hotkeys";
 import { LAYER_GLSL, adaptAlpha, planLayers, rimLayerName, rimLayerPixels, sceneOnlyLook, type ExportLayer } from "./layerExport";
 import { resolveCaptureEmission } from "./captureAlpha";
 import { setVisDevUniforms, visDevUniforms, type VisDevSettings } from "./visDev";
@@ -606,6 +609,9 @@ export class Viewer {
    */
   private entityDrag: { role: string; control: TransformControls; grab: THREE.Vector3 | null } | null = null;
   private shiftHeld = false;
+  /** Called when the keys that work now with a character's transform tools change (the list for the view's top bar). */
+  onTransformHints: (hints: TransformHint[]) => void = () => {};
+  private hintsShown = "";
   /**
    * The mouse move (Shift + W) on the ground: Shift let go after it began, then held again (`ready`); where it was grabbed, as for the gizmo.
    */
@@ -1630,6 +1636,7 @@ void main() {
     set.on("dragging-changed", (role, control, e) => {
       this.controls.enabled = !e.value;
       this.entityDrag = e.value ? { role, control, grab: null } : null;
+      this.updateHints();
       if (e.value && this.gizmoActor) {
         this.beginEntityEdit(this.gizmoActor);
         this.beginGroupDrag();
@@ -1951,6 +1958,36 @@ void main() {
 
   private applyEntityParts() {
     for (const [part, role] of [["move","move"],["rotate","rotate"],["scale","scale"],["view","view"],["view","viewMove"]] as const) this.entityGizmos.show(role, !!this.gizmoActor && this.entityParts[part]);
+    this.updateHints();
+  }
+
+  /** The keys that work now: during a mouse transform (Shift + W / E / R), during a gizmo drag, or with a tool picked on a character. */
+  private transformHints(): TransformHint[] {
+    const key = (id: string) => displayBinding(binding(id)).split(" + ").pop() ?? "";
+    const m = this.entityModal;
+    if (m) {
+      const out: TransformHint[] = [{ keys: ["LMB"], label: "Confirm" }, { keys: ["RMB"], label: "Cancel" }];
+      if (m.mode !== "rotate") out.push({ keys: ["X", "Y", "Z"], label: m.axis ? `Axis ${m.axis.toUpperCase()}` : "Axis", on: !!m.axis });
+      if (m.mode === "translate") out.push({ keys: ["Shift"], label: "Ground Snap", on: this.modalOnGround() });
+      return out;
+    }
+    const d = this.entityDrag;
+    if (d) return d.role === "move" || d.role === "viewMove" ? [{ keys: ["Shift"], label: "Ground Snap", on: this.shiftHeld }] : [];
+    if (!this.gizmoActor) return [];
+    const out: TransformHint[] = [];
+    if (this.entityParts.move) out.push({ keys: ["Shift", key("tool.move")], label: "Move" }, { keys: ["Shift"], label: "Ground Snap" }, { keys: ["Alt", key("tool.move")], label: "Reset position" });
+    if (this.entityParts.rotate) out.push({ keys: ["Shift", key("tool.rotate")], label: "Rotate" }, { keys: ["Alt", key("tool.rotate")], label: "Reset rotation" });
+    if (this.entityParts.scale) out.push({ keys: ["Shift", key("tool.scale")], label: "Scale" }, { keys: ["Alt", key("tool.scale")], label: "Reset scale" });
+    return out;
+  }
+
+  /** Tells the top bar the keys of now, when they changed. */
+  private updateHints() {
+    const hints = this.transformHints();
+    const text = JSON.stringify(hints);
+    if (text === this.hintsShown) return;
+    this.hintsShown = text;
+    this.onTransformHints(hints);
   }
 
   private installEntityHotkeys() {
@@ -1968,6 +2005,7 @@ void main() {
         if(!held) this.modalGround.ready=true;
         if(this.entityModal.mode==="translate"&&this.modalGround.ready) this.updateEntityModal();
       }
+      this.updateHints();
     };
     window.addEventListener("keydown",event=>{if(event.key==="Shift")shift(true);},true);
     window.addEventListener("keyup",event=>{if(event.key==="Shift")shift(false);},true);
@@ -2042,6 +2080,7 @@ void main() {
       this.entityModal={mode:tool==="move"?"translate":tool,axis:null,pointer:{x:this.entityPointer.x,y:this.entityPointer.y},position,yaw:actor.yaw,scale:actor.scale.clone(),plane,hit:this.entityRayHit(plane)??position.clone(),screen:point,angle:Math.atan2(this.entityPointer.y-point.y,this.entityPointer.x-point.x),placed:this.placed.has(actor),grouped};
       this.modalGround={ready:false,grab:null};
       this.beginEntityEdit(actor);
+      this.updateHints();
       this.controls.enabled=false;event.preventDefault();
     });
   }
@@ -2094,6 +2133,7 @@ void main() {
 
   private updateEntityModal() {
     const m=this.entityModal,a=this.gizmoActor;if(!m||!a) return;
+    this.updateHints();
     const g=m.grouped?this.groupDrag:null;
     if(g) {
       // the gizmo is moved, turned or scaled, and everything it carries follows (the same as dragging it)
@@ -2139,6 +2179,7 @@ void main() {
   private finishEntityModal(confirm: boolean) {
     const m=this.entityModal,a=this.gizmoActor;if(!m) return;
     this.entityModal=null;this.controls.enabled=true;
+    this.updateHints();
     const g=m.grouped?this.groupDrag:null;
     if(g) {
       if(!confirm) {

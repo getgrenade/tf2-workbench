@@ -1035,6 +1035,17 @@ body.dockDragging * { cursor: grabbing !important; }
    no outline, they wash on hover and fill with the accent when on. The header bar and its groups follow the same colours. */
 #viewHeader { position: absolute; top: 0; left: 0; right: 0; height: 32px; z-index: 3; display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--ui-4); background: var(--ui-float); border-bottom: 1px solid var(--ui-line); backdrop-filter: blur(4px); pointer-events: none; }
 #viewHeader > * { pointer-events: auto; }
+/* the keys that work now with the transform tools (as Blender's status bar): a key cap or a mouse, then a word; no boxes around them */
+#viewHints { display: flex; align-items: center; gap: 16px; margin-right: auto; min-width: 0; height: 100%; overflow: hidden; white-space: nowrap; font-size: var(--ui-fs-small); line-height: 16px; color: var(--dim); pointer-events: none; }
+/* one hint: [what to do: words and keys, 2px apart] then [the result, 5px on]; everything on one 16px line */
+#viewHints .hint { display: inline-flex; align-items: center; gap: 2px; height: 16px; }
+#viewHints .hint.on { color: var(--ui-text-hi); }
+#viewHints kbd { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border: 1px solid var(--ui-line); border-radius: 3px; color: var(--ui-text); font: 500 10px/1 var(--ui-mono); }
+#viewHints .hint.on kbd { border-color: var(--accent); color: var(--accent); }
+#viewHints .hintPre { margin-right: 2px; color: var(--ui-text); }
+#viewHints .hint.on .hintPre { color: var(--accent); }
+#viewHints .hintLabel { margin-left: 4px; }
+#viewHints .hintMouse { width: 10px; height: 14px; color: var(--ui-text); }
 #viewHeader #viewModes { position: static; display: flex; gap: 0; align-items: center; opacity: 1; }
 #viewHeader #viewModes button { width: var(--ui-h-l); height: var(--ui-h-bar); padding: 0; border: 0; border-radius: 0; background: var(--ui-input); color: var(--ui-text); backdrop-filter: none; }
 #viewHeader #viewModes button:hover { background: var(--ui-hover); color: var(--ui-text-hi); }
