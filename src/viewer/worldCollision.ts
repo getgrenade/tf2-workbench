@@ -40,10 +40,8 @@ export class WorldCollision {
     const dv = new DataView(buffer);
     const u = (i: number) => dv.getUint32(i, true), f = (i: number) => dv.getFloat32(i, true);
     const [nPlanes, nBrushes, nSides, nTris] = [u(0), u(4), u(8), u(12)];
-    let at = 16;
-    // the triangles each become a brush of 11 planes (its face both ways, its three edges, and the six of its bounds)
-    const planes = new Float32Array((nPlanes + nTris * 11) * 4);
-    for (let i = 0; i < nPlanes * 4; i++, at += 4) planes[i] = f(at);
+    const planeList: number[] = Array.from(fileplanes(dv, 16, nPlanes));
+    let at = 16 + nPlanes * 16;
     const brushFirst: number[] = [], brushN: number[] = [];
     for (let i = 0; i < nBrushes; i++, at += 8) { brushFirst.push(u(at)); brushN.push(u(at + 4)); }
     const sides = new Uint32Array(nSides);
@@ -55,30 +53,35 @@ export class WorldCollision {
       for (let s = brushFirst[b]; s < brushFirst[b] + brushN[b]; s++) if (s < nSides) list.push(sides[s]);
       counts.push(list.length - starts[starts.length - 1]);
     }
-    let next = nPlanes;
-    const put = (nx: number, ny: number, nz: number, d: number) => { const k = next * 4; planes[k] = nx; planes[k + 1] = ny; planes[k + 2] = nz; planes[k + 3] = d; list.push(next++); };
+    const put = (n: Vec3, d: number) => { list.push(planeList.length / 4); planeList.push(n[0], n[1], n[2], d); };
+    // the triangles each become a thin brush (a slab a unit thick under the face) with every plane that can part it from a box: its two
+    // faces, its edges' sides, the six of its bounds, and the bevels of each of its edges with each axis (as the game's box tests have)
+    const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     for (let t = 0; t < nTris; t++, at += 36) {
-      const v = Array.from({ length: 9 }, (_, i) => f(at + i * 4));
-      const a: Vec3 = [v[0], v[1], v[2]], b: Vec3 = [v[3], v[4], v[5]], c: Vec3 = [v[6], v[7], v[8]];
+      const a: Vec3 = [f(at), f(at + 4), f(at + 8)], b: Vec3 = [f(at + 12), f(at + 16), f(at + 20)], c: Vec3 = [f(at + 24), f(at + 28), f(at + 32)];
       const n = norm(cross(sub(b, a), sub(c, a)));
       if (!n) continue;
+      const corners: Vec3[] = [a, b, c, sub(a, n), sub(b, n), sub(c, n)];
+      const support = (m: Vec3) => { let best = -Infinity; for (const p of corners) { const d = m[0] * p[0] + m[1] * p[1] + m[2] * p[2]; if (d > best) best = d; } return best; };
       starts.push(list.length);
-      const d = dot(n, a);
-      put(n[0], n[1], n[2], d);
-      put(-n[0], -n[1], -n[2], -(d - 1)); // (a slab one unit thick)
-      for (const [p, q, r] of [[a, b, c], [b, c, a], [c, a, b]] as const) {
-        let e = norm(cross(sub(q, p), n));
-        if (!e) continue;
-        if (dot(e, r) > dot(e, p)) e = [-e[0], -e[1], -e[2]];
-        put(e[0], e[1], e[2], dot(e, p));
+      put(n, dot(n, a));
+      put([-n[0], -n[1], -n[2]], support([-n[0], -n[1], -n[2]]));
+      for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+        const e = norm(cross(sub(q, p), n));
+        if (e) { put(e, support(e)); put([-e[0], -e[1], -e[2]], support([-e[0], -e[1], -e[2]])); }
       }
-      for (let k = 0; k < 3; k++) {
-        const lo = Math.min(a[k], b[k], c[k]) - (n[k] > 0 ? 1 : 0), hi = Math.max(a[k], b[k], c[k]) + (n[k] < 0 ? 1 : 0);
-        put(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0, hi);
-        put(k === 0 ? -1 : 0, k === 1 ? -1 : 0, k === 2 ? -1 : 0, -lo);
+      for (const ax of AXES) { put(ax, support(ax)); put([-ax[0], -ax[1], -ax[2]], support([-ax[0], -ax[1], -ax[2]])); }
+      for (const edge of [sub(b, a), sub(c, b), sub(a, c)]) {
+        for (const ax of AXES) {
+          const m = norm(cross(edge, ax));
+          if (!m) continue;
+          put(m, support(m));
+          put([-m[0], -m[1], -m[2]], support([-m[0], -m[1], -m[2]]));
+        }
       }
       counts.push(list.length - starts[starts.length - 1]);
     }
+    const planes = Float32Array.from(planeList);
     this.planes = planes;
     this.brushStart = Uint32Array.from(starts);
     this.brushCount = Uint32Array.from(counts);
@@ -170,6 +173,9 @@ export class WorldCollision {
   }
 }
 
+function* fileplanes(dv: DataView, at: number, n: number) {
+  for (let i = 0; i < n * 4; i++) yield dv.getFloat32(at + i * 4, true);
+}
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -184,13 +190,55 @@ function norm(v: Vec3): Vec3 | null {
 export const HULL_MIN: Vec3 = [-24, -24, 0];
 export const HULL_MAX: Vec3 = [24, 24, 82];
 export const DUCK_HULL_MAX: Vec3 = [24, 24, 62];
-/** sv_stepsize, and the steepest floor that can be stood on (a normal's z at least this). */
+/** The server's tick (TF2 runs at 66.67 a second): the movement is simulated in steps of this, as the game's is. */
+export const TICK = 0.015;
 const STEP = 18;
 const FLOOR_Z = 0.7;
-/** NON_JUMP_VELOCITY: going up faster than this, the player is off the ground. */
 const NON_JUMP_VELOCITY = 140;
+const GRAVITY = 800;
+const JUMP_SPEED = 268.3281573;
+const FRICTION = 4;
+const STOP_SPEED = 100;
+const ACCELERATE = 10;
+const AIR_ACCELERATE = 10;
+const AIR_SPEED_CAP = 30;
+const KEY_SPEED = 450;
+const BACKPEDAL_SCALE = 0.9;
+const DUCK_SPEED_SCALE = 1 / 3;
+/** How far the feet come up when ducking in the air (the hulls' difference). */
+const DUCK_DELTA = HULL_MAX[2] - DUCK_HULL_MAX[2];
+/** COORD_RESOLUTION / 2: StayOnGround moves the player down only by more than this. */
+const HALF_COORD = 0.5 / 32;
 
-export interface WorldMove { pos: Vec3; vel: Vec3; onGround: boolean }
+/** A player moving through a map: where his feet are, how fast he goes (map units and axes), on the ground or not, ducked or not. */
+export interface WorldPlayer {
+  pos: Vec3;
+  vel: Vec3;
+  onGround: boolean;
+  ducked: boolean;
+  /** Jumps left in the air (the Scout's second one). */
+  airJumps: number;
+}
+
+export interface WorldInput {
+  /** W / S (+1 / -1) and D / A. */
+  forward: number;
+  right: number;
+  crouch: boolean;
+  /** Jump pressed this tick (a press, not held). */
+  jump: boolean;
+  /** Where the view faces and its right, flat (unit vectors in the map's axes). */
+  forwardDir: Vec3;
+  rightDir: Vec3;
+  /** The class's speed (its maxspeed: slowed when aiming). */
+  maxSpeed: number;
+  /** Jumps the class has in the air (1 for the Scout). */
+  airJumps: number;
+}
+
+export const newWorldPlayer = (pos: Vec3): WorldPlayer => ({ pos: [...pos], vel: [0, 0, 0], onGround: false, ducked: false, airJumps: 0 });
+
+const hullMax = (p: WorldPlayer) => (p.ducked ? DUCK_HULL_MAX : HULL_MAX);
 
 /** ClipVelocity: the velocity along a plane (what goes into it taken off). */
 function clipVelocity(v: Vec3, n: Vec3, overbounce = 1): Vec3 {
@@ -201,107 +249,175 @@ function clipVelocity(v: Vec3, n: Vec3, overbounce = 1): Vec3 {
   return out;
 }
 
-/** TryPlayerMove: moves along the velocity for `dt`, sliding along what is met (up to four times), as CGameMovement does. */
-function tryPlayerMove(w: WorldCollision, pos: Vec3, vel: Vec3, dt: number, maxs: Vec3, onGround: boolean): { pos: Vec3; vel: Vec3 } {
-  let p: Vec3 = [...pos], v: Vec3 = [...vel], original: Vec3 = [...vel];
-  const primal: Vec3 = [...vel];
+/** TryPlayerMove: along the velocity for `dt`, sliding along what is met (four bumps at most), as CGameMovement does. */
+function tryPlayerMove(w: WorldCollision, p: WorldPlayer, dt: number) {
+  const maxs = hullMax(p);
+  let original: Vec3 = [...p.vel];
+  const primal: Vec3 = [...p.vel];
   const planes: Vec3[] = [];
   let left = dt, all = 0;
   for (let bump = 0; bump < 4; bump++) {
+    const v = p.vel;
     if (!v[0] && !v[1] && !v[2]) break;
-    const tr = w.trace(p, [p[0] + v[0] * left, p[1] + v[1] * left, p[2] + v[2] * left], HULL_MIN, maxs);
+    const tr = w.trace(p.pos, [p.pos[0] + v[0] * left, p.pos[1] + v[1] * left, p.pos[2] + v[2] * left], HULL_MIN, maxs);
     all += tr.fraction;
-    if (tr.allSolid) return { pos: p, vel: [0, 0, 0] };
-    if (tr.fraction > 0) { p = tr.end; original = [...v]; planes.length = 0; }
+    if (tr.allSolid) { p.vel = [0, 0, 0]; return; }
+    if (tr.fraction > 0) { p.pos = tr.end; original = [...p.vel]; planes.length = 0; }
     if (tr.fraction === 1) break;
     left -= left * tr.fraction;
-    if (planes.length >= 5) { v = [0, 0, 0]; break; }
-    planes.push(tr.normal);
-    if (planes.length === 1 && !onGround) {
-      // in the air: off the one plane met (a floor or a wall alike, sv_bounce 0)
-      v = original = clipVelocity(original, planes[0], 1);
-    } else {
-      let i = 0;
-      for (; i < planes.length; i++) {
-        v = clipVelocity(original, planes[i], 1);
-        let j = 0;
-        for (; j < planes.length; j++) if (j !== i && dot(v, planes[j]) < 0) break;
-        if (j === planes.length) break;
-      }
-      if (i === planes.length) {
-        // along the crease of two planes, or stopped by three
-        if (planes.length !== 2) { v = [0, 0, 0]; break; }
-        const dir = norm(cross(planes[0], planes[1]));
-        if (!dir) { v = [0, 0, 0]; break; }
-        const d = dot(dir, v);
-        v = [dir[0] * d, dir[1] * d, dir[2] * d];
-      }
-      // (turned back against where it was going: stopped, so it does not jitter in a corner)
-      if (dot(v, primal) <= 0) { v = [0, 0, 0]; break; }
+    if (planes.length >= 5) { p.vel = [0, 0, 0]; break; }
+    // (the same plane again: nudged off it)
+    if (planes.some((q) => dot(q, tr.normal) > 0.99)) {
+      p.vel = [p.vel[0] + tr.normal[0], p.vel[1] + tr.normal[1], p.vel[2] + tr.normal[2]];
+      continue;
     }
+    planes.push(tr.normal);
+    if (planes.length === 1 && !p.onGround) {
+      p.vel = original = clipVelocity(original, planes[0], 1);
+      continue;
+    }
+    let i = 0;
+    for (; i < planes.length; i++) {
+      p.vel = clipVelocity(original, planes[i], 1);
+      let j = 0;
+      for (; j < planes.length; j++) if (j !== i && dot(p.vel, planes[j]) < 0) break;
+      if (j === planes.length) break;
+    }
+    if (i === planes.length) {
+      if (planes.length !== 2) { p.vel = [0, 0, 0]; break; }
+      const dir = norm(cross(planes[0], planes[1]));
+      if (!dir) { p.vel = [0, 0, 0]; break; }
+      const d = dot(dir, p.vel);
+      p.vel = [dir[0] * d, dir[1] * d, dir[2] * d];
+    }
+    if (dot(p.vel, primal) <= 0) { p.vel = [0, 0, 0]; break; }
   }
-  if (all === 0) v = [0, 0, 0];
-  return { pos: p, vel: v };
+  if (all === 0) p.vel = [0, 0, 0];
 }
 
-/** Whether the hull at a point is in something solid (the ducked one can stand up there, or not). */
+/** StayOnGround: down a step or a slope with the floor, not off it into the air. */
+function stayOnGround(w: WorldCollision, p: WorldPlayer) {
+  const maxs = hullMax(p);
+  const lift = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] + 2], HULL_MIN, maxs);
+  const tr = w.trace(lift.end, [p.pos[0], p.pos[1], p.pos[2] - STEP], HULL_MIN, maxs);
+  if (tr.fraction > 0 && tr.fraction < 1 && !tr.startSolid && tr.normal[2] >= FLOOR_Z && Math.abs(p.pos[2] - tr.end[2]) > HALF_COORD) p.pos = tr.end;
+}
+
+/** StepMove: the move as it is, and from a step up put down again after; the one that got farther. */
+function stepMove(w: WorldCollision, p: WorldPlayer, dt: number) {
+  const maxs = hullMax(p);
+  const pos: Vec3 = [...p.pos], vel: Vec3 = [...p.vel];
+  tryPlayerMove(w, p, dt);
+  const downPos = p.pos, downVel = p.vel;
+  p.pos = [...pos]; p.vel = [...vel];
+  const up = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] + STEP], HULL_MIN, maxs);
+  if (!up.startSolid && !up.allSolid) p.pos = up.end;
+  tryPlayerMove(w, p, dt);
+  const down = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] - STEP - EPS], HULL_MIN, maxs);
+  if (!down.startSolid && !down.allSolid) p.pos = down.end;
+  if (down.fraction === 1 || down.normal[2] < FLOOR_Z) { p.pos = downPos; p.vel = downVel; return; }
+  const dd = (downPos[0] - pos[0]) ** 2 + (downPos[1] - pos[1]) ** 2, du = (p.pos[0] - pos[0]) ** 2 + (p.pos[1] - pos[1]) ** 2;
+  if (dd > du) { p.pos = downPos; p.vel = downVel; }
+  else p.vel = [p.vel[0], p.vel[1], downVel[2]];
+}
+
+/** CategorizePosition: on the ground when a standable floor is within two units under the feet and it is not going up fast. */
+function categorize(w: WorldCollision, p: WorldPlayer) {
+  if (p.vel[2] > NON_JUMP_VELOCITY) { p.onGround = false; return; }
+  const tr = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] - 2], HULL_MIN, hullMax(p));
+  p.onGround = tr.fraction < 1 && !tr.allSolid && tr.normal[2] >= FLOOR_Z;
+  // (onto it: the feet on the floor, not hovering over it)
+  if (p.onGround && !tr.startSolid) p.pos = tr.end;
+}
+
+/** Whether the hull at a point is in something solid. */
 export function solidAt(w: WorldCollision, pos: Vec3, maxs: Vec3): boolean {
   return w.trace(pos, pos, HULL_MIN, maxs).startSolid;
 }
 
-/**
- * One step of the player's movement through the map (FullWalkMove after the velocity is worked out: the gravity, the jump and the
- * friction are the caller's): on the ground it walks (WalkMove: straight if nothing is in the way, else StepMove, up steps and along walls,
- * then kept on the ground down steps and slopes), in the air it flies and slides (TryPlayerMove); then whether it stands on ground.
- */
-export function worldMove(w: WorldCollision, pos: Vec3, vel: Vec3, dt: number, ducked: boolean, onGround: boolean): WorldMove {
-  const maxs = ducked ? DUCK_HULL_MAX : HULL_MAX;
-  let p: Vec3 = [...pos], v: Vec3 = [...vel];
-  if (onGround && v[2] <= 0) {
-    v[2] = 0;
-    const dest: Vec3 = [p[0] + v[0] * dt, p[1] + v[1] * dt, p[2]];
-    const tr = w.trace(p, dest, HULL_MIN, maxs);
-    if (tr.fraction === 1) p = dest;
-    else {
-      // StepMove: as it is, and from a step up (put down again after): the one that got farther
-      const down = tryPlayerMove(w, p, v, dt, maxs, true);
-      const upTr = w.trace(p, [p[0], p[1], p[2] + STEP], HULL_MIN, maxs);
-      let up = tryPlayerMove(w, upTr.end, v, dt, maxs, true);
-      const land = w.trace(up.pos, [up.pos[0], up.pos[1], up.pos[2] - STEP], HULL_MIN, maxs);
-      if (!land.startSolid && !land.allSolid && land.fraction < 1 && land.normal[2] >= FLOOR_Z) up = { pos: land.end, vel: up.vel };
-      else up = down;
-      const dd = Math.hypot(down.pos[0] - p[0], down.pos[1] - p[1]), du = Math.hypot(up.pos[0] - p[0], up.pos[1] - p[1]);
-      const pick = dd > du ? down : { pos: up.pos, vel: [up.vel[0], up.vel[1], down.vel[2]] as Vec3 };
-      p = pick.pos; v = pick.vel;
-    }
-    // StayOnGround: down a step or a slope with it, not off into the air
-    const from: Vec3 = [p[0], p[1], p[2] + 2];
-    const lift = w.trace(p, from, HULL_MIN, maxs);
-    const fall = w.trace(lift.end, [p[0], p[1], p[2] - STEP], HULL_MIN, maxs);
-    if (fall.fraction > 0 && fall.fraction < 1 && !fall.startSolid && fall.normal[2] >= FLOOR_Z && Math.abs(p[2] - fall.end[2]) > 0.5) p = fall.end;
-  } else {
-    const moved = tryPlayerMove(w, p, v, dt, maxs, false);
-    p = moved.pos; v = moved.vel;
+/** Out of something solid the hull starts in (put exactly on a floor, or into a brush): up a little at a time. */
+export function unstick(w: WorldCollision, p: WorldPlayer) {
+  const maxs = hullMax(p);
+  if (!solidAt(w, p.pos, maxs)) return;
+  for (const up of [0.125, 0.5, 1, 2, 4, 8, 12, 18, 24, 36, 48, 64]) {
+    const at: Vec3 = [p.pos[0], p.pos[1], p.pos[2] + up];
+    if (!solidAt(w, at, maxs)) { p.pos = at; return; }
   }
-  // CategorizePosition: on ground when a floor is within two units under the feet and it is not going up fast
-  let ground = false;
-  if (v[2] <= NON_JUMP_VELOCITY) {
-    const tr = w.trace(p, [p[0], p[1], p[2] - 2], HULL_MIN, maxs);
-    if (tr.fraction < 1 && tr.normal[2] >= FLOOR_Z && !tr.allSolid) {
-      ground = true;
-      if (v[2] < 0) v[2] = 0;
-    }
-  }
-  return { pos: p, vel: v, onGround: ground };
 }
 
-/** Out of something solid the hull starts in (a floor it stands exactly on, a brush it was put into): up a little at a time, to a step. */
-export function unstick(w: WorldCollision, pos: Vec3, ducked: boolean): Vec3 {
-  const maxs = ducked ? DUCK_HULL_MAX : HULL_MAX;
-  if (!solidAt(w, pos, maxs)) return pos;
-  for (const up of [0.125, 0.5, 1, 2, 4, 8, 12, 18, 24, 36, 48, 64]) {
-    const p: Vec3 = [pos[0], pos[1], pos[2] + up];
-    if (!solidAt(w, p, maxs)) return p;
+/**
+ * One tick of CGameMovement::FullWalkMove at TF2's settings: ducking (in the air the feet come up), half the gravity, the jump, friction
+ * and acceleration on the ground (WalkMove: straight, else StepMove, then StayOnGround) or air acceleration (AirMove: TryPlayerMove), then
+ * CategorizePosition and the other half of the gravity.
+ */
+export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput, dt = TICK) {
+  unstick(w, p);
+  // ducking (instant, as Play's animations are); standing up only where the standing hull fits
+  if (input.crouch && !p.ducked) {
+    p.ducked = true;
+    if (!p.onGround) {
+      const tr = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] + DUCK_DELTA], HULL_MIN, DUCK_HULL_MAX);
+      p.pos = tr.end;
+    }
+  } else if (!input.crouch && p.ducked) {
+    const to: Vec3 = p.onGround ? [...p.pos] : [p.pos[0], p.pos[1], p.pos[2] - DUCK_DELTA];
+    const tr = w.trace(p.pos, to, HULL_MIN, HULL_MAX);
+    if (!tr.startSolid && tr.fraction === 1) { p.ducked = false; p.pos = to; }
+    else if (!p.onGround && !solidAt(w, p.pos, HULL_MAX)) p.ducked = false;
   }
-  return pos;
+  // the wish: the keys along the view, flat
+  const fm = input.forward * KEY_SPEED, sm = input.right * KEY_SPEED;
+  const f = input.forwardDir, r = input.rightDir;
+  const wish: Vec3 = [f[0] * fm + r[0] * sm, f[1] * fm + r[1] * sm, 0];
+  let wishSpeed = Math.hypot(wish[0], wish[1]);
+  const wishDir: Vec3 = wishSpeed > 0 ? [wish[0] / wishSpeed, wish[1] / wishSpeed, 0] : [0, 0, 0];
+  const maxSpeed = input.maxSpeed * (p.ducked ? DUCK_SPEED_SCALE : 1) * (input.forward < 0 ? BACKPEDAL_SCALE : 1);
+  wishSpeed = Math.min(wishSpeed, maxSpeed);
+  const accelerate = (rate: number, cap: number) => {
+    const add = Math.min(wishSpeed, cap) - dot(p.vel, wishDir);
+    if (add <= 0) return;
+    const step = Math.min(rate * dt * wishSpeed, add);
+    p.vel = [p.vel[0] + step * wishDir[0], p.vel[1] + step * wishDir[1], p.vel[2]];
+  };
+
+  if (!p.onGround) p.vel[2] -= GRAVITY * dt * 0.5;
+  if (input.jump) {
+    if (p.onGround && !p.ducked) {
+      p.vel[2] = JUMP_SPEED;
+      p.onGround = false;
+    } else if (!p.onGround && p.airJumps > 0) {
+      p.airJumps--;
+      p.vel = [wishDir[0] * wishSpeed, wishDir[1] * wishSpeed, JUMP_SPEED];
+    }
+  }
+  if (p.onGround) {
+    p.airJumps = input.airJumps;
+    p.vel[2] = 0;
+    // Friction
+    const speed = Math.hypot(p.vel[0], p.vel[1]);
+    if (speed < 0.1) p.vel = [0, 0, 0];
+    else {
+      const scale = Math.max(speed - Math.max(speed, STOP_SPEED) * FRICTION * dt, 0) / speed;
+      p.vel = [p.vel[0] * scale, p.vel[1] * scale, 0];
+    }
+    // WalkMove
+    accelerate(ACCELERATE, Infinity);
+    p.vel[2] = 0;
+    const spd = Math.hypot(p.vel[0], p.vel[1]);
+    if (spd > maxSpeed) p.vel = [p.vel[0] * maxSpeed / spd, p.vel[1] * maxSpeed / spd, 0];
+    if (spd < 1) p.vel = [0, 0, 0];
+    else {
+      const dest: Vec3 = [p.pos[0] + p.vel[0] * dt, p.pos[1] + p.vel[1] * dt, p.pos[2]];
+      const tr = w.trace(p.pos, dest, HULL_MIN, hullMax(p));
+      if (tr.fraction === 1) p.pos = dest;
+      else stepMove(w, p, dt);
+      stayOnGround(w, p);
+    }
+  } else {
+    accelerate(AIR_ACCELERATE, AIR_SPEED_CAP);
+    tryPlayerMove(w, p, dt);
+  }
+  categorize(w, p);
+  if (!p.onGround) p.vel[2] -= GRAVITY * dt * 0.5;
+  else p.vel[2] = 0;
 }
