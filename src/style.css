@@ -1862,3 +1862,9 @@ select.sortBy { flex: none; max-width: 10em; font-size: 12px; }
 select optgroup { color: var(--fg); font-style: normal; }
 .warPaintSort { display: flex; }
 .warPaintSort > select { flex: 1; }
+/* the first-person settings over the Animation panel's list */
+.vmRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-2) var(--ui-4); margin-bottom: var(--ui-2); }
+.vmRow[hidden] { display: none; }
+.vmRow .vmFov { flex: 1 1 140px; display: flex; align-items: center; gap: var(--ui-2); }
+.vmRow .vmFov input { flex: 1; }
+.vmRow .vmArms select { max-width: 190px; }
