@@ -1816,6 +1816,10 @@ export class Actor {
   setFirstPersonHidden(hidden: boolean) { if (this.firstPersonHidden !== hidden) { this.firstPersonHidden = hidden; this.syncHidden(); } }
   /** Where a player steered in Play mode aims (its view: yaw as the character's, pitch in degrees, up positive); null when not steered. */
   aimView: { yaw: number; pitch: number } | null = null;
+  /** How high a class's eyes are over its feet in the game (the first-person camera's height, standing); null: not a class (its face is used). */
+  viewHeight: number | null = null;
+  /** Crouched (Play mode): the first-person camera is at the crouched eye height. */
+  crouched = false;
   /** The taunt prop out of sight (play mode: it is out only while the taunt plays). */
   private propHidden = false;
   /** The taunt prop's own clock (play mode's taunt; null: the class animation's). */
