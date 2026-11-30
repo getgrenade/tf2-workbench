@@ -264,6 +264,10 @@ export interface ShotSpec extends ShotAim {
 export const shotRegions = (s: ShotSpec): string[] | null => (s.hidePlayer ? [] : s.regions);
 
 export interface ChartSpec extends ShotAim {
+  /** The parts of the wearer's body hidden by hand (Edit in 3D), and the triangles hidden (box, lasso, brush): its own, and its items'. */
+  hiddenRegions?: string[];
+  bodyTris?: ShotSpec["bodyTris"];
+  itemTris?: ShotSpec["itemTris"];
   role: number;
   /** The class wearing the item (a model name); absent: the board's. */
   cls?: string;
@@ -294,6 +298,8 @@ export interface ChartOptions {
   cellAspect: number;
   /** The paints taken out (their labels). */
   removed: string[];
+  /** How far in from its edges each picture fades out, as a share of its size (absent: none). */
+  fade?: number;
 }
 
 export const DEFAULT_CHART: ChartOptions = { unpainted: "red", teams: "both", cosmeticOnly: false, cols: 0, gapX: 10, gapY: 10, padding: 46, align: "center", cellAspect: 1, removed: [] };
