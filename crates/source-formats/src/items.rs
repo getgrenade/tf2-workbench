@@ -406,7 +406,7 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
 }
 
 /// Styles the game shows without the schema listing them: the Neon Annihilator's sign whole or broken (its "broken" body group, switched
-/// on a hit), the MvM Power Up Canteen filled with each power-up (CTFPowerupBottle's model for each), the ConTracker's styles named
+/// on a hit), the MvM Power Up Canteen filled with each power-up (CTFPowerupBottle's model for each) and the other canteens' two skins, the ConTracker's styles named
 /// (they go by its level: no names).
 fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     let class = get_str(nodes, "item_class").unwrap_or("");
@@ -420,6 +420,10 @@ fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
             .into_iter()
             .map(|(name, kind)| ItemStyle { model: Some(format!("models/player/items/mvm_loot/all_class/mvm_flask_{kind}.mdl")), ..plain(name) })
             .collect();
+    }
+    // the other canteens: their two skins are two of its looks (an imported item has two skins at most: they stand for its styles)
+    if styles.is_empty() && class == "tf_powerup_bottle" && !model.is_empty() {
+        styles = (0..2).map(|k| ItemStyle { skin_red: Some(k), skin_blu: Some(k), ..plain(&format!("Style {}", k + 1)) }).collect();
     }
     if class == "tf_wearable_campaign_item" && styles.len() == 4 && styles.iter().all(|s| s.name.is_empty()) {
         for (s, name) in styles.iter_mut().zip(["Default", "Bronze", "Silver", "Gold"]) { s.name = name.to_string(); }
@@ -777,6 +781,24 @@ fn is_action_kept(item: &Item) -> bool {
     }
 }
 
+/// The second listing of a cosmetic the schema keeps under another number to give it away (`Promo Fear Monger`, `Promo The Firefly`,
+/// `Autogrant Pyrovision Goggles`): the same item, left out when the one it copies is listed (the same model, for the same classes).
+fn is_promo_copy(item: &Item) -> bool {
+    item.name.starts_with("Promo ") || item.name.starts_with("Autogrant ")
+}
+
+fn drop_promo_copies(items: &mut Vec<Item>) {
+    let copies: Vec<bool> = items
+        .iter()
+        .map(|w| is_promo_copy(w) && items.iter().any(|v| v.id != w.id && !is_promo_copy(v) && v.model == w.model && v.per_class == w.per_class && v.classes == w.classes))
+        .collect();
+    let mut i = 0;
+    items.retain(|_| {
+        i += 1;
+        !copies[i - 1]
+    });
+}
+
 /// Removes the duplicate entries from the weapon list. The schema carries a stock "template" entry for every basic weapon
 /// (`TF_WEAPON_BAT`, quality `normal`) next to the real one (`Upgradeable TF_WEAPON_BAT`), and the weapon-skin entries
 /// (`pyroland_knife_bluemew`, quality `normal`) reuse the base model. A `normal` entry is dropped when a non-`normal`
@@ -817,7 +839,7 @@ fn drop_duplicate_weapons(weapons: &mut Vec<Item>) {
         .iter()
         // (and the promotional copies of a weapon, `Promo Neon Annihilator`: the same model under another number)
         .map(|w| (w.quality == "normal" && weapons.iter().any(|v| covered(w, v))) || weapons.iter().any(|v| skin_copy(w, v))
-            || (w.name.starts_with("Promo ") && weapons.iter().any(|v| v.id != w.id && !v.name.starts_with("Promo ") && v.model == w.model && v.per_class == w.per_class)))
+            || (is_promo_copy(w) && weapons.iter().any(|v| v.id != w.id && !is_promo_copy(v) && v.model == w.model && v.per_class == w.per_class)))
         .collect();
     let mut i = 0;
     weapons.retain(|_| {
@@ -1007,6 +1029,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     }
 
     drop_duplicate_weapons(&mut weapons);
+    drop_promo_copies(&mut items);
 
     let mut equip_conflicts = BTreeMap::new();
     if let Some(block) = get_block(game, "equip_conflicts") {

@@ -454,7 +454,7 @@ export function itemImageFor(item: ItemInfo, style = 0): string | null {
 
 /**
  * The browser category of a loadout slot: the action items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the
- * Grappling Hook) and the PDAs, sappers, toolboxes and the disguise kit are all "utility" (the "Action item" tab).
+ * Grappling Hook) and the PDAs, sappers, toolboxes and the disguise kit are all "utility" (the "Action" tab).
  */
 export type WeaponCategory = "primary" | "secondary" | "melee" | "utility";
 export function weaponCategory(slot: string): WeaponCategory {

@@ -234,7 +234,7 @@ app.innerHTML = `
       <section id="weaponsPane" class="dockSection">
         <h3 class="first">Weapons</h3>
         <div class="row2"><input id="weaponSearch" class="text" placeholder="Search weapons…" spellcheck="false" /><button id="weaponsClear" title="Clear the search">Clear</button></div>
-        <div id="weaponSlots" class="slotBtns"><button data-slot="taunt" title="Taunts with a prop; picking one plays the taunt">Taunt</button><button data-slot="primary" class="on">Primary</button><button data-slot="secondary">Secondary</button><button data-slot="melee">Melee</button><button data-slot="utility" title="Action items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the Grappling Hook), and the PDAs, sappers, toolbox and disguise kit">Action item</button></div>
+        <div id="weaponSlots" class="slotBtns"><button data-slot="taunt" title="Taunts with a prop; picking one plays the taunt">Taunt</button><button data-slot="primary" class="on">Primary</button><button data-slot="secondary">Secondary</button><button data-slot="melee">Melee</button><button data-slot="utility" title="Action items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the Grappling Hook), and the PDAs, sappers, toolbox and disguise kit">Action</button></div>
         <div id="weaponPop" class="paintMenu weaponPop" hidden>
           <div class="paintTitle" id="weaponPopTitle"></div>
           <div class="weaponPopSection" id="warPaintSection"><div class="weaponPopHead">War paint</div><div id="warPaint" hidden></div></div>
