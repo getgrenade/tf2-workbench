@@ -6212,7 +6212,7 @@ export function createViewTab(els: Els) {
   window.setInterval(syncHud, 120);
   window.addEventListener("keydown", ev => {
     const target = ev.target as HTMLElement | null;
-    if (!hotkeyMatches("view.focus", ev) || ev.repeat || ev.defaultPrevented || target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName))) return;
+    if (!hotkeyMatches("view.focus", ev) || play?.active || ev.repeat || ev.defaultPrevented || target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName))) return;
     if (document.getElementById("view")?.hidden || play?.active) return;
     if (viewer?.focusAtPointer()) ev.preventDefault();
   });
