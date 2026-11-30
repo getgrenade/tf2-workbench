@@ -855,6 +855,19 @@ export function createViewTab(els: Els) {
       await applyLoadout(e, e.applied); // (the pose picked stays)
       return;
     }
+    // the class select menu's animations come with the weapon of the class's picture there (the Engineer's wrench, the Spy's knife), as the
+    // program's own poses do
+    if (/^selectionmenu_/i.test(sequence) && !isBuildingCls(e.cls)) {
+      const db = await loadItemDb();
+      const weapon = weaponForSequence(db.weapons, sequence, gameClassOf(e.cls));
+      if (weapon && weapon.id !== e.held?.id) {
+        e.held = weapon;
+        e.autoHeld = true;
+        if (e === selected) weapons.load(weapon);
+        await applyLoadout(e, e.applied);
+      }
+      return;
+    }
     if (!settings().autoStockWeapon || isBuildingCls(e.cls) || (e.held && !e.autoHeld)) return;
     const game = gameClassOf(e.cls);
     const db = await loadItemDb();
