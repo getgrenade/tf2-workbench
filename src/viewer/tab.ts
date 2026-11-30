@@ -93,7 +93,7 @@ import { EXPORT_SIZES, boardShotEffects, showBoard, type BoardHost, type ShownBo
 import { boardFileText, forgetBoard, loadBoards, readBoardFile, saveBoard, type Written } from "./promoStore";
 import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
-import { weaponForSequence } from "./sequenceWeapon";
+import { animationSets, weaponForSequence } from "./sequenceWeapon";
 import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, tauntWeaponIds } from "./tauntWeapons";
 import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
@@ -836,7 +836,7 @@ export function createViewTab(els: Els) {
     }
   }, (actor, sequence) => {
     // (a sequence of the hands picked by hand stays: no return to the idle)
-    if (viewer?.viewmodelShown && actor === viewer.viewmodelActor()) { clearTimeout(vm.timer); return; }
+    if (viewer?.viewmodelShown && actor === viewer.viewmodelActor()) { clearTimeout(vm.timer); void vmHoldFor(sequence); return; }
     const e = entities.find((x) => x.actor === actor);
     if (e) void holdForSequence(e, sequence);
   });
@@ -1721,7 +1721,7 @@ export function createViewTab(els: Els) {
   const vm = (() => {
     const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
     return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
-      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0 };
+      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "" };
   })();
   let armsModels: string[] = [];
   let vmRowSync = () => {};
@@ -1821,10 +1821,33 @@ export function createViewTab(els: Els) {
       // the hands' sequences in the Animation panel's state of their own; the weapon drawn
       await anim.attach(actor, vmAnim, hands);
       if (token !== vm.token) return;
-      await viewmodelPlay("draw");
+      // (a sequence picked in the panel that brought this weapon goes on playing; else the weapon is drawn)
+      const pending = vm.pending;
+      vm.pending = "";
+      if (!pending || !anim.selectByName(actor, vmAnim, [pending])) await viewmodelPlay("draw");
     } catch (err) {
       console.error("viewmodel", hands, err);
     }
+  }
+  /**
+   * A sequence of the hands picked in the Animation panel comes with a weapon that plays it, as a character's do: the activity it is of
+   * (ACT_<set>_VM_...) says the weapon's animation set; the one held stays if it is of that set, else the class's stock one of it is taken.
+   */
+  async function vmHoldFor(sequence: string) {
+    const e = vmEntity();
+    const q = vmAnim.info?.sequences.find((s) => s.name === sequence);
+    const set = /^ACT_(.+?)_(?:VM_|RELOAD_)/i.exec(q?.activity ?? "")?.[1]?.toLowerCase();
+    if (!e || !set) return;
+    const cls = gameClassOf(e.cls);
+    if (e.held && itemUsableBy(e.held, cls) && animationSets(e.held, cls).some((x) => x.toLowerCase() === set)) return;
+    const db = await loadItemDb();
+    const stock = weaponForSequence(db.weapons, `stand_${set}`, cls);
+    if (!stock || stock.id === e.held?.id) return;
+    vm.pending = sequence; // (the hands keep playing it once the weapon is on them)
+    e.held = stock;
+    e.autoHeld = true;
+    if (e === selected) weapons.load(stock);
+    await applyLoadout(e, e.applied);
   }
   /**
    * The viewmodel plays an action of its weapon once (through the Animation panel, which shows the hands' sequences in first person), then
@@ -3167,8 +3190,7 @@ export function createViewTab(els: Els) {
         modeBtn.onclick = () => viewer?.setFollowMode(nextFollowMode(viewer.following?.mode));
         // in first person the animation panel shows the hands' animations (and their settings above them); back to the character's after
         viewer.onViewmodelShown = (shown) => {
-          vmRow.hidden = !shown;
-          if (shown) vmRowSync();
+          vmRowSync();
           if (shown) anim.show(vmAnim, viewer!.viewmodelActor());
           else if (selected) anim.show(selected.anim, selected.actor);
         };
@@ -3176,6 +3198,9 @@ export function createViewTab(els: Els) {
           const e = actor ? entities.find((x) => x.actor === actor) : null;
           // (only in Play mode: outside it, following is the view's own business, with the outliner's label for it)
           followChip.hidden = !e || (!play && mode !== "first");
+          // (the first-person settings are there all the while the view is in first person: the hands can be put back from them)
+          vmRow.hidden = !e || mode !== "first";
+          if (!vmRow.hidden) vmRowSync();
           void refreshViewmodel();
           if (e) followChip.querySelector(".followName")!.textContent = e.name || classLabelOf(e.cls);
           modeBtn.textContent = mode === "first" ? "First person" : mode === "behind" ? "Behind" : "Static";
