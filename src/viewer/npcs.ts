@@ -108,6 +108,8 @@ export const BOSSES: Record<string, Boss> = {
   // the seals of pd_selbyen, which packs their model and barks (napping, the small one too)
   seal: { label: "Selbyen seal", model: "props_selbyen/seal", sequence: "idlesleepy", map: "pd_selbyen", voice: { folders: ["selbyen/"] } },
   sealSmall: { label: "Selbyen seal (small)", model: "props_selbyen/seal_small", sequence: "idlesleepy", map: "pd_selbyen", voice: { folders: ["selbyen/"] } },
+  // Davy Jones, the Flying Dutchman's captain who announces pd_cursed_cove_event, which packs his model (idling, pointing, stomping) and lines
+  davyJones: { label: "Davy Jones", model: "props_pirate/pirate_character/pirate_character", sequence: "idle", map: "pd_cursed_cove_event", voice: { folders: ["vo/pirate_"] } },
   // the farm's chickens of ctf_applejack, which packs their model (standing, sitting, pecking, walking and running; five feathers)
   chicken: { label: "Chicken", model: "applejack/applejack_chicken", sequence: "stand_a", map: "ctf_applejack" },
 };
