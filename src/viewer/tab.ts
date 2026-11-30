@@ -426,6 +426,8 @@ interface Entity {
   beforeTaunt?: SavedAnimation;
   /** The held weapon is the stock stand-in of the sequence picked (see holdForSequence), not one picked by hand. */
   autoHeld?: boolean;
+  /** The worn weapons a pose put on (the Demoman WAR pose's Chargin' Targe): taken off again when another sequence is picked. */
+  autoWorn?: Set<number>;
   /** The weapon held before a taunt was picked (the one a taunt that takes out a weapon of its slot uses: tauntWeaponFor). */
   weaponBeforeTaunt?: ItemInfo | null;
   /** The held weapon is held but not drawn (a promo shot's Models: see ShotSpec.weaponHidden). */
@@ -827,6 +829,14 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    // what the pose before put on comes off (the WAR pose's Chargin' Targe), as its held weapon is put away
+    if (e.autoWorn?.size) {
+      const off = e.autoWorn;
+      e.autoWorn = undefined;
+      e.wornWeapons = e.wornWeapons.filter((w) => !off.has(w.id));
+      if (e === selected) weapons.loadWorn(e.wornWeapons);
+      await applyLoadout(e, e.applied);
+    }
     // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
     const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
     if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
@@ -871,7 +881,10 @@ export function createViewTab(els: Els) {
     }
     if (worn.length) {
       const slots = new Set(worn.map((w) => slotForClass(w, game)));
+      const had = new Set(e.wornWeapons.map((w) => w.id));
       e.wornWeapons = [...e.wornWeapons.filter((w) => !(itemUsableBy(w, game) && slots.has(slotForClass(w, game)))), ...worn];
+      // (only what was not worn already comes off later)
+      e.autoWorn = new Set(worn.filter((w) => !had.has(w.id)).map((w) => w.id));
     }
     if (e === selected) {
       weapons.loadWorn(e.wornWeapons);
@@ -1714,6 +1727,7 @@ export function createViewTab(els: Els) {
     wornChanged: () => {
       const e = selected;
       if (!e) return;
+      e.autoWorn = undefined; // (worn weapons changed by hand stay as they are)
       e.wornWeapons = weapons.getWorn();
       void applyLoadout(e, e.applied);
     },
