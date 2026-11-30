@@ -17,6 +17,7 @@ import { spyMaskFamily } from "./spyMask";
 import { parseCameras, type CameraCollection } from "./cameraData";
 import { readFx, type BuildingFx } from "./buildingFx";
 import { parseGroups, type HierarchyGroup } from "./hierarchyTree";
+import { parseMapSettings, type MapSettings } from "./mapPanel";
 import { isAppFile } from "../appFile";
 
 /** One character of a saved scene. Items, paints and weapons are stored by their schema id. */
@@ -136,6 +137,8 @@ export interface SceneFile {
   map?: string;
   /** The map's props made movable (by their number in the map): they are characters of the scene now, and the map hides its own. */
   mapMoved?: number[];
+  /** The map's settings (its light, exposure, fog, doors) that differ from the game's (see mapPanel.ts). */
+  mapSettings?: Partial<MapSettings>;
   /** The cubemap the shiny materials reflect. */
   reflection?: ReflectionState;
   /** The plane at the floor. */
@@ -269,6 +272,7 @@ export function parseScene(text: string): SceneFile {
     sky: parseSky(raw.sky),
     // (the game's own map by its name, another by its path: download/maps/x, custom/<pack>/maps/x, maps/workshop/..., steam-workshop/<id>/x)
     map: typeof raw.map === "string" && /^[\w.\-' ()&+!]+(\/[\w.\-' ()&+!]+)*$/.test(raw.map) && !raw.map.split("/").includes("..") ? raw.map : undefined,
+    mapSettings: parseMapSettings(raw.mapSettings),
     mapMoved: Array.isArray(raw.mapMoved) ? raw.mapMoved.filter((n: unknown) => Number.isInteger(n) && (n as number) >= 0) : undefined,
     reflection: parseReflection(raw.reflection),
     ground: parseGround(raw.ground),

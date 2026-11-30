@@ -197,11 +197,18 @@ export class GroundShadow {
 
       // Draw only the casters: hide everything else, drop the background, clear to black.
       // the list holds each object once: the exclusions can hold this decal as well, and a second entry would remember it as already hidden
-      const hidden: THREE.Object3D[] = [...new Set<THREE.Object3D>([this.quad, ...exclude])];
+      const skip = new Set<THREE.Object3D>([this.quad, ...exclude]);
+      const hidden: THREE.Object3D[] = [...skip];
       const wasVisible = new Map<THREE.Object3D, boolean>();
-      this.scene.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && !hidden.includes(o) && !GroundShadow.isCaster(o)) hidden.push(o);
-      });
+      // (what is hidden hides all under it: a map's thousands of meshes are not walked)
+      const walk = (o: THREE.Object3D) => {
+        for (const c of o.children) {
+          if (skip.has(c)) continue;
+          if ((c as THREE.Mesh).isMesh && !GroundShadow.isCaster(c)) hidden.push(c);
+          walk(c);
+        }
+      };
+      walk(this.scene);
       for (const o of hidden) {
         wasVisible.set(o, o.visible);
         o.visible = false;

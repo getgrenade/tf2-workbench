@@ -323,6 +323,7 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .hierEye.promoMaskToggle, .hierEye.promoLockToggle { opacity: 1; }
 .hierEye.promoMaskToggle[aria-pressed="true"] { opacity: .35; }
 .hierEye:hover, .hierTool:hover { color: var(--fg); }
+.hierMapLight.on { color: var(--accent); }
 .hierFoot { padding: 3px 8px; border-top: 1px solid var(--line); color: var(--dim); font-size: var(--ui-fs-micro); }
 .hierEmpty { padding: 10px; color: var(--dim); text-align: center; }
 
@@ -1491,6 +1492,31 @@ body.dndActive.dndRefused * { cursor: no-drop !important; }
 .lightRigBall { display: flex; flex-direction: column; align-items: center; gap: var(--ui-1); margin: var(--ui-3) 0 var(--ui-2); }
 .lightRigBall .hint { margin: 0; text-align: center; }
 .lightRigPanel label.inline-check { margin-top: var(--ui-4); }
+/* the map's settings in the properties (mapPanel.ts) */
+.mapPanel h3:first-child { margin-top: 0; }
+.mapPanel h3 .accTitle { text-transform: none; letter-spacing: 0; color: var(--fg); }
+.mapPanel select { width: 100%; }
+.mapSpawnButtons { display: flex; gap: var(--ui-2); }
+/* a choice of the map's: joined buttons, only the outer ends rounded (as the view's modes and the icon studio's) */
+.mapChoice { display: flex; align-items: center; gap: var(--ui-2); min-width: 0; }
+.mapSeg { display: flex; min-width: 0; }
+.mapSeg button { height: var(--ui-row-height); padding: 0 var(--ui-3); border-radius: 0; font-size: var(--ui-fs-body); color: var(--dim); white-space: nowrap; }
+.mapSeg button + button { margin-left: -1px; }
+.mapSeg button:first-child { border-radius: var(--ui-radius) 0 0 var(--ui-radius); }
+.mapSeg button:last-child { border-radius: 0 var(--ui-radius) var(--ui-radius) 0; }
+.mapSeg button:only-child { border-radius: var(--ui-radius); }
+.mapSeg button.on { position: relative; background: var(--ui-accent-soft); border-color: var(--ui-accent-line); color: var(--ui-text-hi); }
+/* Mixed: how much of the map's light the characters keep, a number box as the sliders' (dragged sideways, scrolled, clicked to type) */
+.mapMix { width: var(--ui-value-col); flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: flex-end; cursor: ew-resize; user-select: none; }
+.mapMix[hidden] { display: none; }
+.mapMix:hover { border-color: var(--ui-line-strong); }
+.mapMix input { width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: var(--ui-text-hi); font: inherit; text-align: right; outline: none; }
+.mapMix:focus-within { border-color: var(--ui-accent-line); }
+/* the groups parted by a line */
+.mapGap { height: 1px; margin: var(--ui-3) 0; background: var(--ui-line); }
+.mapGap[hidden] { display: none; }
+.mapSpawnButtons button { flex: 1; }
+.hierMap { cursor: pointer; }
 /* editing a promo shot in the 3D view: a bar over the view, in the look of the view's floating bars */
 .promoEditBar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: var(--ui-4); max-width: calc(100% - 32px); padding: var(--ui-3) var(--ui-4) var(--ui-3) var(--ui-5); border-radius: var(--ui-radius-l); background: var(--ui-float); border: 1px solid var(--ui-accent-line); box-shadow: 0 6px 20px var(--ui-shade-3); font-size: var(--ui-fs-body); }
 .promoEditBar span { flex: 1; min-width: 0; }

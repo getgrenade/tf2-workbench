@@ -3190,7 +3190,9 @@ void main() {
     const quads = this.shadowQuads();
     // a lone inspected item (just a head, say) has no body down to the floor, so its cast shadow reads as a stray blob: it casts none
     const inspectMeshes = this.actorList.filter((a) => a.inspectOnly).flatMap((a) => a.meshes());
-    this.groundShadows.forEach((s, i) => s.update(this.shadowParams[i] ?? off, this.center.x, this.center.z, this.radius, floorY, [this.floorGrid.mesh, this.facingMarker, ...this.editorObjects, ...quads, ...inspectMeshes], moved));
+    // (a map casts none of it: its floors take the characters' shadow themselves)
+    const world = this.world?.visible ? [this.world] : [];
+    this.groundShadows.forEach((s, i) => s.update(this.shadowParams[i] ?? off, this.center.x, this.center.z, this.radius, floorY, [this.floorGrid.mesh, this.facingMarker, ...this.editorObjects, ...quads, ...inspectMeshes, ...world], moved));
   }
 
   /** Draws the characters flat into `target`: red for the ones the fog leaves alone, black for the others, nearest in front. */
@@ -3480,8 +3482,9 @@ void main() {
     bulb.scale.setScalar(this.radius * 0.03);
     ray.geometry.setFromPoints([bulb.position, this.center]);
     // on a map, what is in the scene is lit by the map where it stands (see applyActorWorldLights), not by the studio lights too
-    const onMap = !!this.world?.visible && !this.studioLightsOnMap;
+    const onMap = !!this.world?.visible && this.mapLight && !this.studioLightsOnMap && !this.mapLightMixed && !this.mapNeedsRig;
     this.lightingRenderer.update(onMap ? undefined : rig, this.camera);
+    this.rigOn = (this.shared as unknown as { uRigCount: { value: number } }).uRigCount.value;
     if (rig) {
       this.gizmo.visible = false;
     }
@@ -3638,6 +3641,28 @@ void main() {
   private worldLight: WorldLight | null = null;
   /** With a map shown, the studio lights (the light rig) light the characters too (see the setting of that name). */
   studioLightsOnMap = false;
+  /** The map lights what is in the scene (false: the scene's own lights do, as with no map). */
+  mapLight = true;
+  /** With the map lighting them, the scene's lights (the light rig) light the characters too, over the map's. */
+  mapLightMixed = false;
+  /** The map is lit by the scene's lights (unlit): the rig is on, also while the map lights the characters (they are kept from it). */
+  mapNeedsRig = false;
+  /** How many lights of the rig are on this frame (a character the map lights alone draws with none of them). */
+  get rigCount(): number { return this.rigOn; }
+  private rigOn = 0;
+  /** The uniforms of the light rig (its lights and their shadow maps), for the map to be lit by them (see MapScene.useSceneLights). */
+  rigUniforms(): Record<string, THREE.IUniform> {
+    const shared = this.shared as unknown as Record<string, THREE.IUniform>;
+    return Object.fromEntries(Object.entries(shared).filter(([k]) => /^[ut]Rig/.test(k)));
+  }
+  /** The scene's own light (the light settings': its ambient cube and main light, toward it), as the characters without a map's are lit. */
+  get sceneLight(): { ambient: readonly THREE.Vector3[]; dir: THREE.Vector3; color: THREE.Vector3 } {
+    return this.baseLight;
+  }
+  /** How strongly the map's light lights the characters (1: as the game). */
+  get mapLightScale(): number { return this.lightScale; }
+  set mapLightScale(v: number) { this.lightScale = v; this.appliedLight = null; }
+  private lightScale = 1;
   setWorldLight(light: WorldLight | null) {
     this.worldLight = light;
   }
@@ -3659,6 +3684,8 @@ void main() {
     if (light === this.appliedLight) return false;
     this.appliedLight = light;
     const u = this.shared;
+    // (the rig's lights: on a character the map lights alone, none of them; the rig is on then only for the unlit map)
+    (u as unknown as { uRigCount: { value: number } }).uRigCount.value = !light || this.mapLightMixed || this.studioLightsOnMap ? this.rigOn : 0;
     if (!light) {
       u.uLightDir.value.copy(this.baseLight.dir);
       u.uLightColor.value.copy(this.baseLight.color);
@@ -3666,17 +3693,18 @@ void main() {
       u.uAverageAmbient.value = this.baseLight.average;
       return true;
     }
-    (u.uAmbient.value as THREE.Vector3[]).forEach((a, i) => a.copy(light.cube[i]));
+    const k = this.lightScale;
+    (u.uAmbient.value as THREE.Vector3[]).forEach((a, i) => a.copy(light.cube[i]).multiplyScalar(k));
     if (light.keyDir) u.uLightDir.value.copy(light.keyDir);
     else u.uLightDir.value.copy(this.baseLight.dir);
-    u.uLightColor.value.copy(light.keyDir ? light.keyColor : new THREE.Vector3());
-    const avg = light.cube.reduce((s, a) => s + 0.2126 * a.x + 0.7152 * a.y + 0.0722 * a.z, 0) / 6;
+    u.uLightColor.value.copy(light.keyDir ? light.keyColor : new THREE.Vector3()).multiplyScalar(k);
+    const avg = (k * light.cube.reduce((s, a) => s + 0.2126 * a.x + 0.7152 * a.y + 0.0722 * a.z, 0)) / 6;
     u.uAverageAmbient.value = Math.max(0, Math.min(avg, 1));
     return true;
   }
   /** Gives every character's meshes their light for this frame (with a map shown; without, the light settings'). */
   private applyActorWorldLights() {
-    const shown = !!this.world?.visible;
+    const shown = !!this.world?.visible && this.mapLight;
     // (the viewmodel is lit as the game lights it: by the light where the player stands, the one whose eyes it is at)
     const player = this.firstPersonActor;
     const actors = this.vmActor && player ? [...this.actorList, this.vmActor] : this.actorList;
@@ -3993,6 +4021,12 @@ void main() {
   viewState(): { position: THREE.Vector3; target: THREE.Vector3; near: number; halfHeight: number | null; zoom: number } {
     const c = this.camera;
     return { position: c.position.clone(), target: this.controls.target.clone(), near: c.near, halfHeight: c.isOrthographicCamera ? c.halfHeight : null, zoom: c.zoom };
+  }
+
+  /** Glides the view to look from `position` at `target` (leaving a camera's view). */
+  glideView(position: THREE.Vector3, target: THREE.Vector3) {
+    if (this.cameras.active) this.cameras.leave();
+    this.glideTo(position.clone(), target.clone());
   }
 
   /** Glides the view back to a place kept with {@link viewState}. */

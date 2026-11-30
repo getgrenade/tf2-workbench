@@ -126,6 +126,7 @@ import { blankUnusuals, parseUnusualSettings, loadUnusualCatalog as fetchUnusual
 import { DEFAULT_SHADOW, type ShadowParams } from "./shadowMath";
 import { parseStudio, studioAo, studioRigLights, DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, type StudioLight } from "./studioLight";
 import { createLightRigPanel, DEFAULT_SCENE_RIG } from "./lightRigPanel";
+import { createMapPanel, DEFAULT_MAP_SETTINGS, type MapSettings } from "./mapPanel";
 import { KILLSTREAKERS, NO_KILLSTREAK, SHEENS, hasKillstreak, killstreakEyes, sheenTint, sheenWait, type Killstreak } from "./killstreak";
 import { SPY_MASKS, spyMaskFamily } from "./spyMask";
 import { CONDITION_CLASS, CONDITION_KEYS, CONDITION_LABELS, anyCondition, parseConditions, uberMaterialPath, type ConditionKey, cigaretteEffects, coversSpyHead } from "./conditions";
@@ -4503,7 +4504,7 @@ export function createViewTab(els: Els) {
 
   // --- properties: the panel under the outliner shows what the selected character, light or camera has ---------------------------
 
-  type PropsKind = "character" | "light" | "camera" | "effect" | "rig";
+  type PropsKind = "character" | "light" | "camera" | "effect" | "rig" | "map";
   let propsKind: PropsKind = "character";
   /** Who the cosmetic picks go to, and their classes, as last shown by the browser. */
   let lastTargetKey = "";
@@ -4549,6 +4550,99 @@ export function createViewTab(els: Els) {
   });
   document.getElementById("propLight")!.after(rigPanel.el);
   rigPanel.el.hidden = true;
+
+  // --- the map's settings: its row in the outliner shows them (mapPanel.ts); the scene's, saved with it ---------------------------
+  let mapSettings: MapSettings = structuredClone(DEFAULT_MAP_SETTINGS);
+  let mapEditBefore: MapSettings | null = null;
+  const mapPanel = createMapPanel({
+    get: () => mapSettings,
+    set: (next, final) => {
+      mapEditBefore ??= structuredClone(mapSettings);
+      mapSettings = next;
+      applyMapSettings();
+      if (final) {
+        const before = mapEditBefore, after = structuredClone(next);
+        mapEditBefore = null;
+        editHistory.push({ label: "Map settings", undo: () => setMapSettings(before), redo: () => setMapSettings(after) });
+      }
+    },
+    info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns } : null),
+    viewSpawn: (n) => viewSpawn(n),
+    moveToSpawn: (n) => moveToSpawn(n),
+    canMove: () => entities.some((e) => multi.has(e.id)),
+  });
+  rigPanel.el.after(mapPanel.el);
+  mapPanel.el.hidden = true;
+  /** A change of the map's settings from outside the panel (the light bulb of its row): one step to undo. */
+  function changeMapSettings(next: MapSettings) {
+    const before = structuredClone(mapSettings), after = structuredClone(next);
+    setMapSettings(after);
+    editHistory.push({ label: "Map settings", undo: () => setMapSettings(before), redo: () => setMapSettings(after) });
+  }
+  function setMapSettings(next: MapSettings) {
+    mapSettings = structuredClone(next);
+    applyMapSettings();
+    mapPanel.refresh();
+  }
+  /** The map's settings that differ from the game's, as a scene saves them (undefined: none). */
+  function mapSettingsSaved(): Partial<MapSettings> | undefined {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(mapSettings)) if (JSON.stringify(v) !== JSON.stringify(DEFAULT_MAP_SETTINGS[k as keyof MapSettings])) out[k] = v;
+    return Object.keys(out).length ? (out as Partial<MapSettings>) : undefined;
+  }
+  /** Gives the map and the view the map's settings (again once the map has loaded). */
+  function applyMapSettings() {
+    const v = viewer, map = worldMap, s = mapSettings;
+    // (a map not lit by its baked light does not light the characters either: the scene's lights do, the map's and theirs alike)
+    if (v) {
+      v.mapLight = s.characters !== "own";
+      v.mapLightMixed = s.characters === "mixed";
+      v.mapNeedsRig = s.world === "unlit";
+      // (lit by the map alone they go with it: as bright as the unlit map's stage; mixed, as much of it as they keep)
+      v.mapLightScale = (s.characters === "mixed" ? s.lightScale : 1) * (s.world === "unlit" ? s.unlitBrightness : 1);
+    }
+    if (map) {
+      map.setWorldLight(s.world, s.unlitBrightness);
+      map.setExposureBias(s.exposure);
+      v?.setSkyExposure(map.skyExposure);
+      const f = s.customFog;
+      const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255) as [number, number, number];
+      map.setFogOverride(s.fog === "map" ? undefined : s.fog === "off" || !f ? null : { color: rgb(f.color), start: f.start, end: Math.max(f.end, f.start + 1), max: f.max });
+      map.setDoorMode(s.doors);
+    }
+    syncMapRow();
+  }
+  /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
+  function viewSpawn(n: number) {
+    const at = worldMap?.spawnPlacement(n);
+    if (!at || !viewer) return;
+    const target = at.position.clone().add(new THREE.Vector3(0, 48, 0));
+    const forward = new THREE.Vector3(Math.sin(at.yaw), 0, Math.cos(at.yaw));
+    viewer.glideView(target.clone().addScaledVector(forward, -200).add(new THREE.Vector3(0, 40, 0)), target);
+  }
+  /** Puts the selected characters on the map's spawn points: the first on this one, the next on the team's next ones. */
+  function moveToSpawn(n: number) {
+    const map = worldMap, v = viewer;
+    const spawns = map?.spawns ?? [];
+    const team = spawns[n]?.team;
+    const chosen = entities.filter((e) => multi.has(e.id));
+    if (!map || !v || team === undefined || !chosen.length) return;
+    const order = spawns.map((_, i) => (n + i) % spawns.length).filter((i) => spawns[i].team === team);
+    const before = chosen.map((e) => ({ e, x: e.actor.offset.x, y: e.actor.offset.y, z: e.actor.offset.z, yaw: e.actor.yaw }));
+    const place = (list: { e: Entity; x: number; y: number; z: number; yaw: number }[]) => {
+      for (const p of list) {
+        v.placeActorAt(p.e.actor, p.x, p.y, p.z);
+        p.e.actor.setPlacement(p.x, p.y, p.z, p.yaw);
+      }
+      syncTransform();
+    };
+    const after = chosen.flatMap((e, k) => {
+      const at = map.spawnPlacement(order[k % order.length]);
+      return at ? [{ e, x: at.position.x, y: at.position.y, z: at.position.z, yaw: at.yaw }] : [];
+    });
+    place(after);
+    editHistory.push({ label: "Move to spawn point", undo: () => place(before), redo: () => place(after) });
+  }
   /** What a change of a rig is undone to: the lights and the folders (where the rigs' settings are) as they were before it. */
   let rigEditBefore: { light: ReturnType<Viewer["getLight"]>; groups: HierarchyGroup[] } | null = null;
   const rigState = () => ({ light: ensureViewer().getLight(), groups: structuredClone(groups) });
@@ -4647,6 +4741,8 @@ export function createViewTab(els: Els) {
     propsEl("propChar").hidden = nothingSelected || propsKind !== "character";
     propsEl("propLight").hidden = nothingSelected || propsKind !== "light";
     rigPanel.el.hidden = nothingSelected || propsKind !== "rig";
+    mapPanel.el.hidden = nothingSelected || propsKind !== "map";
+    if (!mapPanel.el.hidden) mapPanel.refresh();
     if (!rigPanel.el.hidden) rigPanel.refresh();
     propsEl("propCamera").hidden = nothingSelected || propsKind !== "camera";
     propsEl("propEffect").hidden = propsKind !== "effect";
@@ -5062,6 +5158,17 @@ export function createViewTab(els: Els) {
       if (off && viewer) worldSounds?.update(viewer.camera, false);
       syncMapRow();
     },
+    // (on: the map lights the scene as the game, its baked light on the map and the characters; off: the characters by your lights)
+    mapLight: (on) => changeMapSettings(on ? { ...mapSettings, characters: "map", world: "baked" } : { ...mapSettings, characters: "own" }),
+    selectMap: () => {
+      // (the characters selected stay so: the map's spawn points can take them)
+      nothingSelected = false;
+      selLights = new Set();
+      selCameras = new Set();
+      propsKind = "map";
+      mapPanel.refresh();
+      renderEntities();
+    },
     mapRemove: () => removeWorldMap(),
     newGroup: (parent) => {
       const id = crypto.randomUUID();
@@ -5151,7 +5258,7 @@ export function createViewTab(els: Els) {
   function currentPrimary(): Pick | null {
     if (propsKind === "character") return selected ? { kind: "character", id: String(selected.id) } : null;
     if (propsKind === "light") return { kind: "light", id: currentLights().rig.selected ?? "" };
-    if (propsKind === "effect" || propsKind === "rig") return null;
+    if (propsKind === "effect" || propsKind === "rig" || propsKind === "map") return null;
     return { kind: "camera", id: propsCamera };
   }
   /** What a box (or a click) of the box select tool covers becomes the selection, is added to it, or is taken from it. */
@@ -5309,8 +5416,9 @@ export function createViewTab(els: Els) {
       ...lights.map((l): OutlinerNode => ({ kind: "light", id: l.id, label: l.name, sub: l.type, keywords: l.type, group: l.group, selected: selLights.has(l.id), off: !l.enabled, removable: true })),
       ...(cameraRig?.cameras ?? []).map((c): OutlinerNode => ({ kind: "camera", id: c.id, label: c.name, sub: c.ratio, keywords: c.ratio, group: c.group, selected: selCameras.has(c.id), off: false, removable: true, viewing: cameraRig?.active === c.id })),
     ];
-    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" ? null : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
+    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" ? null : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
     hierarchy().render(nodes, groups, primary, !nothingSelected && propsKind === "rig" ? propsRig : undefined);
+    syncMapRow();
   }
 
   /** Turns a character's gizmo on, or off when it is already on; only one gizmo shows at a time. */
@@ -9770,7 +9878,7 @@ export function createViewTab(els: Els) {
       pointLight: v.getPointLight(),
       ...capturePost(),
       sky: { ...(skyBeforeMap ?? sky) },
-      ...(worldMap ? { map: worldMap.name, ...(worldMap.hiddenPropList.length ? { mapMoved: worldMap.hiddenPropList } : {}) } : {}),
+      ...(worldMap ? { map: worldMap.name, ...(worldMap.hiddenPropList.length ? { mapMoved: worldMap.hiddenPropList } : {}), ...(mapSettingsSaved() ? { mapSettings: mapSettingsSaved() } : {}) } : {}),
       reflection: { ...reflection },
       ground: { ...ground },
       ...(weather.kind !== "none" ? { weather: { ...weather } } : {}),
@@ -9960,6 +10068,8 @@ export function createViewTab(els: Els) {
     // (the scene's sky is the one from before its map: a map that goes now does not give back the last one's)
     skyBeforeMap = null;
     if (!scene.map) removeWorldMap();
+    mapSettings = { ...structuredClone(DEFAULT_MAP_SETTINGS), ...(scene.mapSettings ?? {}) };
+    applyMapSettings();
     void setSkyState(scene.sky ?? DEFAULT_SKY).catch(() => {}).then(() => {
       if (scene.map) void loadWorldMap(scene.map, scene.mapMoved ?? []);
     });
@@ -11063,7 +11173,7 @@ export function createViewTab(els: Els) {
   let mapStatus = "";
   function syncMapRow() {
     // (a promo's scene, a shot edited in 3D: the map of your scene is not in it, nor in its list)
-    hierarchy().setMap(worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), off: !worldMap.group.visible, ...(mapStatus ? { status: mapStatus } : {}) } : null);
+    hierarchy().setMap(worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), off: !worldMap.group.visible, ...(mapSettings.characters === "own" ? { unlit: true } : {}), ...(!nothingSelected && propsKind === "map" ? { selected: true } : {}), ...(mapStatus ? { status: mapStatus } : {}) } : null);
   }
   /** Loads a map into the scene in place of the one there (its sky with it); a spawn point of it is where the characters stand. */
   /** The sounds of the map in the scene (null: none). */
@@ -11077,7 +11187,11 @@ export function createViewTab(els: Els) {
       return;
     }
     removeWorldMap();
+    // (the map's textures as the game files keep them, when the GPU takes them so)
+    MapScene.compressedTextures = v.renderer.extensions.has("WEBGL_compressed_texture_s3tc") && v.renderer.extensions.has("WEBGL_compressed_texture_s3tc_srgb");
     const map = new MapScene(name);
+    // (the scene's lights, for the map lit by them)
+    map.useSceneLights(v.rigUniforms());
     worldMap = map;
     // its sounds around the camera, while the sound is on
     worldSounds?.dispose();
@@ -11118,11 +11232,13 @@ export function createViewTab(els: Els) {
         if (litExposure && Math.abs(map.exposure / litExposure - 1) > 0.05) lightAt.clear();
       }
       map.setEye(camera);
+      const own = v.sceneLight;
+      map.setSceneLight(own.ambient, own.dir, own.color, v.rigCount);
       map.tick(performance.now());
       sounds.update(camera, !voiceMuted());
       map.renderShadow(shadows ? v.shadowCasterBounds() : null, (c, t) => v.drawShadowCasters(c, t));
       const now = performance.now();
-      if (now - lightAsked < 250 || !map.exposure) return;
+      if (now - lightAsked < 250 || !map.exposure || !v.mapLight) return;
       // each character lit where it stands (at its middle), as the game lights each model: asked again when it has moved
       const asked: { actor: Actor; at: THREE.Vector3 }[] = [];
       for (const e of entities) {
@@ -11165,6 +11281,8 @@ export function createViewTab(els: Els) {
       mapStatus = "";
       syncMapRow();
       if (worldMap !== map) return;
+      applyMapSettings();
+      mapPanel.refresh();
       for (const n of moved) map.setPropHidden(n, true);
       v.setWorld(map.group, Math.max(20000, map.extent * 1.5), map.skyboxDraw);
       syncWorldForTab();
@@ -11203,6 +11321,7 @@ export function createViewTab(els: Els) {
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
     if (viewer) viewer.worldRaycast = null;
+    if (propsKind === "map") propsKind = "character";
     syncMapRow();
     if (skyBeforeMap) {
       const before = skyBeforeMap;
@@ -11243,7 +11362,11 @@ export function createViewTab(els: Els) {
       [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([mode, names]) => ({
         label: mode,
         hint: String(names.length),
-        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => void loadWorldMap(name) })),
+        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => {
+          // (another map starts as the game shows it)
+          if (worldMap?.name !== name) setMapSettings(DEFAULT_MAP_SETTINGS);
+          void loadWorldMap(name);
+        } })),
       }));
     const count = (groups: Map<string, string[]>) => String([...groups.values()].reduce((n, l) => n + l.length, 0));
     const children: MenuItem[] = mapNames

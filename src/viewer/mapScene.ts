@@ -4,6 +4,7 @@ import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
 import { bakeClip } from "./animUi";
 import { buildGeometry } from "./geometryCache";
+import { rigLightingGLSL } from "./lightingShader";
 import { MapEffects, type MapBeamJson, type MapSpinJson, type MapSpriteJson } from "./mapEffects";
 import { parseAnimInfo, parsePayload, type ClipData, type ModelData } from "./payload";
 import { animationFrame, baseTextureAnimation, evaluateMaterialVars, hasTimeProxies, textureTransform as proxyTransform, type FrameAnimation, type ProxyDef } from "./proxies";
@@ -84,14 +85,17 @@ interface MapJson {
 }
 
 /** A fog of the game: its colour (0..1, gamma), where it starts and ends (map units of depth from the eye), how thick it gets at most. */
-interface MapFog { color: V3; start: number; end: number; max: number }
+export interface MapFog { color: V3; start: number; end: number; max: number }
 
 interface MaterialJson {
   shader: string;
   params: Record<string, string>;
-  textures: { slot: string; width: number; height: number; offset: number }[];
+  /** RGBA at `offset`; or DXT blocks (`format`), a level each in `levels` (the largest first, down to 1 x 1). */
+  textures: { slot: string; width: number; height: number; offset: number; format?: "dxt1" | "dxt3" | "dxt5"; levels?: { offset: number; size: number }[] }[];
   proxies?: ProxyDef[];
 }
+
+const DXT_FORMATS = { dxt1: THREE.RGBA_S3TC_DXT1_Format, dxt3: THREE.RGBA_S3TC_DXT3_Format, dxt5: THREE.RGBA_S3TC_DXT5_Format } as const;
 
 /** The size of the characters' shadow map (its side, texels). */
 const SHADOW_SIZE = 2048;
@@ -233,6 +237,14 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uEnvTint;
   uniform float uFresnel;
   uniform bool uUnlit;
+  // how the map is lit: 0 by its baked light (as the game), 1 unlit: by the scene's own lights (its ambient and main light times uUnlitBrightness)
+  uniform int uWorldLight;
+  uniform float uUnlitBrightness;
+  // the scene's light from everywhere (+X -X +Y -Y +Z -Z of the view) and its own main light (toward it), for 2
+  uniform vec3 uSceneAmbient[6];
+  uniform vec3 uSceneKeyDir;
+  uniform vec3 uSceneKeyColor;
+  uniform mat4 uViewToSrc;
   uniform float uRange;
   uniform float uPages;
   uniform float uExposure;
@@ -282,6 +294,14 @@ const fragmentShader = /* glsl */ `
   varying vec3 vSrcPos;
   varying vec3 vWorld;
   varying vec3 vWorldNormal;
+  // (the scene's lights only in the unlit map's shader: their many uniforms would be sent with every draw of the baked map for nothing)
+  #ifdef SCENE_LIGHTS
+  ${rigLightingGLSL}
+  vec3 sceneAmbient(vec3 n) {
+    vec3 n2 = n * n;
+    return n2.x * (n.x >= 0.0 ? uSceneAmbient[0] : uSceneAmbient[1]) + n2.y * (n.y >= 0.0 ? uSceneAmbient[2] : uSceneAmbient[3]) + n2.z * (n.z >= 0.0 ? uSceneAmbient[4] : uSceneAmbient[5]);
+  }
+  #endif
   #ifdef PROP
     varying vec3 vKeyDir; varying vec3 vKeyColor; varying vec4 vTangent;
     #ifdef STATIC_LIGHT
@@ -349,6 +369,25 @@ const fragmentShader = /* glsl */ `
     vec3 V = normalize(uSrcEye - vSrcPos);
     vec3 light;
     if (uUnlit) light = vec3(1.0 / max(uExposure, 1e-4));
+    #ifdef SCENE_LIGHTS
+    else if (uWorldLight == 1) {
+      // by the scene's lights, as a character is lit (its normal, with its normal map, turned from the map's axes to the view's)
+      mat3 r = mat3(uViewToSrc);
+      vec3 wN = normalize(vec3(dot(r[0], N), dot(r[1], N), dot(r[2], N)));
+      // (the stage's own light, the scene's ambient and main light, dimmed by the brightness; the rig's lights at their full strength)
+      vec3 sum = (sceneAmbient(wN) + uSceneKeyColor * max(dot(wN, uSceneKeyDir), 0.0)) * uUnlitBrightness;
+      for (int i = 0; i < 8; i++) {
+        if (i >= uRigCount) break;
+        vec3 direction, color; rigLight(i, vWorld, direction, color);
+        if (uRigShadow[i] > 0.5) {
+          rigShadowLit[i] = rigShadow(i, vWorld);
+          sum += rigShadowedLight(i, color, dot(wN, direction), rigShadowLit[i]);
+        } else sum += color * max(dot(wN, direction), 0.0);
+      }
+      // (the exposure is the map's own light's: the scene's lights are as bright as on the characters)
+      light = sum / max(uExposure, 1e-4);
+    }
+    #endif
     else {
       #ifdef PROP
         #ifdef STATIC_LIGHT
@@ -379,8 +418,8 @@ const fragmentShader = /* glsl */ `
       #endif
     }
 
-    // the characters' shadows on it
-    if (uShadowOn) {
+    // the characters' shadows on it (the map's own shadows: with its baked light only)
+    if (uShadowOn && uWorldLight == 0) {
       vec3 sc = (uShadowMatrix * vec4(vWorld, 1.0)).xyz;
       float facing = clamp(-dot(normalize(vWorldNormal), uShadowDir) * 4.0, 0.0, 1.0);
       if (facing > 0.0 && sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0 && sc.z < 1.0) {
@@ -404,7 +443,7 @@ const fragmentShader = /* glsl */ `
     #ifdef PROP
       vec4 expTexel = uHasExponent ? texture2D(tExponent, vUv) : vec4(0.0, 1.0, 0.0, 1.0);
       // the highlight of its strongest light (Source's phong: its exponent, boost, fresnel ranges and mask)
-      if (uPhong && dot(vKeyColor, vKeyColor) > 0.0) {
+      if (uPhong && uWorldLight == 0 && dot(vKeyColor, vKeyColor) > 0.0) {
         float mask = uPhongMask == 1 ? albedo.a : uPhongMask == 2 ? bumpTexel.a : 1.0;
         if (uInvertPhongMask) mask = 1.0 - mask;
         float exponent = uHasExponent ? expTexel.r * 149.0 + 1.0 : uPhongExponent;
@@ -417,7 +456,7 @@ const fragmentShader = /* glsl */ `
       }
       // the rim light: the light behind it, at its edges, from above
       // (only with phong, as the game's shader does: a prop whose material asks for it without phong has none)
-      if (uRim && uPhong) {
+      if (uRim && uPhong && uWorldLight == 0) {
         float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), uRimExponent) * uRimBoost * clamp(N.z, 0.0, 1.0);
         if (uRimMask) rim *= expTexel.a;
         color += ambientCube(V) * rim;
@@ -444,7 +483,7 @@ const fragmentShader = /* glsl */ `
 
 /** A sliding door of the map (see MapScene.updateDoors): its triangles (map units, where it is closed) move with its group. */
 interface MapDoor {
-  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; group: THREE.Group; tris: Float32Array;
+  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array;
   anims: { on: string; target: string; sequence: string }[];
 }
 
@@ -537,6 +576,11 @@ async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<voi
 const emptyCube = new THREE.CubeTexture();
 
 export class MapScene {
+  /**
+   * Whether the GPU takes the maps' DXT textures as the game files keep them (and in sRGB, for colour): then they come compressed, not
+   * decoded to RGBA (a quarter to an eighth of the bytes to send and to hold, and no levels to make). Set by the view from its renderer.
+   */
+  static compressedTextures = false;
   /** In the viewer's axes, moved so the spawn point is at the origin. */
   readonly group = new THREE.Group();
   readonly name: string;
@@ -548,9 +592,9 @@ export class MapScene {
   private tonemap = 1;
   private tonemapRange: [number, number] = [...DEFAULT_EXPOSURE];
   /** How much brighter the map's light is drawn: LIGHT_SCALE times the tonemap scale. */
-  get exposure(): number { return LIGHT_SCALE * this.tonemap; }
+  get exposure(): number { return LIGHT_SCALE * this.tonemap * this.bias; }
   /** How much brighter the sky is drawn (SKY_SCALE times the tonemap scale). */
-  get skyExposure(): number { return SKY_SCALE * this.tonemap; }
+  get skyExposure(): number { return SKY_SCALE * this.tonemap * this.bias; }
   /**
    * Follows the game's auto exposure from a picture just drawn (`luminance`: its pixels' linear luminance, each at most 1; `dt`: the
    * seconds since the last). Returns whether the exposure changed.
@@ -559,8 +603,9 @@ export class MapScene {
     const n = luminance.length;
     if (!n) return false;
     const sorted = Float32Array.from(luminance).sort();
-    const bright = Math.max(1e-4, sorted[Math.min(n - 1, Math.floor(n * (1 - BRIGHT_PIXELS)))]);
-    const median = sorted[Math.floor(n / 2)];
+    // (the picture as the game's exposure alone would have it: the bias is not taken back by the adapting)
+    const bright = Math.max(1e-4, sorted[Math.min(n - 1, Math.floor(n * (1 - BRIGHT_PIXELS)))] / this.bias);
+    const median = sorted[Math.floor(n / 2)] / this.bias;
     let factor = BRIGHT_TARGET / bright;
     if (median > 0 && MIN_MEDIAN / median > factor) factor = MIN_MEDIAN / median;
     const [lo, hi] = this.tonemapRange;
@@ -571,6 +616,12 @@ export class MapScene {
     this.tonemap += (target - this.tonemap) * k;
     this.shared.uExposure.value = this.exposure;
     return true;
+  }
+  /** The game's auto exposure times this (1: as the game): it keeps adapting, within the map's own limits, as without it. */
+  private bias = 1;
+  setExposureBias(bias: number) {
+    this.bias = Math.max(0.01, bias);
+    this.shared.uExposure.value = this.exposure;
   }
   private lightmap: THREE.DataTexture | null = null;
   private readonly materials = new Map<string, THREE.ShaderMaterial>();
@@ -596,7 +647,42 @@ export class MapScene {
     uViewToSrc: { value: new THREE.Matrix4() },
     uFog: { value: new THREE.Vector4(0, 1, 0, 0) },
     uFogColor: { value: new THREE.Vector3() },
+    uWorldLight: { value: 0 },
+    uUnlitBrightness: { value: 1 },
+    uSceneAmbient: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) },
+    uSceneKeyDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSceneKeyColor: { value: new THREE.Vector3() },
   };
+  /**
+   * The scene's lights for the map to be lit by (see setWorldLight): the uniforms of the view's light rig (its lights and their shadow
+   * maps), shared, so the map's materials read them as they change. Given before the map loads (its materials take them as they are made).
+   */
+  useSceneLights(rig: Record<string, THREE.IUniform>) {
+    // (all but how many there are: the view takes them from a character the map lights alone, so the map has its own count: setSceneLight)
+    Object.assign(this.shared, rig, { uRigCount: this.rigCount });
+  }
+  private readonly rigCount = { value: 0 };
+  /** How the map is lit: by its baked light (as the game), or unlit: by the scene's lights, `unlitBrightness` times as strongly. */
+  setWorldLight(mode: "baked" | "unlit", unlitBrightness = 1) {
+    const on = mode === "unlit" ? 1 : 0;
+    if (this.shared.uWorldLight.value !== on) {
+      // (its materials' shaders with the scene's lights in them, or without: compiled once each way, then kept)
+      for (const m of this.materials.values()) {
+        if (on) m.defines.SCENE_LIGHTS = 1;
+        else delete m.defines.SCENE_LIGHTS;
+        m.needsUpdate = true;
+      }
+    }
+    this.shared.uWorldLight.value = on;
+    this.shared.uUnlitBrightness.value = unlitBrightness;
+  }
+  /** The scene's light from everywhere (the six of the cube), its own main light, and how many lights of its rig are on, for the unlit map. */
+  setSceneLight(ambient: readonly THREE.Vector3[], keyDir: THREE.Vector3, keyColor: THREE.Vector3, rigCount: number) {
+    this.rigCount.value = rigCount;
+    this.shared.uSceneAmbient.value.forEach((a, i) => a.copy(ambient[i] ?? a));
+    this.shared.uSceneKeyDir.value.copy(keyDir);
+    this.shared.uSceneKeyColor.value.copy(keyColor);
+  }
   /**
    * The 3D skybox: the small copy of the scenery around the map that it keeps out of the way, drawn (by the viewer, before the map and
    * behind it) where the game shows it: a point p of it at (p - its camera) * its scale in the map.
@@ -605,6 +691,15 @@ export class MapScene {
   private skyScale = 0;
   private skyFog: MapFog | null = null;
   private fog: MapFog | null = null;
+  /** The fog the map's file gives (env_fog_controller; null: none), and its 3D skybox's. */
+  private mapFogs: { fog: MapFog | null; sky: MapFog | null } = { fog: null, sky: null };
+  get mapFog(): MapFog | null { return this.mapFogs.fog; }
+  /** The fog drawn: `fog` in place of the map's (its 3D skybox's fog goes with it: off when it is off), or undefined: the map's own. */
+  setFogOverride(fog: MapFog | null | undefined) {
+    this.fog = fog === undefined ? this.mapFogs.fog : fog;
+    this.skyFog = fog === undefined ? this.mapFogs.sky : fog && (this.mapFogs.sky ? { ...this.mapFogs.sky, color: fog.color } : fog);
+    this.setFog(this.fog);
+  }
   /** Sets the fog uniforms to a fog (null: none). */
   private setFog(fog: MapFog | null) {
     this.shared.uFog.value.set(fog?.start ?? 0, fog?.end ?? 1, fog?.max ?? 0, fog ? 1 : 0);
@@ -773,11 +868,13 @@ export class MapScene {
     this.inverse.copy(this.group.matrix).invert();
     this.shared.uViewToSrc.value.copy(this.inverse);
     this.fog = json.fog ?? null;
+    this.mapFogs.fog = this.fog;
     this.setFog(this.fog);
     const sc = json.skyCamera;
     if (sc && sc.scale > 0) {
       this.skyScale = sc.scale;
       this.skyFog = sc.fog;
+      this.mapFogs.sky = sc.fog;
       this.skybox.matrix.copy(this.group.matrix).multiply(new THREE.Matrix4().makeScale(sc.scale, sc.scale, sc.scale)).multiply(new THREE.Matrix4().makeTranslation(-sc.origin[0], -sc.origin[1], -sc.origin[2]));
       this.skybox.matrixWorldNeedsUpdate = true;
       this.skyInverse.copy(this.skybox.matrix).invert();
@@ -797,7 +894,7 @@ export class MapScene {
       group.matrixAutoUpdate = false;
       this.world.add(group);
       const pos = d.startOpen ? d.distance : 0;
-      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [] };
+      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [] };
       group.matrix.makeTranslation(door.dir.x * pos, door.dir.y * pos, door.dir.z * pos);
       return door;
     });
@@ -879,7 +976,7 @@ export class MapScene {
     const a = from.clone().applyMatrix4(this.group.matrix), b = to.clone().applyMatrix4(this.group.matrix);
     const d = b.clone().sub(a);
     const len = from.distanceTo(to);
-    return len > 0 && !!this.raycast(a, d.normalize(), len);
+    return len > 0 && !!this.raycast(a, d.normalize(), len, true);
   });
 
   /** A sprite's picture (its material's base texture, in sRGB) and size. */
@@ -901,7 +998,7 @@ export class MapScene {
     m = new THREE.ShaderMaterial({
       vertexShader,
       fragmentShader,
-      defines: kind === "s" ? { PROP: 1, STATIC_LIGHT: 1 } : kind === "p" ? { PROP: 1 } : {},
+      defines: { ...(kind === "s" ? { PROP: 1, STATIC_LIGHT: 1 } : kind === "p" ? { PROP: 1 } : {}), ...(this.shared.uWorldLight.value === 1 ? { SCENE_LIGHTS: 1 } : {}) },
       uniforms: {
         ...this.shared,
         tBase: { value: null },
@@ -975,6 +1072,21 @@ export class MapScene {
     return tex;
   }
 
+  /** A DXT texture as the files keep it, its levels given (none made). */
+  private compressedTexture(buf: ArrayBuffer, blob: number, format: keyof typeof DXT_FORMATS, w: number, h: number, levels: { offset: number; size: number }[], srgb: boolean) {
+    const mipmaps = levels.map((l, i) => ({ data: new Uint8Array(buf, blob + l.offset, l.size).slice(), width: Math.max(1, w >> i), height: Math.max(1, h >> i) }));
+    const tex = new THREE.CompressedTexture(mipmaps as unknown as ImageData[], w, h, DXT_FORMATS[format]);
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = false;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    this.textures.push(tex);
+    return tex;
+  }
+
   private async fill(key: string) {
     const m = this.materials.get(key);
     if (!m) return;
@@ -987,7 +1099,7 @@ export class MapScene {
     const levelCubemap = at ? `maps/${this.name.toLowerCase()}/c${at.map((v) => Math.round(v)).join("_")}` : undefined;
     let buf: ArrayBuffer;
     try {
-      buf = await loadMapMaterial(name, TEXTURE_SIZE, levelCubemap);
+      buf = await loadMapMaterial(name, TEXTURE_SIZE, levelCubemap, MapScene.compressedTextures);
     } catch {
       // a material the game files do not have: the engine's pink and black checkerboard
       if (this.disposed) return;
@@ -1018,7 +1130,8 @@ export class MapScene {
         faces[Number(env[1])] = tex;
         continue;
       }
-      const tex = this.dataTexture(buf, blob + t.offset, t.width, t.height, t.slot === "base" || t.slot === "base2" || t.slot === "texture2");
+      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2";
+      const tex = t.format && t.levels ? this.compressedTexture(buf, blob, t.format, t.width, t.height, t.levels, srgb) : this.dataTexture(buf, blob + t.offset, t.width, t.height, srgb);
       if (t.slot === "texture2") { u.tBase2.value = tex; u.uTexture2.value = true; }
       if (t.slot === "base") { u.tBase.value = tex; u.uHasBase.value = true; }
       if (t.slot === "base2") { u.tBase2.value = tex; u.uHasBase2.value = true; }
@@ -1499,6 +1612,8 @@ export class MapScene {
   private readonly colliders: { geo: THREE.BufferGeometry; matrices: THREE.Matrix4[] | null; key: string }[] = [];
   /** The solid triangles, 9 floats each (map units), and per grid cell (CELL units square, in x and y) the triangles over it. */
   private tris = new Float32Array(0);
+  /** Each triangle's lowest and highest z (a ray passing above or below it in a cell skips it). */
+  private triZ = new Float32Array(0);
   private cells = new Map<number, number[]>();
   private stamp = new Uint32Array(0);
   private stampId = 0;
@@ -1529,6 +1644,12 @@ export class MapScene {
     this.tris = new Float32Array(out);
     const count = this.tris.length / 9;
     this.stamp = new Uint32Array(count);
+    this.triZ = new Float32Array(count * 2);
+    for (let t = 0; t < count; t++) {
+      const o = t * 9;
+      this.triZ[t * 2] = Math.min(this.tris[o + 2], this.tris[o + 5], this.tris[o + 8]);
+      this.triZ[t * 2 + 1] = Math.max(this.tris[o + 2], this.tris[o + 5], this.tris[o + 8]);
+    }
     this.cells = new Map();
     for (let t = 0; t < count; t++) {
       const o = t * 9;
@@ -1549,17 +1670,21 @@ export class MapScene {
    * The first solid surface along a ray of the view (from `origin`, toward `dir`, up to `max`): where it is met (view units), its normal
    * and how far; null when nothing is met (or the map is hidden).
    */
-  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5): { point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null {
+  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5, any = false): { point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null {
     if (!this.group.visible || !this.tris.length) return null;
     const o = origin.clone().applyMatrix4(this.inverse);
     const d = dir.clone().transformDirection(this.inverse).normalize();
     const id = ++this.stampId;
     let best = max, bestTri = -1;
-    const tris = this.tris;
+    const tris = this.tris, triZ = this.triZ;
+    // (`any`: whether anything is in the way is all that is asked: the first hit will do)
+    let found = false;
+    // the heights the ray spans in the cell it is in (a triangle wholly above or below them is not met there)
+    let zLo = 0, zHi = 0;
     const test = (list: number[] | undefined) => {
       if (!list) return;
       for (const t of list) {
-        if (this.stamp[t] === id) continue;
+        if (this.stamp[t] === id || triZ[t * 2] > zHi || triZ[t * 2 + 1] < zLo) continue;
         this.stamp[t] = id;
         const k = t * 9;
         const e1x = tris[k + 3] - tris[k], e1y = tris[k + 4] - tris[k + 1], e1z = tris[k + 5] - tris[k + 2];
@@ -1575,7 +1700,11 @@ export class MapScene {
         const w = (d.x * qx + d.y * qy + d.z * qz) * inv;
         if (w < 0 || u + w > 1) continue;
         const dist = (e2x * qx + e2y * qy + e2z * qz) * inv;
-        if (dist > 1e-4 && dist < best) { best = dist; bestTri = t; }
+        if (dist > 1e-4 && dist < best) {
+          best = dist;
+          bestTri = t;
+          if (any) { found = true; return; }
+        }
       }
     };
     // walk the cells the ray crosses (seen from above), nearest first, until a hit nearer than the next cell
@@ -1585,10 +1714,15 @@ export class MapScene {
     const tDy = Math.abs(d.y) > 1e-9 ? CELL / Math.abs(d.y) : Infinity;
     let tMx = Math.abs(d.x) > 1e-9 ? ((d.x > 0 ? (ix + 1) * CELL - o.x : o.x - ix * CELL) / Math.abs(d.x)) : Infinity;
     let tMy = Math.abs(d.y) > 1e-9 ? ((d.y > 0 ? (iy + 1) * CELL - o.y : o.y - iy * CELL) / Math.abs(d.y)) : Infinity;
+    let enter = 0;
     for (let steps = 0; steps < 4096; steps++) {
-      test(this.cells.get(MapScene.cellKey(ix, iy)));
       const exit = Math.min(tMx, tMy);
-      if (best <= exit || exit > max || exit === Infinity) break;
+      const za = o.z + d.z * enter, zb = o.z + d.z * Math.min(exit, best);
+      zLo = Math.min(za, zb) - 1e-3;
+      zHi = Math.max(za, zb) + 1e-3;
+      test(this.cells.get(MapScene.cellKey(ix, iy)));
+      if (found || best <= exit || exit > max || exit === Infinity) break;
+      enter = exit;
       if (tMx < tMy) { ix += stepX; tMx += tDx; } else { iy += stepY; tMy += tDy; }
     }
     // the doors, where they are now (a few triangles each: all of them)
@@ -1645,6 +1779,28 @@ export class MapScene {
       }
     }
   }
+  /** The map has doors (that a trigger opens). */
+  get hasDoors(): boolean { return this.doors.length > 0; }
+  /** The doors: opened by the triggers characters stand in (as the game), or held open or closed. */
+  private doorMode: "auto" | "open" | "closed" = "auto";
+  setDoorMode(mode: "auto" | "open" | "closed") {
+    if (mode === this.doorMode) return;
+    this.doorMode = mode;
+    // (back to the triggers: each is asked again, the doors closed until one is stood in)
+    if (mode === "auto") {
+      for (const t of this.triggers) t.inside = false;
+      for (const d of this.doors) this.setDoor(d, d.startOpen);
+    }
+  }
+  /** Where a spawn point of the map is in the view, and the turn a character standing on it has (as the game faces it). */
+  spawnPlacement(n: number): { position: THREE.Vector3; yaw: number } | null {
+    const sp = this.spawns[n];
+    if (!sp) return null;
+    const world = this.group.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(...sp.origin)).multiply(new THREE.Matrix4().makeRotationZ((sp.yaw * Math.PI) / 180)).multiply(SOURCE_TO_VIEWER.clone().invert());
+    const position = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+    world.decompose(position, q, s);
+    return { position, yaw: new THREE.Euler().setFromQuaternion(q, "YXZ").y };
+  }
   private triggers: { min: THREE.Vector3; max: THREE.Vector3; open: string[]; close: string[]; inside: boolean }[] = [];
 
   /**
@@ -1654,7 +1810,8 @@ export class MapScene {
   updateDoors(dt: number, points: THREE.Vector3[]): boolean {
     if (!this.doors.length) return false;
     const local = points.map((p) => p.clone().applyMatrix4(this.inverse));
-    for (const t of this.triggers) {
+    if (this.doorMode !== "auto") for (const d of this.doors) this.setDoor(d, this.doorMode === "open");
+    else for (const t of this.triggers) {
       // (a character's middle, not its feet: the trigger's box may start just above the floor)
       const inside = local.some((p) => p.x >= t.min.x && p.x <= t.max.x && p.y >= t.min.y && p.y <= t.max.y && p.z + 36 >= t.min.z && p.z + 36 <= t.max.z);
       if (inside === t.inside) continue;

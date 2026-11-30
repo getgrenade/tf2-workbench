@@ -33,6 +33,8 @@ const HALO_SCALE = 60;
 const GLOW_DISTANCE = 1200;
 /** How many glows are looked for (whether something hides them) each frame. */
 const VISIBILITY_PER_FRAME = 8;
+/** At most this long (ms) a frame on them (a big map's rays are long): the rest wait for the next frames. */
+const VISIBILITY_BUDGET = 0.75;
 /** How fast a glow fades in or out as it is hidden or shown (the game's visibility queries come a frame or so late; per second). */
 const VISIBILITY_RATE = 12;
 
@@ -196,6 +198,8 @@ interface Beam {
 export class MapEffects {
   private readonly spins: Spin[] = [];
   private readonly glows: Glow[] = [];
+  /** Where the eye was last frame: while it stays, the glows are looked over slowly (a door may still move), one a frame. */
+  private readonly lastEye = new THREE.Vector3(Infinity, Infinity, Infinity);
   private readonly beams: Beam[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.ShaderMaterial[] = [];
@@ -345,7 +349,10 @@ export class MapEffects {
       return out;
     };
     // whether something hides a few glows each frame (as the game asks how much of a small spot around one is seen)
-    for (let k = 0; k < Math.min(VISIBILITY_PER_FRAME, this.glows.length); k++) {
+    const still = eye.distanceToSquared(this.lastEye) < 1e-4;
+    this.lastEye.copy(eye);
+    const started = performance.now();
+    for (let k = 0; k < Math.min(still ? 1 : VISIBILITY_PER_FRAME, this.glows.length) && performance.now() - started < VISIBILITY_BUDGET; k++) {
       const g = this.glows[this.next++ % this.glows.length];
       if (g.sky) { g.target = 1; continue; }
       place(g.origin, g.spin, this.at);

@@ -77,6 +77,10 @@ export interface HierarchyHooks {
   selectRig: (id: string) => void;
   /** The map's row: shows or hides it, takes it out of the scene. */
   mapOff?: (off: boolean) => void;
+  /** The map's light on or off: off, the scene's own lights light the characters (as with no map), not the map's light where they stand. */
+  mapLight?: (on: boolean) => void;
+  /** The map's row was clicked: the properties show the map's settings. */
+  selectMap?: () => void;
   mapRemove?: () => void;
 }
 
@@ -85,13 +89,17 @@ export interface OutlinerMap {
   name: string;
   /** Hidden. */
   off: boolean;
+  /** Its settings are what the properties show. */
+  selected?: boolean;
+  /** Its light is off: the scene's own lights light the characters. */
+  unlit?: boolean;
   /** Still loading (what it is doing). */
   status?: string;
 }
 
 const ICONS = {
   folder: "folder", eye: "eye", hidden: "eyeOff", plus: "plus", fog: "cloudFog", reset: "rotateCcw", cross: "x", search: "search", bulb: "lightbulb",
-  camera: "video", viewfinder: "focus", map: "map",
+  camera: "video", viewfinder: "focus", map: "map", bulbOff: "lightbulbOff",
 } as const satisfies Record<string, IconName>;
 const icon = (name: keyof typeof ICONS) => svgIcon(ICONS[name]);
 
@@ -510,7 +518,8 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     const row = document.createElement("div");
     row.setAttribute("role", "treeitem");
     row.style.setProperty("--depth", "0");
-    row.className = "hierRow hierEntity hierObject hierMap" + (m.off ? " dimmed" : "");
+    row.className = "hierRow hierEntity hierObject hierMap" + (m.off ? " dimmed" : "") + (m.selected ? " selected primary" : "");
+    if (hooks.selectMap) row.onclick = () => hooks.selectMap!();
     row.dataset.key = "map";
     const glyph = span("hierIcon");
     glyph.innerHTML = icon("map");
@@ -518,11 +527,16 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     label.title = `Map: ${m.name}`;
     row.append(glyph, label, span("hierCount", m.status || "Map"));
     if (hooks.mapRemove) row.append(button("hierTool hierRemove", "Take the map out of the scene", icon("cross"), () => hooks.mapRemove!()));
+    if (hooks.mapLight) {
+      const tip = m.unlit ? "Map light off: your own lights light the scene. Click to light it by the map" : "Map light on: the map lights the characters where they stand, in place of your lights. Click to use your own lights";
+      row.append(button("hierEye hierMapLight" + (m.unlit ? "" : " on"), tip, icon(m.unlit ? "bulbOff" : "bulb"), () => hooks.mapLight!(!!m.unlit), !m.unlit));
+    }
     if (hooks.mapOff) row.append(button("hierEye", m.off ? "Show the map" : "Hide the map", icon(m.off ? "hidden" : "eye"), () => hooks.mapOff!(!m.off), m.off));
     row.oncontextmenu = (e) => {
       e.preventDefault();
       showContextMenu(e.clientX, e.clientY, [
         ...(hooks.mapOff ? [{ label: m.off ? "Show" : "Hide", run: () => hooks.mapOff!(!m.off) }] : []),
+        ...(hooks.mapLight ? [{ label: m.unlit ? "Light by the map" : "Use my own lights", run: () => hooks.mapLight!(!!m.unlit) }] : []),
         ...(hooks.mapRemove ? [{ label: "Remove", run: () => hooks.mapRemove!() }] : []),
       ]);
     };
