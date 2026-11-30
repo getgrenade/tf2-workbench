@@ -309,6 +309,10 @@ function runProxy(vars: Vars, proxy: ProxyDef, ctx: TintContext, time: number) {
     case "itemtintcolor":
       if (result) vars.setVec(result, ctx.paint ? [...ctx.paint] : [0, 0, 0]);
       break;
+    // Garry's Mod's player colour (a model made tintable for it): the paint, else the game's default player colour
+    case "playercolor":
+      if (result) vars.setVec(result, ctx.paint ? [...ctx.paint] : [0.24, 0.34, 0.41]);
+      break;
     case "yellowlevel":
       if (result) vars.setVec(result, ctx.fx?.yellow ? [...ctx.fx.yellow] : [1, 1, 1]);
       break;

@@ -348,6 +348,13 @@ interface Entity {
   hwm?: boolean;
   /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
   tag?: string;
+  /** A prop's paint (0xRRGGBB) on its tintable materials (ItemTintColor, Garry's Mod's PlayerColor), as a worn item's; absent: none. */
+  tint?: number;
+  /**
+   * The character a prop is attached to (its id): the prop is drawn on that character, its bones following the bones of the same names
+   * (as a worn item's do), and its own copy is hidden.
+   */
+  attachedTo?: number;
   /** Team skin family: 0 RED, 1 BLU. */
   team: number;
   /** The cosmetics browser's state (the full loadout, including items the class cannot wear right now). */
@@ -1112,9 +1119,10 @@ export function createViewTab(els: Els) {
       applyBuildingFx(e);
       // a boss has the models the game attaches to it (the Horsemann's axe, the Skeleton King's crown, the tank's tracks)
       const boss = bossOf(e.cls);
-      if (boss?.attached) {
-        const list: CosmeticSpec[] = [];
-        for (const a of boss.attached) {
+      const attached = await attachedSpecs(e);
+      if (boss?.attached || attached.length || e.actor.cosmeticCount > 0) {
+        const list: CosmeticSpec[] = [...attached];
+        for (const a of boss?.attached ?? []) {
           const path = `models/${a.model}.mdl`;
           try {
             let data = models.get(path);
@@ -1283,6 +1291,9 @@ export function createViewTab(els: Els) {
     }
     // a skin made for another weapon (or team, or paint) is not given to the weapon now held: the right one follows
     if ((e.warPaintSkin?.key ?? null) !== warPaintKey(e)) e.actor.setHeldSkin(null);
+    // and the props attached to it
+    list.push(...(await attachedSpecs(e)));
+    if (token !== e.loadoutToken || !entities.includes(e)) return;
     e.actor.setCosmetics(list);
     e.actor.setProp(prop);
     syncSheen(e, forced ?? weapon);
@@ -1699,6 +1710,166 @@ export function createViewTab(els: Els) {
     hwmToggle.hidden = !merc;
     hwmToggle.classList.toggle("on", merc && !!selected!.hwm);
     hwmToggle.setAttribute("aria-pressed", String(merc && !!selected!.hwm));
+    syncPropExtras();
+  }
+
+  // --- a prop's paint, and attaching it to a character ---------------------------------------------------------------------
+
+  /** Whether a prop is a model of its own (not a building or a character), which can be painted and attached. */
+  const isPropEntity = (e: Entity | null): boolean => !!e && isBuildingCls(e.cls) && !buildingOf(e.cls);
+  /** The material paths a model draws with, in every skin. */
+  const modelMaterials = (data: ModelData) => data.bodyParts.flatMap((bp) => bp.models.flatMap((m) => m.meshes.flatMap((x) => x.materials.length ? x.materials : [x.material])));
+  /** Whether a model has a material a paint colours (an ItemTintColor or PlayerColor proxy, as TF2's cosmetics and Garry's Mod's tintable models have). */
+  function tintable(data: ModelData | undefined): boolean {
+    if (!data) return false;
+    return modelMaterials(data).some((path) => (materials.get(path)?.proxies ?? []).some((x) => x.name === "itemtintcolor" || x.name === "playercolor"));
+  }
+  const tintRgb = (e: Entity) => (e.tint === undefined ? null : unpackRgb(e.tint));
+  /**
+   * The colour a tintable model has unpainted (0xRRGGBB): its material's $colortint_base, as "{r g b}" (0-255) or "[r g b]" (0-1); Garry's
+   * Mod's default player colour for a PlayerColor material. Null when it names none.
+   */
+  function defaultTint(data: ModelData | undefined): number | null {
+    if (!data) return null;
+    for (const path of modelMaterials(data)) {
+      const m = materials.get(path);
+      if (!m) continue;
+      const raw = m.params["$colortint_base"];
+      if (raw) {
+        const nums = raw.replace(/[[\]{}]/g, " ").trim().split(/\s+/).map(Number).filter((n) => Number.isFinite(n));
+        if (nums.length >= 3) {
+          const unit = raw.trim().startsWith("[");
+          const c = nums.slice(0, 3).map((n) => Math.max(0, Math.min(255, Math.round(unit ? n * 255 : n))));
+          return (c[0] << 16) | (c[1] << 8) | c[2];
+        }
+      }
+      if ((m.proxies ?? []).some((x) => x.name === "playercolor")) return (Math.round(0.24 * 255) << 16) | (Math.round(0.34 * 255) << 8) | Math.round(0.41 * 255);
+    }
+    return null;
+  }
+  /** The bones two models share by name (a port of a TF2 cosmetic has the class's). */
+  function sharedBones(a: ModelData | undefined, b: ModelData | undefined): number {
+    if (!a || !b) return 0;
+    const names = new Set(b.bones.map((x) => x.name.toLowerCase()));
+    return a.bones.filter((x) => names.has(x.name.toLowerCase()) && x.name.toLowerCase() !== "static_prop").length;
+  }
+  const hostOf = (e: Entity) => (e.attachedTo === undefined ? undefined : entities.find((x) => x.id === e.attachedTo));
+
+  const paintRow = document.createElement("div");
+  paintRow.className = "propExtra";
+  paintRow.title = "Paint this prop: its materials are tintable, as a TF2 cosmetic's are (ItemTintColor, or Garry's Mod's player colour)";
+  const paintSelect = document.createElement("select");
+  const paintColor = document.createElement("input");
+  paintColor.type = "color";
+  paintColor.title = "A colour of your own";
+  const paintReset = document.createElement("button");
+  paintReset.textContent = "Reset";
+  paintReset.title = "Back to the model's own colour (its $colortint_base)";
+  paintRow.append("Paint ", paintSelect, paintColor, paintReset);
+  const attachRow = document.createElement("div");
+  attachRow.className = "propExtra";
+  attachRow.title = "Attach this prop to a character: its bones follow the character's bones of the same names, as a worn item's do (Garry's Mod and SFM ports of TF2 cosmetics have the class's bones)";
+  const attachSelect = document.createElement("select");
+  const detachButton = document.createElement("button");
+  detachButton.textContent = "Detach";
+  attachRow.append("Attach to ", attachSelect, detachButton);
+  const propSkinsBox = document.getElementById("propSkins");
+  propSkinsBox?.after(paintRow, attachRow);
+  let paintNames: { name: string; rgb: number }[] = [];
+  void loadItemDb().then((db) => {
+    // (the paints as the backpack names them, once each: a team paint's RED colour is the one a prop takes)
+    const seen = new Set<number>();
+    paintNames = [...db.paints.values()].filter((p) => p.rgb > 0 && !p.spell && !seen.has(p.rgb) && seen.add(p.rgb)).map((p) => ({ name: p.displayName || p.name, rgb: p.rgb })).sort((a, b) => a.name.localeCompare(b.name));
+    syncPropExtras();
+  }).catch(() => undefined);
+
+  /** Shows a selected prop's paint and what it is attached to (only what applies to it). */
+  function syncPropExtras() {
+    const e = selected;
+    const prop = e && isPropEntity(e) ? e : null;
+    const data = prop ? models.get(classPath(prop.cls)) : undefined;
+    paintRow.hidden = !prop || !tintable(data);
+    if (prop && !paintRow.hidden) {
+      const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
+      const named = paintNames.find((p) => p.rgb === prop.tint);
+      const base = defaultTint(data);
+      const custom = prop.tint !== undefined && !named ? `Custom colour (${hex(prop.tint).toUpperCase()})` : "Custom colour";
+      paintSelect.replaceChildren(new Option(`Default (${base === null ? "none" : hex(base).toUpperCase()})`, ""), ...paintNames.map((p) => new Option(p.name, String(p.rgb))), new Option(custom, "custom"));
+      paintSelect.value = prop.tint === undefined ? "" : named ? String(named.rgb) : "custom";
+      paintColor.value = hex(prop.tint ?? base ?? 0x7d4071);
+      paintReset.disabled = prop.tint === undefined;
+    }
+    // the characters it can go on: those that share bones with it (none: the row says so)
+    const hosts = prop ? entities.filter((h) => h !== prop && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0) : [];
+    attachRow.hidden = !prop || (!hosts.length && prop.attachedTo === undefined);
+    if (prop && !attachRow.hidden) {
+      const host = hostOf(prop);
+      attachSelect.replaceChildren(new Option(host ? entityTitle(host) : "— a character —", host ? String(host.id) : ""), ...hosts.filter((h) => h !== host).map((h) => new Option(`${entityTitle(h)} (${sharedBones(data, models.get(modelPath(h)))} bones)`, String(h.id))));
+      attachSelect.value = host ? String(host.id) : "";
+      detachButton.hidden = !host;
+    }
+  }
+  const setPropTint = (e: Entity, tint: number | undefined) => {
+    e.tint = tint;
+    e.actor.setBodyPaint(tintRgb(e));
+    const host = hostOf(e);
+    if (host) refreshAttachments(host);
+  };
+  paintSelect.onchange = () => {
+    const e = selected;
+    if (!e || !isPropEntity(e)) return;
+    if (paintSelect.value === "custom") { paintColor.click(); return; }
+    setPropTint(e, paintSelect.value === "" ? undefined : Number(paintSelect.value));
+    syncPropExtras();
+  };
+  paintReset.onclick = () => {
+    const e = selected;
+    if (!e || !isPropEntity(e)) return;
+    setPropTint(e, undefined);
+    syncPropExtras();
+  };
+  paintColor.oninput = () => {
+    const e = selected;
+    if (!e || !isPropEntity(e)) return;
+    setPropTint(e, parseInt(paintColor.value.slice(1), 16));
+    syncPropExtras();
+  };
+  attachSelect.onchange = () => {
+    const e = selected;
+    const host = entities.find((h) => String(h.id) === attachSelect.value);
+    if (!e || !isPropEntity(e) || !host || host.id === e.attachedTo) return;
+    attachProp(e, host);
+  };
+  detachButton.onclick = () => { if (selected && isPropEntity(selected)) attachProp(selected, null); };
+
+  /** Attaches a prop to a character (or takes it off, with null): it is drawn on the character, its own copy hidden. */
+  function attachProp(prop: Entity, host: Entity | null) {
+    const before = hostOf(prop);
+    prop.attachedTo = host?.id;
+    applyListVisibility();
+    if (before) refreshAttachments(before);
+    if (host) refreshAttachments(host);
+    renderEntities();
+    syncPropExtras();
+  }
+  /** Puts a character's attached props on it again (with its worn items, or a boss's own attached models). */
+  function refreshAttachments(host: Entity) {
+    void applyLoadout(host, isBuildingCls(host.cls) ? [] : host.applied ?? []);
+  }
+  /** The models of the props attached to a character, bonemerged onto it like worn items, each in its skin and paint. */
+  async function attachedSpecs(host: Entity): Promise<CosmeticSpec[]> {
+    const out: CosmeticSpec[] = [];
+    for (const p of entities.filter((x) => x.attachedTo === host.id && isPropEntity(x))) {
+      const path = classPath(p.cls);
+      let data = models.get(path);
+      if (!data) {
+        try { data = parsePayload(await loadModel(path)); models.set(path, data); } catch { continue; }
+      }
+      const skin = p.team < data.skinCount ? p.team : 0;
+      await ensureMaterials(data, skin);
+      out.push({ data, paint: tintRgb(p), skin, clip: null });
+    }
+    return out;
   }
 
   /** The weapons and taunts by id (for the weapon a class held, brought back without waiting for the item list). */
@@ -2598,6 +2769,7 @@ export function createViewTab(els: Els) {
     const v = ensureViewer();
     try {
       e.actor.setSkin(e.team);
+      e.actor.setBodyPaint(tintRgb(e));
       v.setModel(e.actor, data, materials);
       void applyClassLod(e);
       void syncConditions(e);
@@ -2613,6 +2785,7 @@ export function createViewTab(els: Els) {
     if (e === selected) {
       els.info.textContent = "";
       syncSkins();
+      syncPropExtras();
       renderBodygroups();
       bodyPicker?.sync();
       refreshTextures();
@@ -4376,7 +4549,8 @@ export function createViewTab(els: Els) {
 
   /** Shows or hides each character in the view, as its eye and its groups say. */
   function applyListVisibility() {
-    for (const e of entities) e.actor.setListHidden(entityHidden(groups, { group: e.group, hidden: e.hidden }));
+    // (a prop attached to a character is drawn on it: its own copy is hidden)
+    for (const e of entities) e.actor.setListHidden(entityHidden(groups, { group: e.group, hidden: e.hidden }) || !!hostOf(e));
   }
 
   /** The lights as the lighting tab lists them (the fixed ones in Simple mode, the added ones in Advanced). */
@@ -4693,6 +4867,12 @@ export function createViewTab(els: Els) {
     const i = entities.indexOf(e);
     entities.splice(i, 1);
     queueMicrotask(refreshTextures); // (its models leave the Textures panel)
+    // a prop leaves the character it was on; a character's attached props are drawn where they stand again
+    const host = hostOf(e);
+    if (host) refreshAttachments(host);
+    const dropped = entities.filter((p) => p.attachedTo === e.id);
+    for (const p of dropped) p.attachedTo = undefined;
+    if (dropped.length) applyListVisibility();
     if (gizmoEntity === e) {
       gizmoEntity = null;
     }
@@ -5890,6 +6070,7 @@ export function createViewTab(els: Els) {
       const e = newEntity(v.addActor(), base.cls, base.team);
       e.hwm = base.hwm;
       e.tag = base.tag;
+      e.tint = base.tint;
       e.group = base.group;
       e.actor.setScale(base.actor.scale);
       e.held = base.held;
@@ -8563,7 +8744,11 @@ export function createViewTab(els: Els) {
       jiggle: els.jiggle.checked,
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
-      entities: savable.map(serializeEntity),
+      // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
+      entities: savable.map(serializeEntity).map(({ attachedTo, ...s }) => {
+        const at = attachedTo === undefined ? -1 : savable.findIndex((x) => x.id === attachedTo);
+        return at < 0 ? s : { ...s, attachIndex: at };
+      }),
     };
   }
 
@@ -8577,6 +8762,8 @@ export function createViewTab(els: Els) {
         cls: e.cls,
         ...(e.hwm ? { hwm: true } : {}),
         ...(e.tag ? { tag: e.tag } : {}),
+        ...(e.tint !== undefined ? { tint: e.tint } : {}),
+        ...(e.attachedTo !== undefined ? { attachedTo: e.attachedTo } : {}),
         team: e.team,
         ...(e.name ? { name: e.name } : {}),
         ...(e.group ? { group: e.group } : {}),
@@ -8648,6 +8835,8 @@ export function createViewTab(els: Els) {
     const e = newEntity(v.addActor(), s.cls, s.team, id);
       e.hwm = s.hwm === true;
       e.tag = typeof s.tag === "string" && /^#[0-9a-f]{6}$/i.test(s.tag) ? s.tag.toLowerCase() : undefined;
+      e.tint = typeof s.tint === "number" && Number.isInteger(s.tint) && s.tint >= 0 && s.tint <= 0xffffff ? s.tint : undefined;
+      e.attachedTo = typeof s.attachedTo === "number" ? s.attachedTo : undefined;
       e.name = s.name;
       e.group = s.group;
       e.hidden = s.hidden === true;
@@ -8742,6 +8931,10 @@ export function createViewTab(els: Els) {
     v.setJiggle(scene.jiggle);
 
     for (const s of scene.entities) entities.push(buildEntity(s, byId, paints));
+    scene.entities.forEach((s, i) => {
+      const host = typeof s.attachIndex === "number" ? entities[s.attachIndex] : undefined;
+      if (host && host !== entities[i]) entities[i].attachedTo = host.id;
+    });
     // (a scene saved without characters has none)
     selected = entities[scene.selected] ?? entities[0] ?? null;
     v.select(selected?.actor ?? null);
@@ -8752,6 +8945,9 @@ export function createViewTab(els: Els) {
     v.restoreProjection(scene.viewportProjection);
     v.cameras.restore(scene.cameras);
     await Promise.all(entities.map((e, i) => showSaved(e, scene.entities[i])));
+    // the attached props go on their characters once everything is there
+    applyListVisibility();
+    for (const host of entities) if (entities.some((p) => p.attachedTo === host.id)) refreshAttachments(host);
     renderEntities();
   }
 
@@ -10823,6 +11019,9 @@ export function createViewTab(els: Els) {
     if (!data || !viewer) return;
     await ensureClassMaterials(e, data);
     await applyLoadout(e, e.applied); // loads the cosmetics' team materials and switches every skin together
+    // a prop attached to a character is drawn on it: it is put on again in its new skin
+    const host = hostOf(e);
+    if (host) refreshAttachments(host);
   }
   els.teams.forEach((b, i) => {
     b.onclick = () => { if (selected) void setTeam(selected, i); };
