@@ -289,6 +289,9 @@ struct Group {
     master_seq: Vec<usize>,
     master_anim: Vec<usize>,
     master_pose: Vec<usize>,
+    /// The name an unofficial file's sequence is listed by (see `unofficial_poses::Unofficial`): its sequences and animations are named
+    /// after it, so they come besides the game's of the same name instead of standing for them.
+    rename: Option<&'static str>,
 }
 
 impl Group {
@@ -300,11 +303,18 @@ impl Group {
     }
     fn seq_name(&self, i: usize) -> String {
         let b = self.seq_base(i);
-        cstr(&self.data, rel(b, i32at(&self.data, b + 4)))
+        let name = cstr(&self.data, rel(b, i32at(&self.data, b + 4)));
+        match self.rename {
+            // (the layer an item preview comes with besides its sequence)
+            Some(to) if name.to_ascii_lowercase().starts_with("layer_") => format!("{to} (layer)"),
+            Some(to) => to.to_string(),
+            None => name,
+        }
     }
     fn anim_name(&self, i: usize) -> String {
         let b = self.anim_base(i);
-        cstr(&self.data, rel(b, i32at(&self.data, b + 4)))
+        let name = cstr(&self.data, rel(b, i32at(&self.data, b + 4)));
+        match self.rename { Some(to) => format!("@{to}/{name}"), None => name }
     }
     fn seq_flags(&self, i: usize) -> i32 {
         i32at(&self.data, self.seq_base(i) + 12)
@@ -358,6 +368,7 @@ fn parse_group_header(data: Vec<u8>) -> Result<(Group, Vec<String>)> {
         bones,
         bone_map: Vec::new(),
         master_bone: Vec::new(),
+        rename: None,
         master_seq: Vec::new(),
         master_anim: Vec::new(),
         master_pose: Vec::new(),
@@ -375,10 +386,10 @@ pub struct AnimSet {
     poses: Vec<(usize, usize)>,
     pub pose_params: Vec<PoseParam>,
     autoplay: Vec<usize>,
-    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial.
-    unofficial: Vec<usize>,
+    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial, with a note on their frames.
+    unofficial: Vec<(usize, &'static str)>,
     /// (while loading) the unofficial animation models to read once the game's files are in
-    pending_unofficial: Vec<&'static [u8]>,
+    pending_unofficial: Vec<crate::unofficial_poses::Unofficial>,
 }
 
 /// An animation event of a sequence (see [`AnimSet::events_with_options`]).
@@ -473,8 +484,8 @@ impl AnimSet {
         // the unofficial poses, after all of the game's (whose sequences keep their places)
         for extra in std::mem::take(&mut set.pending_unofficial) {
             let gi = set.groups.len();
-            if set.add_group_with(vpk, extra.to_vec(), false, false).is_ok() {
-                set.unofficial.push(gi);
+            if set.add_group_with(vpk, extra.bytes.to_vec(), false, false, extra.name).is_ok() {
+                set.unofficial.push((gi, extra.note));
             }
         }
         for (i, _) in set.seqs.iter().enumerate() {
@@ -487,12 +498,13 @@ impl AnimSet {
     }
 
     fn add_group(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool) -> Result<()> {
-        self.add_group_with(vpk, data, is_root, true)
+        self.add_group_with(vpk, data, is_root, true, None)
     }
 
     /// `add_group`, following the file's own includes or not.
-    fn add_group_with(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool, follow_includes: bool) -> Result<()> {
-        let (group, includes) = parse_group_header(data)?;
+    fn add_group_with(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool, follow_includes: bool, rename: Option<&'static str>) -> Result<()> {
+        let (mut group, includes) = parse_group_header(data)?;
+        group.rename = rename;
         let includes = if follow_includes { includes } else { Vec::new() };
         let gi = self.groups.len();
         self.groups.push(group);
@@ -515,7 +527,12 @@ impl AnimSet {
 
     /// Whether a sequence is not the game's (an unofficial pose shipped with the program).
     pub fn is_unofficial(&self, seq: usize) -> bool {
-        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.contains(&g))
+        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _)| u == g))
+    }
+
+    /// An unofficial sequence's note on its frames (which weapons each pose is for), or "".
+    pub fn unofficial_note(&self, seq: usize) -> &'static str {
+        self.seqs.get(seq).and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _)| u == g)).map_or("", |&(_, note)| note)
     }
 
     /// The unofficial poses of this model listed on their own, with the sequence each holds a frame of.

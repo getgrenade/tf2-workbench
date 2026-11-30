@@ -381,6 +381,9 @@ struct SeqJson {
     weapon: Option<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     worn: Vec<u32>,
+    /// An unofficial sequence's note on its frames (which weapons each pose is for).
+    #[serde(skip_serializing_if = "str::is_empty")]
+    note: &'static str,
 }
 
 #[derive(Serialize)]
@@ -408,11 +411,11 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), unofficial: set.is_unofficial(s.index), weapon: None, worn: Vec::new() } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden, activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), unofficial: set.is_unofficial(s.index), weapon: None, worn: Vec::new(), note: set.unofficial_note(s.index) } })
             // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
             .chain(set.pose_holds().into_iter().enumerate().map(|(k, (hold, seq))| {
                 let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
-                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, unofficial: true, weapon: hold.weapon, worn: hold.worn.to_vec() }
+                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, unofficial: true, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "" }
             }))
             .collect(),
         pose_params: set
