@@ -229,6 +229,8 @@ export interface SequenceInfo {
   note?: string;
   /** An unofficial pose with a ball in the other hand (on `weapon_bone_L`): the Sandman's, or the Wrap Assassin's ornament in its place. */
   ball?: boolean;
+  /** What an unofficial pose holds in the other hand (the Engineer's toolbox), an item id. */
+  left?: number;
   /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
   weapon?: number;
   worn?: number[];
@@ -442,8 +444,13 @@ export function itemSkinFor(item: ItemInfo, team: number, style = 0): number | n
 
 /** Newest first: a workshop item by when its zip was last written (its id is only a hash of its name), the game's by their number. */
 export function newestFirst(a: ItemInfo, b: ItemInfo): number {
-  return (b.added ?? 0) - (a.added ?? 0) || b.id - a.id || a.displayName.localeCompare(b.displayName);
+  return (b.added ?? 0) - (a.added ?? 0) || sortId(b) - sortId(a) || a.displayName.localeCompare(b.displayName);
 }
+
+/** The number added to a cosmetic's for its Pyroland look listed besides it (the Rust side's `PYROLAND_LOOK`). */
+export const PYROLAND_LOOK = 0x4000_0000;
+/** The number an item sorts by: a Pyroland look just after the item it is the look of. */
+const sortId = (i: ItemInfo) => (i.id >= PYROLAND_LOOK ? i.id - PYROLAND_LOOK - 0.5 : i.id);
 
 /** The one material an item is drawn with whatever its model says (`materialOverride`, the Golden Wrench's gold), as a material path; null for most items. */
 export function itemMaterialOverride(item: ItemInfo): string | null {

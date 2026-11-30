@@ -40,14 +40,14 @@ let closeOpen: (() => void) | null = null;
  */
 export function openPaintChart(host: PaintChartHost) {
   closeOpen?.();
-  const state = { cols: 0, gapX: 24, gapY: 24, padding: 48, align: "center" as "center" | "left", width: 1920, cellAspect: 1, background: "transparent", custom: "#2d1f1d", unpainted: true, teams: "both" as "both" | "own", cosmeticOnly: false, head: true };
+  const state = { cols: 0, gapX: 24, gapY: 24, padding: 48, align: "center" as "center" | "left", width: 1920, cellAspect: 1, background: "transparent", custom: "#2d1f1d", unpainted: true, teams: "both" as "both" | "own", cosmeticOnly: false, head: true, fade: 0 };
   try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) ?? "{}")); } catch { /* the defaults */ }
   const removed = new Set<string>();
   let cells: ChartCell[] = [];
   let shown: ChartCell[] = [];
 
   const background = () => (state.background === "custom" ? parseInt(state.custom.slice(1), 16) : BACKGROUNDS.find(([id]) => id === state.background)?.[2] ?? null);
-  const opts = (): PaintChartOpts => ({ cols: state.cols, gapX: state.gapX, gapY: state.gapY, padding: state.padding, align: state.align, background: background(), width: state.width, height: Math.round((state.width * 9) / 16), cellAspect: state.cellAspect, cosmeticOnly: state.cosmeticOnly });
+  const opts = (): PaintChartOpts => ({ cols: state.cols, gapX: state.gapX, gapY: state.gapY, padding: state.padding, align: state.align, background: background(), width: state.width, height: Math.round((state.width * 9) / 16), cellAspect: state.cellAspect, cosmeticOnly: state.cosmeticOnly, fade: state.fade });
 
   const win = document.createElement("div");
   win.className = "chartWindow";
@@ -115,6 +115,19 @@ export function openPaintChart(host: PaintChartHost) {
   slider("Edge margin", 0, 300, "padding");
   choice("Align", [["center", "Centre"], ["left", "Left"]], () => state.align, (value) => (state.align = value));
   choice("Cell shape", CELLS, () => state.cellAspect, (value) => (state.cellAspect = value));
+  {
+    // each picture faded out toward its edges
+    const row = document.createElement("label");
+    row.className = "chartRow";
+    const out = document.createElement("output");
+    const input = document.createElement("input");
+    input.type = "range"; input.min = "0"; input.max = "0.5"; input.step = "0.01"; input.value = String(state.fade);
+    const text = () => (out.textContent = `${Math.round(state.fade * 100)}%`);
+    input.oninput = () => { state.fade = Number(input.value); text(); changed(); };
+    text();
+    row.append("Edge fade", out, input);
+    side.appendChild(row);
+  }
   heading("Picture");
   choice("Size (16:9)", SIZES, () => state.width, (value) => (state.width = value));
   choice("Background", BACKGROUNDS.map(([id, text]) => [id, text] as [string, string]), () => state.background, (value) => (state.background = value));
@@ -129,7 +142,7 @@ export function openPaintChart(host: PaintChartHost) {
   side.appendChild(info);
   const hint = document.createElement("div");
   hint.className = "dim hint";
-  hint.textContent = "Orbit, pan and zoom the main view: the chart follows. Click a picture here to take it out.";
+  hint.textContent = "Click a picture to take it out.";
   side.appendChild(hint);
   const buttons = document.createElement("div");
   buttons.className = "btns";

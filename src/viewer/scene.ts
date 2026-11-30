@@ -4,6 +4,7 @@ import type { FogState } from "./fog";
 import { parseSky, type SkyState } from "./skyState";
 import { parseReflection, type ReflectionState } from "./reflectionState";
 import { parseGround, type GroundState } from "./groundPlane";
+import { parseWeather, type WeatherState } from "./weather";
 import type { AoState } from "./aoMath";
 import type { Backdrop } from "./promo";
 import { parseBackdrop } from "./backdropPresets";
@@ -139,6 +140,8 @@ export interface SceneFile {
   reflection?: ReflectionState;
   /** The plane at the floor. */
   ground?: GroundState;
+  /** Rain or snow over the scene. */
+  weather?: WeatherState;
   /** The colour behind everything when there is no skybox ("#rrggbb"; the usual grey when missing). */
   background?: string;
   /** A gradient or a picture behind everything, over that colour (a plain colour is `background` alone). */
@@ -265,10 +268,11 @@ export function parseScene(text: string): SceneFile {
     look: raw.look && typeof raw.look === "object" && !Array.isArray(raw.look) ? raw.look : undefined,
     sky: parseSky(raw.sky),
     // (the game's own map by its name, another by its path: download/maps/x, custom/<pack>/maps/x, maps/workshop/..., steam-workshop/<id>/x)
-    map: typeof raw.map === "string" && /^[\w.\- ]+(\/[\w.\- ]+)*$/.test(raw.map) && !raw.map.split("/").includes("..") ? raw.map : undefined,
+    map: typeof raw.map === "string" && /^[\w.\-' ()&+!]+(\/[\w.\-' ()&+!]+)*$/.test(raw.map) && !raw.map.split("/").includes("..") ? raw.map : undefined,
     mapMoved: Array.isArray(raw.mapMoved) ? raw.mapMoved.filter((n: unknown) => Number.isInteger(n) && (n as number) >= 0) : undefined,
     reflection: parseReflection(raw.reflection),
     ground: parseGround(raw.ground),
+    weather: parseWeather(raw.weather),
     background: typeof raw.background === "string" && /^#[0-9a-f]{6}$/i.test(raw.background) ? raw.background.toLowerCase() : undefined,
     backdrop: parseBackdrop(raw.backdrop),
     wireframe: raw.wireframe === true,

@@ -1,3 +1,4 @@
+import { Precipitation, type WeatherState } from "./weather";
 import {HitReactions} from "./hitReactions";
 import { SOURCE_TO_VIEWER } from "./animator";
 
@@ -41,6 +42,8 @@ function drawnMaterial(o: THREE.Object3D): THREE.Material | THREE.Material[] | n
 
 export interface TransformHint { keys: string[]; label: string; on?: boolean; before?: string; widths?: string[] }
 
+const _vmTurn = new THREE.Matrix4(), _bobM = new THREE.Matrix4(), _bobE = new THREE.Euler(), _bobUp = new THREE.Vector3(), _bobQ = new THREE.Quaternion();
+
 export interface PaintChartOpts {
   cols: number;
   gapX: number;
@@ -54,9 +57,34 @@ export interface PaintChartOpts {
   cellAspect: number;
   /** Only the cosmetic is drawn, not the parts of the character the Inspect view shows with it (the head, say). */
   cosmeticOnly: boolean;
+  /** Each picture fades out toward its edges over this share of its size (0 or absent: none). */
+  fade?: number;
 }
 
 /** One cell of the paint chart: the paint (null = unpainted) and the skin family it is shown in (0 RED, 1 BLU). */
+/**
+ * Fades each cell of a chart picture out toward its edges over `fade` of its smaller side (smoothly): to nothing on a transparent
+ * picture, to the background colour on one with a background.
+ */
+export function fadeCells(px: Uint8ClampedArray, width: number, rects: { x: number; y: number; w: number; h: number }[], fade: number, background: number | null) {
+  const br = background === null ? 0 : (background >> 16) & 255, bgG = background === null ? 0 : (background >> 8) & 255, bb = background === null ? 0 : background & 255;
+  for (const r of rects) {
+    const x0 = Math.max(0, Math.round(r.x)), y0 = Math.max(0, Math.round(r.y)), x1 = Math.min(width, Math.round(r.x + r.w)), y1 = Math.round(r.y + r.h);
+    const band = Math.max(1, fade * Math.min(r.w, r.h));
+    for (let y = y0; y < y1; y++) {
+      const dy = Math.min(y + 0.5 - r.y, r.y + r.h - y - 0.5);
+      for (let x = x0; x < x1; x++) {
+        const d = Math.min(dy, x + 0.5 - r.x, r.x + r.w - x - 0.5);
+        if (d >= band) continue;
+        const t = Math.max(0, d / band), f = t * t * (3 - 2 * t);
+        const i = (y * width + x) * 4;
+        if (background === null) px[i + 3] = px[i + 3] * f;
+        else { px[i] = br + (px[i] - br) * f; px[i + 1] = bgG + (px[i + 1] - bgG) * f; px[i + 2] = bb + (px[i + 2] - bb) * f; }
+      }
+    }
+  }
+}
+
 export interface PaintChartCell {
   paint: [number, number, number] | null;
   skin: number;
@@ -188,6 +216,8 @@ export type FollowMode = "static" | "behind" | "first";
  * the time of the last frame, and the static view to go back to from behind it (camera and orbit centre, from the character).
  */
 interface FollowState {
+  /** The first-person camera's height over the feet now (it goes to the crouched one and back as the game's view does). */
+  eyeHeight?: number;
   actor: Actor;
   at: THREE.Vector3;
   mode: FollowMode;
@@ -248,6 +278,8 @@ export class Viewer {
   private shadowParams: ShadowParams[] = [{ ...DEFAULT_SHADOW }];
   /** The ground plane (it has a colour, so it is kept out of the passes that draw the casters, the marks and the picks, like the decals of the shadows). */
   private ground!: GroundPlane;
+  /** Rain or snow over the scene (World → Weather). */
+  private precipitation!: Precipitation;
   private groundState: GroundState = { ...DEFAULT_GROUND };
   private shadowQuads(): THREE.Object3D[] { return [...this.groundShadows.map((s) => s.quad), this.ground.mesh, this.reflection.mesh]; }
   private readonly presentScene = new THREE.Scene();
@@ -533,6 +565,7 @@ export class Viewer {
     // WebGL rows run bottom to top
     const out = new Uint8ClampedArray(w * h * 4);
     for (let y = 0; y < h; y++) out.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    if (opts.fade && opts.fade > 0) fadeCells(out, w, layout.rects.slice(0, cells.length).map((r) => ({ x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k })), opts.fade, opts.background);
     return new ImageData(out, w, h);
   }
 
@@ -843,6 +876,7 @@ void main() {
     this.buildEntityGizmo();
     this.floorGrid = new FloorGrid(this.scene);
     this.ground = new GroundPlane(this.scene);
+    this.precipitation = new Precipitation(this.scene);
     this.reflection = new FloorReflection(this.scene);
     this.floorGrid.visible = false;
     this.facingMarker = this.buildFacingMarker();
@@ -915,6 +949,7 @@ void main() {
       if (this.fly) this.stepFly(dt);
       else if (!this.cameras.active) this.controls.update();
       this.fitNearPlane();
+      this.updateViewmodel(dt);
       this.aimEyesAt(this.camera);
       this.updateLight();
       this.updatePointLight();
@@ -938,6 +973,7 @@ void main() {
       if (this.floorGrid.visible) this.floorGrid.update(this.center.x, this.center.z, floorY, this.radius);
       this.facingMarker.position.y = floorY + 0.14;
       this.ground.update(world ? { ...this.groundState, enabled: false } : this.groundState, this.center.x, this.center.z, floorY, Math.max(1, this.actorList.reduce((h, a) => Math.max(h, a.bindHeight), 0)));
+      this.precipitation.update(this.camera, dt, floorY);
       this.updateShadows(floorY, moved);
       if (world) {
         // the map's floors take the characters' shadow themselves (the decal would lie flat at the characters' feet, through the map)
@@ -1192,6 +1228,82 @@ void main() {
   }
 
   /** Adds a character next to the existing ones (in the first free slot of the row) and makes it the selected one. */
+  // --- the viewmodel: the first-person arms and weapon, carried by the camera while it looks from a character's eyes ---------------
+  private vmActor: Actor | null = null;
+  /** Shown while a character is followed in first person (and has a viewmodel set). */
+  viewmodelOn = false;
+  /** The viewmodel's field of view (Source's viewmodel_fov: horizontal degrees at 4:3). */
+  viewmodelFov = 54;
+  /** The viewmodel's own character (not one of the scene's: it is in no list), made at first use. */
+  viewmodelActor(): Actor {
+    if (!this.vmActor) {
+      this.vmActor = new Actor(-1, this.context);
+      this.vmActor.rootOverride = new THREE.Matrix4();
+    }
+    return this.vmActor;
+  }
+  /** Loads the arms (or a weapon's own viewmodel) into the viewmodel. */
+  setViewmodelModel(data: ModelData, materials: Map<string, MaterialData | null>) {
+    this.viewmodelActor().setModel(data, materials);
+  }
+  clearViewmodel() {
+    this.vmActor?.clear();
+  }
+  /** Takes the viewmodel's particle effects away (its weapon's unusual effect), while it is not shown. */
+  clearViewmodelEffects() {
+    if (this.vmActor) this.clearUnusuals(this.vmActor);
+  }
+  /** The followed character in first person, whose eyes the viewmodel is at (null: none). */
+  get firstPersonActor(): Actor | null { return this.followed?.mode === "first" ? this.followed.actor : null; }
+  private bobTime = 0;
+  /**
+   * The viewmodel's walking bob, as TF2's weapons make it (CTFWeaponBase::CalcViewmodelBob, the HL2 one: a cycle of 0.45 s at full speed,
+   * half of it up, the bob growing with the speed up to 320; AddViewmodelBob: 40% of it forward, 10% up, rolled, pitched and turned by it
+   * and slid sideways by the lateral bob). In the view's space.
+   */
+  private viewmodelBob(dt: number, speed: number): THREE.Matrix4 {
+    const CYCLE = 0.45, UP = 0.5;
+    speed = THREE.MathUtils.clamp(speed, 0, 320);
+    this.bobTime += dt * (speed / 320);
+    const t = this.bobTime;
+    const phase = (c: number) => (c < UP ? (Math.PI * c) / UP : Math.PI + (Math.PI * (c - UP)) / (1 - UP));
+    const v0 = speed * 0.005;
+    const vertical = THREE.MathUtils.clamp(v0 * 0.3 + v0 * 0.7 * Math.sin(phase((t - Math.trunc(t / CYCLE) * CYCLE) / CYCLE)), -7, 4);
+    // (the game's lateral cycle, its operator precedence and all: t - (int)(t / max * 2) * max * 2, over max * 2)
+    const lateral = THREE.MathUtils.clamp(v0 * 0.3 + v0 * 0.7 * Math.sin(phase((t - Math.trunc((t / CYCLE) * 2) * CYCLE * 2) / (CYCLE * 2))), -7, 4);
+    // the world's up in the view's space
+    const up = _bobUp.set(0, 1, 0).applyQuaternion(_bobQ.copy(this.camera.quaternion).invert());
+    const deg = Math.PI / 180;
+    _bobM.makeRotationFromEuler(_bobE.set(vertical * 0.4 * deg, -lateral * 0.3 * deg, -vertical * 0.5 * deg, "YXZ"));
+    _bobM.setPosition(lateral * 0.2 + up.x * vertical * 0.1, up.y * vertical * 0.1, -vertical * 0.4 + up.z * vertical * 0.1);
+    return _bobM;
+  }
+  /** Whether the viewmodel shows now (in first person, with the hands on). */
+  viewmodelShown = false;
+  /** The viewmodel came into the view or left it (the animation panel goes over to it, or back). */
+  onViewmodelShown: (shown: boolean) => void = () => {};
+  /** Carries the viewmodel with the camera (at its eye, turned as it looks) and moves its animation on. */
+  private updateViewmodel(dt: number) {
+    const a = this.vmActor;
+    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active;
+    if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
+    if (!a || !a.hasModel) return;
+    a.setFirstPersonHidden(!shown);
+    if (!shown) return;
+    this.camera.updateMatrixWorld(true);
+    // drawn with the view's lens, made to look as it would through its own (narrower) one: squeezed across the view by as much
+    const vertical = (deg: number) => 2 * Math.atan(Math.tan((deg * Math.PI) / 360) * 0.75);
+    const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan(vertical(this.viewmodelFov) / 2);
+    // the bob of walking (CTFWeaponBase::CalcViewmodelBob / AddViewmodelBob)
+    const bob = this.viewmodelBob(dt, this.firstPersonActor!.liveSpeed);
+    // (the model's forward is the view's -z, its left the view's -x: half a turn about the vertical)
+    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k, k, -1));
+    a.step(dt);
+    a.poseBones();
+    const pb = a.playback;
+    if (pb.clip) this.onFrame(pb.frame(), pb.clip.frames);
+  }
+
   addActor(): Actor {
     const actor = new Actor(this.nextId++, this.context);
     const slot = freeSlot(this.slots.values());
@@ -2290,6 +2402,8 @@ void main() {
   }
 
   private reportFrame() {
+    // (in first person with the hands shown, the animation panel is the viewmodel's)
+    if (this.viewmodelShown) return;
     const pb = this.selectedActor?.playback;
     if (pb?.clip) this.onFrame(pb.frame(), pb.clip.frames);
   }
@@ -3563,8 +3677,12 @@ void main() {
   /** Gives every character's meshes their light for this frame (with a map shown; without, the light settings'). */
   private applyActorWorldLights() {
     const shown = !!this.world?.visible;
-    for (const actor of this.actorList) {
-      const light = shown ? this.actorWorldLights.get(actor) ?? this.worldLight : null;
+    // (the viewmodel is lit as the game lights it: by the light where the player stands, the one whose eyes it is at)
+    const player = this.firstPersonActor;
+    const actors = this.vmActor && player ? [...this.actorList, this.vmActor] : this.actorList;
+    for (const actor of actors) {
+      const owner = actor === this.vmActor && player ? player : actor;
+      const light = shown ? this.actorWorldLights.get(owner) ?? this.worldLight : null;
       for (const mesh of actor.meshes()) {
         mesh.userData.worldLight = light;
         if (!mesh.userData.worldLightHooked) {
@@ -3605,6 +3723,11 @@ void main() {
     if (!this.world) return;
     if (on && this.world.parent !== this.scene) this.scene.add(this.world);
     else if (!on && this.world.parent === this.scene) this.scene.remove(this.world);
+  }
+
+  /** Rain or snow over the scene, or none. */
+  setWeather(state: WeatherState) {
+    this.precipitation.set(state);
   }
 
   setGround(state: GroundState) {
@@ -3800,7 +3923,10 @@ void main() {
     }
     this.camera.aspect = w / h;
     // hlmv specifies a horizontal FOV; three wants vertical.
-    this.camera.fov = this.fixedVerticalFov ?? (2 * Math.atan(Math.tan((this.fovSetting * Math.PI) / 360) / this.camera.aspect) * 180) / Math.PI;
+    // (from a character's eyes the field of view is the game's: fov_desired is across a 4:3 picture, a wider one sees more at the sides,
+    // ScaleFOVByWidthRatio; elsewhere it is across the view itself, as hlmv has it)
+    const across = this.followState?.mode === "first" ? 4 / 3 : this.camera.aspect;
+    this.camera.fov = this.fixedVerticalFov ?? (2 * Math.atan(Math.tan((this.fovSetting * Math.PI) / 360) / across) * 180) / Math.PI;
     this.camera.updateProjectionMatrix();
   }
 
@@ -3819,7 +3945,7 @@ void main() {
   /** The field of view of the camera behind a followed character (horizontal degrees; TF2's own is 90). */
   private behindFovX = 75;
   /** The field of view from a followed character's own eyes (first person: horizontal degrees). */
-  private firstFovX = 65;
+  private firstFovX = 90;
   /** The first-person field of view was changed (to keep it). */
   onFirstFov: (degrees: number) => void = () => {};
   setFirstPersonFov(fov: number) {
@@ -3856,7 +3982,8 @@ void main() {
   private fitNearPlane() {
     const c = this.camera;
     if (this.cameras.active || c.isOrthographicCamera) return;
-    const want = this.fly ? 4 : THREE.MathUtils.clamp(c.position.distanceTo(this.controls.target) / 60, 0.1, 7);
+    // (the viewmodel is right in front of the eyes)
+    const want = this.viewmodelOn && this.firstPersonActor ? 0.5 : this.fly ? 4 : THREE.MathUtils.clamp(c.position.distanceTo(this.controls.target) / 60, 0.1, 7);
     if (Math.abs(c.near - want) <= want * 0.05) return;
     c.near = want;
     c.updateProjectionMatrix();
@@ -4094,9 +4221,17 @@ void main() {
     // measured from a camera that has moved too, and the character would run away from the mouse.
     if (this.movingByHand(f.actor)) { f.at.copy(f.actor.offset); return; }
     if (f.mode === "first") {
-      // from its eyes (the middle of them, else its head), looking where it aims in Play mode (else where it faces)
+      // from its eyes, looking where it aims in Play mode (else where it faces). A class's are where the game has them: over its feet at its
+      // view height (VEC_DUCK_VIEW crouched, the view going down and up as the game's does), still as the body breathes and walks
       f.at.copy(f.actor.offset);
-      const eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
+      let eye: THREE.Vector3;
+      // (in Play mode the place the movement has reached, not the pose shown, which comes back unevenly: the view stays smooth)
+      const feet = f.actor.livePlace ?? f.actor.offset;
+      if (f.actor.viewHeight !== null) {
+        const want = f.actor.crouched ? 45 : f.actor.viewHeight;
+        f.eyeHeight = f.eyeHeight === undefined ? want : f.eyeHeight + (want - f.eyeHeight) * (1 - Math.exp(-dt / 0.06));
+        eye = feet.clone().add(new THREE.Vector3(0, f.eyeHeight * f.actor.scale.y, 0));
+      } else eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
       const aim = f.actor.aimView;
       const yaw = aim?.yaw ?? f.actor.yaw;
       const pitch = ((aim?.pitch ?? 0) * Math.PI) / 180;

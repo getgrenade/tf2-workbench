@@ -245,7 +245,29 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     let healing=if weapon_class=="tf_weapon_medigun" {Some(serde_json::json!({"system":if team==1 {"medicgun_beam_blue"} else {"medicgun_beam_red"},"range":num("Range",450.)}))} else {None};
     let muzzle=if weapon_class=="tf_weapon_compound_bow" {""} else {fire_particle.as_str()};
     let clip = num("clip_size",-1.);
-    Ok(serde_json::json!({"itemId":id,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
+    // The first-person view (the viewmodel): the class's arms (`model_hands`) with the weapon on them, or, for an old weapon not attached to
+    // the hands (`attach_to_hands` 0), its own v_model with its arms in it; and the arms' sequences for each action, by the weapon's activities.
+    let attached = value(&item,"attach_to_hands") != "0";
+    let player_model = value(&item,"model_player");
+    let own_vm = !attached && player_model.to_ascii_lowercase().contains("v_models/");
+    let vm_hands = if own_vm { player_model.clone() } else { hands.clone() };
+    let vm_set = if own_vm { source_formats::anim::AnimSet::load(vpk,&vm_hands).ok() } else { None };
+    let vm_seq = |action: &str| -> Option<String> {
+        let set = if own_vm { vm_set.as_ref()? } else { animations.as_ref()? };
+        let raw = format!("ACT_{action}");
+        let mapped = [team_visuals,visuals].iter().find_map(|v|kv::find(v,"animation_replacement").and_then(kv::Node::block)
+            .and_then(|b|kv::find(b,&raw)).and_then(kv::Node::as_str)).map(str::to_owned);
+        let names = [mapped, Some(format!("ACT_{role}_{action}")), Some(raw.clone())];
+        names.iter().flatten().find_map(|want| set.sequences().into_iter().find(|s| set.activity_name(s.index).eq_ignore_ascii_case(want)).map(|s| s.name))
+    };
+    let mut vm_seqs = serde_json::Map::new();
+    for (key, actions) in [("idle", &["VM_IDLE"][..]), ("draw", &["VM_DRAW"]), ("fire", &["VM_PRIMARYATTACK", "VM_HITCENTER", "VM_SWINGHARD"]),
+        ("fire2", &["VM_SECONDARYATTACK"]), ("reload", &["VM_RELOAD"]), ("reloadStart", &["RELOAD_START", "VM_RELOAD_START"]), ("reloadEnd", &["RELOAD_FINISH", "VM_RELOAD_FINISH"]),
+        ("inspectStart", &["VM_INSPECT_START"]), ("inspectIdle", &["VM_INSPECT_IDLE"]), ("inspectEnd", &["VM_INSPECT_END"])] {
+        if let Some(name) = actions.iter().find_map(|a| vm_seq(a)) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+    }
+    let viewmodel = serde_json::json!({"hands":vm_hands,"attached":!own_vm,"sequences":vm_seqs});
+    Ok(serde_json::json!({"viewmodel":viewmodel,"itemId":id,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
         "reserve":(reserve as f64*attribute(if ammo_type.eq_ignore_ascii_case("TF_AMMO_SECONDARY") {"mult_maxammo_secondary"} else {"mult_maxammo_primary"},1.)).round() as i32,
         "ammoPerShot":if flame {14.*0.02*attribute("mult_flame_ammopersec",1.)} else {num("AmmoPerShot",1.).max(1.)},
         "fireDelay":if flame {0.02} else {(num("TimeFireDelay",0.5)*attribute("mult_postfiredelay",1.)).max(1./60.)},
@@ -580,4 +602,21 @@ pub fn read_overlay_font(vpk: &VpkSet, path: &str) -> Result<Vec<u8>, String> {
         return Err("Not a supported TF2 overlay font".into());
     }
     vpk.read(&path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod viewmodel_tests {
+    use super::*;
+    #[test]
+    fn a_weapon_has_its_viewmodel_arms_and_actions() {
+        let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from).or_else(source_formats::steam::find_tf2) else { return };
+        let vpk = VpkSet::open_folder(&tf).unwrap();
+        let p = weapon_profile(&vpk, 13, "scout", 0).unwrap(); // the Scattergun
+        let vm = &p["viewmodel"];
+        assert!(vm["hands"].as_str().unwrap().contains("scout_arms"), "{vm}");
+        for k in ["idle", "draw", "fire", "reload"] { assert!(vm["sequences"][k].is_string(), "{k}: {vm}"); }
+        let p = weapon_profile(&vpk, 0, "scout", 0).unwrap(); // the Bat swings
+        assert!(p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
+        eprintln!("{}", p["viewmodel"]);
+    }
 }

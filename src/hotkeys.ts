@@ -20,28 +20,28 @@ export interface HotkeyDef {
 }
 
 export const HOTKEYS = [
-  { id: "tool.move", label: "Move gizmo", group: "Tools", hint: "Picks the move tool. With Shift the same key starts a move by mouse alone; with Alt it puts the position back.", default: "KeyW", kind: "tool" },
-  { id: "tool.rotate", label: "Rotate gizmo", group: "Tools", hint: "Picks the rotation tool. With Shift the same key starts a turn by mouse alone; with Alt it puts the rotation back.", default: "KeyE", kind: "tool" },
-  { id: "tool.scale", label: "Scale gizmo", group: "Tools", hint: "Picks the scale tool. With Shift the same key starts a scaling by mouse alone; with Alt it puts the scale back.", default: "KeyR", kind: "tool" },
-  { id: "select.box", label: "Box select", group: "Selection and view", hint: "Drag a box to select several things; pressed again (or Esc) it goes off.", default: "KeyQ", kind: "key" },
-  { id: "view.focus", label: "Focus under pointer", group: "Selection and view", hint: "Moves the camera to what the pointer is over.", default: "KeyF", kind: "key" },
-  { id: "view.focusSelected", label: "Frame selected", group: "Selection and view", hint: "Zooms in on the selected character and keeps the view on it as it moves (a double click on a character does the same; a double click on nothing lets go).", default: "Period", kind: "key" },
-  { id: "view.followMode", label: "Follow: static / third person / first person", group: "Selection and view", hint: "Switches the camera following a character between static (turned as it is), third person (behind it) and first person (its own eyes). Following no one, it starts following the selected character (static). Works in play mode too.", default: "KeyC", kind: "key" },
-  { id: "view.stopFollow", label: "Stop following (play mode)", group: "Selection and view", hint: "In play mode, lets go of the character the camera follows (the camera stays where it is).", default: "Alt+KeyC", kind: "key" },
-  { id: "view.focusAll", label: "Frame everything", group: "Selection and view", hint: "Moves the camera back to show all the characters (with the pointer over the view).", default: "KeyA", kind: "key" },
-  { id: "view.fullscreen", label: "Hide the panels", group: "Selection and view", hint: "Hides the header and the docks so the 3D view fills the window; the same key brings them back.", default: "Tab", kind: "key" },
-  { id: "play.toggle", label: "Play / pause", group: "Selection and view", hint: "Starts or pauses the animation.", default: "Space", kind: "key" },
-  { id: "play.toggleAll", label: "Play / pause everyone", group: "Selection and view", hint: "Starts or pauses the animations of all the characters together (as Ctrl + clicking the play button).", default: "Ctrl+Space", kind: "key" },
-  { id: "edit.copy", label: "Copy", group: "Editing", hint: "Copies the selected characters, lights or cameras.", default: "Ctrl+KeyC", kind: "key" },
-  { id: "edit.paste", label: "Paste", group: "Editing", hint: "Pastes what was copied.", default: "Ctrl+KeyV", kind: "key" },
-  { id: "edit.undo", label: "Undo", group: "Editing", hint: "Takes back the last placement, or the last change of the pose while posing.", default: "Ctrl+KeyZ", kind: "key" },
-  { id: "edit.redo", label: "Redo", group: "Editing", hint: "Does it again. The undo key with Shift does it too.", default: "Ctrl+KeyY", kind: "key" },
-  { id: "outliner.rename", label: "Rename", group: "Outliner", hint: "Renames the selected row of the outliner.", default: "F2", kind: "key" },
-  { id: "outliner.delete", label: "Delete", group: "Outliner", hint: "Removes the selected rows of the outliner.", default: "Delete", kind: "key" },
-  { id: "outliner.toggle", label: "Show / hide", group: "Outliner", hint: "Turns the selected rows of the outliner on or off.", default: "Space", kind: "key" },
-  { id: "nav.orbit", label: "Orbit", group: "Mouse navigation", hint: "Turns the view about what it looks at. Shift with the left button pans; Ctrl with it turns the directional light, as in hlmv.", default: "Mouse0", kind: "mouse" },
-  { id: "nav.zoom", label: "Zoom (drag)", group: "Mouse navigation", hint: "Dragging moves the view in and out (the right button, as in hlmv). The wheel always zooms.", default: "Mouse2", kind: "mouse" },
-  { id: "nav.pan", label: "Pan", group: "Mouse navigation", hint: "Slides the view sideways and up and down (the middle button; Shift with the left button too).", default: "Mouse1", kind: "mouse" },
+  { id: "tool.move", label: "Move gizmo", group: "Tools", hint: "Shift: move with the mouse. Alt: reset.", default: "KeyW", kind: "tool" },
+  { id: "tool.rotate", label: "Rotate gizmo", group: "Tools", hint: "Shift: rotate with the mouse. Alt: reset.", default: "KeyE", kind: "tool" },
+  { id: "tool.scale", label: "Scale gizmo", group: "Tools", hint: "Shift: scale with the mouse. Alt: reset.", default: "KeyR", kind: "tool" },
+  { id: "select.box", label: "Box select", group: "Selection and view", hint: "Esc to cancel.", default: "KeyQ", kind: "key" },
+  { id: "view.focus", label: "Focus under pointer", group: "Selection and view", hint: "", default: "KeyF", kind: "key" },
+  { id: "view.focusSelected", label: "Frame selected", group: "Selection and view", hint: "Double-click a character to do the same.", default: "Period", kind: "key" },
+  { id: "view.followMode", label: "Follow: static / third / first person", group: "Selection and view", hint: "Third person in play mode only.", default: "KeyC", kind: "key" },
+  { id: "view.stopFollow", label: "Stop following (play mode)", group: "Selection and view", hint: "", default: "Alt+KeyC", kind: "key" },
+  { id: "view.focusAll", label: "Frame everything", group: "Selection and view", hint: "", default: "KeyA", kind: "key" },
+  { id: "view.fullscreen", label: "Hide the panels", group: "Selection and view", hint: "", default: "Tab", kind: "key" },
+  { id: "play.toggle", label: "Play / pause", group: "Selection and view", hint: "", default: "Space", kind: "key" },
+  { id: "play.toggleAll", label: "Play / pause everyone", group: "Selection and view", hint: "", default: "Ctrl+Space", kind: "key" },
+  { id: "edit.copy", label: "Copy", group: "Editing", hint: "", default: "Ctrl+KeyC", kind: "key" },
+  { id: "edit.paste", label: "Paste", group: "Editing", hint: "", default: "Ctrl+KeyV", kind: "key" },
+  { id: "edit.undo", label: "Undo", group: "Editing", hint: "", default: "Ctrl+KeyZ", kind: "key" },
+  { id: "edit.redo", label: "Redo", group: "Editing", hint: "Ctrl+Shift+Z too.", default: "Ctrl+KeyY", kind: "key" },
+  { id: "outliner.rename", label: "Rename", group: "Outliner", hint: "", default: "F2", kind: "key" },
+  { id: "outliner.delete", label: "Delete", group: "Outliner", hint: "", default: "Delete", kind: "key" },
+  { id: "outliner.toggle", label: "Show / hide", group: "Outliner", hint: "", default: "Space", kind: "key" },
+  { id: "nav.orbit", label: "Orbit", group: "Mouse navigation", hint: "Shift: pan. Ctrl: aim the light.", default: "Mouse0", kind: "mouse" },
+  { id: "nav.zoom", label: "Zoom (drag)", group: "Mouse navigation", hint: "The wheel always zooms.", default: "Mouse2", kind: "mouse" },
+  { id: "nav.pan", label: "Pan", group: "Mouse navigation", hint: "", default: "Mouse1", kind: "mouse" },
 ] as const satisfies readonly HotkeyDef[];
 
 export type HotkeyId = (typeof HOTKEYS)[number]["id"];
@@ -205,15 +205,15 @@ export interface HotkeyLayout {
  */
 export const HOTKEY_LAYOUTS: readonly HotkeyLayout[] = [
   {
-    id: "hlmv", label: "HLMV", hint: "W, E, R for the tools; left button orbits, right button zooms, middle button pans (as in hlmv).",
+    id: "hlmv", label: "HLMV", hint: "W E R · LMB orbit · RMB zoom · MMB pan",
     bindings: { "tool.move": "KeyW", "tool.rotate": "KeyE", "tool.scale": "KeyR", "nav.orbit": "Mouse0", "nav.zoom": "Mouse2", "nav.pan": "Mouse1" },
   },
   {
-    id: "blender", label: "Blender", hint: "G, R, S for the tools (move, rotate, scale); left button orbits, middle button zooms, right button pans.",
+    id: "blender", label: "Blender", hint: "G R S · LMB orbit · MMB zoom · RMB pan",
     bindings: { "tool.move": "KeyG", "tool.rotate": "KeyR", "tool.scale": "KeyS", "nav.orbit": "Mouse0", "nav.zoom": "Mouse1", "nav.pan": "Mouse2" },
   },
   {
-    id: "industry", label: "Industry", hint: "W, E, R for the tools; left button orbits, middle button zooms, right button pans.",
+    id: "industry", label: "Industry", hint: "W E R · LMB orbit · MMB zoom · RMB pan",
     bindings: { "tool.move": "KeyW", "tool.rotate": "KeyE", "tool.scale": "KeyR", "nav.orbit": "Mouse0", "nav.zoom": "Mouse1", "nav.pan": "Mouse2" },
   },
 ];

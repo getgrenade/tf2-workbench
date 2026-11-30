@@ -44,16 +44,16 @@ export type PlayAction = "attack" | "reload" | "go" | "help" | "cheer" | "positi
 export const PLAY_ACTIONS: { id: PlayAction; label: string; key: string }[] = [
   { id: "attack", label: "Attack", key: "LMB" },
   { id: "reload", label: "Reload", key: "R" },
-  { id: "go", label: "Go", key: "3" },
-  { id: "help", label: "Help", key: "4" },
-  { id: "cheer", label: "Cheer", key: "5" },
-  { id: "positive", label: "Positive", key: "6" },
+  { id: "go", label: "Go", key: "5" },
+  { id: "help", label: "Help", key: "6" },
+  { id: "cheer", label: "Cheer", key: "7" },
+  { id: "positive", label: "Positive", key: "8" },
 ];
 
 export type PlayDamageAction="ragdoll"|"explode"|"resetDamage"|"toggleDamage";
 export const PLAY_DAMAGE_ACTIONS:{id:PlayDamageAction;label:string;key:string}[]=[
-  {id:"ragdoll",label:"Ragdoll",key:"1"},{id:"explode",label:"Explode",key:"2"},
-  {id:"resetDamage",label:"Reset damage",key:"8"},{id:"toggleDamage",label:"Damage",key:"9"},
+  {id:"ragdoll",label:"Kill",key:"K"},{id:"explode",label:"Explode",key:"J"},
+  {id:"resetDamage",label:"Reset",key:"L"},{id:"toggleDamage",label:"Damage",key:"9"},
 ];
 
 export const PLAY_SLOTS = ["primary", "secondary", "melee", "pda", "action"] as const;

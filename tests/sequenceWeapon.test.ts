@@ -33,5 +33,16 @@ test("the class's stock weapon wins within a set, and an anim_slot set needs a w
 test("the Spy's sapper plays SAPPER; taunts and idles hold nothing", () => {
   assert.equal(weaponForSequence(weapons, "stand_SAPPER", "spy")?.displayName, "Sapper");
   assert.equal(weaponForSequence(weapons, "taunt_primary_fire", "pyro"), null);
-  assert.equal(weaponForSequence(weapons, "competitive_winnerstate_idle", "pyro"), null);
+  assert.equal(weaponForSequence(weapons, "competitive_loserstate_idle", "pyro"), null);
+});
+
+test("the class select menu's animations are played with the weapon of the class's picture there", () => {
+  const list = [weapon(9, "Shotgun", "primary", "", ["engineer"], true), weapon(197, "Wrench", "melee", "", ["engineer"], true)];
+  assert.equal(weaponForSequence(list, "SelectionMenu_Idle", "engineer")?.displayName, "Wrench");
+});
+
+test("the competitive win idle is played with the class's stock primary, the Spy's with his knife", () => {
+  const list = [weapon(21, "Flame Thrower", "primary", "", ["pyro"], true), weapon(4, "Knife", "melee", "", ["spy"], true), weapon(24, "Revolver", "secondary", "", ["spy"], true)];
+  assert.equal(weaponForSequence(list, "competitive_winnerstate_idle", "pyro")?.displayName, "Flame Thrower");
+  assert.equal(weaponForSequence(list, "competitive_winnerstate_idle", "spy")?.displayName, "Knife");
 });

@@ -2,7 +2,7 @@ import { bakeSequence, listSequences } from "../api";
 import type { Actor } from "./actor";
 import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
 import type { Viewer } from "./viewer";
-import { isJunkSequence } from "./sequenceFilter";
+import { isJunkSequence, isTauntOnlySequence } from "./sequenceFilter";
 import { poseToClip, sampleClip } from "./poseRig";
 import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
@@ -139,6 +139,35 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   let rebakeTimer: number | undefined;
   let scrubbing = false;
 
+  // --- the list's tabs: Gameplay (the game's sequences), Taunt (with the Secondrate Sorcery, not named a taunt), Pose (the program's and AndyO's poses, the competitive win and lose, the class select menu's) ---
+  type AnimTab = "animation" | "taunt" | "pose";
+  const tabOf = (s: { name: string; unofficial?: boolean; special?: string }): AnimTab =>
+    s.unofficial || s.special || /^(competitive_|selectionmenu_)/i.test(s.name) ? "pose" : /taunt|secondrate_sorcery/i.test(s.name) ? "taunt" : "animation";
+  let tab: AnimTab = "animation";
+  try { const saved = localStorage.getItem("tf2workbench.animTab"); if (saved === "taunt" || saved === "pose") tab = saved; } catch { /* the first */ }
+  const tabBar = document.createElement("div");
+  tabBar.className = "slotBtns animTabs";
+  const tabButtons = ([["animation", "Gameplay"], ["taunt", "Taunt"], ["pose", "Pose"]] as const).map(([id, label]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => {
+      tab = id;
+      try { localStorage.setItem("tf2workbench.animTab", id); } catch { /* not kept */ }
+      markTabs();
+      fillList();
+    };
+    tabBar.append(b);
+    return [id, b] as const;
+  });
+  const markTabs = () => { for (const [id, b] of tabButtons) b.classList.toggle("on", id === tab); };
+  /** The tab of what the character shown plays (a pose: the Pose tab), so it is picked in the list. */
+  const showPlayingTab = () => {
+    const playing = cur.info?.sequences.find((s) => s.index === cur.seq);
+    if (playing && tabOf(playing) !== tab) { tab = tabOf(playing); markTabs(); }
+  };
+  markTabs();
+  els.list.before(tabBar);
+
   function bake(actor: Actor, state: AnimState, keepTime: boolean): Promise<void> {
     return (state.pending = bakeNow(actor, state, keepTime));
   }
@@ -184,29 +213,33 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     els.list.innerHTML = "";
     if (!info) return;
     const q = els.search.value.trim().toLowerCase();
-    els.list.add(new Option("(bind pose)", String(BIND_POSE)));
+    if (tab === "animation") els.list.add(new Option("(bind pose)", String(BIND_POSE)));
     for (const s of info.sequences) {
+      // (each tab its own: the game's animations, the taunts, the poses)
+      if (tabOf(s) !== tab) continue;
+      // (the Yeti Smash's: its taunt plays them, they are not picked)
+      if (isTauntOnlySequence(s.name) && s.index !== seq) continue;
       // `layer_*` sequences are the overlay copies of the full-body ones (taunt03 / layer_taunt03): hidden as clutter.
       if (s.name.toLowerCase().startsWith("layer_") && s.index !== seq) continue;
       // (and an unofficial pose set's layer copy)
       if (s.unofficial && s.name.endsWith(" (layer)") && s.index !== seq) continue;
       // (and a pose set whose poses are listed one by one, for their weapons: the long, unedited whole of it)
-      if (s.unofficial && s.hidden && s.index !== seq) continue;
+      if (s.unofficial && s.hidden) continue;
       if (q && !s.name.toLowerCase().includes(q)) continue;
       // the junk is left out, but the sequence that is playing stays in the list
       if (els.junk.checked && s.index !== seq && isJunkSequence(s.name)) continue;
       // (a still pose, one of an unofficial set's listed on its own, needs no frame count)
       const label = s.unofficial && s.frames === 1 ? s.name : `${s.name}${s.looping ? " ↻" : ""}  ·  ${s.frames}f`;
       const option = new Option(label, String(s.index));
-      // (a pose that is not the game's stands out: an unofficial one, or one the program adds)
+      // (a pose that is not the game's says where it is from)
       if (s.unofficial || s.special) {
-        option.className = s.unofficial ? "unofficial" : "special";
         option.title = s.special ?? (s.note ? `Unofficial: AndyO's poses, one per frame (pick one with the frame slider). ${s.note}` : "Unofficial: not in the game (AndyO's revival of the WAR! update's item preview poses)");
       }
       els.list.add(option);
     }
     const idx = [...els.list.options].findIndex((o) => Number(o.value) === seq);
-    els.list.selectedIndex = idx >= 0 ? idx : 0;
+    // (what plays, in another tab, is not picked here)
+    els.list.selectedIndex = idx >= 0 ? idx : tab === "animation" && seq === BIND_POSE ? 0 : -1;
   }
 
   function buildParams() {
@@ -240,6 +273,9 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   function select(actor: Actor, state: AnimState, index: number, keepTime = false) {
     state.seq = index;
     if (state === cur) {
+      const before = tab;
+      showPlayingTab();
+      if (tab !== before) fillList();
       const i = [...els.list.options].findIndex((o) => Number(o.value) === index);
       if (i >= 0) els.list.selectedIndex = i;
     }
@@ -297,6 +333,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   function show(state: AnimState, actor: Actor | null) {
     cur = state;
     els.search.value = "";
+    showPlayingTab();
     fillList();
     buildParams();
     syncPlayback(actor);

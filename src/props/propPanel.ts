@@ -8,7 +8,7 @@ import { icon as svgIcon } from "../icons";
 import { openMenu, type MenuItem } from "../viewer/popMenu";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { acceptedPath } from "../filePaths";
-import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, parsePropPaths, propFolders, propGames, SFM_LABEL, type GameFamily, type PropEntry } from "./propList";
+import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, parsePropPaths, propGames, SFM_LABEL, subfolders, type GameFamily, type PropEntry } from "./propList";
 import { propThumbnail } from "./propThumbs";
 
 /** What a dragged tile carries: the model's path, for the view to read on drop. */
@@ -25,6 +25,7 @@ const MAX_TILES = 360;
 export function createPropPanel(root: HTMLElement, host: PropHost) {
   root.innerHTML = `<div class="propBar">
   <input class="text propSearch" placeholder="Search props…" spellcheck="false" />
+  <select class="propScope" title="Only the game's prop folders, or every model there is (characters, weapons, cosmetics, effects…)"><option value="props">Props</option><option value="all">All models</option></select>
   <button class="propGame" title="Which game's props to list, or which folder of loose files (an addon, a map's content)"></button>
   <button class="propRefresh" title="Look for newly downloaded or built props (Source Filmmaker's workshop, Garry's Mod's addons, tf/custom, your folders). This is also done when you come back to the window">↻</button>
   <button class="propFolderAdd" title="Add a folder of loose files with models and materials in it (an addon, a folder of props you made); its models are listed under its name. You can also drop the folder here">+ Folder</button>
@@ -49,6 +50,15 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
       .finally(() => { refreshButton.disabled = false; });
   };
   const removeFolder = root.querySelector<HTMLButtonElement>(".propFolderRemove")!;
+  /** Every model listed, or only the prop folders'. */
+  const scope = root.querySelector<HTMLSelectElement>(".propScope")!;
+  let everything = false;
+  try { everything = localStorage.getItem("tf2workbench.propScope") === "all"; } catch { /* the default */ }
+  scope.value = everything ? "all" : "props";
+  const syncScope = () => { search.placeholder = everything ? "Search models…" : "Search props…"; };
+  syncScope();
+  /** The game's file list as it was read, for the catalogue to be made again when the scope changes. */
+  let files: Awaited<ReturnType<typeof listModels>> = [];
   /** The folders of loose files that are mounted, by their name. */
   let mounts = new Map<string, CustomContent>();
   let status = "";
@@ -74,23 +84,37 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     for (const tile of grid.querySelectorAll<HTMLElement>(".propTile")) tile.classList.toggle("on", tile.dataset.path === entry?.path);
   };
 
+  /** The folder pane, as a file explorer: back up a level, where it is, and the folders in it. */
   function drawFolders() {
-    const folders = propFolders(entries);
-    // the subfolders of a folder show while it, or something inside it, is the one being looked at
     const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-    const visible = folders.filter((f) => f.depth === 0 || folder === parentOf(f.path) || folder.startsWith(`${parentOf(f.path)}/`));
-    const rows = [Object.assign(document.createElement("button"), { className: `propFolder${folder === "" ? " on" : ""}`, textContent: `All  (${entries.length})` })];
-    rows[0].onclick = () => { folder = ""; refresh(); };
-    for (const f of visible) {
+    const rows: HTMLElement[] = [];
+    if (folder) {
+      const back = document.createElement("button");
+      back.className = "propFolder propBack";
+      back.textContent = "◀ Back";
+      back.title = `Up to ${parentOf(folder) || "models"}`;
+      back.onclick = () => { folder = parentOf(folder); refresh(); };
+      const here = document.createElement("div");
+      here.className = "propHere";
+      here.textContent = `models/${folder}`;
+      here.title = here.textContent;
+      rows.push(back, here);
+    } else {
+      const top = document.createElement("div");
+      top.className = "propHere";
+      top.textContent = `models  (${entries.length})`;
+      rows.push(top);
+    }
+    for (const f of subfolders(entries, folder)) {
       const b = document.createElement("button");
-      b.className = `propFolder${folder === f.path ? " on" : ""}`;
-      b.style.paddingLeft = `${8 + f.depth * 12}px`;
-      b.textContent = `${f.name}  (${f.count})`;
+      b.className = "propFolder";
+      b.textContent = `📁 ${f.name}  (${f.count})`;
       b.title = f.path;
-      b.onclick = () => { folder = folder === f.path ? parentOf(f.path) : f.path; refresh(); };
+      b.onclick = () => { folder = f.path; refresh(); };
       rows.push(b);
     }
     folderBox.replaceChildren(...rows);
+    folderBox.scrollTop = 0;
   }
 
   function tile(entry: PropEntry): HTMLElement {
@@ -144,7 +168,8 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     for (const t of tiles) observer.observe(t);
     const said = status ? `${status}: ` : "";
     status = "";
-    count.textContent = said + (found.length > shown.length ? `Showing ${shown.length} of ${found.length}: narrow the search for the rest` : `${found.length} prop${found.length === 1 ? "" : "s"}`);
+    const noun = everything ? "model" : "prop";
+    count.textContent = said + (found.length > shown.length ? `Showing ${shown.length} of ${found.length}: narrow the search or open a folder for the rest` : `${found.length} ${noun}${found.length === 1 ? "" : "s"}`);
     if (picked && !found.includes(picked)) pick(null);
   }
 
@@ -303,16 +328,30 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     syncRemove();
   }
   add.onclick = () => { if (picked) host.add(picked.path); };
+  scope.onchange = () => {
+    everything = scope.value === "all";
+    try { localStorage.setItem("tf2workbench.propScope", scope.value); } catch { /* not remembered */ }
+    syncScope();
+    if (!loaded) return;
+    const keep = folder;
+    all = parsePropPaths(files, everything);
+    fillGames();
+    entries = game === "*" ? all : all.filter((e) => gameMatches(e.game, game));
+    // (the folder looked at stays, when it is still there)
+    folder = entries.some((e) => e.folder === keep || e.folder.startsWith(`${keep}/`)) ? keep : "";
+    refresh();
+  };
 
   // the file list comes from the game files, which may not be indexed yet when the panel is made: it is asked for again until it is there
   function load() {
     if (loaded) return;
     count.textContent = tries ? "Waiting for the game to be indexed…" : "Loading…";
-    void Promise.all([listModels(), listCustomContent().catch(() => [] as CustomContent[])]).then(([files, custom]) => {
+    void Promise.all([listModels(), listCustomContent().catch(() => [] as CustomContent[])]).then(([list, custom]) => {
       mounts = new Map(custom.map((c) => [c.name, c]));
-      const found = parsePropPaths(files);
+      const found = parsePropPaths(list, everything);
       if (!found.length) throw new Error("no props yet");
       loaded = true;
+      files = list;
       all = found;
       fillGames();
       chooseGame();

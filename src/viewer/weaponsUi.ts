@@ -3,7 +3,7 @@ import { isRobotOnlyItem } from "./robotItems";
 import { onSettingsChange, settings } from "../settingsStore";
 import { showContextMenu } from "./contextMenu";
 import { itemIcon, trimmedItemIcon } from "./itemIcons";
-import { createBrowserSort, createBrowserView, createRestrictedToggle, isRestricted, makeTile, setTileImage } from "./browserView";
+import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
 import { loadItemDb } from "./itemCatalog";
 import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
 import { itemImageFor, itemUsableBy, newestFirst, slotForClass, weaponCategory, type ItemDb, type ItemInfo } from "./payload";
@@ -32,6 +32,14 @@ export interface WeaponsHooks {
    * false for a refresh caused by something else such as a class switch.
    */
   changed: (held: ItemInfo | null, picked: boolean) => void;
+  /**
+   * A weapon picked for the other hand of a pose that holds one there (the Medic's Medi Gun besides his Bonesaw): true when it went
+   * there (one of that hand's slot), so the held weapon stays.
+   */
+  otherHand?: (weapon: ItemInfo) => boolean;
+  /** What the other hand holds, shown as a card besides the held weapon's (its ✕ puts it away: `otherHandAway`). */
+  otherHeld?: () => ItemInfo | null;
+  otherHandAway?: () => void;
   /** The worn weapons (a shield, the Razorback: on besides the held one, one a slot) were changed by the user. */
   wornChanged?: (worn: ItemInfo[]) => void;
   /** Opens just this weapon, alone, in a scene of its own. */
@@ -109,7 +117,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const matches = (category === "taunt"
       ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(order)
       : db.weapons
-      .filter((w) => itemUsableBy(w, cls) && weaponCategory(slotForClass(w, cls)) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)) && !(restricted.hides() && isRestricted(w)))
+      .filter((w) => itemUsableBy(w, cls) && weaponCategory(slotForClass(w, cls)) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
             .sort((a, b) => (SLOT_ORDER[weaponCategory(slotForClass(a, cls))] ?? 9) - (SLOT_ORDER[weaponCategory(slotForClass(b, cls))] ?? 9) || order(a, b)));
 
     iconObserver = new IntersectionObserver(
@@ -133,7 +141,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       const tile = makeTile({
         title: `${w.displayName}\n${w.name} (#${w.id}) · ${slotForClass(w, cls)}${w.workshop ? " · Workshop import" : ""}`,
         quality: w.workshop ? "#70b04a" : QUALITY_COLOR[w.quality] ?? QUALITY_COLOR.unique,
-        on: current?.id === w.id || wornNow.some((x) => x.id === w.id),
+        on: current?.id === w.id || wornNow.some((x) => x.id === w.id) || hooks.otherHeld?.()?.id === w.id,
         name: w.displayName,
         sub: category === "taunt" ? "taunt" : w.worn ? `${slotForClass(w, cls)} · worn` : slotForClass(w, cls),
         edited: editedItems.has(w.id),
@@ -182,6 +190,21 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       };
       els.equipped.appendChild(card);
     }
+    // what the other hand holds (a pose's second weapon), a card with its ✕
+    const other = hooks.otherHeld?.() ?? null;
+    if (other) {
+      const card = document.createElement("div");
+      card.className = "equip held worn";
+      card.innerHTML = `<div class="equipIcon"><b class="x" title="Put it away">✕</b></div><div class="equipName">${escapeText(other.displayName)}</div>`;
+      card.title = `${other.displayName} (in the other hand: pick another of its slot to change it)`;
+      const image = itemImageFor(other);
+      if (image) {
+        const icon = card.querySelector<HTMLElement>(".equipIcon")!;
+        void itemIcon(image).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
+      }
+      card.onclick = (ev) => { if ((ev.target as HTMLElement).classList.contains("x")) { hooks.otherHandAway?.(); render(); } };
+      els.equipped.appendChild(card);
+    }
     const current = shownHeld();
     if (!current) return;
     const card = document.createElement("div");
@@ -215,6 +238,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
   }
 
   function pick(w: ItemInfo) {
+    if (!w.worn && w.slot !== "taunt" && hooks.otherHand?.(w)) { render(); return; }
     if (w.worn) {
       // worn besides the held weapon: one a slot (picked again, it comes off)
       const cls = hooks.gameClass();
@@ -232,7 +256,6 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
 
   createBrowserView(els.foot, els.list, "weapons");
   const sorter = createBrowserSort(els.foot, "weapons", "alpha", () => render());
-  const restricted = createRestrictedToggle(els.foot, () => render());
   els.search.oninput = render;
   // Hide multi-class: the all-class taunts and the weapons several classes share leave the list
   const oneClassBtn = document.createElement("button");

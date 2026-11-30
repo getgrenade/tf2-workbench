@@ -10,7 +10,7 @@ import { showContextMenu } from "./contextMenu";
 import { rotateLightDirection } from "./lighting";
 import { FOV_MAX, FOV_MIN, horizontalFov, verticalFov } from "./cameraData";
 import { oldShadowShots } from "./promoStore";
-import { shotEffectsOf, SHADOW_BLENDS, type ShadowBlend, DEFAULT_SHOT_EFFECTS, LINEUP_SPACING, PROMO_FOV, shadowApart, shadowOf, shadowOff, solidOf } from "./promo";
+import { shotEffectsOf, SHADOW_BLENDS, type ShadowBlend, DEFAULT_SHOT_EFFECTS, LINEUP_SPACING, PROMO_FOV, shadowApart, shadowOf, shadowOff, solidForBounds, solidOf } from "./promo";
 import { createBackdropPicker } from "./backdropPicker";
 import { DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, flipStudio, parseStudio, randomStudio, type StudioLight } from "./studioLight";
 import { createStudioSphere } from "./studioSphere";
@@ -122,8 +122,8 @@ export interface ChartItem { id: number; name: string; styles: string[] }
 const THUMB_H = 120;
 /** (the looks of earlier versions are not carried over: a radial light and slanted gradients, then a thin border inset from the edge) */
 const LOOK_KEY = "promoLook3";
-/** How far a paint chart's camera zooms in: past filling each picture (2.5 times), cropping the item to a detail. */
-const CHART_ZOOM = 2.5;
+/** How far a paint chart's camera zooms in: past filling each picture (8 times), cropping the item to a detail. */
+const CHART_ZOOM = 8;
 /** The corner handles of the selected shot are this big (CSS pixels). */
 const HANDLE = 10;
 /** The turning handle stands this far above the top of the transform box (CSS pixels). */
@@ -1498,7 +1498,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       const px = Math.floor(((x - b.x) / b.w) * l.image.width), py = Math.floor(((y - b.y) / b.h) * l.image.height);
       // a few pixels round the point, so a thin part can be caught
       // (on the shot without its shadow and glow: those are not the character)
-      const r = 4, ctx = (solidOf.get(l.image) ?? l.image).getContext("2d", { willReadFrequently: true });
+      const r = 4, ctx = solidForBounds(l.image).getContext("2d", { willReadFrequently: true });
       if (!ctx) return true;
       const data = ctx.getImageData(Math.max(0, px - r), Math.max(0, py - r), r * 2 + 1, r * 2 + 1).data;
       for (let i = 3; i < data.length; i += 4) if (data[i] > 24) return true;
@@ -2793,6 +2793,14 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
 
   /** Opens a shot's character in the 3D view (see BoardHost.editIn3D); the shot is taken again when it is set from there. */
   async function editIn3D(p: PromoPicture, l: PromoLayer) {
+    if (l.chart) {
+      // a chart: what of the item and its wearer is hidden (by hand in 3D) goes into every picture of it
+      const was = snapshot();
+      try {
+        if (await host.editIn3D(l)) { pushUndo(was); panelStale = true; retake(p, l); }
+      } catch (err) { console.error(err); }
+      return;
+    }
     if (!l.shot) return;
     const was = snapshot();
     // a name that says who it is (as a character added by hand is named) follows what was changed in 3D: its class, its team
@@ -2843,7 +2851,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     const others = l.link ? pictures.flatMap((q) => q.layers).filter((x) => x !== l && x.link === l.link) : [];
     const spec = l.shot;
     showContextMenu(x, y, [
-      ...(spec ? [{ label: "Edit in 3D…", run: () => void editIn3D(p, l) }] : []),
+      ...(spec || l.chart ? [{ label: "Edit in 3D…", run: () => void editIn3D(p, l) }] : []),
       ...(spec?.randomPose ? [{ label: spec.group ? "New poses" : "New pose", run: () => retake(p, l, () => host.repose(spec)) }] : []),
       ...(spec?.reroll ? [{ label: spec.group ? "New outfits" : "New outfit", run: () => retake(p, l, () => host.reroll(spec)) }] : []),
       "-",
@@ -3234,8 +3242,8 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
     }
     const spec = l.shot;
     heading(layerBox, l.chart ? "Paint chart" : l.text ? "Text" : l.name, undefined, spec
-      ? [{ label: "Edit in 3D…", primary: true, title: "Open this character in the 3D view as the shot has it: change its weapon, pose, cosmetics or anything else, then come back", run: () => editIn3D(p, l) }]
-      : []);
+      ? [{ label: "Edit in 3D…", primary: true, title: "Edit this character in the 3D view", run: () => editIn3D(p, l) }]
+      : l.chart ? [{ label: "Edit in 3D…", primary: true, title: "Hide parts of the item or its wearer in the 3D view (box, lasso, brush, body parts)", run: () => editIn3D(p, l) }] : []);
     if (l.overlay) {
       overlayFields(p, l, l.overlay);
     } else if (!l.chart) {
@@ -3371,6 +3379,7 @@ export function showBoard(root: HTMLElement, title: string, pictures: PromoPictu
       field(layerBox, "Edge margin", range(0, 300, 1, o.padding, (v) => { o.padding = v; again(); }));
       choose("Align", [["center", "Centre"], ["left", "Left"]], () => o.align, (v) => (o.align = v));
       choose("Cell shape", [[1, "Square"], [4 / 3, "4:3"], [3 / 4, "3:4 (tall)"], [16 / 9, "16:9"]], () => o.cellAspect, (v) => (o.cellAspect = v));
+      field(layerBox, "Edge fade", range(0, 0.5, 0.01, o.fade ?? 0, (v) => { o.fade = v || undefined; again(); }, (v) => `${Math.round(v * 100)}%`), "Fades each picture out toward its edges");
       // the paints taken out (click one in the picture to take it out; click its chip to put it back)
       const rh = heading(layerBox, o.removed.length ? `Taken out · ${o.removed.length}` : "Taken out");
       if (o.removed.length) {

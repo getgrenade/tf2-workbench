@@ -271,7 +271,8 @@ pub fn read_sound(state: &AppState, wave: &str) -> Result<Vec<u8>, String> {
 pub fn phoneme_classes(state: &AppState, class: &str) -> Result<Value, String> {
     let v = state.voice()?;
     let vpk = state.vpk()?;
-    let class = if class == "demo" { "demoman" } else { class };
+    // (the Demoman's expressions are in expressions/player/demo, as his model is named, not "demoman")
+    let class = if class.eq_ignore_ascii_case("demoman") { "demo" } else { class };
     let mut sets = serde_json::Map::new();
     for (set, folder) in [("plain", format!("player/{class}")), ("hwm", format!("player/hwm/{class}"))] {
         let mut out = serde_json::Map::new();

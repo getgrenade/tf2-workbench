@@ -93,8 +93,12 @@ export interface CosmeticSpec {
   itemId?: number;
   /** A model without any of the class's bones held at this one (its root follows it): a ball in a pose's hand, on `weapon_bone_L`. */
   followBone?: string;
+  /** A weapon held in the other hand (a pose's toolbox): its `weapon_bone` follows the class's `weapon_bone_L`, its other weapon bones its own. */
+  leftHand?: boolean;
   /** The weapon the character holds. */
   weapon?: boolean;
+  /** A taunt's prop that rides the character in its weapon's place (put away by the taunt's AE_WPN_HIDE, as the weapon is). */
+  tauntProp?: boolean;
   /** One material every mesh of the model is drawn with, in either team (an item's `material_override`: the Golden Wrench's gold). */
   material?: string;
   /** A Halloween spell paint: the paint follows its colour cycle (`paint` is where it starts). */
@@ -170,6 +174,44 @@ const _rootMove = new THREE.Matrix4();
  * pose, flexes and team skin. Several of them can live in one viewer, side by side; they share textures, materials of the same
  * VMT and paint, and the vertex buffers of the same model.
  */
+/** How many doves the taunt releases (MEDIC_RELEASE_DOVE_COUNT) and how long one lives (C_EntityFlyingBird's lifetime timer). */
+const DOVE_COUNT = 10;
+const DOVE_LIFETIME = 10;
+const _dove = new THREE.Matrix4(), _doveTurn = new THREE.Matrix4(), _doveScale = new THREE.Vector3();
+
+/** One dove's flight as SpawnClientsideFlyingBird picks it (from a seed of its own, so a scrubbed taunt shows the same flight each time). */
+export interface DoveFlight { z: number; angle: number; angleRate: number; accelZ: number; speed: number; glide: number }
+export function doveFlight(index: number): DoveFlight {
+  // (mulberry32)
+  let seed = 0x9e3779b9 ^ (index * 0x85ebca6b);
+  const rand = (lo: number, hi: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let r = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+    return lo + (((r ^ (r >>> 14)) >>> 0) / 4294967296) * (hi - lo);
+  };
+  // from halfway between the player's middle (41 units up its 82) and its feet, a little higher or lower
+  return { z: 20.5 + rand(-10, 20), angle: rand(-Math.PI, Math.PI), angleRate: rand(-1.5, 1.5), accelZ: rand(0.5, 2), speed: rand(200, 500), glide: rand(0.25, 1) };
+}
+/**
+ * Where a dove is `t` seconds after it was let go (C_EntityFlyingBird::ClientThink, a tick at a time): it flies at its speed along its
+ * heading, which turns at its rate and climbs as its upward part grows; it grows from a tenth of its size over the first half second.
+ * Source units from the character's origin, its yaw and pitch (Source's: nose down positive) in radians.
+ */
+export function doveAt(f: DoveFlight, t: number): { x: number; y: number; z: number; yaw: number; pitch: number; scale: number } {
+  const dt = 1 / 66;
+  let x = 0, y = 0, z = f.z, angle = f.angle, up = 0;
+  const dir = () => { const len = Math.hypot(1, up); return [Math.cos(angle) / len, Math.sin(angle) / len, up / len]; };
+  let [dx, dy, dz] = dir();
+  for (let s = 0; s + dt <= t; s += dt) {
+    x += dx * f.speed * dt; y += dy * f.speed * dt; z += dz * f.speed * dt;
+    angle += f.angleRate * dt;
+    up += f.accelZ * dt;
+    [dx, dy, dz] = dir();
+  }
+  return { x, y, z, yaw: Math.atan2(dy, dx), pitch: -Math.atan2(dz, Math.hypot(dx, dy)), scale: Math.min(1, 0.1 + 0.9 * (t / 0.5)) };
+}
+
 export class Actor {
   readonly playback = new Playback();
   /** Placement of the character in the scene (viewer space). */
@@ -348,7 +390,15 @@ export class Actor {
   }
 
   /** The root matrix: the placement, and for animated poses (Source space, z up) the conversion to viewer space. */
+  /** A placement in the view that replaces the character's own (a viewmodel, carried by the camera); null: its own. */
+  rootOverride: THREE.Matrix4 | null = null;
+
   private rootMatrix(out: THREE.Matrix4, animated: boolean): THREE.Matrix4 {
+    if (this.rootOverride) {
+      out.copy(this.rootOverride);
+      if (animated) out.multiply(SOURCE_TO_VIEWER);
+      return out;
+    }
     if (animated) out.copy(SOURCE_TO_VIEWER);
     else out.identity();
     out.premultiply(_rootRot.makeScale(this.scale.x, this.scale.y, this.scale.z));
@@ -403,7 +453,7 @@ export class Actor {
     this.helperGroup = new THREE.Group();
     this.modelGroup.add(this.classGroup, this.cosmeticGroup, this.helperGroup);
     this.ctx.scene.add(this.modelGroup);
-    this.modelGroup.visible = !(this.reactionHidden || this.listHidden);
+    this.syncHidden();
     this.bindBounds.makeEmpty();
     this.buildClassMeshes();
     this.posedTime = NaN;
@@ -717,6 +767,7 @@ export class Actor {
 
   /** Removes the entity's objects from the scene and frees what only it used. */
   clear() {
+    this.removeDoves();
     if (this.modelGroup) {
       this.ctx.scene.remove(this.modelGroup);
       this.disposeObject(this.modelGroup);
@@ -1020,11 +1071,30 @@ export class Actor {
     this.applyHeldHidden();
     this.changed = true;
   }
+  /** The taunt's own prop put away for part of it (AE_WPN_HIDE ... AE_WPN_UNHIDE: the Hippocratic Hypocrite's bottle once it is drunk). */
+  private tauntPropHidden = false;
+  /** The held weapon put away for part of a class taunt played with it (the Frontier Justice's guitar once smashed). */
+  private tauntWeaponHidden = false;
+  /**
+   * What the equipped taunt's animation events hide at this point of it: the character itself (`taunt_attr_player_invis_percent`: the
+   * Heavy gone while the Yeti plays; the separate prop stays) and the prop it holds in its weapon's place.
+   */
+  setTauntHidden(body: boolean, prop: boolean, weapon = false) {
+    if (this.tauntBodyHidden === body && this.tauntPropHidden === prop && this.tauntWeaponHidden === weapon) return;
+    const propChanged = this.tauntPropHidden !== prop || this.tauntWeaponHidden !== weapon;
+    this.tauntBodyHidden = body;
+    this.tauntPropHidden = prop;
+    this.tauntWeaponHidden = weapon;
+    if (propChanged) this.applyHeldHidden();
+    this.syncHidden();
+  }
   private applyHeldHidden() {
     if (!this.cosmeticGroup) return;
     for (const child of this.cosmeticGroup.children) {
       const slot = child.userData.cosmeticSlot as number | undefined;
-      if (slot && this.cosmeticList[slot - 1]?.weapon) child.visible = !this.heldHidden;
+      const spec = slot ? this.cosmeticList[slot - 1] : undefined;
+      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden;
+      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden;
     }
   }
 
@@ -1043,7 +1113,7 @@ export class Actor {
     this.boneAims.clear(); // the worn items changed; any hand-aim/override no longer refers to a bone that is on
     this.boneOverride.clear();
     const classIndex = new Map(this.classData.bones.map((b, i) => [b.name.toLowerCase(), i]));
-    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose, followBone }] of list.entries()) {
+    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose, followBone, leftHand }] of list.entries()) {
       let weaponFrame: ReturnType<typeof sheenFrame> | undefined;
       const rig = new Rig(data.bones);
       const bones = data.bones.map((info) => {
@@ -1058,7 +1128,13 @@ export class Actor {
         const p = rig.parents[i];
         return p < 0 ? w.clone() : rig.bindWorld[p].clone().invert().multiply(w);
       });
-      const map = data.bones.map((b) => classIndex.get(b.name.toLowerCase()) ?? -1);
+      const map = data.bones.map((b) => {
+        const name = b.name.toLowerCase();
+        // (in the other hand: its weapon bone is the left one, its other weapon bones are its own, not the right hand's)
+        // (a weapon with a left weapon bone of its own, the Medi Gun's, has both there)
+        if (leftHand && name.startsWith("weapon_bone")) return name === "weapon_bone" || name === "weapon_bone_l" ? classIndex.get("weapon_bone_l") ?? -1 : -1;
+        return classIndex.get(name) ?? -1;
+      });
       // (a model held at a bone: its roots that no class bone matches follow that bone)
       const follow = followBone ? classIndex.get(followBone.toLowerCase()) : undefined;
       if (follow !== undefined) data.bones.forEach((b, i) => { if (b.parent < 0 && map[i] < 0) map[i] = follow; });
@@ -1108,7 +1184,7 @@ export class Actor {
     this.updateFlexes();
     this.posedTime = NaN;
     this.updateCosmetics();
-    if (this.heldHidden) this.applyHeldHidden();
+    if (this.heldHidden || this.tauntPropHidden || this.tauntWeaponHidden) this.applyHeldHidden();
     if (anyCondition(this.conditions)) this.applyConditions();
     this.applySheen();
     this.changed = true;
@@ -1194,8 +1270,76 @@ export class Actor {
     playback.clip = clip;
     this.prop = { rig, bones, group, playback };
     group.visible = !(this.reactionHidden || this.listHidden || this.propHidden);
+    this.propOver = false;
     this.poseProp();
     this.changed = true;
+  }
+
+  /** The doves of Meet the Medic (see setDoves): each its own model, rig and flight. */
+  private doves: { clip: ClipData; start: number; birds: { group: THREE.Group; rig: Rig; bones: THREE.Bone[]; flight: DoveFlight }[] } | null = null;
+
+  /**
+   * The doves the Medic's heroic taunt releases (`TAUNTATK_MEDIC_RELEASE_DOVES`, three seconds after its attack: CTFPlayer::DoTauntAttack):
+   * ten of `models/props_forest/dove.mdl` from between his middle and his feet, each flying off as C_EntityFlyingBird does, on the taunt's
+   * clock (`start` seconds into it). Null takes them away.
+   */
+  setDoves(spec: { data: ModelData; skin: number; clip: ClipData; start: number } | null) {
+    this.removeDoves();
+    if (!spec) return;
+    const birds = Array.from({ length: DOVE_COUNT }, (_, i) => {
+      const rig = new Rig(spec.data.bones);
+      const bones = spec.data.bones.map((info) => {
+        const b = new THREE.Bone();
+        b.name = info.name;
+        b.matrixAutoUpdate = false;
+        b.matrixWorldAutoUpdate = false;
+        return b;
+      });
+      const skeleton = new THREE.Skeleton(bones, rig.poseToBone);
+      const group = new THREE.Group();
+      group.matrixAutoUpdate = false;
+      for (const bp of spec.data.bodyParts) {
+        for (const m of bp.models[0]?.meshes ?? []) {
+          if (m.indices.length === 0) continue;
+          const material = this.ctx.mats.material(this.materials.get(m.materials[spec.skin] ?? m.material) ?? null, undefined, null);
+          group.add(this.makeSkinnedMesh(m, material, skeleton, spec.data, []));
+        }
+      }
+      group.visible = false;
+      this.ctx.scene.add(group);
+      return { group, rig, bones, flight: doveFlight(i) };
+    });
+    this.doves = { clip: spec.clip, start: spec.start, birds };
+    this.poseDoves();
+    this.changed = true;
+  }
+  private removeDoves() {
+    for (const b of this.doves?.birds ?? []) {
+      this.ctx.scene.remove(b.group);
+      this.disposeObject(b.group);
+    }
+    this.doves = null;
+  }
+  /** Each dove where its flight has taken it by now (on the taunt's clock), while the character taunts and is shown. */
+  private poseDoves() {
+    const d = this.doves;
+    if (!d) return;
+    const pb = this.playback;
+    const t = (pb.clip && pb.clip.fps > 0 ? pb.frame() / pb.clip.fps : pb.time) - d.start;
+    const shown = this.taunting && t >= 0 && t < DOVE_LIFETIME && !(this.reactionHidden || this.listHidden || this.firstPersonHidden);
+    for (const b of d.birds) {
+      b.group.visible = shown;
+      if (!shown) continue;
+      const at = doveAt(b.flight, t);
+      // gliding (its first sequence, the bind pose: the fly cycle's first frame here), then flapping
+      const frame = t < b.flight.glide ? 0 : (((t - b.flight.glide) * d.clip.fps) % Math.max(1, d.clip.frames - 1));
+      b.rig.poseFromClip(d.clip, frame);
+      _dove.makeRotationZ(at.yaw).multiply(_doveTurn.makeRotationY(at.pitch)).scale(_doveScale.setScalar(at.scale)).setPosition(at.x, at.y, at.z);
+      this.rootMatrix(b.group.matrix, true);
+      b.group.matrixWorldNeedsUpdate = true;
+      const world = b.rig.boneWorld;
+      for (let i = 0; i < world.length; i++) b.bones[i].matrixWorld.multiplyMatrices(_dove, world[i]);
+    }
   }
 
   /** Poses the prop for the class animation's current time. */
@@ -1203,8 +1347,14 @@ export class Actor {
     const p = this.prop;
     if (!p) return;
     const pb = this.playback;
-    p.playback.time = this.propTime ?? pb.time;
-    p.playback.loopAll = pb.loopAll;
+    // the prop follows where the character is in its taunt (each time the taunt starts over, so does the prop's scene)
+    const cycle = pb.clip && pb.clip.fps > 0 ? pb.frame() / pb.clip.fps : pb.time;
+    p.playback.time = this.propTime ?? cycle;
+    p.playback.loopAll = false;
+    // a prop entity goes when its scene is over (the Yeti leaves as the Heavy comes back) and is there again when the taunt starts over
+    const own = p.playback.clip;
+    const over = this.propTime === null && !!own && !own.looping && own.frames > 1 && own.fps > 0 && cycle > (own.frames - 1) / own.fps + 0.05;
+    if (over !== this.propOver) { this.propOver = over; this.syncHidden(); }
     if (p.playback.clip) {
       p.rig.poseFromClip(p.playback.clip, p.playback.frame());
       this.rootMatrix(p.group.matrix, true);
@@ -1821,14 +1971,29 @@ export class Actor {
   setFirstPersonHidden(hidden: boolean) { if (this.firstPersonHidden !== hidden) { this.firstPersonHidden = hidden; this.syncHidden(); } }
   /** Where a player steered in Play mode aims (its view: yaw as the character's, pitch in degrees, up positive); null when not steered. */
   aimView: { yaw: number; pitch: number } | null = null;
+  /** Where Play mode has the player now, ahead of the pose shown (the first-person camera follows this, smooth as the movement); null: not played. */
+  livePlace: THREE.Vector3 | null = null;
+  /** How fast the player moves across the ground (units / s), for the viewmodel's bob. */
+  liveSpeed = 0;
+  /** How high a class's eyes are over its feet in the game (the first-person camera's height, standing); null: not a class (its face is used). */
+  viewHeight: number | null = null;
+  /** Crouched (Play mode): the first-person camera is at the crouched eye height. */
+  crouched = false;
   /** The taunt prop out of sight (play mode: it is out only while the taunt plays). */
   private propHidden = false;
+  /** The taunt prop's scene is over for now (see poseProp). */
+  private propOver = false;
   /** The taunt prop's own clock (play mode's taunt; null: the class animation's). */
   private propTime: number | null = null;
+  /** The character made invisible by its taunt (see setTauntHidden). */
+  private tauntBodyHidden = false;
   private syncHidden() {
     const hidden = this.reactionHidden || this.listHidden || this.firstPersonHidden;
-    if (this.modelGroup) this.modelGroup.visible = !hidden;
-    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden;
+    // (seen from its own eyes the body and what it wears are not drawn, but its weapon's effects are: the muzzle flash, the flames,
+    // the smoke; they hang under the model's group. A taunt's invisibility hides it all.)
+    if (this.modelGroup) this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
+    for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden;
+    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver;
     this.changed = true;
   }
   /** Play mode's taunt: the prop shown at a time of its scene, or put away (null). */
@@ -2324,6 +2489,7 @@ export class Actor {
     this.updateCosmetics();
     this.updateEyes();
     this.poseProp();
+    this.poseDoves();
   }
 
   /**

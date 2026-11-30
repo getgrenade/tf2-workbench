@@ -29,7 +29,7 @@ import {
   stepFeet,
   movementPlaybackRate,
   stepMotion,
-  PLAY_ACTIONS,PLAY_DAMAGE_ACTIONS,type PlayDamageAction,
+  PLAY_ACTIONS,PLAY_DAMAGE_ACTIONS,PLAY_SLOTS,type PlayDamageAction,
   type Locomotion,
   type PlayAction,
   type Motion,
@@ -70,6 +70,8 @@ export interface PlayHost {
   onInputError?: (message: string) => void;
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
+  /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
+  onViewmodel?: (action: "fire" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
   setHeldHidden?: (hidden: boolean) => void;
   /** Eating and drinking (a lunchbox is a taunt): the moments the app has to show something for. */
@@ -347,6 +349,9 @@ export class PlayController {
     if(!this.host.isDamaged?.())this.host.actor.endLive();
     this.host.actor.setTilt(this.startTilt.pitch, this.startTilt.roll);
     this.host.actor.aimView = null;
+    this.host.actor.livePlace = null;
+    this.host.actor.liveSpeed = 0;
+    this.host.actor.crouched = false;
     this.host.setHeldHidden?.(false);
     this.host.actor.setHandLock(null);
     this.meal = null;
@@ -383,7 +388,7 @@ export class PlayController {
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
-    const mine = /^(Key[WASDQERG]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-689]|Escape)$/.test(code);
+    const mine = /^(Key[WASDQERGKLJVF]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|Escape)$/.test(code);
     // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
     if (!mine || (down && ev.metaKey)) return;
     ev.preventDefault();
@@ -405,6 +410,13 @@ export class PlayController {
     else if (code === "KeyQ") this.cycleWeapon(1);
     else if (code === "KeyE") this.cycleWeapon(-1);
     else if (code === "KeyR") this.trigger("reload");
+    else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
+    else if (code === "KeyF") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
+    else if (/^Digit[1-4]$/.test(code)) this.selectSlot(PLAY_SLOTS[Number(code.slice(5)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
+    else if (code === "KeyK" || code === "KeyJ" || code === "KeyL") {
+      const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(3));
+      if (damage) this.damage(damage.id);
+    }
     else if (code === "KeyG") {
       // held: the taunt picker opens (with none to pick it is a tap after all, on letting go)
       clearTimeout(this.gHold);
@@ -429,6 +441,14 @@ export class PlayController {
     if(action==="ragdoll" || action==="explode")this.resetWeaponInput();
     this.host.onDamage?.(action,this.aimDirection());
   }
+  /** Takes out the weapon of a slot (its number key), when the character has one there. */
+  private selectSlot(slot: PlaySlot) {
+    if (this.host.isDamaged?.() || !this.host.slots().includes(slot) || slot === this.host.heldSlot()) return;
+    this.resetWeaponInput();
+    this.fight = null;
+    this.endTaunt();
+    this.host.switchSlot(slot);
+  }
   private cycleWeapon(step: number) {
     if(this.host.isDamaged?.())return;
     const next = nextSlot(this.host.heldSlot(), this.host.slots(), step);
@@ -442,6 +462,9 @@ export class PlayController {
       if (next === "taunt") void this.startTaunt(false);
     }
   }
+
+  /** Flying through everything (V), as the game's noclip. */
+  private noclip = false;
 
   private resetWeaponInput() {
     this.meleeHits=[];
@@ -559,6 +582,8 @@ export class PlayController {
   }
 
   private weaponEvent(event: WeaponEvent) {
+    // (the viewmodel plays it too: the shot, each step of a reload)
+    this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
       if (!this.weapon?.profile.continuous || !this.fight?.looping) {
@@ -843,6 +868,17 @@ export class PlayController {
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
     if (moving) this.moveTaunt(dt, (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0));
+    else if (this.noclip) {
+      // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
+      const fwd = (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), side = (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0);
+      const p = (m.pitch * Math.PI) / 180, cp = Math.cos(p);
+      let wx = Math.sin(m.yaw) * cp * fwd - Math.cos(m.yaw) * side, wy = Math.sin(p) * fwd, wz = Math.cos(m.yaw) * cp * fwd + Math.sin(m.yaw) * side;
+      const len = Math.hypot(wx, wy, wz), speed = run * 3;
+      if (len > 0) { wx *= speed / len; wy *= speed / len; wz *= speed / len; }
+      const k = 1 - Math.exp(-dt * 8);
+      m.vx += (wx - m.vx) * k; m.vy += (wy - m.vy) * k; m.vz += (wz - m.vz) * k;
+      m.x += m.vx * dt; m.z += m.vz * dt; m.h += m.vy * dt;
+    }
     else stepMotion(
       m,
       {
@@ -867,9 +903,9 @@ export class PlayController {
     // the height is over the floor under the feet: the start's, or a map's where the character is
     this.floorY ??= o.y;
     let y = this.floorY + m.h;
-    const blocked = this.host.collide?.(o.x + m.x, y, o.z + m.z, m.vx, m.vz);
+    const blocked = this.noclip ? null : this.host.collide?.(o.x + m.x, y, o.z + m.z, m.vx, m.vz);
     if (blocked) { m.x = blocked.x - o.x; m.z = blocked.z - o.z; }
-    const ground = this.host.ground?.(o.x + m.x, y, o.z + m.z);
+    const ground = this.noclip ? null : this.host.ground?.(o.x + m.x, y, o.z + m.z);
     if (ground !== undefined && ground !== null) {
       const onGround = grounded(m);
       if (ground >= y) {
@@ -890,6 +926,9 @@ export class PlayController {
     if (this.taunting || !this.shown.length) this.host.actor.setPlacement(place.x, place.y, place.z, place.yaw);
     // (where it aims, at once: what the first-person camera looks along)
     this.host.actor.aimView = { yaw: m.yaw, pitch: m.pitch };
+    (this.host.actor.livePlace ??= new THREE.Vector3()).set(place.x, place.y, place.z);
+    this.host.actor.liveSpeed = Math.hypot(m.vx, m.vz);
+    this.host.actor.crouched = m.crouching;
     this.host.onFrame?.(o.x + m.x, o.z + m.z, m.yaw);
 
     if (this.taunting) { this.shown.length = 0; return; } // (the taunt's clip is the pose)

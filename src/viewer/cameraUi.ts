@@ -16,7 +16,7 @@ export function createCameraUi(root: HTMLElement, getRig: () => CameraRig, prepa
     <div class="cameraTransforms"><div class="cameraTransformColumns">${transforms("position", "Location")}${transforms("rotation", "Rotation (°)")}${transforms("scale", "Scale").replace(/<input /g, '<input disabled title="A camera has no scale" ')}</div></div>
     <label class="cameraNavigation" title="Orbit, pan and zoom in camera view to update this camera"><input data-field="navigate" type="checkbox" /> Navigate camera view</label>
     <label class="cameraNavigation" title="A shot of this camera includes the sky or the colour behind the scene and the ground plane; off, they are left out"><input data-field="capture" type="checkbox" /> Capture background</label>
-    <p class="dim hint" data-status>No cameras yet. Use + Add to create one from the current view.</p>`;
+    <p class="dim hint" data-status>No cameras.</p>`;
   const field = <T extends HTMLElement>(key: string) => root.querySelector<T>(`[data-field="${key}"]`)!;
   const list = root.querySelector<HTMLElement>("[data-list]")!, ratio = field<HTMLSelectElement>("ratio"), size = field<HTMLSelectElement>("size"), fov = field<HTMLInputElement>("fov");
   const location = axes.map(axis => field<HTMLInputElement>(`position-${axis}`)), rotation = axes.map(axis => field<HTMLInputElement>(`rotation-${axis}`));
