@@ -3198,6 +3198,11 @@ export function createViewTab(els: Els) {
           else if (selected) anim.show(selected.anim, selected.actor);
         };
         viewer.onFollowChange = (actor, mode) => {
+          // (in Play mode: how the player is followed, for the next time)
+          if (play && (!actor || actor === playActor)) {
+            playFollowMode = actor && mode !== "static" ? mode : null;
+            try { localStorage.setItem("tf2workbench.playFollow", playFollowMode ?? ""); } catch { /* not kept */ }
+          }
           const e = actor ? entities.find((x) => x.actor === actor) : null;
           // (only in Play mode: outside it, following is the view's own business, with the outliner's label for it)
           followChip.hidden = !e || (!play && mode !== "first");
@@ -5995,6 +6000,12 @@ export function createViewTab(els: Els) {
       captureMouse: (window as { __playCaptureMouse?: CaptureMouse }).__playCaptureMouse,
     });
     playActor = e.actor;
+    // the view as it was, to come back to; the player followed as it was last in Play mode (in its eyes, or behind it), or as the view
+    // followed it already
+    const before = v.following;
+    playReturn = { view: v.viewState(), follow: before ? { actor: before.actor, mode: before.mode } : null };
+    const mode = before?.actor === e.actor && before.mode !== "static" ? before.mode : playFollowMode;
+    if (mode && mode !== "static") v.focusActor(e.actor, mode);
     e.actor.setPropTime(null); // (the taunt's prop is out only while it plays)
     if (!held && available.length > 0) takeWeapon(available[0]);
     else if (e.held) takeWeapon(held!);
@@ -6013,6 +6024,10 @@ export function createViewTab(els: Els) {
   }
 
   /** Leaves play mode: the character stays where it stands and keeps its pose (held, like after leaving pose mode). */
+  /** The view before Play mode, to come back to when it ends. */
+  let playReturn: { view: ReturnType<Viewer["viewState"]>; follow: { actor: Actor; mode: FollowMode } | null } | null = null;
+  /** How the player was followed last in Play mode (first person, behind, or not), for the next time. */
+  let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   function stopPlay() {
     const p = play;
     const e = entities.find((x) => x.actor === playActor) ?? null;
@@ -6022,6 +6037,13 @@ export function createViewTab(els: Els) {
     // the camera behind or in the eyes of the player is Play mode's: the view lets go of it (where it is), and its own field of view comes back
     const followed = viewer?.following;
     if (followed && followed.mode !== "static") viewer?.stopFollowing();
+    // the view as it was before Play mode (followed as it was then, or where it stood)
+    const back = playReturn;
+    playReturn = null;
+    if (back && viewer) {
+      if (back.follow && entities.some((x) => x.actor === back.follow!.actor)) viewer.focusActor(back.follow.actor, back.follow.mode);
+      else viewer.glideBack(back.view);
+    }
     syncFollowChip();
     viewer?.stopProps();
     viewer?.setFacingMarker(null);viewer?.freezeHitReactions();viewer?.setConditionsPaused(true);
