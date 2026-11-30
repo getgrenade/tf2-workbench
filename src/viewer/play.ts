@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { newWorldPlayer, tickPlayer, TICK, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
 import type { Actor } from "./actor";
 import type { AnimState } from "./animUi";
@@ -43,6 +44,17 @@ export type MealEvent = { type: "drink" } | { type: "bite"; n: number } | { type
 
 type Xyz = { x: number; y: number; z: number };
 
+/** A map's solid world for Play (map units and axes, z up), with its axes to and from the view's. */
+export interface WorldBridge {
+  collision: WorldCollision;
+  /** The same for as long as the same world is loaded. */
+  key: object;
+  toMap: (p: Xyz) => Vec3;
+  fromMap: (p: Vec3) => Xyz;
+  dirToMap: (d: Xyz) => Vec3;
+  dirFromMap: (d: Vec3) => Xyz;
+}
+
 export interface PlayHost {
   actor: Actor;
   anim: AnimState;
@@ -63,14 +75,8 @@ export interface PlayHost {
   collide?: (x: number, y: number, z: number, vx: number, vz: number) => { x: number; z: number } | null;
   /** With a map: how high its floor is under a point (view units, looked for from a step above `y` down); null: the flat floor. */
   ground?: (x: number, y: number, z: number) => number | null;
-  /**
-   * With a map whose solid world is known: the player's move through it as the game moves him (his hull swept and slid along what it
-   * meets, up steps, kept on the ground), from where his feet are (view units) at a velocity (view units a second) for `dt` seconds;
-   * null when there is none (the floor's raycasts are used then).
-   */
-  worldMove?: (feet: Xyz, vel: Xyz, dt: number, ducked: boolean, onGround: boolean) => (Xyz & { vel: Xyz; onGround: boolean }) | null;
-  /** Whether the standing hull fits where the feet are (a ducked player stands up only where it does). */
-  canStand?: (feet: Xyz) => boolean;
+  /** With a map whose solid world is read: it and the map's axes to and from the view's; the player moves through it as the game's does. */
+  world?: () => WorldBridge | null;
   /** Called every frame with where the character is on the floor (viewer units) and the way it faces. */
   onFrame?: (x: number, z: number, yaw: number) => void;
   /** Play mode ended by the player (Escape). */
@@ -220,6 +226,10 @@ export class PlayController {
   private jumpQueued = false;
   /** The floor under the character (view units): where the height is measured from (a map's floor, else the start's). */
   private floorY: number | null = null;
+  /** On a map with its solid world: the player as the game moves him, ticked at the game's rate (null: not on one, or not yet). */
+  private worldPlayer: { key: object; p: WorldPlayer; prev: Vec3; acc: number; wrote: Vec3 } | null = null;
+  /** A jump pressed between the world's ticks, for the next one. */
+  private jumpLeft = false;
   /** The attack / reload layer and the voice-command gesture layer: two slots like the game's, each playing one thing at a time. */
   private fight: Gesture | null = null;
   private healing=false;
@@ -880,9 +890,13 @@ export class PlayController {
     if (moving) this.moveTaunt(dt, (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0));
     const o = this.startPose;
     this.floorY ??= o.y;
-    // (with the map's world: the move is the world's; the motion's height is only "in the air or not", kept high so it never lands on its own)
-    const world = !moving && !this.noclip && !!this.host.worldMove;
-    const before = { x: m.x, z: m.z, h: world && !grounded(m) ? (m.h = 1e5) : m.h, crouching: m.crouching };
+    const keys = {
+      forward: still ? 0 : (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0),
+      right: still ? 0 : (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0),
+      crouch: !still && key("ControlLeft", "ControlRight"),
+      // (pressed, as in the game: holding Space does not jump again on landing)
+      jump: !still && this.jumpQueued,
+    };
     if (!moving && this.noclip) {
       // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
       const fwd = (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), side = (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0);
@@ -892,49 +906,21 @@ export class PlayController {
       if (len > 0) { wx *= speed / len; wy *= speed / len; wz *= speed / len; }
       const k = 1 - Math.exp(-dt * 8);
       m.vx += (wx - m.vx) * k; m.vy += (wy - m.vy) * k; m.vz += (wz - m.vz) * k;
-      m.x += m.vx * dt; m.z += m.vz * dt;
-      // (with the map's world moving him, his height is where his feet are, floorY: flying moves that, he is in the air over it)
-      if (this.host.worldMove) { this.floorY += m.vy * dt; m.h = Math.max(m.h, 1e-3); }
-      else m.h += m.vy * dt;
+      m.x += m.vx * dt; m.z += m.vz * dt; m.h += m.vy * dt;
     }
-    else if (!moving) stepMotion(
-      m,
-      {
-        // (a taunt holds the player where he stands)
-        forward: still ? 0 : (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0),
-        right: still ? 0 : (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0),
-        crouch: !still && key("ControlLeft", "ControlRight"),
-        // (pressed, as in the game: holding Space does not jump again on landing)
-        jump: !still && this.jumpQueued,
-      },
-      dt,
-      run,
-      1,
+    // on a map with its solid world: moved as the game moves the player (its hull through the world, a tick at a time); noclip flies
+    // through it (let go of, the world's player starts again from where he is)
+    const bridge = !moving && !this.noclip ? this.host.world?.() ?? null : null;
+    const moved = !!bridge && this.worldStep(bridge, keys, run, dt);
+    if (!bridge) this.worldPlayer = null;
+    if (!moved && !moving && !this.noclip) stepMotion(m, keys, dt, run, 1,
       // the Scout jumps a second time in the air
       { airJumps: this.host.gameClass === "scout" ? 1 : 0 },
     );
-    this.jumpQueued = false;
+    this.jumpQueued = moved && this.jumpLeft;
     // TF2 cancels rifle zoom when the player jumps.
     if (this.scoped && !grounded(m)) this.scoped = false;
     if (!moving) stepFeet(m, isMoving(m, run), dt);
-    let moved = false;
-    if (world && dt > 0) {
-      // standing up from a duck only where there is room
-      if (before.crouching && !m.crouching && !this.host.canStand?.({ x: o.x + before.x, y: this.floorY, z: o.z + before.z })) m.crouching = true;
-      const feet = { x: o.x + before.x, y: this.floorY, z: o.z + before.z };
-      const vel = { x: (m.x - before.x) / dt, y: (m.h - before.h) / dt, z: (m.z - before.z) / dt };
-      const r = this.host.worldMove!(feet, vel, dt, m.crouching, before.h <= 0);
-      if (r) {
-        moved = true;
-        m.x = r.x - o.x; m.z = r.z - o.z;
-        m.vx = r.vel.x; m.vz = r.vel.z;
-        // (a ceiling stops the rise)
-        if (m.vy > 0 && r.vel.y < vel.y - 1) m.vy = Math.max(0, r.vel.y);
-        this.floorY = r.y;
-        if (r.onGround && m.vy <= 0) { m.h = 0; m.vy = 0; }
-        else { m.h = 1e-3; if (m.vy === 0) m.vy = -1e-3; }
-      } else m.h = Math.max(0, before.h >= 1e5 ? 1e-3 : m.h);
-    }
     // the height is over the floor under the feet: the start's, or a map's where the character is
     let y = this.floorY + m.h;
     const blocked = moved || this.noclip ? null : this.host.collide?.(o.x + m.x, y, o.z + m.z, m.vx, m.vz);
@@ -969,6 +955,59 @@ export class PlayController {
     this.chooseAnimation(run);
     this.advance(dt);
     void this.pose(run, place, performance.now());
+  }
+
+  /**
+   * The player moved through the map's solid world as the game moves him (CGameMovement at TF2's tick: see tickPlayer), and the motion
+   * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
+   * ducked or not. False when it can not (the feet not placed yet).
+   */
+  private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean }, run: number, dt: number): boolean {
+    const m = this.motion, o = this.startPose;
+    if (this.floorY === null) return false;
+    let w = this.worldPlayer;
+    // (anew when the world changed, or the player was put somewhere else: a reset, a respawn)
+    if (w && (w.key !== bridge.key || w.wrote[0] !== m.x || w.wrote[1] !== this.floorY || w.wrote[2] !== m.z)) w = null;
+    if (!w) {
+      // from where the player is now (its speed with it)
+      const p = newWorldPlayer(bridge.toMap({ x: o.x + m.x, y: this.floorY + m.h, z: o.z + m.z }));
+      p.vel = bridge.dirToMap({ x: m.vx, y: m.vy, z: m.vz });
+      p.onGround = grounded(m);
+      p.ducked = m.crouching;
+      w = this.worldPlayer = { key: bridge.key, p, prev: [...p.pos], acc: 0, wrote: [0, 0, 0] };
+    }
+    const p = w.p;
+    w.acc += Math.min(dt, 0.25);
+    let jump = keys.jump;
+    while (w.acc >= TICK) {
+      w.acc -= TICK;
+      w.prev = [...p.pos];
+      const f = bridge.dirToMap({ x: Math.sin(m.yaw), y: 0, z: Math.cos(m.yaw) });
+      const r = bridge.dirToMap({ x: -Math.cos(m.yaw), y: 0, z: Math.sin(m.yaw) });
+      tickPlayer(bridge.collision, p, {
+        ...keys, jump,
+        forwardDir: [f[0], f[1], 0], rightDir: [r[0], r[1], 0],
+        maxSpeed: run,
+        airJumps: this.host.gameClass === "scout" ? 1 : 0,
+      });
+      jump = false;
+    }
+    // (a jump pressed between ticks waits for the next one)
+    this.jumpLeft = jump;
+    const k = w.acc / TICK;
+    const at = bridge.fromMap([w.prev[0] + (p.pos[0] - w.prev[0]) * k, w.prev[1] + (p.pos[1] - w.prev[1]) * k, w.prev[2] + (p.pos[2] - w.prev[2]) * k]);
+    const vel = bridge.dirFromMap(p.vel);
+    m.x = at.x - o.x;
+    m.z = at.z - o.z;
+    this.floorY = at.y;
+    m.vx = vel.x; m.vz = vel.z;
+    m.vy = p.onGround ? 0 : vel.y;
+    // (the motion's height only says "in the air": the feet are where the world put them)
+    m.h = p.onGround ? 0 : 1e-3;
+    if (!p.onGround && m.vy === 0) m.vy = -1e-3;
+    m.crouching = p.ducked;
+    w.wrote = [m.x, this.floorY, m.z];
+    return true;
   }
 
   /** Picks the movement animation for the state of the motion (the game's jump / land / crouch / run activities). */
