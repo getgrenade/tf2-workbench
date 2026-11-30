@@ -28,3 +28,20 @@ fn action_items_and_their_styles() {
         assert_eq!(db.items.iter().filter(|i| i.name.ends_with(name) && (i.name == name || i.name.starts_with("Promo ") || i.name.starts_with("Autogrant "))).count(), 1, "{name}");
     }
 }
+
+/// The restricted items: worn only at Halloween (the Horseless Headless Horsemann's Head), seen only in Pyroland (the Rainblower, the
+/// Lollichop; not the Pyrovision Goggles that let one see them).
+#[test]
+fn restricted_items() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let vpk = VpkSet::open_folder(&tf).expect("tf");
+    let db = source_formats::items::load(&vpk).expect("items");
+    let all: Vec<_> = db.items.iter().chain(db.weapons.iter()).collect();
+    let by = |name: &str| all.iter().find(|i| i.name == name).unwrap_or_else(|| panic!("{name}"));
+    println!("{:?}", all.iter().filter(|i| i.halloween).take(5).map(|i| i.name.as_str()).collect::<Vec<_>>());
+    assert!(by("The Rainblower").pyroland && by("The Lollichop").pyroland);
+    assert!(!by("Pyrovision Goggles").pyroland && !by("Pyrovision Goggles").halloween);
+    let (h, p) = (all.iter().filter(|i| i.halloween).count(), all.iter().filter(|i| i.pyroland).count());
+    println!("halloween {h}, pyroland {p}");
+    assert!(h > 100 && p > 5 && p < 60);
+}
