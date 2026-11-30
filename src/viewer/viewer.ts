@@ -1173,11 +1173,16 @@ void main() {
   }
   /** The followed character in first person, whose eyes the viewmodel is at (null: none). */
   get firstPersonActor(): Actor | null { return this.followed?.mode === "first" ? this.followed.actor : null; }
+  /** Whether the viewmodel shows now (in first person, with the hands on). */
+  viewmodelShown = false;
+  /** The viewmodel came into the view or left it (the animation panel goes over to it, or back). */
+  onViewmodelShown: (shown: boolean) => void = () => {};
   /** Carries the viewmodel with the camera (at its eye, turned as it looks) and moves its animation on. */
   private updateViewmodel(dt: number) {
     const a = this.vmActor;
+    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active;
+    if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
-    const shown = this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active;
     a.setFirstPersonHidden(!shown);
     if (!shown) return;
     this.camera.updateMatrixWorld(true);
@@ -1188,6 +1193,8 @@ void main() {
     a.rootOverride!.copy(this.camera.matrixWorld).multiply(_vmTurn.makeScale(-k, k, -1));
     a.step(dt);
     a.poseBones();
+    const pb = a.playback;
+    if (pb.clip) this.onFrame(pb.frame(), pb.clip.frames);
   }
 
   addActor(): Actor {
@@ -2280,6 +2287,8 @@ void main() {
   }
 
   private reportFrame() {
+    // (in first person with the hands shown, the animation panel is the viewmodel's)
+    if (this.viewmodelShown) return;
     const pb = this.selectedActor?.playback;
     if (pb?.clip) this.onFrame(pb.frame(), pb.clip.frames);
   }

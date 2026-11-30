@@ -1870,3 +1870,9 @@ select optgroup { color: var(--fg); font-style: normal; }
 .tileMarks img { width: 15px; height: 15px; object-fit: contain; filter: drop-shadow(0 1px 0 #000); }
 .itemlist[data-view="list"] .tileMarks { top: 50%; transform: translateY(-50%); left: auto; right: 36px; }
 select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
+/* the first-person settings over the Animation panel's list */
+.vmRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-2) var(--ui-4); margin-bottom: var(--ui-2); }
+.vmRow[hidden] { display: none; }
+.vmRow .vmFov { flex: 1 1 140px; display: flex; align-items: center; gap: var(--ui-2); }
+.vmRow .vmFov input { flex: 1; }
+.vmRow .vmArms select { max-width: 190px; }
