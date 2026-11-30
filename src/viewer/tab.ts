@@ -481,7 +481,7 @@ function showTransformHints(hints: TransformHint[]) {
 
 /** The ball a pose with one in the other hand shows for the weapon held: the Sandman's baseball, the Wrap Assassin's ornament. */
 const BALLS: Record<number, string> = {
-  44: "models/weapons/w_models/w_baseball.mdl",
+  44: "models/weapons/v_models/v_baseball.mdl",
   648: "models/weapons/c_models/c_xms_festive_ornament.mdl",
 };
 

@@ -80,6 +80,7 @@ fn andy_weapon_poses_resolve() {
         for (hold, seq) in set.pose_holds() {
             if !hold.sequence.contains("AndyO") { continue; }
             seen += 1;
+            assert!(set.is_held_set(seq), "{}: its whole set is left out of the list", hold.name);
             let clip = set.bake(seq, &set.default_pose_params());
             assert!(hold.frame <= (clip.frames - 1) as f32, "{}: frame {} of {}", hold.name, hold.frame, clip.frames);
             if let Some(w) = hold.weapon { assert!(known.contains(&w), "{}: item {w}", hold.name); }
