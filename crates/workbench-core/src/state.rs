@@ -18,6 +18,10 @@ pub struct AppState {
     /// Encoded cosmetics catalog (parsed once per indexed install).
     items: Mutex<Option<Arc<Vec<u8>>>>,
     particles: Mutex<Option<Arc<HashMap<String, String>>>>,
+    /// `items_game.txt` parsed (its root nodes), for the weapons' play data; parsed on first use.
+    schema: Mutex<Option<Arc<Vec<source_formats::kv::Node>>>>,
+    /// Play mode's data of a weapon (see game::weapon_profile), by item, class and team.
+    weapon_profiles: Mutex<HashMap<(u32, String, u32), serde_json::Value>>,
     /// The taunts' scenes and the expressions they name (see voice.rs), read on first use.
     pub(crate) voice: Mutex<Option<Arc<crate::voice::VoiceData>>>,
 }
@@ -31,6 +35,12 @@ impl AppState {
         *self.items.lock().unwrap() = None;
         *self.particles.lock().unwrap() = None;
         *self.voice.lock().unwrap() = None;
+        self.forget_schema();
+    }
+
+    fn forget_schema(&self) {
+        *self.schema.lock().unwrap() = None;
+        self.weapon_profiles.lock().unwrap().clear();
     }
 
     /// Forgets the models and materials that were read (a folder of loose files was mounted or built into: what it has may be newer).
@@ -58,6 +68,7 @@ impl AppState {
         self.materials.lock().unwrap().retain(|k, _| !is_workshop(k));
         self.anims.lock().unwrap().retain(|k, _| !is_workshop(k));
         *self.items.lock().unwrap() = None;
+        self.forget_schema();
         Ok(())
     }
 
@@ -135,6 +146,28 @@ impl AppState {
 }
 
 impl AppState {
+    /// `items_game.txt` parsed, on first use (held while it parses: calls together wait for the one parse).
+    fn item_schema(&self) -> Result<Arc<Vec<source_formats::kv::Node>>, String> {
+        let mut slot = self.schema.lock().unwrap();
+        if let Some(s) = slot.as_ref() { return Ok(s.clone()); }
+        let vpk = self.vpk()?;
+        let bytes = vpk.read("scripts/items/items_game.txt").map_err(|e| e.to_string())?;
+        let nodes = Arc::new(source_formats::kv::parse(&source_formats::items::decode_text(&bytes)).map_err(|e| format!("items_game.txt: {e}"))?);
+        *slot = Some(nodes.clone());
+        Ok(nodes)
+    }
+
+    /// Play mode's data of a weapon for a class and team (kept: asked again, it is there at once).
+    pub fn weapon_profile(&self, id: u32, class: &str, team: u32) -> Result<serde_json::Value, String> {
+        let key = (id, class.to_string(), team);
+        if let Some(v) = self.weapon_profiles.lock().unwrap().get(&key) { return Ok(v.clone()); }
+        let vpk = self.vpk()?;
+        let schema = self.item_schema()?;
+        let profile = crate::game::weapon_profile_in(&vpk, &schema, id, class, team, &|hands| self.anim_set(hands).ok())?;
+        self.weapon_profiles.lock().unwrap().insert(key, profile.clone());
+        Ok(profile)
+    }
+
     /// Returns the encoded cosmetics catalog, parsing `items_game.txt` on first use.
     pub fn items_payload(&self) -> Result<Arc<Vec<u8>>, String> {
         if let Some(p) = self.items.lock().unwrap().as_ref() {

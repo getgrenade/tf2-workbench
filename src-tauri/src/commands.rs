@@ -5,7 +5,7 @@ use source_formats::{steam, VpkSet};
 use tauri::State;
 
 use crate::state::AppState;
-use workbench_core::game::{gib_definitions, pcf_system_names, unusual_effects, weapon_profile, UnusualEffectDto};
+use workbench_core::game::{gib_definitions, pcf_system_names, unusual_effects, UnusualEffectDto};
 
 #[derive(Serialize)]
 pub struct ArchiveDto {
@@ -543,9 +543,9 @@ pub fn particle_system_file(state: State<'_,AppState>, system: String) -> Result
 }
 
 #[tauri::command]
-pub async fn get_weapon_profile(state: State<'_,AppState>, item_id: u32, class: String, team: u32) -> Result<serde_json::Value,String> {
-    let vpk = state.vpk()?;
-    tauri::async_runtime::spawn_blocking(move || weapon_profile(&vpk,item_id,&class,team)).await.map_err(|e| e.to_string())?
+pub async fn get_weapon_profile(app: tauri::AppHandle, item_id: u32, class: String, team: u32) -> Result<serde_json::Value,String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().weapon_profile(item_id,&class,team)).await.map_err(|e| e.to_string())?
 }
 
 /// Read the game's own unusual categories and localized names, rather than maintaining a list.

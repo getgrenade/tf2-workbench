@@ -89,6 +89,21 @@ export interface PlayHost {
    */
   tauntPlan?: () => Promise<TauntPlan | null>;
   /**
+   * The taunt picker (G held): `open` shows it (false: there is nothing to pick), the mouse moves its cursor, the wheel scrolls it, letters
+   * narrow it; `close` hides it, and with `pick` puts the taunt under its cursor on (resolving true when one was), to be played.
+   */
+  /** Alt held: the mouse turns the camera about the character (pixels) instead of aiming; false when the view cannot (not following it statically). */
+  orbitCamera?: (dx: number, dy: number) => boolean;
+  /** Slides the camera by a mouse movement (the middle button held), as panning the view does; false when the camera does not follow statically. */
+  panCamera?: (dx: number, dy: number) => boolean;
+  tauntPicker?: {
+    open: () => boolean;
+    move: (dx: number, dy: number) => void;
+    wheel: (steps: number) => void;
+    type: (key: string) => void;
+    close: (pick: boolean) => Promise<boolean>;
+  };
+  /**
    * Shows a taunt clip at a time, its prop at `propTime` of the taunt's own (main) clip, or ends the taunt (null: the prop is put away,
    * play mode poses again).
    */
@@ -122,6 +137,8 @@ export interface TauntPlan {
 const approach = (v: number, goal: number, step: number) => (v < goal ? Math.min(goal, v + step) : Math.max(goal, v - step));
 
 const FADE_TIME = 0.15;
+/** How long G is held before the taunt picker opens (a shorter press is a tap: it plays or stops the taunt). */
+const TAUNT_PICKER_HOLD_MS = 250;
 /** Seconds a taunt crossfades in from the pose the player was in, and out into play mode's again (studiomdl's default sequence fade, 0.2 s: the game's sequence transition). */
 const TAUNT_FADE = 0.2;
 const MOUSE_DEGREES_PER_PIXEL = 0.25;
@@ -169,6 +186,14 @@ export class PlayController {
   private running = false;
   private captureGeneration = 0;
   private wheelDelta = 0;
+  /** G is down and not held long enough yet to open the taunt picker (its timer); a tap plays or stops the taunt. */
+  private gHold = 0;
+  /** The taunt picker is open (G held). */
+  private picking = false;
+  /** Alt is held: the mouse turns the camera about the character (with a static follow) instead of aiming. */
+  private altHeld = false;
+  /** The middle mouse button is held: the mouse pans the camera (following statically) instead of aiming. */
+  private middleHeld = false;
   private primaryDown = false;
   private secondaryDown = false;
   private scoped = false;
@@ -247,6 +272,8 @@ export class PlayController {
     on(window, "keyup", (ev) => this.onKey(ev, false));
     on(window, "blur", () => {
       this.keys.clear();
+      this.altHeld = false;
+      this.middleHeld = false;
       this.host.onExit();
     });
     const failed = () => {
@@ -278,6 +305,7 @@ export class PlayController {
         this.wheelDelta -= delta / 120;
         const steps = Math.trunc(this.wheelDelta);
         this.wheelDelta -= steps;
+        if (this.picking) { if (steps) this.host.tauntPicker?.wheel(steps); return; }
         for (let i = 0; i < Math.abs(steps); i++) this.cycleWeapon(Math.sign(steps));
       }, (flags) => {
         if (this.running && generation === this.captureGeneration) this.onMouseButtons(flags);
@@ -303,6 +331,9 @@ export class PlayController {
     if (!this.running) return;
     this.running = false;
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.gHold);
+    this.gHold = 0;
+    if (this.picking) { this.picking = false; void this.host.tauntPicker?.close(false); }
     // (it stays where it last got to, not where it was shown a moment behind)
     const last = this.shown[this.shown.length - 1];
     if (last && !this.taunting) this.host.actor.setPlacement(last.x, last.y, last.z, last.yaw);
@@ -310,6 +341,8 @@ export class PlayController {
     for (const f of this.off.splice(0)) f();
     this.host.onInputCapture?.(false);
     this.keys.clear();
+    this.altHeld = false;
+    this.middleHeld = false;
     this.resetWeaponInput();
     if(!this.host.isDamaged?.())this.host.actor.endLive();
     this.host.actor.setTilt(this.startTilt.pitch, this.startTilt.roll);
@@ -333,12 +366,36 @@ export class PlayController {
     if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     if (document.getElementById("view")?.hidden) return;
     const code = ev.code;
+    // Alt held: the mouse orbits the camera (it is let go with the other keys too)
+    if (code === "AltLeft" || code === "AltRight") {
+      this.altHeld = down;
+      ev.preventDefault();
+      return;
+    }
+    // the taunt picker open: G let go plays the taunt under its cursor, Escape closes it, letters narrow it; the rest waits
+    if (this.picking) {
+      if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (code === "KeyG") { if (!down) this.closePicker(true); return; }
+      if (!down) return;
+      if (code === "Escape") this.closePicker(false);
+      else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
+      return;
+    }
     const mine = /^(Key[WASDQERG]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-689]|Escape)$/.test(code);
-    if (!mine || ev.altKey || ev.metaKey) return;
+    // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
+    if (!mine || (down && ev.metaKey)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (!down) {
       this.keys.delete(code);
+      // G let go before the picker opened: a tap, which plays the taunt (or stops it)
+      if (code === "KeyG" && this.gHold) {
+        clearTimeout(this.gHold);
+        this.gHold = 0;
+        if (this.taunting) this.stopTaunt(); else void this.startTaunt(true);
+      }
       return;
     }
     if (ev.repeat) return;
@@ -348,7 +405,18 @@ export class PlayController {
     else if (code === "KeyQ") this.cycleWeapon(1);
     else if (code === "KeyE") this.cycleWeapon(-1);
     else if (code === "KeyR") this.trigger("reload");
-    else if (code === "KeyG") { if (this.taunting) this.stopTaunt(); else void this.startTaunt(true); }
+    else if (code === "KeyG") {
+      // held: the taunt picker opens (with none to pick it is a tap after all, on letting go)
+      clearTimeout(this.gHold);
+      this.gHold = window.setTimeout(() => {
+        if (!this.running || !this.gHold) return;
+        if (!this.host.tauntPicker?.open()) return;
+        this.gHold = 0;
+        this.picking = true;
+        this.keys.clear();
+        this.resetWeaponInput();
+      }, TAUNT_PICKER_HOLD_MS);
+    }
     else if (code.startsWith("Digit")) {
       const damage=PLAY_DAMAGE_ACTIONS.find(a=>a.key===code.slice(5));if(damage){this.damage(damage.id);return;}
       const action = PLAY_ACTIONS.find(a=>a.key===code.slice(5));
@@ -387,7 +455,27 @@ export class PlayController {
 
   private weaponMode() { return this.host.weaponProfile?.()?.weaponClass==="tf_weapon_compound_bow" ? null : secondaryMode(this.host.gameClass, this.host.heldSlot(), this.host.weaponSets()); }
 
+  /** Closes the taunt picker; `pick`: the taunt under its cursor goes on and plays (in place of one playing). */
+  private closePicker(pick: boolean) {
+    this.picking = false;
+    const picker = this.host.tauntPicker;
+    if (!picker) return;
+    void picker.close(pick).then((picked) => {
+      if (!picked || !this.running) return;
+      if (this.taunting) this.endTaunt(false);
+      void this.startTaunt(true);
+    });
+  }
+
   private onMouseButtons(flags: number) {
+    if (flags & 16) this.middleHeld = true;
+    if (flags & 32) this.middleHeld = false;
+    // the taunt picker open: a click plays the taunt under its cursor, the right button closes it
+    if (this.picking) {
+      if (flags & 1) this.closePicker(true);
+      else if (flags & 4) this.closePicker(false);
+      return;
+    }
     // the taunt's slot: the attack plays the taunt (again: stops it)
     if (this.host.heldSlot() === "taunt") {
       if (flags & 1) {
@@ -726,6 +814,9 @@ export class PlayController {
 
   private onPointerMove(x: number, y: number) {
     if (!this.running || !document.hasFocus() || document.getElementById("view")?.hidden) return;
+    if (this.picking) { this.host.tauntPicker?.move(x, y); return; }
+    if (this.altHeld && this.host.orbitCamera?.(x, y)) return;
+    if (this.middleHeld && this.host.panCamera?.(x, y)) return;
     if (this.taunting) return; // (a taunt holds the player as he stands: the mouse does not turn him)
     const m = this.motion;
     m.yaw -= x * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);

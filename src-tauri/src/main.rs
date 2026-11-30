@@ -9,6 +9,7 @@ mod state;
 mod native_particles;
 mod play_mouse;
 mod screen_color;
+mod alt_menu;
 
 fn main() {
     tauri::Builder::default()
@@ -142,6 +143,7 @@ fn main() {
                 .maximized(true)
                 .additional_browser_args(&settings.browser_args())
                 .build()?;
+            if let Some(window) = app.get_webview_window("main") { alt_menu::suppress(&window); }
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -293,8 +293,12 @@ fn resolve(own: &[Node], prefabs: &HashMap<String, Vec<Node>>, depth: u32) -> Ve
 
 /// Resolved weapon schema, including prefab attributes and visual overrides.
 pub fn definition(text: &str, id: u32) -> Result<Vec<Node>> {
-    let nodes = kv::parse(text)?;
-    let root = get_block(&nodes, "items_game").ok_or_else(|| ParseError("Missing items_game".into()))?;
+    definition_in(&kv::parse(text)?, id)
+}
+
+/// [`definition`] from `items_game.txt` already parsed (its root nodes).
+pub fn definition_in(nodes: &[Node], id: u32) -> Result<Vec<Node>> {
+    let root = get_block(nodes, "items_game").ok_or_else(|| ParseError("Missing items_game".into()))?;
     let prefabs = get_block(root, "prefabs").unwrap_or(&[]).iter()
         .filter_map(|n| Some((n.key.to_ascii_lowercase(), n.block()?.to_vec()))).collect();
     let own = get_block(root, "items").and_then(|b| get_block(b, &id.to_string()))

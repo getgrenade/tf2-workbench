@@ -448,11 +448,11 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
         follow === "first"
           ? "The view is this character's own eyes (first person; C: static). Click: let go (the camera stays where it is)"
           : follow === "behind"
-          ? "The view follows this character from behind (third person; C: first person). Click: let go (the camera stays where it is)"
+          ? "The view follows this character in third person (C: first person). Click: let go (the camera stays where it is)"
           : follow === "static"
-            ? "The view follows this character, turned as it is (C: from behind). Click: let go (the camera stays where it is)"
+            ? "The view follows this character, turned as it is (C: third person). Click: let go (the camera stays where it is)"
             : "Not followed. Click: the view follows this character, the way the last one was followed (C switches static / behind)",
-        follow === "first" ? "First" : follow === "behind" ? "Behind" : follow === "static" ? "Static" : "Follow",
+        follow === "first" ? "First" : follow === "behind" ? "Third person" : follow === "static" ? "Static" : "Follow",
         () => hooks.cycleFollow(Number(n.id)),
         !!follow,
       );

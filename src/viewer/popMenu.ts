@@ -16,12 +16,27 @@ export interface MenuItem {
   disabled?: boolean;
   /** A thin line before this entry. */
   separator?: boolean;
+  /** A small dim title before this entry (after its line), naming the group of entries it starts. */
+  section?: string;
+  /**
+   * A small icon button at the end of the section's title (adds to the group). The menu stays open: when `run` gives a list, it is
+   * shown in place of this panel's (the group with what was added).
+   */
+  sectionAction?: { icon: IconName; title: string; disabled?: boolean; run: () => MenuItem[] | void };
+  /**
+   * A row of small buttons in place of the entry (quick picks side by side): each is picked as an entry is (its `label`, `run`,
+   * `disabled`, `hint` as its tooltip; `checked` lights it up). The entry's own label and run are not used.
+   */
+  chips?: MenuItem[];
   /** Shows a check mark (true) or an empty place (false) before the label. */
   checked?: boolean;
   /** The menu stays open when the entry is picked (its check mark turns over). */
   keepOpen?: boolean;
-  /** A small × at the end of the entry that deletes what it stands for: it closes the menu and calls this (the entry itself is not picked). */
-  remove?: () => void;
+  /**
+   * A small × at the end of the entry that deletes what it stands for: it calls this (the entry itself is not picked) and closes the
+   * menu, or, when it gives a list, keeps the menu open with that list in place of this panel's (the group without what was deleted).
+   */
+  remove?: () => MenuItem[] | void;
   /** What the × says when the pointer rests on it. */
   removeTitle?: string;
   /** The entry can also be dragged out of the menu (into the view, to put what it adds where it is dropped): the drag carries this. */
@@ -84,6 +99,54 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         line.className = "popSep";
         panel.append(line);
       }
+      if (item.section) {
+        const title = document.createElement("div");
+        title.className = "popSection";
+        const text = document.createElement("span");
+        text.textContent = item.section;
+        title.append(text);
+        const action = item.sectionAction;
+        if (action) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "popSectionBtn";
+          b.title = action.title;
+          b.setAttribute("aria-label", action.title);
+          b.innerHTML = svgIcon(action.icon);
+          b.disabled = !!action.disabled;
+          b.onclick = (e) => {
+            e.stopPropagation();
+            const next = action.run();
+            if (next) show(next, depth, { x: parseFloat(panel.style.left), y: parseFloat(panel.style.top) });
+          };
+          title.append(b);
+        }
+        panel.append(title);
+      }
+      if (item.chips) {
+        const row = document.createElement("div");
+        row.className = "popChips";
+        for (const chip of item.chips) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "popItem popChip" + (chip.checked ? " on" : "");
+          b.setAttribute("role", "menuitem");
+          b.dataset.label = chip.label.toLowerCase();
+          b.textContent = chip.label;
+          if (chip.hint) b.title = chip.hint;
+          b.disabled = !!chip.disabled;
+          b.onpointerenter = () => {
+            clearTimeout(timer);
+            b.focus({ preventScroll: true });
+            for (const sibling of panel.querySelectorAll(".popItem.open")) sibling.classList.remove("open");
+            for (const deeper of levels.splice(depth + 1)) deeper.remove();
+          };
+          b.onclick = (e) => { close(); chip.run?.({ ctrl: e.ctrlKey || e.metaKey }); };
+          row.append(b);
+        }
+        panel.append(row);
+        continue;
+      }
       const row = document.createElement("button");
       row.type = "button";
       row.className = "popItem" + (item.children ? " hasChildren" : "");
@@ -126,10 +189,15 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         x.setAttribute("aria-label", item.removeTitle ?? "Delete");
         x.title = item.removeTitle ?? "Delete";
         x.textContent = "×";
-        x.onclick = (e) => { e.stopPropagation(); e.preventDefault(); close(); item.remove!(); };
+        const removeNow = () => {
+          const next = item.remove!();
+          if (next) show(next, depth, { x: parseFloat(panel.style.left), y: parseFloat(panel.style.top) });
+          else close();
+        };
+        x.onclick = (e) => { e.stopPropagation(); e.preventDefault(); removeNow(); };
         row.append(x);
         // Delete on the entry asks the same
-        row.addEventListener("keydown", (e) => { if (e.key === "Delete") { e.preventDefault(); e.stopPropagation(); close(); item.remove!(); } });
+        row.addEventListener("keydown", (e) => { if (e.key === "Delete") { e.preventDefault(); e.stopPropagation(); removeNow(); } });
       }
       const openChildren = () => {
         for (const sibling of panel.querySelectorAll(".popItem.open")) sibling.classList.remove("open");

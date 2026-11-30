@@ -32,7 +32,14 @@ import { layoutChart } from "./chartLayout";
  * editor's preview) is the same layout scaled down. `background` is a packed 0xRRGGBB colour, or null for a transparent picture.
  */
 /** A key (or a mouse button: LMB, RMB) that does something now with the transform tools, as Blender's status bar lists them; `on` while held. */
-export interface TransformHint { keys: string[]; label: string; on?: boolean; before?: string }
+/** A key hint of the top bar; `widths`: labels it can switch between, the label kept as wide as the widest (it does not jump). */
+/** The material(s) an object is drawn with, if it is a kind of object the renderer draws (and compiles shaders for); else null. */
+function drawnMaterial(o: THREE.Object3D): THREE.Material | THREE.Material[] | null {
+  const x = o as THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
+  return x.isMesh || x.isPoints || x.isLine || x.isSprite ? (x.material ?? null) : null;
+}
+
+export interface TransformHint { keys: string[]; label: string; on?: boolean; before?: string; widths?: string[] }
 
 export interface PaintChartOpts {
   cols: number;
@@ -911,6 +918,8 @@ void main() {
       this.aimEyesAt(this.camera);
       this.updateLight();
       this.updatePointLight();
+      // (a video waits for every shader: its frames have everything in them)
+      if (!this.offline) this.holdUncompiled();
       const floor = this.actorList.reduce((y, a) => Math.min(y, a.floorY), Infinity);
       const floorY = Number.isFinite(floor) ? floor : 0;
       // a map has its own floor: no grid, ground plane or floor reflection then, and the camera sees across it
@@ -958,6 +967,7 @@ void main() {
       this.lookUniforms.uGrainSeed.value = grainSeed(this.look.grain, now);
       this.updateLook();
       this.renderer.render(this.presentScene, this.presentCamera);
+      this.restoreHeld();
     };
     this.stepFrame = frame;
     const tick = () => {
@@ -1076,7 +1086,8 @@ void main() {
     const p: number[] = [];
     for (const t of tri) for (const k of t) p.push(pts[k][0], 0, pts[k][1]);
     shape.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
-    const mesh = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
+    // (a flat shape: drawn in one pass, both faces at once, it needs one shader, not one per face)
     mesh.renderOrder = -0.4;
     mesh.frustumCulled = false;
     group.add(mesh);
@@ -1094,6 +1105,71 @@ void main() {
       this.facingMarker.rotation.y = marker.yaw;
       this.facingMarker.scale.setScalar(marker.size);
     }
+  }
+
+  /** Compiles the shaders of the play mode's own marker in the background, so that entering play mode does not wait for them. */
+  warmPlayShaders() {
+    this.warmShaders([this.facingMarker]);
+  }
+
+  /** Whether the graphics driver compiles shaders while the page goes on (KHR_parallel_shader_compile): then the live view need not wait for them. */
+  private parallelChecked?: boolean;
+  private get parallelCompile(): boolean {
+    return this.parallelChecked ??= this.renderer.extensions.has("KHR_parallel_shader_compile");
+  }
+  /** Materials whose shaders are being compiled in the background (see holdUncompiled). */
+  private readonly compiling = new Set<THREE.Material>();
+  /** The objects left out of the frame being drawn (see holdUncompiled). */
+  private held: THREE.Object3D[] = [];
+
+  /**
+   * The live view does not wait for the graphics driver to compile a shader (the first time a weapon is taken out, a model shown, a marker
+   * drawn: that stalled the whole view for a few hundred ms). A visible object whose material has no shader yet has it compiled in the
+   * background and is left out of the frames until it is ready (a few frames): this hides those for the frame (restoreHeld shows them).
+   */
+  private holdUncompiled() {
+    this.restoreHeld();
+    if (!this.parallelCompile) return;
+    const props = this.renderer.properties;
+    const fresh: THREE.Object3D[] = [];
+    const held = this.held;
+    this.scene.traverseVisible((o) => {
+      const material = drawnMaterial(o);
+      if (!material) return;
+      for (const m of Array.isArray(material) ? material : [material]) {
+        if (this.compiling.has(m)) { held.push(o); return; }
+        if (!(props.get(m) as { currentProgram?: unknown }).currentProgram) { fresh.push(o); held.push(o); return; }
+      }
+    });
+    if (fresh.length) this.warmShaders(fresh);
+    for (const o of held) o.visible = false;
+  }
+
+  /** Shows the objects holdUncompiled left out of the frame again. */
+  private restoreHeld() {
+    for (const o of this.held) o.visible = true;
+    this.held = [];
+  }
+
+  /** Has the shaders of the objects' materials compiled in the background (for the live view: its lights, its picture's format). */
+  private warmShaders(objects: THREE.Object3D[]) {
+    if (!this.parallelCompile) return;
+    // (the objects stay where they are: a group that only lists them hands them to the renderer)
+    const batch = new THREE.Group();
+    batch.children = objects;
+    const materials = new Set<THREE.Material>();
+    batch.traverse((o) => { const m = drawnMaterial(o); if (m) for (const x of Array.isArray(m) ? m : [m]) materials.add(x); });
+    for (const m of materials) this.compiling.add(m);
+    const before = this.renderer.getRenderTarget();
+    // (a shader is made for the target it draws into: the live view draws the scene into sceneTarget)
+    this.renderer.setRenderTarget(this.sceneTarget);
+    let ready: Promise<unknown>;
+    try { ready = this.renderer.compileAsync(batch, this.camera, this.scene); }
+    catch (error) { ready = Promise.reject(error); }
+    finally { this.renderer.setRenderTarget(before); }
+    // (at most a few seconds: a material thrown away meanwhile never reports ready, and what uses it must not stay hidden)
+    const cap = new Promise((resolve) => setTimeout(resolve, 5000));
+    Promise.race([ready, cap]).catch((error) => console.error("Shader compile failed", error)).finally(() => { for (const m of materials) this.compiling.delete(m); });
   }
 
   /** Whether the floor grid is shown (it is not part of screenshots). */
@@ -1961,8 +2037,16 @@ void main() {
     this.updateHints();
   }
 
+  /** Play mode's keys for the top bar (in place of the transform tools'); null: not in play mode. */
+  private playHints: TransformHint[] | null = null;
+  setPlayHints(hints: TransformHint[] | null) {
+    this.playHints = hints;
+    this.updateHints();
+  }
+
   /** The keys that work now: during a mouse transform (Shift + W / E / R), during a gizmo drag, or with a tool picked on a character. */
   private transformHints(): TransformHint[] {
+    if (this.playHints) return this.playHints;
     const key = (id: string) => displayBinding(binding(id)).split(" + ").pop() ?? "";
     const m = this.entityModal;
     if (m) {
@@ -3958,9 +4042,9 @@ void main() {
 
   /**
    * Frames a character (zoomed in on it, from where the camera looks now) and keeps the view on it until something else moves the view;
-   * `mode`: how (else the way the last one was followed).
+   * `mode`: how (else the way the last one was followed). `frame` false: a static follow starts from the view as it is (not framed).
    */
-  focusActor(actor: Actor, mode: FollowMode = this.followModePick) {
+  focusActor(actor: Actor, mode: FollowMode = this.followModePick, frame = true) {
     if (!actor.hasModel) return;
     const box = actor.computeBounds(new THREE.Box3());
     if (box.isEmpty()) return;
@@ -3975,6 +4059,7 @@ void main() {
       this.startBehind(f);
       return;
     }
+    if (!frame) return;
     this.frameCamera(box, true, undefined, true);
     const center = box.getCenter(new THREE.Vector3());
     window.setTimeout(() => this.ping(center), this.controls.enableDamping ? 250 : 0);
@@ -4041,6 +4126,53 @@ void main() {
     f.at.copy(f.actor.offset);
     this.camera.position.add(moved);
     this.controls.target.add(moved);
+  }
+
+  /**
+   * Turns the camera of a character followed the static way about it (its spine) by a mouse movement (pixels): Play mode's Alt held. The
+   * camera and the point it looks at turn together, so the view swings around the character from where it is (it is not re-aimed at
+   * it). False when the view does not follow a character that way.
+   */
+  orbitFollowed(dx: number, dy: number): boolean {
+    const f = this.followed;
+    if (!f || f.mode !== "static" || this.cameras.active) return false;
+    const pivot = f.actor.offset.clone().add(new THREE.Vector3(0, f.spine, 0));
+    const k = (0.25 * Math.PI) / 180; // (a quarter of a degree a pixel)
+    const pos = this.camera.position.clone().sub(pivot), target = this.controls.target.clone().sub(pivot);
+    const up = new THREE.Vector3(0, 1, 0);
+    // across: about the upright through the character; up and down: about the camera's sideways axis (not over the top or under)
+    const yaw = new THREE.Quaternion().setFromAxisAngle(up, -dx * k);
+    pos.applyQuaternion(yaw);
+    target.applyQuaternion(yaw);
+    const side = new THREE.Vector3().crossVectors(up, pos).normalize();
+    if (side.lengthSq() > 0.5) {
+      const pitch = new THREE.Quaternion().setFromAxisAngle(side, -dy * k); // (the mouse down: the camera up, as an orbit drag)
+      const tilted = pos.clone().applyQuaternion(pitch);
+      const polar = tilted.angleTo(up);
+      if (polar > 0.05 && polar < Math.PI - 0.05) { pos.copy(tilted); target.applyQuaternion(pitch); }
+    }
+    this.camera.position.copy(pivot).add(pos);
+    this.controls.target.copy(pivot).add(target);
+    this.camera.lookAt(this.controls.target);
+    return true;
+  }
+
+  /**
+   * Following statically, slides the camera (and the point it looks at) by a mouse movement in pixels, as panning the view does: what is
+   * under the mouse moves with it. The camera goes on following from where it is then. False when it does not follow statically.
+   */
+  panFollowed(dx: number, dy: number): boolean {
+    const f = this.followed;
+    if (!f || f.mode !== "static" || this.cameras.active) return false;
+    const cam = this.camera;
+    const height = Math.max(1, this.renderer.domElement.clientHeight);
+    const distance = cam.position.distanceTo(this.controls.target) * Math.tan(((cam.fov / 2) * Math.PI) / 180);
+    const scale = (2 * distance) / height;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(cam.matrix, 1);
+    const move = right.multiplyScalar(-dx * scale).addScaledVector(up, dy * scale);
+    cam.position.add(move);
+    this.controls.target.add(move);
+    return true;
   }
 
   /** Whether a character is being moved by the gizmo or a mouse transform now (it, or the group it carries). */

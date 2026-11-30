@@ -180,6 +180,7 @@ app.innerHTML = `
       </div>
       <div id="iconBar" hidden><span class="dim">Keep the item between the lines</span><button id="iconCreate">Create backpack icon</button><span id="iconStatus" class="dim"></span></div>
       <div id="viewHeader">
+      <div id="viewFov" role="spinbutton" tabindex="0" aria-label="Field of view" title="Field of view (horizontal degrees). Drag sideways or scroll to change it (Shift: in steps of 5), click to type a value"><span class="fovKey">FOV</span><span class="fovValue"></span></div>
       <div id="viewModes">
         <button id="hudGrid" title="Show / hide the floor grid" aria-label="Floor grid"></button>
         <button id="hudOutline" title="Show / hide the outline around what is selected" aria-label="Selection outline"></button>

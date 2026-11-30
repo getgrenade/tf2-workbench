@@ -103,7 +103,8 @@ import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
-import { newestFirst, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { TauntPicker, rememberTaunt } from "./tauntPicker";
+import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -111,7 +112,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { bakeClip, blendingTaunts, createAnimUi, newAnimState, specialPoses, type AnimEls, type AnimState } from "./animUi";
+import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
@@ -129,7 +130,7 @@ import { createBackdropPicker } from "./backdropPicker";
 import { colourBackdrop } from "./backdropPresets";
 import { loadBackdropPictures, type Backdrop } from "./promo";
 import { DEFAULT_AO, parseAo, type AoState } from "./aoMath";
-import { hotkeyMatches, redoMatches } from "../hotkeys";
+import { binding, displayBinding, hotkeyMatches, redoMatches } from "../hotkeys";
 import { buildPsd } from "./layerExport";
 import { PART_LABEL, PART_SUFFIX, parseLightsFile, parsePostFile, partFilter, partPath, type ScenePart } from "./sceneParts";
 import { LOOK_KINDS, defaultLook, parseLook, type LookKind, type LookStates } from "./look";
@@ -473,7 +474,16 @@ function showTransformHints(hints: TransformHint[]) {
     }
     const label = document.createElement("span");
     label.className = "hintLabel";
-    label.textContent = h.label;
+    if (h.widths?.length) {
+      // (every label it switches between in one place, the others unseen: as wide as the widest)
+      label.classList.add("fixed");
+      for (const text of new Set([h.label, ...h.widths])) {
+        const option = document.createElement("span");
+        option.textContent = text;
+        if (text !== h.label) option.className = "unseen";
+        label.append(option);
+      }
+    } else label.textContent = h.label;
     item.append(label);
     return item;
   }));
@@ -2884,12 +2894,13 @@ export function createViewTab(els: Els) {
           // (only in Play mode: outside it, following is the view's own business, with the outliner's label for it)
           followChip.hidden = !e || !play;
           if (e) followChip.querySelector(".followName")!.textContent = e.name || classLabelOf(e.cls);
-          modeBtn.textContent = mode === "first" ? "First person" : mode === "behind" ? "Behind" : "Static";
+          modeBtn.textContent = mode === "first" ? "First person" : mode === "behind" ? "Third person" : "Static";
           // (the field of view slider: the camera behind a character has its own, the view's comes back after it)
           els.fov.value = String(Math.round(viewer!.fovSetting));
           syncFov();
-          modeBtn.title = mode === "first" ? "First-person camera: the character's own eyes, looking where it aims in Play mode. Click: keep the camera turned as it is instead (static)" : mode === "behind" ? "Third-person camera behind the character. Click: the character's own eyes instead (first person)" : "The camera keeps its angle and moves with the character. Click: follow from behind instead (third person)";
+          modeBtn.title = mode === "first" ? "First-person camera: the character's own eyes, looking where it aims in Play mode. Click: keep the camera turned as it is instead (static)" : mode === "behind" ? "Third-person camera behind the character. Click: the character's own eyes instead (first person)" : "The camera keeps its angle and moves with the character. Click: follow in third person instead (behind it)";
           renderEntities(); // (the outliner's follow label)
+          syncPlayHints();
         };
       }
       viewer.onPick = (actor, hit, additive) => {
@@ -2943,6 +2954,7 @@ export function createViewTab(els: Els) {
   /** Loads a character's class model and starts its default animation. */
   async function show(e: Entity, cls: string, preset?: AnimPreset) {
     e.cls = cls;
+    warmPlay(e);
     // the Spy smokes by default: a character that becomes a Spy lights the cigarette (once for the class: it can be put out in the effects)
     const game = gameClassOf(cls);
     const becameSpy = game === "spy" && e.classSeen !== "spy";
@@ -4060,6 +4072,7 @@ export function createViewTab(els: Els) {
 
   function selectEntity(e: Entity, keepMulti = false) {
     nothingSelected = false;
+    warmPlay(e);
     if (propsKind !== "character") propsKind = "character";
     if (!keepMulti) {
       multi = new Set([e.id]);
@@ -5469,18 +5482,10 @@ export function createViewTab(els: Els) {
     await ensureMaterials(model,0);await ensureMaterials(model,1);return {model,materials};
   };
 
-  async function startPlay() {
-    const v = viewer;
-    v?.setConditionsPaused(false);
-    const e = selected;
-    if (!v || !e || play?.active || !e.anim.info) return;
-    // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
-    v.cameras.stopEditing();
-    v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
-    if (e.actor.isPosing) exitPosing();
-    const db = await loadItemDb();
-    if (selected !== e || play?.active) return;
-    const cls = gameClassOf(e.cls);
+  /** Play mode's taunt picker (G held), over the view. */
+  const tauntPicker = new TauntPicker(els.wrap);
+  /** Play mode's stock weapon of each slot a class has (the utility slot: its main PDA). */
+  function playDefaults(db: ItemDb, cls: string): Map<PlaySlot, ItemInfo> {
     const bySlot = new Map<PlaySlot, ItemInfo[]>();
     for (const w of db.weapons) {
       if (!itemUsableBy(w, cls)) continue;
@@ -5496,9 +5501,46 @@ export function createViewTab(els: Els) {
         defaults.set(slot, stock.sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0]);
       }
     }
+    return defaults;
+  }
+  /** A weapon's play data for a class and team, asked once (kept, as a promise: callers together share the one request). */
+  function weaponProfileOf(id: number, cls: string, team: number): Promise<WeaponProfile> {
+    const key = `${id}:${cls}:${team}`;
+    let promise = weaponProfiles.get(key);
+    if (!promise) { promise = getWeaponProfile(id, cls, team).catch((error) => { weaponProfiles.delete(key); throw error; }); weaponProfiles.set(key, promise); }
+    return promise;
+  }
+  /**
+   * Asks for the play data of a character's weapons (its class's stock ones, the one it holds) and has play mode's own shaders compiled
+   * while nothing else is going on, so play mode starts at once: it waits for the data.
+   */
+  function warmPlay(e: Entity) {
+    const run = () => void loadItemDb().then((db) => {
+      if (isBuildingCls(e.cls) || !entities.includes(e)) return;
+      const cls = gameClassOf(e.cls);
+      const weapons = [...playDefaults(db, cls).values(), ...(e.held && e.held.slot !== "taunt" ? [e.held] : [])];
+      for (const w of weapons) weaponProfileOf(w.id, cls, e.team).catch(() => {});
+      viewer?.warmPlayShaders();
+    }).catch(() => {});
+    if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 3000 }); else setTimeout(run, 500);
+  }
+  async function startPlay() {
+    const v = viewer;
+    v?.setConditionsPaused(false);
+    const e = selected;
+    if (!v || !e || play?.active || !e.anim.info) return;
+    // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
+    v.cameras.stopEditing();
+    v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
+    if (e.actor.isPosing) exitPosing();
+    const db = await loadItemDb();
+    if (selected !== e || play?.active) return;
+    const cls = gameClassOf(e.cls);
+    const defaults = playDefaults(db, cls);
     // the taunt the character has on stays: it is one more slot to scroll to (clicking in it plays the taunt, G from any)
-    const taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
-    const tauntWeapon = taunt?.tauntWeaponSlot ? await tauntWeaponFor(e, taunt.tauntWeaponSlot, cls) : null;
+    // (let: the taunt picker, G held, puts another on)
+    let taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
+    let tauntWeapon = taunt?.tauntWeaponSlot ? await tauntWeaponFor(e, taunt.tauntWeaponSlot, cls) : null;
     if (selected !== e || play?.active) return;
     const available: PlaySlot[] = [...PLAY_SLOTS.filter((s) => defaults.has(s)), ...(taunt ? ["taunt" as const] : [])];
     playPicks.clear();
@@ -5507,10 +5549,7 @@ export function createViewTab(els: Els) {
     const profiles = new Map<number,WeaponProfile>();
     // (a taunt has no weapon script: its item class is no_entity)
     await Promise.all([...new Map([...defaults.values(),...playPicks.values()].filter(w=>w.slot!=="taunt").map(w=>[w.id,w])).values()].map(async w=> {
-      const key=`${w.id}:${cls}:${e.team}`;
-      let promise=weaponProfiles.get(key);
-      if (!promise) {promise=getWeaponProfile(w.id,cls,e.team).catch(error=>{weaponProfiles.delete(key);throw error;});weaponProfiles.set(key,promise);}
-      try {profiles.set(w.id,await promise);} catch(error) {console.error(error);}
+      try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);}
     }));
     if (selected!==e || play?.active) return;
     let weaponReady=false, weaponGeneration=0;
@@ -5548,7 +5587,7 @@ export function createViewTab(els: Els) {
     const controlsEnabled = v.controls.enabled;
     // a taunt playing when play mode starts goes on from where it is (its clip, the Animation panel's, is the taunt's)
     const pb = e.actor.playback;
-    const tauntName = taunt ? tauntSequence(taunt.tauntScenes[cls] ?? "", cls, anim.sequenceNames(e.anim), itemModelFor(taunt, cls) ?? undefined)?.toLowerCase() : undefined;
+    let tauntName = taunt ? tauntSequence(taunt.tauntScenes[cls] ?? "", cls, anim.sequenceNames(e.anim), itemModelFor(taunt, cls) ?? undefined)?.toLowerCase() : undefined;
     const tauntShown = !!taunt && !!pb.clip && !e.actor.isPosing && !e.actor.holdsPose && (!!e.anim.targetPath || (!!tauntName && e.anim.seqName.toLowerCase() === tauntName));
     let tauntBaked: ClipData | null = tauntShown ? pb.clip : null;
     const tauntFrom = tauntShown && pb.clip ? pb.time % Math.max(1e-6, (pb.clip.frames - 1) / pb.clip.fps) : 0;
@@ -5601,6 +5640,39 @@ export function createViewTab(els: Els) {
         return w && w.slot !== "taunt" ? setsOf(weaponIdleSequences(w, cls)) : [];
       },
       tauntPlan: () => (tauntPlan ??= makeTauntPlan()),
+      orbitCamera: (dx, dy) => v.orbitFollowed(dx, dy),
+      panCamera: (dx, dy) => v.panFollowed(dx, dy),
+      // G held: the class's taunts to pick from; the one picked goes on in the taunt's slot (in the hands, when the taunt is out) and plays
+      tauntPicker: {
+        open: () => {
+          const taunts = db.taunts.filter((w) => itemUsableBy(w, cls));
+          if (!taunts.length) return false;
+          tauntPicker.open(taunts.map((w) => ({ id: w.id, name: w.displayName, image: itemImageFor(w) })), taunt?.id ?? null);
+          return true;
+        },
+        move: (dx, dy) => tauntPicker.move(dx, dy),
+        wheel: (steps) => tauntPicker.wheel(steps),
+        type: (key) => tauntPicker.type(key),
+        close: async (pick) => {
+          const chosen = tauntPicker.close();
+          const item = pick && chosen ? db.taunts.find((w) => w.id === chosen.id) : undefined;
+          if (!item || !play?.active) return false;
+          rememberTaunt(item.id);
+          if (item.id === taunt?.id) return true;
+          const weapon = item.tauntWeaponSlot ? await tauntWeaponFor(e, item.tauntWeaponSlot, cls) : null;
+          if (!play?.active) return false;
+          taunt = item;
+          tauntWeapon = weapon;
+          tauntName = tauntSequence(item.tauntScenes[cls] ?? "", cls, anim.sequenceNames(e.anim), itemModelFor(item, cls) ?? undefined)?.toLowerCase();
+          tauntBaked = null;
+          tauntPlan = null;
+          if (!available.includes("taunt")) available.push("taunt");
+          playPicks.set("taunt", item);
+          // (out now: the new one in the hands; else G takes it out)
+          if (heldSlotOf(e) === "taunt") takeWeapon("taunt");
+          return true;
+        },
+      },
       showTaunt: (clip, time, propTime) => {
         const a = e.actor;
         if (!clip) { a.setPropTime(null); return; }
@@ -5659,6 +5731,24 @@ export function createViewTab(els: Els) {
   function syncFollowChip() {
     const chip = document.getElementById("viewFollow");
     if (chip) chip.hidden = !play || !viewer?.following;
+    syncPlayHints();
+  }
+  /**
+   * Play mode's keys in the view's top bar: Alt turns the camera (following the static way), C switches the following camera (says to
+   * what), Alt + C lets go; none out of play mode.
+   */
+  function syncPlayHints() {
+    const v = viewer;
+    if (!v) return;
+    if (!play?.active) { v.setPlayHints(null); return; }
+    const keys = (id: Parameters<typeof binding>[0]) => displayBinding(binding(id)).split(" + ");
+    const f = v.following;
+    const next = !f || f.mode === "first" ? "Static" : f.mode === "static" ? "Third person" : "First person";
+    // (C first, its label as wide as its widest; what comes and goes, last)
+    const out: TransformHint[] = [{ keys: keys("view.followMode"), label: next, widths: ["Third person", "First person", "Static"] }];
+    if (f) out.push({ keys: keys("view.stopFollow"), label: "Stop following" });
+    if (f?.mode === "static") out.push({ keys: ["Alt"], label: "Rotate camera" }, { keys: ["MMB"], label: "Pan camera" });
+    v.setPlayHints(out);
   }
 
   /** Leaves play mode: the character stays where it stands and keeps its pose (held, like after leaving pose mode). */
@@ -5812,7 +5902,7 @@ export function createViewTab(els: Els) {
     viewer.focusActor(selected.actor);
     ev.preventDefault();
   });
-  // C: the followed character's camera between static and behind it (following no one: the selected character, from behind)
+  // C: the followed character's camera: static, third person, first person (following no one: the selected character, static)
   window.addEventListener("keydown", ev => {
     const target = ev.target as HTMLElement | null;
     // (in play mode the play button keeps the focus: it does not stop the key)
@@ -5822,8 +5912,14 @@ export function createViewTab(els: Els) {
     const who = playing ? playActor : selected?.actor ?? null;
     const now = viewer.following;
     if (now && (!playing || now.actor === who)) viewer.setFollowMode(nextFollowMode(now.mode));
-    else if (who) viewer.focusActor(who, "behind");
+    else if (who) viewer.focusActor(who, "static", false); // (the view stays as it is: it moves along with the character from here)
     else return;
+    ev.preventDefault();
+  });
+  // Alt + C (play mode only): lets go of the character the camera follows
+  window.addEventListener("keydown", ev => {
+    if (!hotkeyMatches("view.stopFollow", ev) || ev.repeat || !play?.active || !viewer?.following) return;
+    viewer.stopFollowing();
     ev.preventDefault();
   });
   // A: the camera back on all the characters (when the pointer is over the view)
@@ -8861,29 +8957,124 @@ export function createViewTab(els: Els) {
   }
 
   /** The view's right-click menu. */
+  /**
+   * The view menu's Animation: plays a sequence on the selected characters (each that has it). Quick picks first (the reference pose and
+   * the weapon stances side by side), then the recent picks, and lists of their own: the poses (the program's, the competitive and menu
+   * ones, AndyO's), the taunts, the movement and every sequence (a long one with a search box).
+   */
+  function animationMenu(ents: Entity[]): MenuItem {
+    const icon = "user" as const;
+    const withAnim = ents.filter((e) => e.anim.info);
+    if (!withAnim.length) return { label: "Animation", icon, hint: ents.length ? "loading…" : "select characters first", disabled: true };
+    // every sequence of the characters by name (as one: a name in more than one of them is one entry, played on each that has it)
+    const byName = new Map<string, { name: string; looping: boolean; frames: number; special?: string; unofficial?: boolean; count: number }>();
+    for (const e of withAnim) for (const s of e.anim.info!.sequences) {
+      const key = s.name.toLowerCase();
+      const had = byName.get(key);
+      if (had) had.count++;
+      else byName.set(key, { name: s.name, looping: s.looping, frames: s.frames, special: s.special, unofficial: s.unofficial, count: 1 });
+    }
+    const all = withAnim.length;
+    const playing = all === 1 ? withAnim[0].anim.seqName.toLowerCase() : "";
+    const play = (name: string) => {
+      for (const e of withAnim) {
+        const seq = e.anim.info!.sequences.find((s) => s.name.toLowerCase() === name.toLowerCase());
+        if (seq) anim.pick(e.actor, e.anim, seq.index);
+      }
+    };
+    // (on some of the characters only: says on how many)
+    const share = (count: number) => (count < all ? `${count} of ${all}` : undefined);
+    const entry = (name: string, label = name, extra: Partial<MenuItem> = {}): MenuItem | null => {
+      const s = byName.get(name.toLowerCase());
+      if (!s) return null;
+      const hint = [share(s.count), s.looping ? "↻" : s.frames > 1 ? `${s.frames}f` : ""].filter(Boolean).join("  ");
+      return { label, hint: hint || undefined, ...(playing === s.name.toLowerCase() ? { checked: true } : {}), run: () => play(s.name), ...extra };
+    };
+    const chip = (name: string, label: string): MenuItem => {
+      const s = byName.get(name.toLowerCase());
+      return s
+        ? { label, hint: share(s.count) ?? s.name, checked: playing === s.name.toLowerCase(), run: () => play(s.name) }
+        : { label, hint: `No ${label.toLowerCase()} stance`, disabled: true };
+    };
+    const items: MenuItem[] = [{ label: "", chips: [chip("ref", "Ref"), chip("stand_PRIMARY", "Primary"), chip("stand_SECONDARY", "Secondary"), chip("stand_MELEE", "Melee")] }];
+    // the poses: the program's (the TF2 website pose, the main menu ones), the game's competitive and class menu ones, AndyO's
+    const poses = [
+      ...[...byName.values()].filter((s) => s.special).map((s) => entry(s.name)),
+      entry("competitive_winnerstate_idle", "Competitive: winner"),
+      entry("competitive_loserstate_idle", "Competitive: loser"),
+      entry("selectionMenu_Idle", "Class select menu"),
+      entry("stand_LOSER", "Humiliated (loser)"),
+      ...[...byName.values()].filter((s) => s.unofficial).map((s) => entry(s.name)),
+    ].filter((x): x is MenuItem => !!x);
+    // the favourites: a sequence at a frame each, held paused there; the bookmark on the title adds the one the character shown plays now
+    const active = selected && withAnim.includes(selected) ? selected : withAnim[0];
+    const pb = active.actor.playback;
+    const canAdd = active.anim.seq !== -1 && !!pb.clip && !!active.anim.seqName;
+    const addAction = {
+      icon: "bookmark" as const,
+      title: canAdd ? `Add ${active.anim.seqName} at frame ${Math.round(pb.frame())} to the favourites` : "Play a sequence to add it to the favourites",
+      disabled: !canAdd,
+      run: () => {
+        addFavorite({ name: active.anim.seqName, frame: pb.frame() });
+        return animationMenu(ents).children;
+      },
+    };
+    const favorites = favoriteSequences().flatMap((f): MenuItem[] => {
+      const s = byName.get(f.name.toLowerCase());
+      if (!s) return [];
+      const at = s.frames > 1 ? String(Math.round(f.frame)) : "";
+      const hint = [share(s.count), at].filter(Boolean).join("  ");
+      return [{
+        label: s.name, icon: "bookmarkCheck", hint: hint || undefined, removeTitle: "Remove from the favourites", remove: () => { removeFavorite(f); return animationMenu(ents).children; },
+        run: () => {
+          for (const e of withAnim) {
+            const seq = e.anim.info!.sequences.find((q) => q.name.toLowerCase() === s.name.toLowerCase());
+            if (seq) anim.pickAt(e.actor, e.anim, seq.index, f.frame);
+          }
+        },
+      }];
+    });
+    if (!favorites.length) favorites.push({ label: "Bookmark a pose to keep it here", disabled: true });
+    Object.assign(favorites[0], { section: "Favorites", sectionAction: addAction, separator: true });
+    items.push(...favorites);
+    const recent = recentSequences().map((n) => entry(n)).filter((x): x is MenuItem => !!x);
+    recent.forEach((p, i) => { if (i === 0) Object.assign(p, { section: "Recent", separator: true }); });
+    items.push(...recent);
+    // the lists: every sequence of use (not the junk, nor the layer copies), the taunts and the movement among them
+    const usable = [...byName.values()].filter((s) => !s.special && !s.unofficial && !isJunkSequence(s.name) && !/^layer_|_layer$/i.test(s.name));
+    const list = (filter: (n: string) => boolean) => usable.filter((s) => filter(s.name.toLowerCase())).map((s) => entry(s.name)!);
+    const taunts = list((n) => n.includes("taunt") || /^(disco_fever|secondrate_sorcery)/.test(n));
+    const movement = list((n) => /^(stand|crouch|run|crouch_walk|airwalk|a_jump|jump_?(start|float)|jumpstart|jumpfloat|swim)/.test(n) || n.includes("deployed"));
+    const sub = (label: string, children: MenuItem[], subIcon: MenuItem["icon"], first = false): MenuItem =>
+      ({ label, icon: subIcon, hint: String(children.length), disabled: !children.length, ...(children.length ? { children } : {}), ...(first ? { separator: true } : {}) });
+    items.push(sub("Poses", poses, "star", true), sub("Taunts", taunts, "play"), sub("Movement", movement, "move"), sub("All sequences", list(() => true), "list"));
+    return { label: ents.length > 1 ? `Animation for ${ents.length} characters` : "Animation", icon, separator: false, children: items };
+  }
+
   function viewMenu(x: number, y: number) {
     const ents = sendTargets();
     const ray = worldMap ? viewer?.rayAt(x, y) : null;
     const mapProp = ray && worldMap ? worldMap.propAt(ray) : null;
     const mapPropModel = mapProp !== null ? worldMap?.propPlacement(mapProp)?.model : undefined;
     openMenu({ x, y }, [
+      animationMenu(ents),
       ...(mapProp !== null && mapPropModel
         ? [{ label: "Make this prop movable", icon: "move" as const, hint: mapPropModel.replace(/^models\//, "").replace(/\.mdl$/, ""), separator: true, run: () => void moveMapProp(mapProp) }]
         : []),
       {
-        label: ents.length > 1 ? `Send ${ents.length} characters to promo board` : "Send to promo board",
-        icon: "send",
-        hint: ents.length ? undefined : "select characters first",
-        disabled: !ents.length,
-        children: ents.length ? boardChoices((target) => void sendToBoard(target)) : undefined,
-      },
-      {
         label: ents.length > 1 ? `Random face for ${ents.length} characters` : "Random face",
-        icon: "dices",
+        icon: "shuffle",
         hint: ents.length ? undefined : "select characters first",
         disabled: !ents.length,
         // (as Roll random loadouts gives a face: a random one on the flex sliders, each character its own)
         run: () => void Promise.all(ents.map((e) => rollFlexes(e))),
+      },
+      {
+        label: ents.length > 1 ? `Send ${ents.length} characters to promo board` : "Send to promo board",
+        icon: "forward",
+        hint: ents.length ? undefined : "select characters first",
+        disabled: !ents.length,
+        children: ents.length ? boardChoices((target) => void sendToBoard(target)) : undefined,
       },
     ]);
   }
@@ -11326,8 +11517,88 @@ export function createViewTab(els: Els) {
   function syncFov() {
     const out = els.fov.parentElement?.querySelector("output");
     if (out) out.textContent = `${els.fov.value}°`;
+    const pill = document.querySelector<HTMLElement>("#viewFov .fovValue");
+    if (pill) pill.textContent = `${els.fov.value}°`;
+    document.getElementById("viewFov")?.setAttribute("aria-valuenow", els.fov.value);
   }
   syncFov();
+  // the view header's FOV pill: the World panel's Field of view as a number, dragged sideways or scrolled to change, clicked to type
+  {
+    const pill = document.getElementById("viewFov");
+    const setFov = (value: number) => {
+      const v = Math.round(Math.min(Math.max(value, +els.fov.min), +els.fov.max));
+      if (v === +els.fov.value) return;
+      els.fov.value = String(v);
+      els.fov.oninput?.(new Event("input"));
+    };
+    const edit = () => {
+      const value = pill!.querySelector<HTMLElement>(".fovValue")!;
+      const input = document.createElement("input");
+      input.type = "text";
+      input.inputMode = "numeric";
+      input.value = els.fov.value;
+      value.replaceWith(input);
+      input.focus();
+      input.select();
+      let done = false;
+      const finish = (commit: boolean) => {
+        if (done) return;
+        done = true;
+        const typed = parseFloat(input.value);
+        input.replaceWith(value);
+        // (left empty: the default)
+        if (commit) setFov(input.value.trim() === "" ? DEFAULT_FOV_X : Number.isFinite(typed) ? typed : +els.fov.value);
+        syncFov();
+      };
+      input.onkeydown = (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(true);
+        else if (e.key === "Escape") finish(false);
+      };
+      input.onblur = () => finish(true);
+      for (const ev of ["pointerdown", "click", "wheel"]) input.addEventListener(ev, (e) => e.stopPropagation());
+    };
+    if (pill) {
+      pill.setAttribute("aria-valuemin", els.fov.min);
+      pill.setAttribute("aria-valuemax", els.fov.max);
+      let drag: { x: number; from: number; moved: boolean } | null = null;
+      pill.onpointerdown = (e) => {
+        if (e.button !== 0 || pill.querySelector("input")) return;
+        e.preventDefault();
+        pill.setPointerCapture(e.pointerId);
+        drag = { x: e.clientX, from: +els.fov.value, moved: false };
+      };
+      pill.onpointermove = (e) => {
+        if (!drag) return;
+        const dx = e.clientX - drag.x;
+        if (Math.abs(dx) > 3) drag.moved = true;
+        // (a degree every 4 pixels; Shift: finer, a degree every 12)
+        if (drag.moved) setFov(drag.from + dx / (e.shiftKey ? 12 : 4));
+      };
+      pill.onpointerup = () => {
+        const clicked = drag && !drag.moved;
+        drag = null;
+        if (clicked) edit();
+      };
+      pill.onpointercancel = () => (drag = null);
+      // (the header blurs what has the focus on a click: not the box being typed in)
+      pill.onclick = (e) => e.stopPropagation();
+      pill.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        if (pill.querySelector("input")) return;
+        setFov(+els.fov.value + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 5 : 1));
+      }, { passive: false });
+      pill.onkeydown = (e) => {
+        if (pill.querySelector("input")) return;
+        if (e.key === "ArrowUp" || e.key === "ArrowRight") setFov(+els.fov.value + (e.shiftKey ? 5 : 1));
+        else if (e.key === "ArrowDown" || e.key === "ArrowLeft") setFov(+els.fov.value - (e.shiftKey ? 5 : 1));
+        else if (e.key === "Enter") edit();
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+    }
+  }
   /** How many skins a prop has (the skin families of its model); 0 for what is not a prop (a character or a building: they have a team). */
   function skinsOf(e: Entity): number {
     if (!e.actor.sourceBind) return 0;

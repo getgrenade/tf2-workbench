@@ -73,12 +73,19 @@ fn unusual_effect_origins(root: &[source_formats::kv::Node], names: &std::collec
 }
 
 pub fn weapon_profile(vpk: &VpkSet, id: u32, class: &str, team: u32) -> Result<serde_json::Value,String> {
-    use source_formats::{items,kv,weapon,anim::AnimSet};
+    use source_formats::{items,kv,anim::AnimSet};
     let bytes = vpk.read("scripts/items/items_game.txt").map_err(|e| e.to_string())?;
-    let text = items::decode_text(&bytes);
-    let item = items::definition(&text,id).map_err(|e| e.to_string())?;
-    let schema = kv::parse(&text).map_err(|e| e.to_string())?;
-    let attributes = kv::find(&schema,"items_game").and_then(kv::Node::block).and_then(|b|kv::find(b,"attributes")).and_then(kv::Node::block).unwrap_or(&[]);
+    let schema = kv::parse(&items::decode_text(&bytes)).map_err(|e| e.to_string())?;
+    weapon_profile_in(vpk,&schema,id,class,team,&|hands| AnimSet::load(vpk,hands).ok().map(std::sync::Arc::new))
+}
+
+/// [`weapon_profile`] from `items_game.txt` already parsed (`schema`: its root nodes), the class's hands' animations from `hands_anims`
+/// (the app keeps both: parsing the schema is most of the work).
+pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: u32, class: &str, team: u32,
+    hands_anims: &dyn Fn(&str) -> Option<std::sync::Arc<source_formats::anim::AnimSet>>) -> Result<serde_json::Value,String> {
+    use source_formats::{items,kv,weapon};
+    let item = items::definition_in(schema,id).map_err(|e| e.to_string())?;
+    let attributes = kv::find(schema,"items_game").and_then(kv::Node::block).and_then(|b|kv::find(b,"attributes")).and_then(kv::Node::block).unwrap_or(&[]);
     let value = |nodes: &[kv::Node], key: &str| kv::find(nodes,key).and_then(kv::Node::as_str).unwrap_or("").to_owned();
     let weapon_class = value(&item,"item_class");
     let weapon_class = weapon::translated_class(&weapon_class,class);
@@ -95,7 +102,7 @@ pub fn weapon_profile(vpk: &VpkSet, id: u32, class: &str, team: u32) -> Result<s
     let role = value(&item,"anim_slot").to_uppercase();
     let role = if role.is_empty() {value(&script,"WeaponType").to_uppercase()} else {role};
     let hands = value(&class_data,"model_hands");
-    let animations = AnimSet::load(vpk,&hands).ok();
+    let animations = hands_anims(&hands);
     let seqs = animations.as_ref().map(|a| a.sequences()).unwrap_or_default();
     let activity = |action: &str| {
         let base = format!("ACT_{role}_{action}");

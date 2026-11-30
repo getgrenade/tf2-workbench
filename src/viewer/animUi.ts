@@ -50,6 +50,40 @@ export function specialPoses(path: string): SpecialPose[] {
   );
   return out;
 }
+/** The sequences picked last (by name, newest first), for the view menu's Recent: remembered. */
+const RECENT_KEY = "tf2workbench.recentSequences";
+const RECENT_SIZE = 6;
+export function recentSequences(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
+}
+function rememberSequence(name: string) {
+  if (!name) return;
+  const list = [name, ...recentSequences().filter((n) => n.toLowerCase() !== name.toLowerCase())].slice(0, RECENT_SIZE);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* not remembered */ }
+}
+
+/** A favourite of the view menu's Animation: a sequence (by name) and the frame it was at, played paused there. Remembered. */
+export interface FavoriteSequence { name: string; frame: number }
+const FAVORITES_KEY = "tf2workbench.favoriteSequences";
+export function favoriteSequences(): FavoriteSequence[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((f) => f && typeof f.name === "string" && Number.isFinite(f.frame)) : [];
+  } catch { return []; }
+}
+const sameFavorite = (a: FavoriteSequence, b: FavoriteSequence) => a.name.toLowerCase() === b.name.toLowerCase() && Math.abs(a.frame - b.frame) < 0.05;
+function saveFavorites(list: FavoriteSequence[]) {
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(list)); } catch { /* not remembered */ }
+}
+/** Adds a favourite (at the end; one already there is not added twice). */
+export function addFavorite(f: FavoriteSequence) {
+  const list = favoriteSequences();
+  if (!list.some((x) => sameFavorite(x, f))) saveFavorites([...list, { name: f.name, frame: Math.round(f.frame * 10) / 10 }]);
+}
+export function removeFavorite(f: FavoriteSequence) {
+  saveFavorites(favoriteSequences().filter((x) => !sameFavorite(x, f)));
+}
+
 /** First match wins; classes differ in which weapon slot they idle with (the Spy has no primary). */
 const DEFAULT_SEQUENCES = ["stand_primary", "stand_secondary", "stand_melee"];
 
@@ -323,19 +357,36 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     try { localStorage.setItem("tf2workbench.hideJunk", els.junk.checked ? "1" : "0"); } catch { /* not remembered */ }
     fillList();
   };
-  els.list.onchange = () => {
-    const actor = getActor();
-    if (!actor) return;
-    select(actor, cur, Number(els.list.value));
+  /**
+   * Plays a sequence the user picked (from the list, or the view's menu), not one a weapon or a taunt switched to: it is remembered among
+   * the recent ones, and the character may take the weapon it is played with.
+   */
+  function pick(actor: Actor, state: AnimState, index: number) {
+    select(actor, state, index);
+    const seq = state.info?.sequences.find((s) => s.index === index);
     // an unofficial pose set is a pose a frame: it waits on its first, for the frame slider, instead of running through them
-    if (cur.info?.sequences.find((s) => s.index === Number(els.list.value))?.note) {
+    if (seq?.note) {
       actor.playback.playing = false;
       actor.playback.time = 0;
-      els.play.textContent = "Play";
+      if (state === cur) els.play.textContent = "Play";
     }
-    // (a sequence the user picked from the list, not one a weapon or a taunt switched to)
-    onPicked(actor, cur.info?.sequences.find((s) => s.index === Number(els.list.value))?.name ?? "");
+    if (seq) rememberSequence(seq.name);
+    onPicked(actor, seq?.name ?? "");
+  }
+  els.list.onchange = () => {
+    const actor = getActor();
+    if (actor) pick(actor, cur, Number(els.list.value));
   };
+  /** Picks a sequence (as `pick`) and holds it paused at a frame (a favourite: the pose it was saved at). */
+  function pickAt(actor: Actor, state: AnimState, index: number, frame: number) {
+    pick(actor, state, index);
+    void state.pending?.then(() => {
+      if (state.seq !== index) return;
+      actor.playback.playing = false;
+      actor.playback.setFrame(Math.min(frame, Math.max((actor.playback.clip?.frames ?? 1) - 1, 0)));
+      if (state === cur) syncPlayback(actor);
+    });
+  }
   els.play.title = "Play or pause. Ctrl+click plays or pauses every character at once (to start several taunts together).";
   els.play.onclick = (event) => {
     if (event.ctrlKey || event.metaKey) {
@@ -414,5 +465,5 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     if (state.seq !== BIND_POSE && state.info) void bake(actor, state, true);
   }
 
-  return { attach, show, select, selectByName, applyHeld, sequenceNames, onFrame, refresh, rebake };
+  return { attach, show, select, pick, pickAt, selectByName, applyHeld, sequenceNames, onFrame, refresh, rebake };
 }

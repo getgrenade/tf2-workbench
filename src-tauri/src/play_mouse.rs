@@ -95,7 +95,7 @@ mod win {
                                 let wheel = (input.mouse.buttons >> 16) as u16 as i16;
                                 let _ = window.emit("play-mouse-wheel", (&id, wheel));
                             }
-                            let buttons = input.mouse.buttons & 0xf; // left/right down/up
+                            let buttons = input.mouse.buttons & 0x3f; // left/right/middle down/up
                             if buttons != 0 { let _ = window.emit("play-mouse-buttons", (&id, buttons)); }
                         }
                     }
