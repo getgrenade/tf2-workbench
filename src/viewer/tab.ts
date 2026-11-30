@@ -1601,7 +1601,9 @@ export function createViewTab(els: Els) {
       void warPaintUi.refresh();
       // in pose mode (or on a held pose) the weapon changes in the hands without touching the pose: no idle sequence is switched to; nor
       // in a promo shot being edited, whose pose (a selection screen's, a competitive one) is part of the shot (a taunt still plays)
-      const keepsPose = e.actor.isPosing || e.actor.holdsPose || (!!promoEditing?.ents.includes(e) && weapon?.slot !== "taunt");
+      // nor on an unofficial pose (AndyO's: a pose set's frame is a pose for a weapon, which is changed in its hands)
+      const unofficialPose = !!e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.unofficial && weapon?.slot !== "taunt";
+      const keepsPose = e.actor.isPosing || e.actor.holdsPose || unofficialPose || (!!promoEditing?.ents.includes(e) && weapon?.slot !== "taunt");
       if (!keepsPose) playWeaponAnimation(e, weapon);
       if (weapon?.slot !== "taunt") {
         const before = e.beforeTaunt;
