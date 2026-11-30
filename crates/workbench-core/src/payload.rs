@@ -468,6 +468,8 @@ struct StyleJson<'a> {
     skin_blu: Option<i32>,
     image: Option<&'a str>,
     bodygroups: &'a std::collections::BTreeMap<String, i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_body: Option<i32>,
 }
 
 /// A particle effect an item always shows: by the game's effect id, or a system by name at an attachment of the item.
@@ -660,7 +662,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         styles: i
             .styles
             .iter()
-            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups })
+            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups, held_body: s.held_body })
             .collect(),
     }
 }

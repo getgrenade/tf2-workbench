@@ -25,6 +25,8 @@ pub struct ItemStyle {
     pub image: Option<String>,
     /// `additional_hidden_bodygroups` of the style, on top of the item's own.
     pub bodygroups: BTreeMap<String, i32>,
+    /// The model drawn of the item's own first body group (the Neon Annihilator's sign whole or broken, as the game switches it).
+    pub held_body: Option<i32>,
 }
 
 /// A particle effect an item always shows: the `attach particle effect` (`static`) attribute, an id in the game's table of attached
@@ -48,7 +50,13 @@ pub struct ItemSound {
 impl Item {
     /// A weapon that is worn, not held (a wearable of a weapon slot: the Demoman's shields, the Razorback, the Gunboats, the Booties).
     pub fn worn_weapon(&self) -> bool {
-        self.item_class.starts_with("tf_wearable") && matches!(self.slot.as_str(), "primary" | "secondary" | "melee")
+        (self.item_class.starts_with("tf_wearable") && matches!(self.slot.as_str(), "primary" | "secondary" | "melee")) || self.action_item()
+    }
+
+    /// An action item that is worn (the MvM canteens, the Secret Diary, the ConTracker, the Duck Badge): listed with the weapons, worn
+    /// whatever is held. (The Grappling Hook is held.)
+    pub fn action_item(&self) -> bool {
+        self.slot == "action" && matches!(self.item_class.as_str(), "tf_powerup_bottle" | "tf_weapon_spellbook" | "tf_wearable_campaign_item" | "tf_wearable")
     }
 }
 
@@ -354,9 +362,12 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
     let Some(block) = get_block(nodes, "visuals").and_then(|v| get_block(v, "styles")) else { return Vec::new() };
     let mut entries: Vec<(u32, &[Node])> = block.iter().filter_map(|n| Some((n.key.parse().ok()?, n.block()?))).collect();
     entries.sort_by_key(|(i, _)| *i);
+    // (styles none of which can be picked in the game, which go by something else (the ConTracker's by its level), are kept)
+    let unpickable = |s: &[Node]| get_str(s, "selectable").is_some_and(|v| v.trim() == "0");
+    let all_unpickable = entries.iter().all(|(_, s)| unpickable(s));
     entries
         .into_iter()
-        .filter(|(_, s)| get_str(s, "selectable").map_or(true, |v| v.trim() != "0"))
+        .filter(|(_, s)| all_unpickable || !unpickable(s))
         .map(|(_, s)| {
             let mut per_class = BTreeMap::new();
             if let Some(b) = get_block(s, "model_player_per_class") {
@@ -388,9 +399,32 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
                 skin_blu: int("skin_blu").or(single),
                 image: get_str(s, "image_inventory").map(str::to_string),
                 bodygroups,
+                held_body: None,
             }
         })
         .collect()
+}
+
+/// Styles the game shows without the schema listing them: the Neon Annihilator's sign whole or broken (its "broken" body group, switched
+/// on a hit), the MvM Power Up Canteen filled with each power-up (CTFPowerupBottle's model for each), the ConTracker's styles named
+/// (they go by its level: no names).
+fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
+    let class = get_str(nodes, "item_class").unwrap_or("");
+    let model = get_str(nodes, "model_player").unwrap_or("").replace('\\', "/").to_ascii_lowercase();
+    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None };
+    if styles.is_empty() && class == "tf_weapon_breakable_sign" {
+        styles = vec![ItemStyle { held_body: Some(0), ..plain("Whole") }, ItemStyle { held_body: Some(1), ..plain("Broken") }];
+    }
+    if styles.is_empty() && model.ends_with("mvm_loot/all_class/mvm_flask_generic.mdl") {
+        styles = [("Empty", "generic"), ("Critical Hits", "krit"), ("Ubercharge", "uber"), ("Refill Ammo", "ammo"), ("Building Upgrade", "build"), ("Teleport to Spawn", "tele")]
+            .into_iter()
+            .map(|(name, kind)| ItemStyle { model: Some(format!("models/player/items/mvm_loot/all_class/mvm_flask_{kind}.mdl")), ..plain(name) })
+            .collect();
+    }
+    if class == "tf_wearable_campaign_item" && styles.len() == 4 && styles.iter().all(|s| s.name.is_empty()) {
+        for (s, name) in styles.iter_mut().zip(["Default", "Bronze", "Silver", "Gold"]) { s.name = name.to_string(); }
+    }
+    styles
 }
 
 /// An item's skin for a team (CEconItemView::GetSkin): its `visuals_red` / `visuals_blu` block's `skin`, else its `visuals` one.
@@ -575,7 +609,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         anim_slot: get_str(nodes, "anim_slot").map(|s| s.trim().to_ascii_uppercase()).unwrap_or_default(),
         particle_suffix: get_str(nodes, "particle_suffix").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default(),
         base_item: get_str(nodes, "baseitem").is_some_and(|s| s.trim() == "1"),
-        styles: parse_styles(nodes, names),
+        styles: extra_styles(nodes, parse_styles(nodes, names)),
         quality: get_str(nodes, "item_quality").map(str::to_ascii_lowercase).unwrap_or_else(|| "unique".to_string()),
         skin_override: has_attribute_class(nodes, "player_skin_override"),
         material_override: get_block(nodes, "visuals")
@@ -726,8 +760,20 @@ fn is_held_weapon(item: &Item) -> bool {
     let has = |needle: &str| item.model.iter().chain(item.per_class.values()).any(|m| m.to_ascii_lowercase().contains(needle));
     match item.slot.as_str() {
         "primary" | "secondary" | "melee" => has("weapons/c_models/"),
+        // the action items that are held: the Grappling Hook
+        "action" => item.item_class == "tf_weapon_grapplinghook" && has("weapons/c_models/"),
         "pda" | "pda2" | "building" => has("weapons/c_models/") || has("weapons/w_models/"),
         _ => false,
+    }
+}
+
+/// The action items listed: the canteens, the Secret Diary, the ConTracker and the Duck Badge (not the noise makers, the gifts, the
+/// packages, which are action items with no model).
+fn is_action_kept(item: &Item) -> bool {
+    match item.item_class.as_str() {
+        "tf_powerup_bottle" | "tf_wearable_campaign_item" => true,
+        "tf_weapon_spellbook" => item.name == "Secret Diary",
+        _ => item.name == "Duck Badge",
     }
 }
 
@@ -769,7 +815,9 @@ fn drop_duplicate_weapons(weapons: &mut Vec<Item>) {
     }
     let drop: Vec<bool> = weapons
         .iter()
-        .map(|w| (w.quality == "normal" && weapons.iter().any(|v| covered(w, v))) || weapons.iter().any(|v| skin_copy(w, v)))
+        // (and the promotional copies of a weapon, `Promo Neon Annihilator`: the same model under another number)
+        .map(|w| (w.quality == "normal" && weapons.iter().any(|v| covered(w, v))) || weapons.iter().any(|v| skin_copy(w, v))
+            || (w.name.starts_with("Promo ") && weapons.iter().any(|v| v.id != w.id && !v.name.starts_with("Promo ") && v.model == w.model && v.per_class == w.per_class)))
         .collect();
     let mut i = 0;
     weapons.retain(|_| {
@@ -923,7 +971,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
             let has_model = item.model.is_some() || !item.per_class.is_empty() || item.styles.iter().any(|s| s.model.is_some() || !s.per_class.is_empty());
             if wearable && cosmetic_slot && has_model {
                 items.push(item);
-            } else if is_held_weapon(&item) || (wearable && has_model && matches!(item.slot.as_str(), "primary" | "secondary" | "melee")) {
+            } else if is_held_weapon(&item) || (wearable && has_model && matches!(item.slot.as_str(), "primary" | "secondary" | "melee")) || (item.action_item() && (has_model || !item.extra_models.is_empty()) && is_action_kept(&item)) {
                 // (and the weapons that are worn: the Demoman's shields, the Razorback, the Gunboats, the Booties, the Darwin's Danger
                 // Shield: a weapon of their slot, worn whatever is held; see `Item::worn_weapon`)
                 weapons.push(item);

@@ -63,6 +63,8 @@ export interface SceneEntity {
   warPaint?: { kit: number; wear: number; seed: string };
   /** The weapons it has festivized (a Festivizer's lights on them). */
   festive?: number[];
+  /** The styles picked for weapons (by item id: the style's index). */
+  weaponStyles?: Record<string, number>;
   /** The weapons shown as their backpack alone (the weapon held but not drawn). */
   packOnly?: number[];
   /** Flex controller values by name. */
@@ -214,6 +216,7 @@ export function parseScene(text: string): SceneFile {
       ...(e.warPaints && typeof e.warPaints === "object" ? { warPaints: Object.fromEntries(Object.entries(e.warPaints).filter(([id]) => /^\d+$/.test(id)).flatMap(([id, p]) => (warPaintOf(p) ? [[id, warPaintOf(p)!]] : []))) } : {}),
       ...(e.heldByClass && typeof e.heldByClass === "object" ? { heldByClass: Object.fromEntries(Object.entries(e.heldByClass).filter(([, v]) => v === null || isNum(v))) as Record<string, number | null> } : {}),
       ...(Array.isArray(e.festive) && e.festive.every(isNum) && e.festive.length ? { festive: e.festive } : {}),
+      ...(e.weaponStyles && typeof e.weaponStyles === "object" ? { weaponStyles: Object.fromEntries(Object.entries(e.weaponStyles).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...(Array.isArray(e.packOnly) && e.packOnly.every(isNum) && e.packOnly.length ? { packOnly: e.packOnly } : {}),
       inspectOnly: e.inspectOnly === true ? true : undefined,
       bodyTris: e.bodyTris && typeof e.bodyTris === "object" ? Object.fromEntries(Object.entries(e.bodyTris).filter(([, v]) => typeof v === "string")) : undefined,
