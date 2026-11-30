@@ -2305,6 +2305,7 @@ export function createViewTab(els: Els) {
     v.setFlashColor(s.flashColor.toLowerCase() === "#e08a3c" ? accentHex() : s.flashColor);
     v.setSelectionOpacity(s.selectionOpacity);
     v.setCameraSmoothing(s.cameraSmoothing);
+    v.studioLightsOnMap = s.studioLightsOnMap;
     v.cameras.restoreViewOnExit = s.restoreViewportOnCameraExit;
     v.setScrollStrength(s.scrollStrength);
     v.setBehindCamera(s.behindDistance, s.behindHeight, s.behindFov);

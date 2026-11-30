@@ -52,6 +52,7 @@ const TOGGLES: ToggleDef[] = [
   { key: "matchHlmvColors", section: "interface", label: "Match hlmv.exe colours", description: "Turns off the web view's colour management so saturated colours reach the screen unconverted, as hlmv.exe draws them. Removes the orange cast on pure reds on wide-gamut displays; the interface gets a little more saturated.", needsRestart: true },
   { key: "cameraSmoothing", section: "viewport", label: "Camera smoothing", description: "Eases camera movement and navigation-axis transitions. Off: immediate movement.", needsRestart: false },
   { key: "restoreViewportOnCameraExit", section: "viewport", label: "Return to the viewport when leaving a camera", description: "Leaving a camera's view puts the viewport back where it was before you entered it (position, rotation, field of view).", needsRestart: false },
+  { key: "studioLightsOnMap", section: "viewport", label: "Studio lights on maps", description: "With a map loaded, the scene's studio lights (the key, fill and rim of the light rig) light the characters and props too, over the map's own light. Off: everything is lit by the map alone, where it stands, as the game lights its models, so what you add matches the map's own props.", needsRestart: false },
   { key: "screenshotTransparent", section: "viewport", label: "Transparent screenshots", description: "Leaves the background and the ground plane out of screenshots of the free view (the ground shadow keeps its soft edge). A shot through a camera follows that camera's Capture background setting.", needsRestart: false },
 ];
 
@@ -278,7 +279,7 @@ export async function createSettingsUi(root: HTMLElement) {
   const builders: Record<SectionId, () => HTMLElement[]> = {
     general: () => [aboutGroup(), group("", ...toggles("general"))],
     interface: () => [group("Size", scaleRow()), group("Style", templateRow(), fontRow()), createThemeSection(), group("Display", ...toggles("interface"))],
-    viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 2), scrollRow()), group("Follow camera", ...behindRows()), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(2))],
+    viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 2), scrollRow()), group("Follow camera", ...behindRows()), group("Maps", ...toggles("viewport").slice(2, 3)), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(3))],
     hotkeys: () => [createHotkeysSection()],
     rigs: () => [createRigSettings()],
     storage: () => [cacheGroup()],
