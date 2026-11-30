@@ -14,6 +14,11 @@ const SELECTION_MENU_WEAPONS: Record<string, number> = {
 export function weaponForSequence(weapons: readonly ItemInfo[], sequence: string, gameClass: string): ItemInfo | null {
   const name = sequence.toLowerCase();
   if (/^(layer_)?taunt/.test(name)) return null;
+  // the competitive win idle is made for the class's stock primary (the Spy's: his knife)
+  if (name === "competitive_winnerstate_idle") {
+    const slot = gameClass === "spy" ? "melee" : "primary";
+    return weapons.find((w) => w.baseItem && w.slot !== "taunt" && itemUsableBy(w, gameClass) && slotForClass(w, gameClass) === slot) ?? null;
+  }
   if (name.startsWith("selectionmenu_")) {
     const id = SELECTION_MENU_WEAPONS[gameClass];
     return weapons.find((w) => w.id === id && itemUsableBy(w, gameClass)) ?? null;
