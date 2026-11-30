@@ -154,6 +154,8 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     for (const s of info.sequences) {
       // `layer_*` sequences are the overlay copies of the full-body ones (taunt03 / layer_taunt03): hidden as clutter.
       if (s.name.toLowerCase().startsWith("layer_") && s.index !== seq) continue;
+      // (and an unofficial pose set's layer copy)
+      if (s.unofficial && s.name.endsWith(" (layer)") && s.index !== seq) continue;
       if (q && !s.name.toLowerCase().includes(q)) continue;
       // the junk is left out, but the sequence that is playing stays in the list
       if (els.junk.checked && s.index !== seq && isJunkSequence(s.name)) continue;
@@ -162,7 +164,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       // (a pose that is not the game's stands out: an unofficial one, or one the program adds)
       if (s.unofficial || s.special) {
         option.className = s.unofficial ? "unofficial" : "special";
-        option.title = s.special ?? "Unofficial: not in the game (AndyO's revival of the WAR! update's item preview poses)";
+        option.title = s.special ?? (s.note ? `Unofficial: AndyO's poses, one per frame (pick one with the frame slider). ${s.note}` : "Unofficial: not in the game (AndyO's revival of the WAR! update's item preview poses)");
       }
       els.list.add(option);
     }
@@ -325,6 +327,12 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     const actor = getActor();
     if (!actor) return;
     select(actor, cur, Number(els.list.value));
+    // an unofficial pose set is a pose a frame: it waits on its first, for the frame slider, instead of running through them
+    if (cur.info?.sequences.find((s) => s.index === Number(els.list.value))?.note) {
+      actor.playback.playing = false;
+      actor.playback.time = 0;
+      els.play.textContent = "Play";
+    }
     // (a sequence the user picked from the list, not one a weapon or a taunt switched to)
     onPicked(actor, cur.info?.sequences.find((s) => s.index === Number(els.list.value))?.name ?? "");
   };
