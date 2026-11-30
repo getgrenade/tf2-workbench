@@ -1063,7 +1063,8 @@ export class Actor {
       const map = data.bones.map((b) => {
         const name = b.name.toLowerCase();
         // (in the other hand: its weapon bone is the left one, its other weapon bones are its own, not the right hand's)
-        if (leftHand && name.startsWith("weapon_bone")) return name === "weapon_bone" ? classIndex.get("weapon_bone_l") ?? -1 : -1;
+        // (a weapon with a left weapon bone of its own, the Medi Gun's, has both there)
+        if (leftHand && name.startsWith("weapon_bone")) return name === "weapon_bone" || name === "weapon_bone_l" ? classIndex.get("weapon_bone_l") ?? -1 : -1;
         return classIndex.get(name) ?? -1;
       });
       // (a model held at a bone: its roots that no class bone matches follow that bone)

@@ -1735,6 +1735,24 @@ export function createViewTab(els: Els) {
       if (weaponPopFor === weapon.id && !weaponPop?.hidden) closeWeaponPop();
       else openWeaponOptions(weapon, { under: card });
     },
+    otherHand: (weapon) => {
+      // a pose with a weapon in each hand (the Medic's Bonesaw and Medi Gun): one of the other hand's slot goes there, the held one stays
+      const e = selected;
+      if (!e?.leftHeld) return false;
+      const cls = gameClassOf(e.cls);
+      const slot = slotForClass(weapon, cls);
+      if (slot !== slotForClass(e.leftHeld, cls) || (e.held && slotForClass(e.held, cls) === slot)) return false;
+      e.leftHeld = weapon;
+      void applyLoadout(e, e.applied);
+      return true;
+    },
+    otherHeld: () => selected?.leftHeld ?? null,
+    otherHandAway: () => {
+      const e = selected;
+      if (!e) return;
+      e.leftHeld = null;
+      void applyLoadout(e, e.applied);
+    },
     wornChanged: () => {
       const e = selected;
       if (!e) return;

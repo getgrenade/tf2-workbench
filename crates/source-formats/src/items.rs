@@ -1078,6 +1078,8 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     // (the Engineer's toolbox, the builder he carries a building in, is named "PDA" by the game: it is listed by what it is)
     for w in weapons.iter_mut().filter(|w| w.item_class == "tf_weapon_builder" && w.model.as_deref().is_some_and(|m| m.contains("c_toolbox"))) {
         w.display_name = "Toolbox".to_string();
+        // (and a picture of its own, shipped with the program: the game has none)
+        w.image = Some(format!("{BUILTIN_ICON}toolbox"));
     }
     drop_promo_copies(&mut items);
     add_pyroland_looks(&mut items);
