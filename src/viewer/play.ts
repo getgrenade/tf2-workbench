@@ -29,7 +29,7 @@ import {
   stepFeet,
   movementPlaybackRate,
   stepMotion,
-  PLAY_ACTIONS,PLAY_DAMAGE_ACTIONS,type PlayDamageAction,
+  PLAY_ACTIONS,PLAY_DAMAGE_ACTIONS,PLAY_SLOTS,type PlayDamageAction,
   type Locomotion,
   type PlayAction,
   type Motion,
@@ -335,7 +335,7 @@ export class PlayController {
     if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     if (document.getElementById("view")?.hidden) return;
     const code = ev.code;
-    const mine = /^(Key[WASDQERG]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-689]|Escape)$/.test(code);
+    const mine = /^(Key[WASDQERGKLJ]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|Escape)$/.test(code);
     if (!mine || ev.altKey || ev.metaKey) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
@@ -351,6 +351,11 @@ export class PlayController {
     else if (code === "KeyE") this.cycleWeapon(-1);
     else if (code === "KeyR") this.trigger("reload");
     else if (code === "KeyG") { if (this.taunting) this.stopTaunt(); else void this.startTaunt(true); }
+    else if (/^Digit[1-4]$/.test(code)) this.selectSlot(PLAY_SLOTS[Number(code.slice(5)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
+    else if (code === "KeyK" || code === "KeyJ" || code === "KeyL") {
+      const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(3));
+      if (damage) this.damage(damage.id);
+    }
     else if (code.startsWith("Digit")) {
       const damage=PLAY_DAMAGE_ACTIONS.find(a=>a.key===code.slice(5));if(damage){this.damage(damage.id);return;}
       const action = PLAY_ACTIONS.find(a=>a.key===code.slice(5));
@@ -362,6 +367,14 @@ export class PlayController {
     if(!this.running)return;
     if(action==="ragdoll" || action==="explode")this.resetWeaponInput();
     this.host.onDamage?.(action,this.aimDirection());
+  }
+  /** Takes out the weapon of a slot (its number key), when the character has one there. */
+  private selectSlot(slot: PlaySlot) {
+    if (this.host.isDamaged?.() || !this.host.slots().includes(slot) || slot === this.host.heldSlot()) return;
+    this.resetWeaponInput();
+    this.fight = null;
+    this.endTaunt();
+    this.host.switchSlot(slot);
   }
   private cycleWeapon(step: number) {
     if(this.host.isDamaged?.())return;
