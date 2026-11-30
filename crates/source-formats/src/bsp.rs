@@ -2251,6 +2251,8 @@ pub struct MapMaterial {
     pub params: HashMap<String, String>,
     /// `base` and, for a blend (WorldVertexTransition), `base2`; an animated texture's other frames as `base_f<N>` / `bump_f<N>`.
     pub textures: Vec<(String, crate::vtf::Image)>,
+    /// The textures sent as the file keeps them (DXT blocks, see `map_material_compressed`), by slot; not also in `textures`.
+    pub compressed: Vec<(String, crate::vtf::Blocks)>,
     /// Its proxies (an animated texture, a scrolling one: the renderer runs them on its clock).
     pub proxies: Vec<crate::vmt::Proxy>,
 }
@@ -2286,9 +2288,16 @@ pub fn reflects_level_cubemap(vpk: &crate::VpkSet, name: &str) -> bool {
 
 /// A map material, with `level_cubemap` the cubemap its `$envmap env_cubemap` reflects (the one nearest a prop: `maps/<map>/c<x>_<y>_<z>`).
 pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>) -> std::result::Result<MapMaterial, String> {
+    map_material_compressed(vpk, name, max_size, level_cubemap, false)
+}
+
+/// `map_material`, with `compressed`: its DXT textures as the file keeps them (in `compressed`), for a GPU that takes them, instead of
+/// decoded (an animated texture's other frames and the cubemap faces are decoded still).
+pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool) -> std::result::Result<MapMaterial, String> {
     let path = format!("materials/{}.vmt", name.trim_start_matches('/').trim_end_matches(".vmt"));
     let vmt = crate::vmt::load(vpk, &path).map_err(|e| e.to_string())?;
     let mut textures = Vec::new();
+    let mut blocks_out = Vec::new();
     let vtf_of = |tex: &str| {
         let tex = tex.replace('\\', "/").to_ascii_lowercase();
         format!("materials/{}.vtf", tex.trim_start_matches('/').trim_end_matches(".vtf"))
@@ -2314,7 +2323,9 @@ pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubema
         while (info.width.max(info.height) >> mip) > max_size && mip + 1 < info.mip_count {
             mip += 1;
         }
-        if let Ok(img) = crate::vtf::decode(&bytes, mip) {
+        if let Some(blocks) = compressed.then(|| crate::vtf::dxt_blocks(&bytes, mip)).flatten() {
+            blocks_out.push((slot.to_string(), blocks));
+        } else if let Ok(img) = crate::vtf::decode(&bytes, mip) {
             textures.push((slot.to_string(), img));
         }
         // its other frames, when an AnimatedTexture proxy cycles it
@@ -2353,7 +2364,7 @@ pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubema
             if let Some(value) = vmt.get(&v) { params.insert(v, value.to_string()); }
         }
     }
-    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, proxies: vmt.proxies.clone() })
+    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, compressed: blocks_out, proxies: vmt.proxies.clone() })
 }
 
 #[cfg(test)]

@@ -246,6 +246,42 @@ pub fn decode_faces_f32(data: &[u8], mip: u32) -> Result<Vec<(u32, u32, Vec<f32>
         .collect())
 }
 
+/// A texture as the file keeps it, compressed (DXT1, DXT3, DXT5): the blocks of each level, the largest first, as a GPU takes them.
+#[derive(Debug, Clone)]
+pub struct Blocks {
+    pub format: Format,
+    pub width: u32,
+    pub height: u32,
+    pub flags: u32,
+    /// Every level from the first down to 1 x 1.
+    pub levels: Vec<Vec<u8>>,
+}
+
+/// Frame 0 of a DXT texture from `mip` down, its blocks untouched (no decoding: a quarter or an eighth of the bytes of RGBA, and the
+/// levels made). None when a GPU could not take it as it is: another format, a cubemap, a first level whose sides are not multiples of 4,
+/// or levels that stop before 1 x 1.
+pub fn dxt_blocks(data: &[u8], mip: u32) -> Option<Blocks> {
+    let lay = layout(data).ok()?;
+    let fmt = lay.info.format;
+    if !matches!(fmt, Format::Dxt1 | Format::Dxt1OneBitAlpha | Format::Dxt3 | Format::Dxt5) || lay.faces != 1 {
+        return None;
+    }
+    let count = lay.info.mip_count as usize;
+    let mip = (mip as usize).min(count - 1);
+    let dims = |m: usize| ((lay.info.width as usize >> m).max(1), (lay.info.height as usize >> m).max(1));
+    let (w, h) = dims(mip);
+    if w % 4 != 0 || h % 4 != 0 || dims(count - 1) != (1, 1) {
+        return None;
+    }
+    let levels = (mip..count)
+        .map(|m| {
+            let (lw, lh) = dims(m);
+            data.get(lay.mip_offsets[m]..lay.mip_offsets[m] + fmt.image_size(lw, lh)).map(<[u8]>::to_vec)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Blocks { format: fmt, width: w as u32, height: h as u32, flags: lay.info.flags, levels })
+}
+
 pub fn info(data: &[u8]) -> Result<VtfInfo> {
     Ok(layout(data)?.info)
 }

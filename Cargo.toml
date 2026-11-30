@@ -5,6 +5,13 @@ members = ["crates/source-formats", "crates/workbench-core", "src-tauri"]
 [profile.dev.package."*"]
 opt-level = 2
 
+# The game file readers and the work on them (maps, textures, models) optimised in the dev build too: unoptimised, a map loads several
+# times slower. ("*" above is the dependencies only, not the workspace's own crates.)
+[profile.dev.package.source-formats]
+opt-level = 2
+[profile.dev.package.workbench-core]
+opt-level = 2
+
 # The shared build: small and self-contained (build.bat). Slower to compile than the default, but the exe is a fraction of the size.
 [profile.release]
 opt-level = "s"

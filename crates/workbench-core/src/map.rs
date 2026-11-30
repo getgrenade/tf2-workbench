@@ -213,22 +213,32 @@ pub fn map_materials_reflect(state: &AppState, names: &[String]) -> Result<Vec<b
     Ok(names.iter().map(|n| source_formats::bsp::reflects_level_cubemap(&vpk, n)).collect())
 }
 
-pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: Option<&str>) -> Result<Vec<u8>, String> {
+/// A map material for the renderer: a JSON header (shader, parameters, proxies, textures) and the textures' bytes after it. A texture is
+/// RGBA (`offset`), or with `compressed` a DXT one as the file keeps it (`format` dxt1 / dxt3 / dxt5, and `levels`: each level's
+/// `offset` and `size`, the largest first, down to 1 x 1).
+pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool) -> Result<Vec<u8>, String> {
     let vpk = state.vpk()?;
-    let m = source_formats::bsp::map_material(&vpk, name, max_size.clamp(16, 4096), level_cubemap)?;
+    let m = source_formats::bsp::map_material_compressed(&vpk, name, max_size.clamp(16, 4096), level_cubemap, compressed)?;
     let mut blob = Vec::new();
-    let textures: Vec<_> = m
+    let mut put = |bytes: &[u8]| {
+        let offset = blob.len();
+        blob.extend_from_slice(bytes);
+        while blob.len() % 4 != 0 {
+            blob.push(0);
+        }
+        offset
+    };
+    let mut textures: Vec<_> = m
         .textures
         .iter()
-        .map(|(slot, img)| {
-            let offset = blob.len();
-            blob.extend_from_slice(&img.rgba);
-            while blob.len() % 4 != 0 {
-                blob.push(0);
-            }
-            json!({ "slot": slot, "width": img.width, "height": img.height, "offset": offset })
-        })
+        .map(|(slot, img)| json!({ "slot": slot, "width": img.width, "height": img.height, "offset": put(&img.rgba) }))
         .collect();
+    use source_formats::vtf::Format;
+    for (slot, b) in &m.compressed {
+        let format = match b.format { Format::Dxt3 => "dxt3", Format::Dxt5 => "dxt5", _ => "dxt1" };
+        let levels: Vec<_> = b.levels.iter().map(|l| json!({ "offset": put(l), "size": l.len() })).collect();
+        textures.push(json!({ "slot": slot, "width": b.width, "height": b.height, "format": format, "levels": levels }));
+    }
     let proxies: Vec<_> = m.proxies.iter().map(|p| json!({ "name": p.name, "params": p.params })).collect();
     let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies })).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(8 + header.len() + blob.len());

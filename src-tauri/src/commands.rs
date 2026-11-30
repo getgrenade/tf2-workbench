@@ -235,8 +235,8 @@ pub async fn load_map_model(state: State<'_, AppState>, path: String) -> Result<
 /// A map material: its shader, parameters and base textures no bigger than `max_size`.
 #[tauri::command]
 /// `level_cubemap`: the cubemap its `$envmap env_cubemap` reflects (a prop's nearest).
-pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32, level_cubemap: Option<String>) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size, level_cubemap.as_deref())?))
+pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32, level_cubemap: Option<String>, compressed: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size, level_cubemap.as_deref(), compressed.unwrap_or(false))?))
 }
 
 /// Which of these map materials reflect the cubemap of the level (env_cubemap).

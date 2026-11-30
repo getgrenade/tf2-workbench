@@ -336,7 +336,8 @@ export const mapSounds = (name: string) => invoke<MapSoundsJson>("map_sounds", {
 export const loadMapPropLight = (map: string, path: string, indices: number[], skins: number[]) => invoke<ArrayBuffer>("load_map_prop_light", { map, path, indices, skins });
 /** A map material's shader, parameters and base textures no bigger than `maxSize` (binary; see mapScene.ts). */
 /** `levelCubemap`: the cubemap its `$envmap env_cubemap` reflects (`maps/<map>/c<x>_<y>_<z>`: a prop's nearest). */
-export const loadMapMaterial = (name: string, maxSize: number, levelCubemap?: string) => invoke<ArrayBuffer>("load_map_material", { name, maxSize, levelCubemap: levelCubemap ?? null });
+/** A map material and its textures (`compressed`: its DXT ones as the files keep them, for a GPU that takes them). */
+export const loadMapMaterial = (name: string, maxSize: number, levelCubemap?: string, compressed = false) => invoke<ArrayBuffer>("load_map_material", { name, maxSize, levelCubemap: levelCubemap ?? null, compressed });
 /** Which of these map materials reflect "the cubemap of the level" (env_cubemap). */
 export const mapMaterialsReflect = (names: string[]) => invoke<boolean[]>("map_materials_reflect", { names });
 /** Mounts the files a map packs (`tf/maps/<map>.bsp`), for the models only a map has. */
