@@ -4,7 +4,8 @@ import { clearTauntCache, openReleasePage, tauntCachePath } from "./api";
 import { appVersion, checkForUpdates, RELEASES_PAGE } from "./updates";
 import { loadSettings, onSettingsChange, settings as currentSettings, updateSetting, updateSettings } from "./settingsStore";
 import { DEFAULT_ACCENT, DEFAULT_BASE, normaliseAccent, normaliseBase } from "./theme";
-import { UI_FONTS } from "./uiFont";
+import { SYSTEM_FONT, UI_FONTS } from "./uiFont";
+import { listSystemFonts } from "./api";
 import { templateSettings, UI_TEMPLATES } from "./uiTemplate";
 import { createHotkeysSection } from "./hotkeysUi";
 import { createRigSettings } from "./rig/rigSettings";
@@ -176,13 +177,34 @@ export async function createSettingsUi(root: HTMLElement) {
   function fontRow(): HTMLElement {
     const select = document.createElement("select");
     for (const f of UI_FONTS) select.add(new Option(f.label, f.id));
-    const sync = () => { select.value = UI_FONTS.some((f) => f.id === currentSettings().uiFont) ? currentSettings().uiFont : ""; };
+    // then every font installed on the computer, each shown in itself
+    const installed = document.createElement("optgroup");
+    installed.label = "Installed fonts";
+    select.append(installed);
+    const sync = () => {
+      const id = currentSettings().uiFont;
+      if (id.startsWith(SYSTEM_FONT) && ![...select.options].some((o) => o.value === id)) {
+        // (one picked before the list is in, or no longer installed: it stays listed)
+        const o = new Option(id.slice(SYSTEM_FONT.length), id);
+        installed.prepend(o);
+      }
+      select.value = [...select.options].some((o) => o.value === id) ? id : "";
+    };
+    void listSystemFonts().then((families) => {
+      for (const family of families) {
+        if ([...installed.children].some((o) => (o as HTMLOptionElement).value === SYSTEM_FONT + family)) continue;
+        const o = new Option(family, SYSTEM_FONT + family);
+        o.style.fontFamily = `"${family.replace(/["\\]/g, "")}"`;
+        installed.append(o);
+      }
+      sync();
+    }).catch(() => {});
     select.onchange = async () => {
       settings = { ...settings, uiFont: select.value };
       try { await updateSetting("uiFont", select.value); } catch (e) { failed(e); }
     };
     onSettingsChange(sync); sync();
-    return row("Font", "The fonts the interface is drawn in: its own, or Team Fortress 2's as the game uses them (TF2 Build for titles and buttons, TF2 Secondary for the rest), read from your game files.", select);
+    return row("Font", "The fonts the interface is drawn in: its own, Team Fortress 2's as the game uses them (TF2 Build for titles and buttons, TF2 Secondary for the rest, read from your game files), or any font installed on your computer.", select);
   }
 
   function templateRow(): HTMLElement {
