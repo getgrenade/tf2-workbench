@@ -47,9 +47,34 @@ export interface PaintChartOpts {
   cellAspect: number;
   /** Only the cosmetic is drawn, not the parts of the character the Inspect view shows with it (the head, say). */
   cosmeticOnly: boolean;
+  /** Each picture fades out toward its edges over this share of its size (0 or absent: none). */
+  fade?: number;
 }
 
 /** One cell of the paint chart: the paint (null = unpainted) and the skin family it is shown in (0 RED, 1 BLU). */
+/**
+ * Fades each cell of a chart picture out toward its edges over `fade` of its smaller side (smoothly): to nothing on a transparent
+ * picture, to the background colour on one with a background.
+ */
+export function fadeCells(px: Uint8ClampedArray, width: number, rects: { x: number; y: number; w: number; h: number }[], fade: number, background: number | null) {
+  const br = background === null ? 0 : (background >> 16) & 255, bgG = background === null ? 0 : (background >> 8) & 255, bb = background === null ? 0 : background & 255;
+  for (const r of rects) {
+    const x0 = Math.max(0, Math.round(r.x)), y0 = Math.max(0, Math.round(r.y)), x1 = Math.min(width, Math.round(r.x + r.w)), y1 = Math.round(r.y + r.h);
+    const band = Math.max(1, fade * Math.min(r.w, r.h));
+    for (let y = y0; y < y1; y++) {
+      const dy = Math.min(y + 0.5 - r.y, r.y + r.h - y - 0.5);
+      for (let x = x0; x < x1; x++) {
+        const d = Math.min(dy, x + 0.5 - r.x, r.x + r.w - x - 0.5);
+        if (d >= band) continue;
+        const t = Math.max(0, d / band), f = t * t * (3 - 2 * t);
+        const i = (y * width + x) * 4;
+        if (background === null) px[i + 3] = px[i + 3] * f;
+        else { px[i] = br + (px[i] - br) * f; px[i + 1] = bgG + (px[i + 1] - bgG) * f; px[i + 2] = bb + (px[i + 2] - bb) * f; }
+      }
+    }
+  }
+}
+
 export interface PaintChartCell {
   paint: [number, number, number] | null;
   skin: number;
@@ -526,6 +551,7 @@ export class Viewer {
     // WebGL rows run bottom to top
     const out = new Uint8ClampedArray(w * h * 4);
     for (let y = 0; y < h; y++) out.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    if (opts.fade && opts.fade > 0) fadeCells(out, w, layout.rects.slice(0, cells.length).map((r) => ({ x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k })), opts.fade, opts.background);
     return new ImageData(out, w, h);
   }
 

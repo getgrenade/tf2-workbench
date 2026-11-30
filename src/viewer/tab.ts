@@ -8240,7 +8240,7 @@ export function createViewTab(els: Els) {
     const W = 1920, H = 1080;
     const unpainted = o.unpainted === "both" ? "both" : o.unpainted === true || o.unpainted === "red";
     const cells = (await paintCells(e, worn, unpainted, o.teams)).filter((c) => !o.removed.includes(c.label));
-    const opts: PaintChartOpts = { cols: o.cols, gapX: o.gapX, gapY: o.gapY, padding: o.padding, align: o.align, background: null, width: W, height: H, cellAspect: o.cellAspect, cosmeticOnly: o.cosmeticOnly };
+    const opts: PaintChartOpts = { cols: o.cols, gapX: o.gapX, gapY: o.gapY, padding: o.padding, align: o.align, background: null, width: W, height: H, cellAspect: o.cellAspect, cosmeticOnly: o.cosmeticOnly, fade: o.fade };
     // laid out at the picture's size, rendered at `resolution` times it (the layer draws it at the same size, sharper)
     const res = spec.resolution ?? 1;
     const RW = Math.round(W * res), RH = Math.round(H * res);
@@ -8278,12 +8278,63 @@ export function createViewTab(els: Els) {
     if (!item) throw new Error("the promo has no such item");
     const e = await roleEntity(spec);
     const regions = defaultBodyGroupsFor(e.cls, item.equipRegions);
-    const dress = JSON.stringify([[[item.id, null, spec.style]], null, regions]);
+    const dress = JSON.stringify([[[item.id, null, spec.style]], null, regions, spec.hiddenRegions ?? null, spec.bodyTris ?? null, spec.itemTris ?? null]);
     if (promo().dressed.get(spec.role) !== dress) {
-      await promoDress(e, [{ item, paint: null, style: spec.style }], null, regions, 0); // a chart is of RED (its cells say which team)
+      await promoDress(e, [{ item, paint: null, style: spec.style }], null, regions, 0, spec.hiddenRegions); // a chart is of RED (its cells say which team)
+      // the triangles hidden by hand in 3D (Edit in 3D), of the wearer and of the item
+      e.actor.setHandMaskState(spec.bodyTris);
+      e.actor.setItemMaskState(spec.itemTris);
       promo().dressed.set(spec.role, dress);
     }
     return e;
+  }
+
+  /** A paint chart's item open in the 3D view, to hide parts of it or of its wearer (box, lasso, brush, body parts); null when none is. */
+  let chartEditing: { spec: ChartSpec; e: Entity; bar: HTMLElement; done: (set: boolean) => void } | null = null;
+  function editChartIn3D(spec: ChartSpec): Promise<boolean> {
+    return inPromoScene(async () => {
+      const e = await dressForChart(spec);
+      if (activeTab) showPromoTab(activeTab);
+      syncStaleUi();
+      const v = ensureViewer();
+      selectEntity(e);
+      v.select(e.actor);
+      restoreUi(e);
+      renderEntities();
+      return e;
+    }).then((e) => new Promise<boolean>((resolve) => {
+      const bar = document.createElement("div");
+      bar.className = "promoEditBar";
+      bar.innerHTML = `<span class="promoEditNote">Paint chart: hide parts of the item or its wearer.</span><button class="promoEditCancel">Cancel</button><button class="primary promoEditDone">Back to the promo board</button>`;
+      document.getElementById("canvasWrap")?.appendChild(bar);
+      chartEditing = { spec, e, bar, done: resolve };
+      (bar.querySelector(".promoEditDone") as HTMLButtonElement).onclick = () => finishChartEdit(true);
+      (bar.querySelector(".promoEditCancel") as HTMLButtonElement).onclick = () => finishChartEdit(false);
+      hideBoardTab();
+      void nextFrames().then(() => {
+        const v = ensureViewer();
+        const cam = v.framingCamera([e.actor], new THREE.Vector3(...aimDirection(spec)), v.camera.aspect, spec.fill, PROMO_FOV, undefined, chartBounds(e, spec));
+        const target = slideCamera(cam, v.camera.aspect, PROMO_FOV, spec);
+        v.restoreCamera(cam.position.toArray() as [number, number, number], target.toArray() as [number, number, number]);
+      });
+    }));
+  }
+  function finishChartEdit(set: boolean, backToBoard = true) {
+    const ed = chartEditing;
+    if (!ed) return;
+    chartEditing = null;
+    ed.bar.remove();
+    const { spec, e } = ed;
+    if (set && entities.includes(e)) {
+      const item = e.items.loadout.find((x) => x.item.id === spec.item)?.item;
+      spec.bodyTris = e.actor.handMaskState;
+      spec.itemTris = e.actor.itemMaskState;
+      spec.hiddenRegions = hiddenRegionsOf(e, item ? defaultBodyGroupsFor(e.cls, item.equipRegions) : null);
+    }
+    promo().dressed.delete(spec.role); // dressed again from the spec when the chart is taken
+    hidePromoTab(promo().roles.get(spec.role));
+    if (backToBoard && session?.board) showBoardTab(session.board);
+    ed.done(set);
   }
 
   /** One thing at a time in the promo scene (a shot taken, a look through a camera): they dress its characters and move the view. */
@@ -8560,7 +8611,7 @@ export function createViewTab(els: Els) {
         return { name: key, count: bp.models.length, byItems: byItems === undefined ? null : byItems };
       });
     }),
-    editIn3D: (l) => (l.shot ? editShotIn3D(l.shot) : Promise.resolve(false)),
+    editIn3D: (l) => (l.shot ? editShotIn3D(l.shot) : l.chart ? editChartIn3D(l.chart) : Promise.resolve(false)),
     paints: async () => (await loadItemDb()).paints.map((p) => ({ id: p.id, name: p.displayName })),
     itemName: async (id) => {
       const db = await loadItemDb();
@@ -9439,6 +9490,7 @@ export function createViewTab(els: Els) {
   /** Play and pose modes do not carry over between scenes: a pose in progress is held as a custom pose before the scene is stored. */
   function settleForSwitch() {
     if (promoEditing) finishShotEdit(false, false); // a promo shot edited in 3D is of this scene: the edit is dropped (the board stays as it was)
+    if (chartEditing) finishChartEdit(false, false);
     closePaintChart(); // the chart is of a cosmetic of this scene
     rolledExtras = []; // the characters a roll added are this scene's
     stopVoices();
