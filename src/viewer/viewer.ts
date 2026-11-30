@@ -35,7 +35,7 @@ import { layoutChart } from "./chartLayout";
 /** A key (or a mouse button: LMB, RMB) that does something now with the transform tools, as Blender's status bar lists them; `on` while held. */
 export interface TransformHint { keys: string[]; label: string; on?: boolean; before?: string }
 
-const _vmTurn = new THREE.Matrix4();
+const _vmTurn = new THREE.Matrix4(), _bobM = new THREE.Matrix4(), _bobE = new THREE.Euler(), _bobUp = new THREE.Vector3(), _bobQ = new THREE.Quaternion();
 
 export interface PaintChartOpts {
   cols: number;
@@ -1179,6 +1179,29 @@ void main() {
   }
   /** The followed character in first person, whose eyes the viewmodel is at (null: none). */
   get firstPersonActor(): Actor | null { return this.followed?.mode === "first" ? this.followed.actor : null; }
+  private bobTime = 0;
+  /**
+   * The viewmodel's walking bob, as TF2's weapons make it (CTFWeaponBase::CalcViewmodelBob, the HL2 one: a cycle of 0.45 s at full speed,
+   * half of it up, the bob growing with the speed up to 320; AddViewmodelBob: 40% of it forward, 10% up, rolled, pitched and turned by it
+   * and slid sideways by the lateral bob). In the view's space.
+   */
+  private viewmodelBob(dt: number, speed: number): THREE.Matrix4 {
+    const CYCLE = 0.45, UP = 0.5;
+    speed = THREE.MathUtils.clamp(speed, 0, 320);
+    this.bobTime += dt * (speed / 320);
+    const t = this.bobTime;
+    const phase = (c: number) => (c < UP ? (Math.PI * c) / UP : Math.PI + (Math.PI * (c - UP)) / (1 - UP));
+    const v0 = speed * 0.005;
+    const vertical = THREE.MathUtils.clamp(v0 * 0.3 + v0 * 0.7 * Math.sin(phase((t - Math.trunc(t / CYCLE) * CYCLE) / CYCLE)), -7, 4);
+    // (the game's lateral cycle, its operator precedence and all: t - (int)(t / max * 2) * max * 2, over max * 2)
+    const lateral = THREE.MathUtils.clamp(v0 * 0.3 + v0 * 0.7 * Math.sin(phase((t - Math.trunc((t / CYCLE) * 2) * CYCLE * 2) / (CYCLE * 2))), -7, 4);
+    // the world's up in the view's space
+    const up = _bobUp.set(0, 1, 0).applyQuaternion(_bobQ.copy(this.camera.quaternion).invert());
+    const deg = Math.PI / 180;
+    _bobM.makeRotationFromEuler(_bobE.set(vertical * 0.4 * deg, -lateral * 0.3 * deg, -vertical * 0.5 * deg, "YXZ"));
+    _bobM.setPosition(lateral * 0.2 + up.x * vertical * 0.1, up.y * vertical * 0.1, -vertical * 0.4 + up.z * vertical * 0.1);
+    return _bobM;
+  }
   /** Whether the viewmodel shows now (in first person, with the hands on). */
   viewmodelShown = false;
   /** The viewmodel came into the view or left it (the animation panel goes over to it, or back). */
@@ -1195,8 +1218,10 @@ void main() {
     // drawn with the view's lens, made to look as it would through its own (narrower) one: squeezed across the view by as much
     const vertical = (deg: number) => 2 * Math.atan(Math.tan((deg * Math.PI) / 360) * 0.75);
     const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan(vertical(this.viewmodelFov) / 2);
+    // the bob of walking (CTFWeaponBase::CalcViewmodelBob / AddViewmodelBob)
+    const bob = this.viewmodelBob(dt, this.firstPersonActor!.liveSpeed);
     // (the model's forward is the view's -z, its left the view's -x: half a turn about the vertical)
-    a.rootOverride!.copy(this.camera.matrixWorld).multiply(_vmTurn.makeScale(-k, k, -1));
+    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k, k, -1));
     a.step(dt);
     a.poseBones();
     const pb = a.playback;
@@ -4115,10 +4140,12 @@ void main() {
       // view height (VEC_DUCK_VIEW crouched, the view going down and up as the game's does), still as the body breathes and walks
       f.at.copy(f.actor.offset);
       let eye: THREE.Vector3;
+      // (in Play mode the place the movement has reached, not the pose shown, which comes back unevenly: the view stays smooth)
+      const feet = f.actor.livePlace ?? f.actor.offset;
       if (f.actor.viewHeight !== null) {
         const want = f.actor.crouched ? 45 : f.actor.viewHeight;
         f.eyeHeight = f.eyeHeight === undefined ? want : f.eyeHeight + (want - f.eyeHeight) * (1 - Math.exp(-dt / 0.06));
-        eye = f.actor.offset.clone().add(new THREE.Vector3(0, f.eyeHeight * f.actor.scale.y, 0));
+        eye = feet.clone().add(new THREE.Vector3(0, f.eyeHeight * f.actor.scale.y, 0));
       } else eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
       const aim = f.actor.aimView;
       const yaw = aim?.yaw ?? f.actor.yaw;

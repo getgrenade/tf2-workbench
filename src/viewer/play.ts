@@ -316,6 +316,8 @@ export class PlayController {
     if(!this.host.isDamaged?.())this.host.actor.endLive();
     this.host.actor.setTilt(this.startTilt.pitch, this.startTilt.roll);
     this.host.actor.aimView = null;
+    this.host.actor.livePlace = null;
+    this.host.actor.liveSpeed = 0;
     this.host.actor.crouched = false;
     this.host.setHeldHidden?.(false);
     this.host.actor.setHandLock(null);
@@ -833,6 +835,8 @@ export class PlayController {
     if (this.taunting || !this.shown.length) this.host.actor.setPlacement(place.x, place.y, place.z, place.yaw);
     // (where it aims, at once: what the first-person camera looks along)
     this.host.actor.aimView = { yaw: m.yaw, pitch: m.pitch };
+    (this.host.actor.livePlace ??= new THREE.Vector3()).set(place.x, place.y, place.z);
+    this.host.actor.liveSpeed = Math.hypot(m.vx, m.vz);
     this.host.actor.crouched = m.crouching;
     this.host.onFrame?.(o.x + m.x, o.z + m.z, m.yaw);
 

@@ -453,7 +453,7 @@ export class Actor {
     this.helperGroup = new THREE.Group();
     this.modelGroup.add(this.classGroup, this.cosmeticGroup, this.helperGroup);
     this.ctx.scene.add(this.modelGroup);
-    this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
+    this.syncHidden();
     this.bindBounds.makeEmpty();
     this.buildClassMeshes();
     this.posedTime = NaN;
@@ -1971,6 +1971,10 @@ export class Actor {
   setFirstPersonHidden(hidden: boolean) { if (this.firstPersonHidden !== hidden) { this.firstPersonHidden = hidden; this.syncHidden(); } }
   /** Where a player steered in Play mode aims (its view: yaw as the character's, pitch in degrees, up positive); null when not steered. */
   aimView: { yaw: number; pitch: number } | null = null;
+  /** Where Play mode has the player now, ahead of the pose shown (the first-person camera follows this, smooth as the movement); null: not played. */
+  livePlace: THREE.Vector3 | null = null;
+  /** How fast the player moves across the ground (units / s), for the viewmodel's bob. */
+  liveSpeed = 0;
   /** How high a class's eyes are over its feet in the game (the first-person camera's height, standing); null: not a class (its face is used). */
   viewHeight: number | null = null;
   /** Crouched (Play mode): the first-person camera is at the crouched eye height. */
@@ -1985,7 +1989,10 @@ export class Actor {
   private tauntBodyHidden = false;
   private syncHidden() {
     const hidden = this.reactionHidden || this.listHidden || this.firstPersonHidden;
-    if (this.modelGroup) this.modelGroup.visible = !hidden && !this.tauntBodyHidden;
+    // (seen from its own eyes the body and what it wears are not drawn, but its weapon's effects are: the muzzle flash, the flames,
+    // the smoke; they hang under the model's group. A taunt's invisibility hides it all.)
+    if (this.modelGroup) this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
+    for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden;
     if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver;
     this.changed = true;
   }
