@@ -21,6 +21,7 @@ fn action_items_and_their_styles() {
     assert_eq!(by(489).styles.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Empty", "Critical Hits", "Ubercharge", "Refill Ammo", "Building Upgrade", "Teleport to Spawn"]);
     assert_eq!(by(5869).styles.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Default", "Bronze", "Silver", "Gold"]);
     assert_eq!(by(813).styles.iter().map(|s| s.held_body).collect::<Vec<_>>(), [Some(0), Some(1)]);
+    assert_eq!((by(28).display_name.as_str(), by(28).slot.as_str()), ("Toolbox", "building"));
     assert!(db.weapons.iter().all(|w| w.id != 834), "the Promo Neon Annihilator is the Neon Annihilator");
     for id in [30015, 30535] { assert_eq!(by(id).styles.iter().map(|s| (s.name.as_str(), s.skin_red, s.skin_blu)).collect::<Vec<_>>(), [("Default", Some(0), Some(0)), ("Charged", Some(1), Some(1))]); }
     // the promotional copies of cosmetics are left out: one Fear Monger, one Firefly, one Pyrovision Goggles

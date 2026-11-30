@@ -1075,6 +1075,10 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     }
 
     drop_duplicate_weapons(&mut weapons);
+    // (the Engineer's toolbox, the builder he carries a building in, is named "PDA" by the game: it is listed by what it is)
+    for w in weapons.iter_mut().filter(|w| w.item_class == "tf_weapon_builder" && w.model.as_deref().is_some_and(|m| m.contains("c_toolbox"))) {
+        w.display_name = "Toolbox".to_string();
+    }
     drop_promo_copies(&mut items);
     add_pyroland_looks(&mut items);
 
