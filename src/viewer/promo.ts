@@ -135,6 +135,9 @@ export interface ShotAim {
    * the shot comes out the same each time it is taken. Absent: as they happen to be.
    */
   particles?: { seed: number; time: number };
+  /** The unusual effects it was given (in 3D): its hat's and its taunt's, and its weapons' by weapon id. Absent: none. */
+  unusuals?: Record<string, unknown>;
+  weaponUnusuals?: Record<string, number>;
   /**
    * Auto framing off: the camera keeps this framing (where it looks, from how far, at what zoom) and only goes round it as it is turned,
    * not fitted to the subject again each time the shot is taken. Absent: fitted every time.

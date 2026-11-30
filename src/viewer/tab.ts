@@ -7579,6 +7579,9 @@ export function createViewTab(els: Els) {
       const wp = spec.warPaint;
       e.warPaints = wp ? new Map([[wp.weapon, { kit: wp.kit, wear: wp.wear, seed: wp.seed }]]) : undefined;
       e.festive = spec.festive !== undefined ? new Set([spec.festive]) : undefined; // (and its festive lights)
+      // its unusual effects (as given in 3D): put on with what it wears
+      e.unusuals = spec.unusuals ? parseUnusualSettings(spec.unusuals) : blankUnusuals();
+      e.weaponUnusuals = spec.weaponUnusuals ? new Map(Object.entries(spec.weaponUnusuals).map(([id, v]) => [Number(id), v])) : undefined;
       await promoDress(e, loadout, spec.weapon !== null ? byId.get(spec.weapon) ?? null : null, shotRegions(spec), teamOf(spec), spec.hiddenRegions);
       await refreshWarPaint(e);
       // the triangles hidden by hand in 3D, of the body and of what it wears; a Spy's smoke as it was set there
@@ -7672,7 +7675,7 @@ export function createViewTab(els: Els) {
   const teamOf = (spec: ShotSpec) => spec.team ?? (spec.role === 1 ? 1 : 0);
   /** What a shot's character wears, holds, its team and how it stands, as a key (the character is dressed again only when it changes). */
   const dressKey = (spec: ShotSpec) =>
-    JSON.stringify([spec.cls ?? null, spec.loadout.map((x) => [x.item, x.paint, x.style, !!x.hidden, x.pose ?? null]), spec.weapon, !!spec.weaponHidden, spec.warPaint ?? null, spec.festive ?? null, shotRegions(spec), spec.hiddenRegions ?? null, spec.bodyTris ?? null, spec.itemTris ?? null, spec.cig ?? null, spec.bodygroups ?? null, teamOf(spec), spec.pose ? spec.pose.quat.slice(0, 64).map((q) => Math.round(q * 1e4)) : null, spec.flex ?? null]);
+    JSON.stringify([spec.cls ?? null, spec.loadout.map((x) => [x.item, x.paint, x.style, !!x.hidden, x.pose ?? null]), spec.weapon, !!spec.weaponHidden, spec.warPaint ?? null, spec.festive ?? null, shotRegions(spec), spec.hiddenRegions ?? null, spec.bodyTris ?? null, spec.itemTris ?? null, spec.unusuals ?? null, spec.weaponUnusuals ?? null, spec.cig ?? null, spec.bodygroups ?? null, teamOf(spec), spec.pose ? spec.pose.quat.slice(0, 64).map((q) => Math.round(q * 1e4)) : null, spec.flex ?? null]);
 
   /**
    * Gives a shot a random pose, as the random loadouts do: a taunt (held) or an animation, half the time each, stopped on a frame where
@@ -8223,6 +8226,10 @@ export function createViewTab(els: Els) {
     part.team = e.team;
     part.cls = e.cls === promo().cls ? undefined : e.cls; // a class picked in 3D
     part.bodygroups = e.bodyManual.size ? Object.fromEntries(e.bodyManual) : undefined;
+    // the unusual effects given to it (a hat's, a taunt's, a weapon's), kept with the shot
+    const u = e.unusuals;
+    part.unusuals = u.silver || u.arctic || u.hatEffect || u.tauntEffect ? { ...u } : undefined;
+    part.weaponUnusuals = e.weaponUnusuals?.size ? Object.fromEntries(e.weaponUnusuals) : undefined;
     part.hiddenRegions = hiddenRegionsOf(e, part.regions);
     keepHandMade(part, e);
     // the pose it shows now: a custom one, or the frame of what it plays (and that, as its source: the board's Pose list and timeline)
