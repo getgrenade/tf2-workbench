@@ -1476,8 +1476,11 @@ export function createViewTab(els: Els) {
   /** Gives the held weapon its war paint's skin (made when it changed), or its own texture back. */
   async function refreshWarPaint(e: Entity) {
     const key = warPaintKey(e);
+    // (the first-person hands' weapon wears it too)
+    const vmToo = (tex: THREE.Texture | null) => { if (viewer?.viewmodelShown && viewer.firstPersonActor === e.actor) viewer.viewmodelActor().setHeldSkin(tex); };
     if ((e.warPaintSkin?.key ?? null) === key) {
       e.actor.setHeldSkin(e.warPaintSkin?.tex ?? null);
+      vmToo(e.warPaintSkin?.tex ?? null);
       return;
     }
     const mine = (e.warPaintToken = (e.warPaintToken ?? 0) + 1);
@@ -1498,6 +1501,7 @@ export function createViewTab(els: Els) {
     const old = e.warPaintSkin;
     e.warPaintSkin = key && tex ? { key, tex } : null;
     e.actor.setHeldSkin(tex);
+    vmToo(tex);
     if (old) {
       viewer?.mats.forgetSkin(old.tex);
       (old.tex.userData.dispose as (() => void) | undefined)?.();
@@ -1697,6 +1701,8 @@ export function createViewTab(els: Els) {
       }
       if (token !== vm.token) return;
       actor.setCosmetics(list);
+      // its war paint, as on the character
+      actor.setHeldSkin(held && e.warPaintSkin && e.warPaintSkin.key === warPaintKey(e) ? e.warPaintSkin.tex : null);
       vm.info = info;
       vm.hands = hands;
       // the hands' sequences in the Animation panel's state of their own; the weapon drawn
