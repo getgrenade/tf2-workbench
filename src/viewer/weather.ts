@@ -16,9 +16,11 @@ export interface WeatherState {
   /** The wind, in units a second, and where it blows to (degrees round the vertical). */
   wind: number;
   windAngle: number;
+  /** How big the drops and flakes are drawn, 1 being the game's size (its streaks are thin: bigger reads better from afar). */
+  scale: number;
 }
 
-export const DEFAULT_WEATHER: WeatherState = { kind: "none", density: 1, wind: 0, windAngle: 0 };
+export const DEFAULT_WEATHER: WeatherState = { kind: "none", density: 1, wind: 0, windAngle: 0, scale: 1 };
 
 export function parseWeather(raw: unknown): WeatherState | undefined {
   const v = raw as Partial<WeatherState> | null;
@@ -29,6 +31,7 @@ export function parseWeather(raw: unknown): WeatherState | undefined {
     density: n(v.density, 1, 0.05, 4),
     wind: n(v.wind, 0, 0, 400),
     windAngle: n(v.windAngle, 0, 0, 360),
+    scale: n(v.scale, 1, 0.25, 10),
   };
 }
 
@@ -166,10 +169,10 @@ export class Precipitation {
         const cx = 28 * Math.cos(t), cz = 28 * Math.sin(t);
         sx += cx; sz += cz; dx += cx; dz += cz;
       }
-      const scale = STREAK_TIME * k.ramp;
+      const scale = STREAK_TIME * k.ramp * s.scale;
       start[j] = sx; start[j + 1] = sy; start[j + 2] = sz;
       delta[j] = dx * scale; delta[j + 1] = dy * scale; delta[j + 2] = dz * scale;
-      width[i] = k.width;
+      width[i] = k.width * s.scale;
     }
     const geo = this.mesh.geometry;
     geo.instanceCount = d.count;
