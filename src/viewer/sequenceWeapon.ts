@@ -1,5 +1,10 @@
 import { itemUsableBy, slotForClass, type ItemInfo } from "./payload";
 
+/** The weapon each class holds in its class select menu animations (selectionMenu_...): the one of its picture there. */
+const SELECTION_MENU_WEAPONS: Record<string, number> = {
+  scout: 200, soldier: 205, pyro: 208, demoman: 206, heavy: 202, engineer: 197, medic: 211, sniper: 201, spy: 194,
+};
+
 /**
  * The weapon a class plays a sequence with, by the sequence's name: the animation set a weapon uses (its `anim_slot`, else its loadout
  * slot) is the end of the names of the sequences it plays (stand_PRIMARY, run_MELEE_ALLCLASS, crouch_ITEM1, competitive_winnerstate_
@@ -9,6 +14,10 @@ import { itemUsableBy, slotForClass, type ItemInfo } from "./payload";
 export function weaponForSequence(weapons: readonly ItemInfo[], sequence: string, gameClass: string): ItemInfo | null {
   const name = sequence.toLowerCase();
   if (/^(layer_)?taunt/.test(name)) return null;
+  if (name.startsWith("selectionmenu_")) {
+    const id = SELECTION_MENU_WEAPONS[gameClass];
+    return weapons.find((w) => w.id === id && itemUsableBy(w, gameClass)) ?? null;
+  }
   let best: { w: ItemInfo; len: number } | null = null;
   for (const w of weapons) {
     if (w.slot === "taunt" || w.workshop || !itemUsableBy(w, gameClass)) continue;

@@ -35,3 +35,8 @@ test("the Spy's sapper plays SAPPER; taunts and idles hold nothing", () => {
   assert.equal(weaponForSequence(weapons, "taunt_primary_fire", "pyro"), null);
   assert.equal(weaponForSequence(weapons, "competitive_winnerstate_idle", "pyro"), null);
 });
+
+test("the class select menu's animations are played with the weapon of the class's picture there", () => {
+  const list = [weapon(9, "Shotgun", "primary", "", ["engineer"], true), weapon(197, "Wrench", "melee", "", ["engineer"], true)];
+  assert.equal(weaponForSequence(list, "SelectionMenu_Idle", "engineer")?.displayName, "Wrench");
+});

@@ -430,6 +430,8 @@ interface Entity {
   autoWorn?: Set<number>;
   /** What a pose holds in the other hand (the Engineer's toolbox besides his wrench): put away when another sequence is picked. */
   leftHeld?: ItemInfo | null;
+  /** The revolver is drawn as its old world model (the Spy's website and main menu poses: see applyLoadout). */
+  oldRevolver?: boolean;
   /** The weapon held before a taunt was picked (the one a taunt that takes out a weapon of its slot uses: tauntWeaponFor). */
   weaponBeforeTaunt?: ItemInfo | null;
   /** The held weapon is held but not drawn (a promo shot's Models: see ShotSpec.weaponHidden). */
@@ -832,7 +834,8 @@ export function createViewTab(els: Els) {
    */
   async function holdForSequence(e: Entity, sequence: string) {
     // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
-    if (e.autoWorn?.size || e.leftHeld) {
+    if (e.autoWorn?.size || e.leftHeld || e.oldRevolver) {
+      e.oldRevolver = false;
       const off = e.autoWorn ?? new Set<number>();
       e.autoWorn = undefined;
       e.leftHeld = null;
@@ -852,6 +855,19 @@ export function createViewTab(els: Els) {
       e.autoHeld = !!weapon;
       if (e === selected) weapons.load(weapon);
       await applyLoadout(e, e.applied); // (the pose picked stays)
+      return;
+    }
+    // the class select menu's animations come with the weapon of the class's picture there (the Engineer's wrench, the Spy's knife), as the
+    // program's own poses do
+    if (/^selectionmenu_/i.test(sequence) && !isBuildingCls(e.cls)) {
+      const db = await loadItemDb();
+      const weapon = weaponForSequence(db.weapons, sequence, gameClassOf(e.cls));
+      if (weapon && weapon.id !== e.held?.id) {
+        e.held = weapon;
+        e.autoHeld = true;
+        if (e === selected) weapons.load(weapon);
+        await applyLoadout(e, e.applied);
+      }
       return;
     }
     if (!settings().autoStockWeapon || isBuildingCls(e.cls) || (e.held && !e.autoHeld)) return;
@@ -1359,7 +1375,10 @@ export function createViewTab(els: Els) {
         if (imported.prop) await add(imported.prop, null, team, importedPropClip, it.id);
         continue;
       }
-      const path = itemModelFor(it, cls, style);
+      // the Spy's website and main menu poses were posed with the old world model of the revolver (w_revolver: another rig than c_revolver's)
+      const oldRevolver = it === weapon && cls === "spy" && (it.id === 24 || it.id === 210) && specialPoses(modelPath(e)).some((p) => p.index === e.anim.seq);
+      if (it === weapon) e.oldRevolver = oldRevolver;
+      const path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : itemModelFor(it, cls, style);
       if (!path) {
         // (an item with no model of its own, only one it brings: the Secret Diary's book)
         for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
