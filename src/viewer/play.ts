@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { newWorldPlayer, tickPlayer, TICK, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
+import { blastPush, newWorldPlayer, tickPlayer, TICK, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
 import type { Actor } from "./actor";
 import type { AnimState } from "./animUi";
@@ -1029,6 +1029,16 @@ export class PlayController {
    * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
    * ducked or not. False when it can not (the feet not placed yet).
    */
+  /**
+   * A blast of the player's own weapon went off (view space): pushed away from it as TF2 pushes its shooter (see blastPush), on a map.
+   */
+  blast(at: THREE.Vector3, info: { damage: number; radius: number; rocket: boolean; demo: boolean }) {
+    const bridge = this.host.world?.() ?? null;
+    const w = this.worldPlayer;
+    if (!bridge || !w || w.key !== bridge.key) return;
+    blastPush(w.p, bridge.collision, bridge.toMap(at), { ...info, soldier: this.host.gameClass === "soldier" });
+  }
+
   /** The time to the next footstep (ms) and the foot it is. */
   private stepTime = 0;
   private stepRight = false;

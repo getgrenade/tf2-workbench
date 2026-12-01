@@ -6214,6 +6214,9 @@ export function createViewTab(els: Els) {
     // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
     v.onWeaponExplosion=(actor,position)=>{
       if(actor!==e.actor) return;
+      // its own blast pushes the player (a rocket or sticky jump)
+      const prof=e.held ? profiles.get(e.held.id) : undefined, pr=prof?.projectile;
+      if(pr && play?.active && (pr.damageRadius ?? 0)>0) play.blast(position,{damage:pr.damage ?? 90,radius:pr.damageRadius ?? 146,rocket:pr.kind==="rocket" || pr.kind==="energy",demo:pr.kind==="grenade" || pr.kind==="sticky" || pr.kind==="cannon"});
       const d=position.distanceTo(v.camera.position);
       void weaponSounds?.play("explode",Math.max(0,Math.min(1,1-(d-1500)/4500)));
     };
@@ -11494,6 +11497,12 @@ export function createViewTab(els: Els) {
         if (before && before.distanceTo(at) < 4) continue;
         asked.push({ actor: e.actor, at });
       }
+      // the viewmodel: lit where the eyes are (its origin), as the game lights it
+      if (v.viewmodelShown && v.firstPersonActor) {
+        const vmActor = v.viewmodelActor(), at = v.camera.position.clone();
+        const before = lightAt.get(vmActor);
+        if (!before || before.distanceTo(at) >= 4) asked.push({ actor: vmActor, at });
+      }
       if (!asked.length) return;
       lightAsked = now;
       for (const { actor, at } of asked) lightAt.set(actor, at);
@@ -11543,7 +11552,10 @@ export function createViewTab(els: Els) {
       // the world a player walks in, as the game's (read once the map is placed; until then Play uses the floor's raycasts)
       void mapCollision(name).then((buffer) => {
         if (worldMap !== map || !buffer?.byteLength) return;
-        worldSolid = { map, collision: new WorldCollision(buffer) };
+        const collision = new WorldCollision(buffer);
+        // (the doors: in the way where they are, closed or open, as they move)
+        collision.movers = map.doorSolids().filter((d) => d.tris.length >= 9).map((d) => ({ collision: WorldCollision.fromTriangles(d.tris), offset: d.offset }));
+        worldSolid = { map, collision };
         // (what flies meets it too: rockets burst on its walls, grenades bounce off them, bullets stop at them)
         v.worldTrace = (start, end, radius) => {
           const w = worldForPlay();

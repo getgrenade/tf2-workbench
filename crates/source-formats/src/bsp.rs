@@ -1375,7 +1375,18 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             }
             _ => opened_elsewhere.extend(targets(&["on"], "open")),
         }
-        let Some(model) = e.get("model") else { continue };
+        // (the health and ammo kits have no model key: CTFPowerup::GetPowerupModel, its powerup_model, else the kit's own)
+        let kit_model = match class {
+            "item_healthkit_full" => Some("models/items/medkit_large.mdl"),
+            "item_healthkit_medium" | "item_healthammokit" => Some("models/items/medkit_medium.mdl"),
+            "item_healthkit_small" => Some("models/items/medkit_small.mdl"),
+            "item_ammopack_full" => Some("models/items/ammopack_large.mdl"),
+            "item_ammopack_medium" => Some("models/items/ammopack_medium.mdl"),
+            "item_ammopack_small" => Some("models/items/ammopack_small.mdl"),
+            _ => None,
+        };
+        let kit = kit_model.map(|d| e.get("powerup_model").filter(|m| m.ends_with(".mdl")).cloned().unwrap_or_else(|| d.to_string()));
+        let Some(model) = kit.as_ref().or_else(|| e.get("model")) else { continue };
         // (one that starts disabled is not drawn until something enables it: StartDisabled, EF_NODRAW; a map's finale, say, its
         // wreckage and the explosion that makes it)
         if e.get("startdisabled").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v != 0.0) {
@@ -2112,7 +2123,7 @@ const BRUSH_SHOWN: &[&str] = &[
 const PROP_SHOWN: &[&str] = &[
     "prop_dynamic", "prop_dynamic_override", "prop_physics", "prop_physics_override", "prop_physics_multiplayer", "prop_dynamic_ornament",
     "prop_static", "item_healthkit_full", "item_healthkit_medium", "item_healthkit_small", "item_ammopack_full", "item_ammopack_medium",
-    "item_ammopack_small", "team_control_point", "item_teamflag", "monster_resource",
+    "item_ammopack_small", "item_healthammokit", "team_control_point", "item_teamflag", "monster_resource",
 ];
 
 /// The rotation a set of game angles (pitch, yaw, roll in degrees) makes, as rows.
