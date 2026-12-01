@@ -156,7 +156,7 @@ export async function createSettingsUi(root: HTMLElement) {
     return el;
   }
   const behindRows = () => [
-    numberRow("behindDistance", "Distance", "How far back the third-person camera of a followed character is, in the character's heights (1.6: over its shoulders, the character most of the view).", .3, 8, .1, .01),
+    numberRow("behindDistance", "Distance", "How far back the third-person camera of a followed character is, in the character's heights (1.8: about as far as TF2's own third person).", .3, 8, .1, .01),
     numberRow("behindHeight", "Vertical offset", "How much higher (or lower, below 0) than the character's spine the third-person camera looks, in units.", -100, 100, 1, .5),
     numberRow("behindFov", "Field of view", "The horizontal field of view of the third-person camera of a followed character, in degrees (TF2's own third person: 90). While you follow in third person, the World field of view slider changes it too.", 10, 120, 1, .2),
     numberRow("firstPersonFov", "First-person field of view", "As the game's fov_desired (90 by default).", 10, 120, 1, .2),

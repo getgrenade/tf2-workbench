@@ -4314,7 +4314,7 @@ void main() {
    * The camera behind a character (Settings, Viewport): how far back (in the character's heights), how much higher than its spine it
    * looks (units), and how high it is (radians). The wheel and a drag change it only until it starts behind a character again.
    */
-  private behindView = { back: 1.6, height: 0, el: 0.2 };
+  private behindView = { back: 1.8, height: 0, el: 0.2 };
   /** The camera behind a followed character's distance (heights), vertical offset (units) and horizontal field of view (degrees). */
   setBehindCamera(back: number, height: number, fov: number) {
     const changed = back !== this.behindView.back || height !== this.behindView.height;
@@ -4349,11 +4349,14 @@ void main() {
       this.resize();
       this.startBehind(f);
     } else {
-      if (f.mode === "first") f.actor.setFirstPersonHidden(false);
+      const fromEyes = f.mode === "first";
+      if (fromEyes) f.actor.setFirstPersonHidden(false);
       f.mode = mode;
       this.resize();
       const v = f.staticView;
-      if (v) {
+      // (out of its eyes with no view of its own to go back to: where the game's third person has it, not left in its head)
+      if (fromEyes && !v) this.gameThirdPerson(f);
+      else if (v) {
         this.camera.position.copy(f.actor.offset).add(v.position);
         this.controls.target.copy(f.actor.offset).add(v.target);
       }
@@ -4386,6 +4389,24 @@ void main() {
     this.frameCamera(box, true, undefined, true, 1.4);
     const center = box.getCenter(new THREE.Vector3());
     window.setTimeout(() => this.ping(center), this.controls.enableDamping ? 250 : 0);
+  }
+
+  /**
+   * The camera where TF2's third person has it (CThirdPersonManager: cam_idealdist 150 back from the eyes along the view, none to the side
+   * or up), held short of a wall as the taunt camera is.
+   */
+  private gameThirdPerson(f: FollowState) {
+    const eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
+    const aim = f.actor.aimView;
+    const yaw = aim?.yaw ?? f.actor.yaw, pitch = ((aim?.pitch ?? 0) * Math.PI) / 180;
+    const forward = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    let dist = TAUNTCAM_DIST * f.actor.scale.y;
+    if (this.world?.visible && this.worldRaycast) {
+      const hit = this.worldRaycast(eye, forward.clone().negate(), dist + 9);
+      if (hit) dist = Math.max(0, hit.distance - 9);
+    }
+    this.camera.position.copy(eye).addScaledVector(forward, -dist);
+    this.controls.target.copy(eye);
   }
 
   /**

@@ -5205,6 +5205,18 @@ export function createViewTab(els: Els) {
       if (e) e.actor.fogged = !e.actor.fogged;
       renderEntities();
     },
+    attachMenu: (id) => {
+      const e = entityById(id);
+      if (!e || !isPropEntity(e)) return [];
+      const host = hostOf(e);
+      const data = models.get(classPath(e.cls));
+      const hosts = entities.filter((h) => h !== e && h !== host && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0);
+      return [
+        ...hosts.map((h) => ({ label: `Attach to ${entityTitle(h)}`, run: () => attachProp(e, h) })),
+        ...(host ? [{ label: `Detach from ${entityTitle(host)}`, run: () => attachProp(e, null) }] : []),
+        ...(!host && !hosts.length ? [{ label: "Attach to (no character shares its bones)", run: () => {}, disabled: true }] : []),
+      ];
+    },
     clearParticles: (id) => {
       const e = entityById(id);
       if (e) viewer?.clearWeaponEffects(e.actor);
@@ -11364,7 +11376,25 @@ export function createViewTab(els: Els) {
     area: "rectangleHorizontal", folder: "folder", classes: "users", heads: "scanFace", map: "map", npc: "bot",
   } as const satisfies Record<string, IconName>;
   const propsRoot = document.getElementById("propsPane");
-  if (propsRoot) createPropPanel(propsRoot, { add: (path, at) => void addProp(path, at) });
+  if (propsRoot) createPropPanel(propsRoot, {
+    add: (path, at) => void addProp(path, at),
+    characters: () => entities.filter((h) => !isPropEntity(h) && h.attachedTo === undefined && !isBuildingCls(h.cls)).map((h) => ({ id: h.id, name: entityTitle(h) })),
+    attach: (path, id) => void addAttachedProp(path, id),
+  });
+  /** A prop put on a character at once (the props panel's right-click): added, then attached, as the Properties panel's Attach to does. */
+  async function addAttachedProp(path: string, hostId: number) {
+    const host = entities.find((h) => h.id === hostId);
+    if (!host) return;
+    await addProp(path);
+    const prop = selected;
+    if (!prop || !isPropEntity(prop) || !entities.includes(host)) return;
+    const data = models.get(classPath(prop.cls));
+    if (sharedBones(data, models.get(modelPath(host))) === 0) {
+      els.info.textContent = `${entityTitle(prop)} has no bones in common with ${entityTitle(host)}: it was added to the scene but cannot go on that character`;
+      return;
+    }
+    attachProp(prop, host);
+  }
   // the view's right-click menu: on a right click (a right-drag that moves the camera opens nothing), in a scene of the user's own (not
   // a promo's scene, nor a shot being edited in 3D)
   let rightDown: { x: number; y: number } | null = null;

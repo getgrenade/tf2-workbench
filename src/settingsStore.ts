@@ -12,9 +12,9 @@ export const DEFAULTS: Settings = {
   restoreViewportOnCameraExit: false,
   playHitReactions:true,
   scrollStrength: 1,
-  behindDistance: 1.6,
+  behindDistance: 1.8,
   behindHeight: 0,
-  behindFov: 75,
+  behindFov: 90,
   firstPersonFov: 90,
   restoreLastScene: true,
   confirmCloseScene: true,
@@ -53,7 +53,21 @@ export function onSettingsChange(fn: (s: Settings) => void): () => void {
 /** Loads the stored settings once; later calls return the same promise. */
 export function loadSettings(): Promise<Settings> {
   loaded ??= getSettings()
-    .then((s) => { current = { ...DEFAULTS, ...s }; setHotkeyOverrides(current.hotkeys); return current; })
+    .then((s) => {
+      current = { ...DEFAULTS, ...s };
+      // (once: the third-person camera back to the new defaults, about TF2's own distance and field of view; a narrowed field of view, which
+      // the World slider sets while following, made it look far too close)
+      try {
+        if (!localStorage.getItem("tf2workbench.behindDefaults2")) {
+          localStorage.setItem("tf2workbench.behindDefaults2", "1");
+          const patch = { behindDistance: DEFAULTS.behindDistance, behindHeight: DEFAULTS.behindHeight, behindFov: DEFAULTS.behindFov };
+          current = { ...current, ...patch };
+          void setSettings(current).catch(() => {});
+        }
+      } catch { /* not kept */ }
+      setHotkeyOverrides(current.hotkeys);
+      return current;
+    })
     .catch(() => current);
   return loaded;
 }
