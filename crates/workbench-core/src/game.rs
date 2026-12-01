@@ -263,11 +263,15 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         let names = [mapped, Some(format!("ACT_{role}_{action}")), (!slot_role.is_empty()).then(|| format!("ACT_{slot_role}_{action}")), Some(raw.clone())];
         names.iter().flatten().find_map(|want| set.sequences().into_iter().find(|s| set.activity_name(s.index).eq_ignore_ascii_case(want)).map(|s| s.name))
     };
+    let reload_variant = match weapon_class { "tf_weapon_particle_cannon" => "_3", _ => "" };
     let mut vm_seqs = serde_json::Map::new();
     for (key, actions) in [("idle", &["VM_IDLE"][..]), ("draw", &["VM_DRAW"]), ("fire", &["VM_PRIMARYATTACK", "VM_HITCENTER", "VM_SWINGHARD"]),
         ("fire2", &["VM_SECONDARYATTACK"]), ("reload", &["VM_RELOAD"]), ("reloadStart", &["RELOAD_START", "VM_RELOAD_START"]), ("reloadEnd", &["RELOAD_FINISH", "VM_RELOAD_FINISH"]),
         ("inspectStart", &["VM_INSPECT_START"]), ("inspectIdle", &["VM_INSPECT_IDLE"]), ("inspectEnd", &["VM_INSPECT_END"])] {
-        if let Some(name) = actions.iter().find_map(|a| vm_seq(a)) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+        // (a weapon with reloads of its own on the class's arms: the Cow Mangler's mangler_reload_*, their _3 reload activities)
+        let own = if key.starts_with("reload") { reload_variant } else { "" };
+        let found = if own.is_empty() { None } else { actions.iter().find_map(|a| vm_seq(&format!("{a}{own}"))) };
+        if let Some(name) = found.or_else(|| actions.iter().find_map(|a| vm_seq(a))) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
     }
     // the Grappling Hook's arms play their own grapple sequences (ACT_GRAPPLE_DRAW...: activities without a VM_), not its anim slot's
     if weapon_class == "tf_weapon_grapplinghook" {
@@ -645,7 +649,9 @@ mod viewmodel_tests {
         // the Cow Mangler's PRIMARY2: the arms' PRIMARY sequences
         let p = weapon_profile(&vpk, 441, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].is_string() && p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
-        eprintln!("COW {}", p["viewmodel"]);
+        // with its own reload
+        assert_eq!(p["viewmodel"]["sequences"]["reload"], "mangler_reload_loop", "{}", p["viewmodel"]);
+        assert_eq!(p["viewmodel"]["sequences"]["reloadStart"], "mangler_reload_start");
         // the Grappling Hook plays the arms' grapple sequences; the Rocket Launcher has its shot and its rockets' burst
         let p = weapon_profile(&vpk, 1152, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].as_str().is_some_and(|s| s.to_lowercase().contains("grapple")), "{}", p["viewmodel"]);

@@ -97,7 +97,7 @@ import { boardFileText, forgetBoard, loadBoards, readBoardFile, saveBoard, type 
 import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
 import { animationSets, weaponForSequence } from "./sequenceWeapon";
-import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, tauntWeaponIds } from "./tauntWeapons";
+import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, TAUNT_WEAPONS, tauntWeaponIds } from "./tauntWeapons";
 import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
 import type { JiggleParams } from "./jiggle";
@@ -6230,6 +6230,17 @@ export function createViewTab(els: Els) {
         return w && w.slot !== "taunt" ? setsOf(weaponIdleSequences(w, cls)) : [];
       },
       tauntPlan: () => (tauntPlan ??= makeTauntPlan()),
+      // the held weapon's own taunt (scripts/talker/tf.txt's rules, by the weapon): a weapon they do not name has its slot's stock one's
+      weaponTauntPlan: async () => {
+        const w = e.held && e.held.slot !== "taunt" ? e.held : null;
+        if (!w) return null;
+        const rules = Object.entries(TAUNT_WEAPONS[cls] ?? {});
+        const of = (id: number | undefined) => (id === undefined ? undefined : rules.find(([, ids]) => ids.includes(id))?.[0]);
+        const slot = heldSlotOf(e);
+        const name = of(w.id) ?? of(slot && slot !== "taunt" ? defaults.get(slot)?.id : undefined);
+        const main = name ? await tauntPart(undefined, name) : null;
+        return main ? { main, outro: null, attack: null, move: null } : null;
+      },
       orbitCamera: (dx, dy) => v.orbitFollowed(dx, dy),
       panCamera: (dx, dy) => v.panFollowed(dx, dy),
       // G held: the class's taunts to pick from; the one picked goes on in the taunt's slot (in the hands, when the taunt is out) and plays

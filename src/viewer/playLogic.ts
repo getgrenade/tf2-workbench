@@ -46,7 +46,7 @@ export const PLAY_KEYS: { label: string; key: string }[] = [
   { label: "Weapons", key: "1–4" },
   { label: "Airblast / alt", key: "RMB" },
   { label: "Inspect", key: "F" },
-  { label: "Taunt", key: "G" },
+  { label: "Taunts (G G: weapon's)", key: "G" },
   { label: "Noclip", key: "V" },
   { label: "View", key: "C" },
   { label: "Class", key: "F1–F9" },
