@@ -718,6 +718,12 @@ impl VpkSet {
         self.custom.write().unwrap().retain(|m| m.auto || (m.root != canonical && m.root != root));
     }
 
+    /// Takes a mounted folder or game away, whether the user added it or it was found by itself (the Content sources window's switch).
+    pub fn forget_custom(&self, root: &Path) {
+        let canonical = std::fs::canonicalize(root).unwrap_or(root.to_path_buf());
+        self.custom.write().unwrap().retain(|m| m.root != canonical && m.root != root);
+    }
+
     pub fn custom_mounts(&self) -> Vec<CustomInfo> {
         self.custom.read().unwrap().iter().map(CustomMount::info).collect()
     }

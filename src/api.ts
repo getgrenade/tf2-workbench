@@ -283,6 +283,14 @@ export const gameIcon = (game: string) => invoke<ArrayBuffer>("game_icon", { gam
 /** Mounts a folder of loose files (or a folder of such folders); the mounts it made. */
 export const addCustomContent = (path: string) => invoke<CustomContent[]>("add_custom_content", { path });
 export const removeCustomContent = (root: string) => invoke<void>("remove_custom_content", { root });
+/** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
+export interface ContentSource { name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean }
+export const listContentSources = () => invoke<ContentSource[]>("list_content_sources");
+/** Switches a content source off (now and at the next start) or on again. */
+export const setContentEnabled = (root: string, enabled: boolean) => invoke<void>("set_content_enabled", { root, enabled });
+/** The cache of unpacked older Garry's Mod downloads: where it is, its size (bytes) and file count. */
+export const contentCacheInfo = () => invoke<{ path: string; bytes: number; files: number }>("content_cache_info");
+export const clearContentCache = () => invoke<void>("clear_content_cache");
 export const revealFile = (path: string) => invoke<void>("reveal_file", { path });
 /** Waits for a click anywhere on the screen and gives the colour under it (0-255); null when Escape was pressed. */
 export const pickScreenColor = () => invoke<[number, number, number] | null>("pick_screen_color");
