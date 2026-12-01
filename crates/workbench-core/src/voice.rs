@@ -336,3 +336,30 @@ pub fn sequence_events(state: &AppState, path: &str, sequence: usize) -> Result<
         .collect();
     Ok(json!({ "events": events, "sounds": sounds }))
 }
+
+/// What the game's surfaces are made of and what they sound and look like when stepped on or shot (see source_formats::surface): every
+/// surface property's game material letter, step and bullet impact sounds, and each letter's impact decal materials.
+pub fn impact_data(state: &AppState) -> Result<Value, String> {
+    let vpk = state.vpk()?;
+    let text = |p: &str| vpk.read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+    let files = text("scripts/surfaceproperties_manifest.txt").map(|m| source_formats::surface::manifest_files(&m))
+        .filter(|f| !f.is_empty()).unwrap_or_else(|| vec!["scripts/surfaceproperties.txt".into()]);
+    let texts: Vec<String> = files.iter().filter_map(|f| text(f)).collect();
+    let surfaces = source_formats::surface::parse_surfaces(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    let decals = text("scripts/decals_subrect.txt").map(|t| source_formats::surface::impact_decals(&t)).unwrap_or_default();
+    let surfaces: serde_json::Map<String, Value> = surfaces.into_iter().map(|(k, s)| (k, json!({
+        "material": s.game_material.to_string(), "stepLeft": s.step_left, "stepRight": s.step_right, "bulletImpact": s.bullet_impact }))).collect();
+    let decals: serde_json::Map<String, Value> = decals.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    Ok(json!({ "surfaces": surfaces, "decals": decals }))
+}
+
+/// A model's surface property (its QC's `$surfaceprop`: studiohdr_t's surfacepropindex), "" when it has none.
+pub fn model_surfaceprop(state: &AppState, path: &str) -> Result<String, String> {
+    let vpk = state.vpk()?;
+    let b = vpk.read(&path.replace('\\', "/").to_ascii_lowercase()).map_err(|e| e.to_string())?;
+    let at = b.get(308..312).map(|x| i32::from_le_bytes(x.try_into().unwrap())).unwrap_or(0);
+    if at <= 0 || at as usize >= b.len() { return Ok(String::new()); }
+    let s = &b[at as usize..];
+    let end = s.iter().position(|&c| c == 0).unwrap_or(s.len()).min(128);
+    Ok(String::from_utf8_lossy(&s[..end]).to_ascii_lowercase())
+}

@@ -107,6 +107,9 @@ function split(buf: ArrayBuffer) {
 }
 
 /** A model the map places: its static number (what its baked light is named by), model, place, turn, skin, size and light. */
+/** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
+export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal) */ door?: boolean }
+
 export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
 
 /** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
@@ -936,7 +939,7 @@ export class MapScene {
         door.tris = concatFloats(door.tris, triangles(geo));
         continue;
       }
-      if (!m.material.startsWith(OVERLAY_PREFIX)) this.colliders.push({ geo, matrices: null, key: `w:${m.material}` });
+      if (!m.material.startsWith(OVERLAY_PREFIX)) this.colliders.push({ geo, matrices: null, key: `w:${m.material}`, surface: { material: m.material } });
       this.world.add(mesh);
     }
     this.world.updateMatrixWorld(true);
@@ -1411,7 +1414,7 @@ export class MapScene {
             this.propParts.set(placed[0], [...(this.propParts.get(placed[0]) ?? []), { inst, i: 0, collider: null }]);
             continue;
           }
-          const collider = sky ? null : { geo, matrices: placed.map((n) => MapScene.propMatrix(props[n])), key };
+          const collider = sky ? null : { geo, matrices: placed.map((n) => MapScene.propMatrix(props[n])), key, surface: { model: path } };
           if (collider) this.colliders.push(collider);
           placed.forEach((n, i) => this.propParts.set(n, [...(this.propParts.get(n) ?? []), { inst, i, collider }]));
         }
@@ -1624,7 +1627,9 @@ export class MapScene {
 
   // --- what is solid: a grid of the map's triangles, to find what a ray meets (the floor under a point, a wall ahead) ---------------
 
-  private readonly colliders: { geo: THREE.BufferGeometry; matrices: THREE.Matrix4[] | null; key: string }[] = [];
+  private readonly colliders: { geo: THREE.BufferGeometry; matrices: THREE.Matrix4[] | null; key: string; surface?: MapSurface }[] = [];
+  /** What each solid triangle is (its collider's surface: a face's material, a prop's model): what a hit on it sounds and looks like. */
+  private triSurface: (MapSurface | undefined)[] = [];
   /** The solid triangles, 9 floats each (map units), and per grid cell (CELL units square, in x and y) the triangles over it. */
   private tris = new Float32Array(0);
   /** Each triangle's lowest and highest z (a ray passing above or below it in a cell skips it). */
@@ -1640,6 +1645,7 @@ export class MapScene {
   /** Puts the solid triangles into the grid (the see-through ones, water and glass, are not solid). */
   private buildColliders() {
     const out: number[] = [];
+    const surfaces: (MapSurface | undefined)[] = [];
     const v = new THREE.Vector3();
     for (const c of this.colliders) {
       const m = this.materials.get(c.key);
@@ -1653,9 +1659,11 @@ export class MapScene {
           v.fromBufferAttribute(pos, index.getX(i));
           if (mat) v.applyMatrix4(mat);
           out.push(v.x, v.y, v.z);
+          if (i % 3 === 0) surfaces.push(c.surface);
         }
       }
     }
+    this.triSurface = surfaces;
     this.tris = new Float32Array(out);
     const count = this.tris.length / 9;
     this.stamp = new Uint32Array(count);
@@ -1685,7 +1693,7 @@ export class MapScene {
    * The first solid surface along a ray of the view (from `origin`, toward `dir`, up to `max`): where it is met (view units), its normal
    * and how far; null when nothing is met (or the map is hidden).
    */
-  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5, any = false): { point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null {
+  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5, any = false): { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null {
     if (!this.group.visible || !this.tris.length) return null;
     const o = origin.clone().applyMatrix4(this.inverse);
     const d = dir.clone().transformDirection(this.inverse).normalize();
@@ -1770,7 +1778,9 @@ export class MapScene {
     const n = new THREE.Vector3(tris2[k + 3], tris2[k + 4], tris2[k + 5]).sub(a).cross(new THREE.Vector3(tris2[k + 6], tris2[k + 7], tris2[k + 8]).sub(a)).normalize();
     if (n.dot(d) > 0) n.negate();
     const point = o.addScaledVector(d, best).applyMatrix4(this.group.matrix);
-    return { point, normal: n.transformDirection(this.group.matrix), distance: best };
+    // (what it is: the map's own triangles know; a door's are of metal, the usual stuff of the game's doors)
+    const surface = hitTris === tris ? this.triSurface[bestTri] : { material: "", model: "" , door: true } as MapSurface;
+    return { point, normal: n.transformDirection(this.group.matrix), distance: best, surface };
   }
 
   // --- the doors: open while someone is in a trigger that opens them, as the map's outputs say --------------------------------------

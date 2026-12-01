@@ -216,6 +216,12 @@ export const sequenceEvents = (path: string, sequence: number) =>
   invoke<{ events: AnimEvent[]; sounds: Record<string, SoundEntry> }>("sequence_events", { path, sequence });
 /** Sound script entries by name, keyed by the lower case name. */
 export const soundEntries = (names: string[]) => invoke<Record<string, SoundEntry>>("sound_entries", { names });
+/** A surface property's game material (a letter: C concrete, M metal, W wood...) and its step and bullet impact sounds. */
+export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string }
+/** Every surface property (lower case) and each game material's impact decal materials. */
+export const impactData = () => invoke<{ surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> }>("impact_data");
+/** A model's surface property (its QC's $surfaceprop; "" none). */
+export const modelSurfaceprop = (path: string) => invoke<string>("model_surfaceprop", { path });
 /** A sound file's bytes (from `sound/`). */
 export const readSound = (wave: string) => invoke<ArrayBuffer>("read_sound", { wave });
 /** A game file's bytes (only the war paints' definitions and names: see `read_game_file`). */

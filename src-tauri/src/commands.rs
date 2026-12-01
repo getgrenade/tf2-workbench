@@ -802,6 +802,18 @@ pub async fn sound_entries(state: State<'_, AppState>, names: Vec<String>) -> Re
     workbench_core::voice::sound_entries(&state, &names)
 }
 
+/// The surfaces' game materials, step and impact sounds, and impact decals (see workbench_core::voice::impact_data).
+#[tauri::command]
+pub async fn impact_data(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    workbench_core::voice::impact_data(&state)
+}
+
+/// A model's surface property (its QC's $surfaceprop).
+#[tauri::command]
+pub async fn model_surfaceprop(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    workbench_core::voice::model_surfaceprop(&state, &path)
+}
+
 /// A sound file's bytes (from `sound/`).
 #[tauri::command]
 pub async fn read_sound(state: State<'_, AppState>, wave: String) -> Result<tauri::ipc::Response, String> {

@@ -11,6 +11,7 @@ pub mod itemcompile;
 pub mod propcompile;
 pub mod sentence;
 pub mod soundscript;
+pub mod surface;
 pub mod items;
 pub mod kv;
 pub mod map_cubemaps;
