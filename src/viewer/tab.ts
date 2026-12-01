@@ -39,11 +39,11 @@ import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
 import { loadVoice, setVoiceMuted, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds } from "./mapSounds";
-import { loadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
+import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
 import { VmtEdits } from "./vmtEdits";
 import { editsFor, loadMaterialEdits, saveMaterialEdits } from "./materialEditsStore";
-import { bakeSequence, listSequences, loadMaterial, loadModel, loadSession, prepareWorkshopTaunt, readTextFile, saveSession, rewriteModelFile, writeAdjustedModel, writeBinaryFile, writeTextFile, type WorkshopTaunt } from "../api";
+import { bakeSequence, listSequences, loadMaterial as apiLoadMaterial, loadModel as apiLoadModel, loadSession, prepareWorkshopTaunt, readTextFile, saveSession, rewriteModelFile, writeAdjustedModel, writeBinaryFile, writeTextFile, type WorkshopTaunt } from "../api";
 import { loadItemDb, workshopItemsAsZipped } from "./itemCatalog";
 import { openItemStyles } from "./workshopStyles";
 import { parseScene, type SceneEntity, type SceneFile } from "./scene";
@@ -145,6 +145,13 @@ import { DEFAULT_RIM_LIGHT, parseRimLight, type RimLightState } from "./rimLight
 import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
+import { loadCounter } from "../loadingSpinner";
+
+/** The models (and their materials) the view is waiting for: the TF logo turns over the view while any is loading. */
+const viewLoads = loadCounter(() => document.getElementById("canvasWrap"));
+const loadModel = (path: string, lod?: number) => viewLoads.track(apiLoadModel(path, lod));
+const loadModelFile = (path: string) => viewLoads.track(apiLoadModelFile(path));
+const loadMaterial = (path: string) => viewLoads.track(apiLoadMaterial(path));
 
 /** What the characters of Add > All classes start in, with its label in the menu. */
 type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "primary" | "secondary" | "melee";

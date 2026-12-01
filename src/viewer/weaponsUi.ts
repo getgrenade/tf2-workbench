@@ -1,4 +1,5 @@
 import { editedItems } from "./editedItems";
+import { spinWhile } from "../loadingSpinner";
 import { isRobotOnlyItem } from "./robotItems";
 import { onSettingsChange, settings } from "../settingsStore";
 import { showContextMenu } from "./contextMenu";
@@ -128,7 +129,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
           iconObserver?.unobserve(tile);
           const image = tile.dataset.image;
           if (!image) continue;
-          void (tile.classList.contains("tauntTile") ? trimmedItemIcon(image) : itemIcon(image)).then((url) => {
+          void spinWhile(tile, tile.classList.contains("tauntTile") ? trimmedItemIcon(image) : itemIcon(image)).then((url) => {
             if (url && tile.isConnected) setTileImage(tile, url);
           });
         }
@@ -180,7 +181,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       const image = itemImageFor(w);
       if (image) {
         const icon = card.querySelector<HTMLElement>(".equipIcon")!;
-        void itemIcon(image).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
+        void spinWhile(icon, itemIcon(image)).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
       }
       // (a click on it opens its options: a canteen's power-up, the ConTracker's style)
       card.onclick = (ev) => { if ((ev.target as HTMLElement).classList.contains("x")) pick(w); else hooks.options(w, card.getBoundingClientRect()); };
@@ -200,7 +201,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       const image = itemImageFor(other);
       if (image) {
         const icon = card.querySelector<HTMLElement>(".equipIcon")!;
-        void itemIcon(image).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
+        void spinWhile(icon, itemIcon(image)).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
       }
       card.onclick = (ev) => { if ((ev.target as HTMLElement).classList.contains("x")) { hooks.otherHandAway?.(); render(); } };
       els.equipped.appendChild(card);
@@ -216,7 +217,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const image = itemImageFor(current);
     if (image) {
       const icon = card.querySelector<HTMLElement>(".equipIcon")!;
-      void (current.slot === "taunt" ? trimmedItemIcon(image) : itemIcon(image)).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
+      void spinWhile(icon, current.slot === "taunt" ? trimmedItemIcon(image) : itemIcon(image)).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
     }
     card.onclick = (ev) => {
       if ((ev.target as HTMLElement).classList.contains("x")) putAway();
