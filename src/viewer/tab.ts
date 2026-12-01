@@ -1809,7 +1809,7 @@ export function createViewTab(els: Els) {
   }
   /** The hands' sequences in tabs by loadout slot, as the weapons that play them are (a slot the class has no animation of is not shown). */
   vmAnim.tabs = {
-    list: [["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"], ["pda", "PDA"], ["action", "Action"], ["other", "Other"]],
+    list: [["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"], ["pda", "PDA"], ["action", "Utility"], ["other", "Other"]],
     of: (q) => {
       const set = vmActivitySet(q.activity ?? "");
       if (!set) return "other";
