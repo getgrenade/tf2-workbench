@@ -1,5 +1,6 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
+import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
@@ -6032,6 +6033,8 @@ export function createViewTab(els: Els) {
   // --- play mode: steering the character like in the game ---------------------------------------------------------
 
   let play: PlayController | null = null;
+  /** The sounds of the weapon the player holds in Play mode. */
+  let weaponSounds: WeaponSounds | null = null;
   let playActor: Actor | null = null;
   /** The weapon last taken for each slot while playing (else the class's stock one). */
   const playPicks = new Map<PlaySlot, ItemInfo>();
@@ -6150,12 +6153,23 @@ export function createViewTab(els: Els) {
     }));
     if (selected!==e || play?.active) return;
     let weaponReady=false, weaponGeneration=0;
+    let wasFiring=false;
+    // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
+    v.onWeaponExplosion=(actor,position)=>{
+      if(actor!==e.actor) return;
+      const d=position.distanceTo(v.camera.position);
+      void weaponSounds?.play("explode",Math.max(0,Math.min(1,1-(d-1500)/4500)));
+    };
     let floor=e.actor.offset.y;
     const takeWeapon = (slot: PlaySlot) => {
       const w = playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
       playPicks.set(slot, w);
       const generation=++weaponGeneration; weaponReady=false; v.retireWeaponEffects(e.actor);
+      // its sounds (the one put away is silenced)
+      weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
+      const soundsOf=w.slot!=="taunt" ? profiles.get(w.id)?.sounds : undefined;
+      if(soundsOf) {weaponSounds=new WeaponSounds(soundsOf);void weaponSounds.load();}
       ammoLabel.textContent="";
       e.held = w;
       weapons.load(w);
@@ -6301,11 +6315,25 @@ export function createViewTab(els: Els) {
         }
         syncHud();
       },
-      onMelee: (direction,profile) => v.meleeWeapon(e.actor,direction,profile),
+      onMelee: (direction,profile) => {
+        const struck=v.meleeWeapon(e.actor,direction,profile);
+        if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
+      },
+      onWeaponSound: (kind,on) => { if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on); },
       onShot: (direction,charge) => v.fireWeapon(e.actor,direction,charge),
       onHealing: (direction,attack)=>v.healWeapon(e.actor,direction,attack),
       onSecondary: direction => {if(cls==="demoman") v.detonateWeapon(e.actor,direction);},
-      onFiring: firing => v.setWeaponFiring(e.actor,firing),
+      onFiring: firing => {
+        v.setWeaponFiring(e.actor,firing);
+        // a weapon that fires on and on sounds as a loop while it does: the minigun's fire, the flamethrower's flame (started by its burst)
+        const profile=e.held ? profiles.get(e.held.id) : undefined;
+        if(profile?.continuous && firing!==wasFiring) {
+          wasFiring=firing;
+          const loop=weaponSounds?.has("double_shot") ? "double_shot" : "special1";
+          if(firing && loop==="special1") void weaponSounds?.play("single_shot");
+          void weaponSounds?.loop(loop,firing);
+        }
+      },
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
@@ -6370,6 +6398,8 @@ export function createViewTab(els: Els) {
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   function stopPlay(keepView = false) {
+    weaponSounds?.dispose();
+    weaponSounds = null;
     const p = play;
     const e = entities.find((x) => x.actor === playActor) ?? null;
     if (!p) return;

@@ -268,8 +268,32 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         ("inspectStart", &["VM_INSPECT_START"]), ("inspectIdle", &["VM_INSPECT_IDLE"]), ("inspectEnd", &["VM_INSPECT_END"])] {
         if let Some(name) = actions.iter().find_map(|a| vm_seq(a)) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
     }
+    // the Grappling Hook's arms play their own grapple sequences (ACT_GRAPPLE_DRAW...: activities without a VM_), not its anim slot's
+    if weapon_class == "tf_weapon_grapplinghook" {
+        if let Some(set) = animations.as_ref() {
+            vm_seqs.clear();
+            for (key, act) in [("idle","ACT_GRAPPLE_IDLE"),("draw","ACT_GRAPPLE_DRAW"),("fire","ACT_GRAPPLE_FIRE_START"),("fireIdle","ACT_GRAPPLE_FIRE_IDLE"),
+                ("pullStart","ACT_GRAPPLE_PULL_START"),("pullIdle","ACT_GRAPPLE_PULL_IDLE"),("pullEnd","ACT_GRAPPLE_PULL_END")] {
+                if let Some(q) = set.sequences().into_iter().find(|q| set.activity_name(q.index).eq_ignore_ascii_case(act)) { vm_seqs.insert(key.to_string(), serde_json::Value::String(q.name)); }
+            }
+        }
+    }
     let viewmodel = serde_json::json!({"hands":vm_hands,"attached":!own_vm,"sequences":vm_seqs});
-    Ok(serde_json::json!({"viewmodel":viewmodel,"itemId":id,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
+    // its sounds (the script's SoundData: single_shot, burst (crit), reload, empty, melee_miss / melee_hit / melee_hit_world, the minigun's and
+    // flamethrower's special1..3), what its projectiles burst with (ExplosionSound), and the item's own (visuals' sound_<name>) over them
+    let mut sounds = serde_json::Map::new();
+    if let Some(data) = kv::find(&script,"SoundData").and_then(kv::Node::block) {
+        for n in data { if let Some(v) = n.as_str().filter(|v| !v.is_empty()) { sounds.insert(n.key.to_ascii_lowercase(), serde_json::Value::String(v.to_owned())); } }
+    }
+    let explode = value(&script,"ExplosionSound");
+    if !explode.is_empty() { sounds.insert("explode".into(), serde_json::Value::String(explode)); }
+    for v in [visuals, team_visuals] {
+        for n in v {
+            let key = n.key.to_ascii_lowercase();
+            if let (Some(k), Some(name)) = (key.strip_prefix("sound_"), n.as_str().filter(|v| !v.is_empty())) { sounds.insert(k.to_owned(), serde_json::Value::String(name.to_owned())); }
+        }
+    }
+    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
         "reserve":(reserve as f64*attribute(if ammo_type.eq_ignore_ascii_case("TF_AMMO_SECONDARY") {"mult_maxammo_secondary"} else {"mult_maxammo_primary"},1.)).round() as i32,
         "ammoPerShot":if flame {14.*0.02*attribute("mult_flame_ammopersec",1.)} else {num("AmmoPerShot",1.).max(1.)},
         "fireDelay":if flame {0.02} else {(num("TimeFireDelay",0.5)*attribute("mult_postfiredelay",1.)).max(1./60.)},
@@ -621,6 +645,13 @@ mod viewmodel_tests {
         let p = weapon_profile(&vpk, 1155, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].is_string(), "{}", p["viewmodel"]);
         eprintln!("JACK {}", p["viewmodel"]);
+        // the Grappling Hook plays the arms' grapple sequences; the Rocket Launcher has its shot and its rockets' burst
+        let p = weapon_profile(&vpk, 1152, "soldier", 0).unwrap();
+        assert!(p["viewmodel"]["sequences"]["idle"].as_str().is_some_and(|s| s.to_lowercase().contains("grapple")), "{}", p["viewmodel"]);
+        let p = weapon_profile(&vpk, 18, "soldier", 0).unwrap();
+        assert_eq!(p["sounds"]["single_shot"], "Weapon_RPG.Single");
+        assert_eq!(p["sounds"]["explode"], "BaseExplosionEffect.Sound");
+        eprintln!("SOUNDS {}", p["sounds"]);
         let p = weapon_profile(&vpk, 0, "scout", 0).unwrap(); // the Bat swings
         assert!(p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
         // the all-class melee is each class's melee weapon, with its own all-class animations (the Frying Pan, on the Soldier)

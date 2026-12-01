@@ -139,6 +139,8 @@ export interface ViewmodelInfo {
 
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
+  /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
+  sounds?: Record<string, string>;
   itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;
   reloadPlaybackRate?: number;

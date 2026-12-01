@@ -1649,7 +1649,7 @@ void main() {
         return hit?.point ?? null;
       },
       arrow:(start,end,direction,model)=>this.reactionSystem().arrowStrike(actor,start,end,direction,model,floor,()=>this.projectileBounds(floor)),
-      explosion:(position,radius)=>{this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
+      explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER));this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
       world:()=>this.projectileWorld(),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     });
@@ -1763,8 +1763,9 @@ void main() {
       this.addTimedCondition(actor,"burning",/pyro/i.test(actor.particleModel?.path ?? "") ? 0.25 : 3);
     }
   }
-  meleeWeapon(actor:Actor,direction:THREE.Vector3,profile:WeaponProfile){
-    if(!profile.melee || (!this.hitReactionsEnabled && !this.propSim))return;
+  /** A melee weapon's swing at its hit time: what it struck ("flesh" a character, "world" a prop; null nothing), for the sound of it. */
+  meleeWeapon(actor:Actor,direction:THREE.Vector3,profile:WeaponProfile):"flesh"|"world"|null{
+    if(!profile.melee || (!this.hitReactionsEnabled && !this.propSim))return null;
     const root=SOURCE_TO_VIEWER.clone().invert().multiply(actor.particleRootFrame());
     const eye=actor.eyeFrame() ?? new THREE.Matrix4().makeTranslation(0,0,68);
     const start=new THREE.Vector3().setFromMatrixPosition(root.clone().multiply(eye));
@@ -1772,9 +1773,12 @@ void main() {
     const end=start.clone().addScaledVector(direction,profile.melee.range*scale),reactions=this.reactionSystem();
     const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,profile.melee.hull*scale) : null;
     const prop=this.propHit(start,end);
-    if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return;}
-    if(hit)reactions.ragdoll(hit.actor,direction,0,hit.point);
+    if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
+    if(hit){reactions.ragdoll(hit.actor,direction,0,hit.point);return "flesh";}
+    return null;
   }
+  /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
+  onWeaponExplosion: (actor: Actor, position: THREE.Vector3) => void = () => {};
   private readonly healingTargets=new Map<Actor,Actor>();
   healWeapon(actor:Actor,direction:THREE.Vector3,attack:boolean) {
     const effect=this.weaponEffects.get(actor)?.effect,profile=effect?.profile?.healing;
