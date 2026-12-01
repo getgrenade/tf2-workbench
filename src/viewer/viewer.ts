@@ -1627,7 +1627,7 @@ void main() {
     const entry={effect:null as WeaponEffects|null};this.weaponEffects.set(actor,entry);
     try {
       const effect=await WeaponEffects.restore(actor,snapshot,loadShell,this.mats);
-      if(this.weaponEffects.get(actor)!==entry) effect.dispose();else entry.effect=effect;
+      if(this.weaponEffects.get(actor)!==entry) effect.dispose();else {entry.effect=effect;this.bindViewmodel(actor,effect);}
     } catch(error) {if(this.weaponEffects.get(actor)===entry) this.clearWeaponEffects(actor);throw error;}
   }
   async prepareWeaponEffects(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, floor: number) {
@@ -1652,7 +1652,11 @@ void main() {
       explosion:(position,radius)=>{this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     });
-    if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else entry.effect=effect;
+    if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else {entry.effect=effect;this.bindViewmodel(actor,effect);}
+  }
+  /** The weapon's drawn effects come from the first-person hands' weapon while they show it (see WeaponEffects.viewmodel). */
+  private bindViewmodel(actor:Actor,effect:WeaponEffects) {
+    effect.viewmodel=()=>this.viewmodelShown && this.firstPersonActor===actor ? this.viewmodelActor() : null;
   }
   /** Starts the particle helpers of the conditions a weapon causes before it first does, so a burst or a flame never waits for them. */
   private warmConditionParticles(profile:WeaponProfile) {

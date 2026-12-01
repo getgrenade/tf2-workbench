@@ -55,7 +55,7 @@ export class WeaponEffects {
       for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
-        const sim = await NativeSimulation.create(definitions,()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
+        const sim = await NativeSimulation.create(definitions,()=>effect.fxAttachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
         if (!sim) throw new Error("Native particle helper is required for firing effects");
         effect.sims.push(sim); effect.muzzleSims.push(sim); sim.emission(2);
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -185,6 +185,27 @@ export class WeaponEffects {
 
   /** Where each attachment was when the weapon was last in the hand: an effect that outlives it (a drink's splash, after the can has gone) stays there. */
   private readonly lastFrames = new Map<string, THREE.Matrix4>();
+  /**
+   * The first-person hands of the view while they show this weapon (null: not seen from its eyes): its muzzle flash, its brass and its
+   * tracers then come from their weapon's attachments, as the game draws them from the viewmodel's.
+   */
+  viewmodel: (() => Actor | null) | null = null;
+  /** An attachment of the weapon for its drawn effects: the viewmodel's in first person, the world model's otherwise. */
+  private fxAttachment(name: string): THREE.Matrix4 | null {
+    const vm = this.viewmodel?.();
+    if (vm && this.profile) {
+      const att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
+      const bone = att && vm.particleCosmeticBoneFrame(this.profile.itemId,this.modelPath,att.bone);
+      if (bone && att) {
+        const m=TO_SOURCE.clone().multiply(vm.particleRootFrame()).multiply(bone).multiply(att.local);
+        // (the viewmodel is drawn mirrored and squeezed to its field of view: the frame keeps its place, forward and up, unscaled)
+        const forward=new THREE.Vector3().setFromMatrixColumn(m,0).normalize(),up=new THREE.Vector3().setFromMatrixColumn(m,2).normalize();
+        const left=up.clone().cross(forward).normalize();up.copy(forward).cross(left).normalize();
+        return new THREE.Matrix4().makeBasis(forward,left,up).setPosition(new THREE.Vector3().setFromMatrixPosition(m));
+      }
+    }
+    return this.attachment(name);
+  }
   private attachment(name: string): THREE.Matrix4 | null {
     if(!this.profile) return null;
     const att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
@@ -218,7 +239,7 @@ export class WeaponEffects {
   /** Draws a tracer from the muzzle to where the shot ended (the next of the tracer systems restarts for it). */
   tracer(direction:THREE.Vector3,hit:THREE.Vector3|null,range:number) {
     if(this.disposed || this.frozen || !this.tracers.length) return;
-    const start=this.attachment("muzzle"); if(!start) return;
+    const start=this.fxAttachment("muzzle"); if(!start) return;
     const from=new THREE.Vector3().setFromMatrixPosition(start),way=direction.clone().normalize();
     // it ends where the shot did: on what it hit, else on the floor, else far away
     let end=hit ?? from.clone().addScaledVector(way,range);
@@ -240,7 +261,7 @@ export class WeaponEffects {
     this.firing=firing; for (const sim of this.profile?.continuous ? this.muzzleSims : this.chargeSims) sim.emission(firing ? 3 : 2);
   }
   private eject() {
-    const matrix=this.attachment("eject_brass"); if (!matrix || !this.template) return;
+    const matrix=this.fxAttachment("eject_brass"); if (!matrix || !this.template) return;
     if (this.shells.length>=96) this.removeShell(this.shells.shift()!);
     const group=this.template.clone(), e=matrix.elements;
     group.position.setFromMatrixPosition(matrix);

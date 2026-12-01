@@ -2453,7 +2453,9 @@ export function createViewTab(els: Els) {
   function pick(mdl: string) {
     const e = selected;
     if (!e) return;
-    stopPlay();
+    // in Play mode the player goes on playing as the class picked, seen as before (from its eyes, behind it): Play starts again with it
+    const replay = !!play?.active && playActor === e.actor && !isBuildingCls(mdl) ? playReturn : undefined;
+    stopPlay(replay !== undefined);
     // the weapon held as the class left is remembered for it, and the one held as the class picked comes back
     const was = gameClassOf(e.cls), next = gameClassOf(mdl);
     if (was !== next && !isBuildingCls(e.cls)) (e.heldByClass ??= new Map()).set(was, e.held?.id ?? null);
@@ -2471,7 +2473,13 @@ export function createViewTab(els: Els) {
     renderEntities();
     renderBuildingPanel();
     viewer?.setBuildingFx(e.actor, null, e.fx);
-    void show(e, mdl).then(() => { if (fresh && e.cls === mdl) giveIdleWeapon(e); });
+    void show(e, mdl).then(async () => {
+      if (fresh && e.cls === mdl) giveIdleWeapon(e);
+      if (replay === undefined || selected !== e || e.cls !== mdl || play?.active) return;
+      await startPlay();
+      // (leaving Play later goes back to the view from before the first start)
+      if (play?.active) playReturn = replay;
+    });
   }
 
   /** The scoreboard class icons of the install (materials/hud/leaderboard_class_*), drawn once the TF2 folder is indexed. */
@@ -6240,8 +6248,11 @@ export function createViewTab(els: Els) {
       onSecondary: direction => {if(cls==="demoman") v.detonateWeapon(e.actor,direction);},
       onFiring: firing => v.setWeaponFiring(e.actor,firing),
       onAmmo: text => {ammoLabel.textContent=text;},
-      // the arrow on the floor in front of the character shows which way it faces
+      // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
+      // view itself does)
       onFrame: (x, z, yaw) => {
+        const mode = v.following?.actor === e.actor ? v.following.mode : null;
+        if (mode === "behind" || mode === "first") { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
         v.setFacingMarker({ x: x + Math.sin(yaw) * reach * 0.95, z: z + Math.cos(yaw) * reach * 0.95, yaw, size: reach * 0.32 });
       },
@@ -6298,7 +6309,8 @@ export function createViewTab(els: Els) {
   let playReturn: { view: ReturnType<Viewer["viewState"]>; follow: { actor: Actor; mode: FollowMode } | null } | null = null;
   /** How the player was followed last in Play mode (first person, behind, or not), for the next time. */
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
-  function stopPlay() {
+  /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
+  function stopPlay(keepView = false) {
     const p = play;
     const e = entities.find((x) => x.actor === playActor) ?? null;
     if (!p) return;
@@ -6306,9 +6318,9 @@ export function createViewTab(els: Els) {
     playActor = null;
     // the camera behind or in the eyes of the player is Play mode's: the view lets go of it (where it is), and its own field of view comes back
     const followed = viewer?.following;
-    if (followed && followed.mode !== "static") viewer?.stopFollowing();
+    if (followed && followed.mode !== "static" && !keepView) viewer?.stopFollowing();
     // the view as it was before Play mode (followed as it was then, or where it stood)
-    const back = playReturn;
+    const back = keepView ? null : playReturn;
     playReturn = null;
     if (back && viewer) {
       // (in its eyes again when it was; otherwise the view exactly where it was, as near or as far: framing it again would zoom in)
