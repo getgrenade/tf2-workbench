@@ -2408,7 +2408,29 @@ export class Actor {
   }
 
   /** Plays a baked clip, or shows the bind pose when `clip` is null. Returns true when the camera should frame the pose. */
+  /**
+   * Seconds a new clip blends in from the pose the last one left, as the engine's sequence transitions do (studiomdl's fade of 0.2 s by
+   * default); 0: it changes at once. The first-person viewmodel's.
+   */
+  crossfade = 0;
+  /** The pose a clip is blending in from, and when it began (performance.now). */
+  private fadeFrom: { pose: PoseData; at: number } | null = null;
+  /** The pose of `clip` at `frame`, blended from the last clip's while a crossfade lasts. */
+  private fadedPose(clip: ClipData, frame: number): PoseData {
+    const target = sampleClip(clip, frame);
+    const fade = this.fadeFrom;
+    if (!fade) return target;
+    const w = (performance.now() - fade.at) / 1000 / Math.max(1e-3, this.crossfade);
+    if (w >= 1 || fade.pose.pos.length !== target.pos.length) { this.fadeFrom = null; return target; }
+    return blendPose(fade.pose, target, w);
+  }
+
   setClip(clip: ClipData | null, keepTime = false) {
+    // (another sequence: it blends in from the pose shown now)
+    const was = this.playback.clip;
+    if (this.crossfade > 0 && was && clip && was !== clip && this.rig && was.numBones === this.rig.boneWorld.length) {
+      this.fadeFrom = { pose: this.fadedPose(was, this.playback.frame()), at: performance.now() };
+    } else if (!clip || this.crossfade <= 0) this.fadeFrom = null;
     this.playback.clip = clip;
     if (!keepTime) this.playback.time = 0;
     this.posedTime = NaN;
@@ -2465,7 +2487,7 @@ export class Actor {
     pb.advance(dt);
     this.fxDriver?.(pb);
     const faced = this.stepFace();
-    if (pb.time === this.posedTime && pb.clip === this.posedClip && !this.hasJiggle) return faced;
+    if (pb.time === this.posedTime && pb.clip === this.posedClip && !this.hasJiggle && !this.fadeFrom) return faced;
     this.poseBones();
     return true;
   }
@@ -2475,7 +2497,8 @@ export class Actor {
     if (!this.rig || !this.modelGroup) return;
     const clip = this.playback.clip;
     if (clip) {
-      this.rig.poseFromClip(clip, this.playback.frame());
+      if (this.fadeFrom && clip.numBones === this.rig.boneWorld.length) this.rig.poseFromClip(poseToClip(this.fadedPose(clip, this.playback.frame())), 0);
+      else this.rig.poseFromClip(clip, this.playback.frame());
       this.rootMatrix(this.modelGroup.matrix, true);
     } else {
       this.rig.setBindPose();
@@ -2561,3 +2584,16 @@ export class Actor {
   }
 }
 
+/** `a` blended towards `b` by `t` (0..1): positions lerped, rotations normalized-lerped the shortest way round. */
+function blendPose(a: PoseData, b: PoseData, t: number): PoseData {
+  const out: PoseData = { pos: new Float32Array(b.pos.length), quat: new Float32Array(b.quat.length) };
+  for (let i = 0; i < b.pos.length; i++) out.pos[i] = a.pos[i] + (b.pos[i] - a.pos[i]) * t;
+  for (let i = 0; i < b.quat.length; i += 4) {
+    const s = a.quat[i] * b.quat[i] + a.quat[i + 1] * b.quat[i + 1] + a.quat[i + 2] * b.quat[i + 2] + a.quat[i + 3] * b.quat[i + 3] < 0 ? -1 : 1;
+    let l = 0;
+    for (let k = 0; k < 4; k++) { const v = a.quat[i + k] + (s * b.quat[i + k] - a.quat[i + k]) * t; out.quat[i + k] = v; l += v * v; }
+    l = 1 / (Math.sqrt(l) || 1);
+    for (let k = 0; k < 4; k++) out.quat[i + k] *= l;
+  }
+  return out;
+}
