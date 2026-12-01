@@ -147,7 +147,7 @@ import { WEBSITE_LINEUP } from "./websiteLineupData";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
 
-/** The models (and their materials) the view is waiting for: the TF logo turns over the view while any is loading. */
+/** The models (and their materials) and maps the view is waiting for: the TF logo turns over the view while any is loading. */
 const viewLoads = loadCounter(() => document.getElementById("canvasWrap"));
 const loadModel = (path: string, lod?: number) => viewLoads.track(apiLoadModel(path, lod));
 const loadModelFile = (path: string) => viewLoads.track(apiLoadModelFile(path));
@@ -11269,12 +11269,13 @@ export function createViewTab(els: Els) {
     mapStatus = "loading";
     syncMapRow();
     try {
-      await map.load((text) => {
+      // (the TF logo turns over the view while the map loads)
+      await viewLoads.track(map.load((text) => {
         if (worldMap !== map) return;
         els.info.textContent = text;
         mapStatus = text ? text.replace(`${name}: `, "").replace(/^Reading .*/, "reading") : "";
         syncMapRow();
-      });
+      }));
       mapStatus = "";
       syncMapRow();
       if (worldMap !== map) return;
