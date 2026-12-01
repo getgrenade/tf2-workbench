@@ -1,7 +1,7 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { playSoundEntry, stepVolume, surfaceOf } from "./surfaces";
+import { playSoundEntry, startSoundEntry, stepVolume, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
@@ -42,7 +42,7 @@ import { FaceDriver, type FaceLine } from "./faceDriver";
 import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
 import { loadVoice, setSoundVolume, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
-import { MapSounds } from "./mapSounds";
+import { MapSounds, soundGain } from "./mapSounds";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
 import { VmtEdits } from "./vmtEdits";
@@ -1988,6 +1988,30 @@ export function createViewTab(els: Els) {
    * The viewmodel plays an action of its weapon once (through the Animation panel, which shows the hands' sequences in first person), then
    * idles: a reload's start runs into its loop. A sequence picked in the panel stays (see the panel's onPicked).
    */
+  /** The viewmodel sequence's sounds waiting their time (stopped when it plays another). */
+  const vmSoundTimers: number[] = [];
+  /**
+   * The sounds a viewmodel sequence's animation events play as it does (C_BaseAnimating::FireEvent on the viewmodel: AE_CL_PLAYSOUND, a
+   * sound script entry; AE_WPN_PLAYWPNSOUND, one of the weapon's script sounds): the reload's clicks and clatter heard in first person.
+   */
+  async function viewmodelSounds(path: string, seq: number, token: number) {
+    if (!path || seq < 0) return;
+    const key = `${path}|${seq}`;
+    let lookup = eventCache.get(key);
+    if (!lookup) eventCache.set(key, (lookup = sequenceEvents(path, seq).catch(() => null)));
+    const own = await lookup;
+    if (!own || token !== vm.token) return;
+    const kinds: Record<string, string> = { SINGLE: "single_shot", DOUBLE: "double_shot", BURST: "burst", RELOAD: "reload", EMPTY: "empty", MELEE_MISS: "melee_miss", MELEE_HIT: "melee_hit", MELEE_HIT_WORLD: "melee_hit_world", SPECIAL1: "special1", SPECIAL2: "special2", SPECIAL3: "special3" };
+    for (const ev of own.events) {
+      const name = ev.options.trim();
+      if (!name) continue;
+      const fire = ev.name === "AE_CL_PLAYSOUND" ? () => void playSoundEntry(name)
+        : ev.name === "AE_WPN_PLAYWPNSOUND" && kinds[name.toUpperCase()] ? () => void weaponSounds?.play(kinds[name.toUpperCase()])
+        : null;
+      if (fire) vmSoundTimers.push(window.setTimeout(() => { if (token === vm.token) fire(); }, Math.max(0, ev.time) * 1000));
+    }
+  }
+
   async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
@@ -2005,8 +2029,10 @@ export function createViewTab(els: Els) {
       return q;
     };
     clearTimeout(vm.timer);
+    for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
     const q = action === "idle" ? null : play(action === "inspect" ? seqs.inspectStart : seqs[action], false);
     if (!q) { play(seqs.idle, true); return; }
+    void viewmodelSounds(vmAnim.modelPath, q.index, token);
     const next = action === "inspect" ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
@@ -6212,6 +6238,11 @@ export function createViewTab(els: Els) {
     let weaponReady=false, weaponGeneration=0;
     let wasFiring=false;
     // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
+    // (what happens to the projectiles, in the status line while playing: to find out why they do not show)
+    const onProjectile=(ev:Event)=>{ if(play?.active) els.info.textContent=`Projectile: ${(ev as CustomEvent<string>).detail}`; };
+    window.removeEventListener("tf2wb-projectile",(window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile ?? (()=>{}));
+    (window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile=onProjectile;
+    window.addEventListener("tf2wb-projectile",onProjectile);
     v.onWeaponExplosion=(actor,position)=>{
       if(actor!==e.actor) return;
       // its own blast pushes the player (a rocket or sticky jump)
@@ -6411,7 +6442,15 @@ export function createViewTab(els: Els) {
           void playSoundEntry(step.right ? info.stepRight : info.stepLeft, volume);
         });
       },
-      onWeaponSound: (kind,on) => { if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on); },
+      onWeaponSound: (kind,on) => {
+        // (a reload in first person: the viewmodel's own sound events, as the game's client leaves the world reload to the others, but for
+        // the weapons that play it themselves: ShouldPlayClientReloadSound, the pistols, the flare guns and the ray guns)
+        if(kind==="reload" && viewer?.firstPersonActor===e.actor && vm.hands) {
+          const cls=e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
+          if(!/^tf_weapon_(pistol|handgun_scout|flaregun|particle_cannon|raygun|drg_pomson|flaregun_revenge)/.test(cls)) return;
+        }
+        if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
+      },
       onShot: (direction,charge) => v.fireWeapon(e.actor,direction,charge),
       onHealing: (direction,attack)=>v.healWeapon(e.actor,direction,attack),
       onSecondary: direction => {if(cls==="demoman") v.detonateWeapon(e.actor,direction);},
@@ -6424,9 +6463,7 @@ export function createViewTab(els: Els) {
           if(profile.weaponClass==="tf_weapon_flamethrower") {
             // the flamethrower: its burst as the flame starts, the flame's loop while it burns (the pilot light quiet meanwhile, as the
             // game's weapon channel has one at a time), its wind down as it stops and the pilot light again
-            if(firing) void weaponSounds?.play("single_shot"); else void weaponSounds?.play("special3");
-            void weaponSounds?.loop("special2",!firing);
-            void weaponSounds?.loop("special1",firing);
+            if(firing) weaponSounds?.startFlame(); else weaponSounds?.stopFlame();
           } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
         }
       },
@@ -11463,6 +11500,13 @@ export function createViewTab(els: Els) {
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
     v.worldRaycast = (o, d, max) => map.raycast(o, d, max);
+    v.doorOffset = (i) => map.doorOffset(i);
+    // (a door's sounds: SNDLVL_NORM, 75 dB, as loud as the camera's distance from the door makes it when it starts)
+    map.onDoorSound = (name, at, loop) => {
+      const cam = v.camera.position;
+      const distance = cam ? cam.distanceTo(at) : 0;
+      return startSoundEntry(name, soundGain(75, distance), loop);
+    };
     // every frame: the eye for its reflections, the characters' shadow on its floors, and (now and then) its light where each stands
     let lightAsked = 0;
     const lightAt = new Map<Actor, THREE.Vector3>();
@@ -11606,7 +11650,7 @@ export function createViewTab(els: Els) {
     viewer?.setWorld(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
-    if (viewer) viewer.worldRaycast = null;
+    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; }
     if (propsKind === "map") propsKind = "character";
     syncMapRow();
     if (skyBeforeMap) {

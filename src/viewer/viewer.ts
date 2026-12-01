@@ -940,6 +940,7 @@ void main() {
       if (!moved && this.reactions?.animating) moved = true;
       for (const entry of this.unusualEffects.values()) entry.effect?.step(dt, this.camera);
       if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
+      if (this.doorDecals.length) this.moveDoorDecals();
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
       for (const screens of this.dispenserScreens.values()) screens.step(dt);
@@ -1870,6 +1871,22 @@ void main() {
   }
   /** The map's own particle systems (see MapParticles), while the map is shown. */
   mapParticles: MapParticles | null = null;
+  /** How far a door of the map has moved (the view's space; see MapScene.doorOffset): the holes in it move with it. */
+  doorOffset: ((index: number) => THREE.Vector3) | null = null;
+  private readonly doorDecals: { layer: BloodDecals; door: number }[] = [];
+  private doorOffsetSource(door: number): THREE.Vector3 {
+    const v = this.doorOffset?.(door) ?? new THREE.Vector3();
+    // (a direction from the view's space to Source's)
+    return v.applyMatrix3(new THREE.Matrix3().setFromMatrix4(SOURCE_TO_VIEWER).invert());
+  }
+  /** Each frame: the doors' holes where their doors are now. */
+  private moveDoorDecals() {
+    for (const { layer, door } of this.doorDecals) {
+      const o = this.doorOffsetSource(door);
+      layer.group.matrix.copy(SOURCE_TO_VIEWER).multiply(new THREE.Matrix4().makeTranslation(o.x, o.y, o.z));
+      layer.group.matrixWorldNeedsUpdate = true;
+    }
+  }
   /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
   private readonly bulletHoles=new Map<string,BloodDecals>();
   /**
@@ -1884,14 +1901,19 @@ void main() {
       void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
       const materials=await impactDecalsOf(info.material);
       if(!materials.length || this.world!==world) return;
-      let layer=this.bulletHoles.get(info.material);
+      // (on a door: a layer of its own that moves with it, the hole kept where it is on the door)
+      const door=surface?.door && surface.doorIndex!==undefined && surface.doorIndex>=0 && this.doorOffset ? surface.doorIndex : -1;
+      const key=door>=0 ? `${info.material}|door${door}` : info.material;
+      let layer=this.bulletHoles.get(key);
       if(!layer) {
         layer=new BloodDecals(()=>loadDecalAssets(materials));
-        layer.group.name=`Bullet holes (${info.material})`;
+        layer.group.name=`Bullet holes (${key})`;
         this.scene.add(layer.group);
-        this.bulletHoles.set(info.material,layer);
+        this.bulletHoles.set(key,layer);
+        if(door>=0) this.doorDecals.push({layer,door});
       }
-      layer.add(point,normal);
+      const at=door>=0 ? point.clone().sub(this.doorOffsetSource(door)) : point;
+      layer.add(at,normal);
     });
   }
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
@@ -3868,7 +3890,7 @@ void main() {
     this.appliedLight = light;
     const u = this.shared;
     // (the rig's lights: on a character the map lights alone, none of them; the rig is on then only for the unlit map)
-    (u as unknown as { uRigCount: { value: number } }).uRigCount.value = light?.viewmodel ? 0 : !light || this.mapLightMixed || this.studioLightsOnMap ? this.rigOn : 0;
+    (u as unknown as { uRigCount: { value: number } }).uRigCount.value = !light || this.mapLightMixed || this.studioLightsOnMap ? this.rigOn : 0;
     if (!light) {
       u.uLightDir.value.copy(this.baseLight.dir);
       u.uLightColor.value.copy(this.baseLight.color);
@@ -3931,6 +3953,7 @@ void main() {
     // (the bullet holes were in the map that goes)
     for (const layer of this.bulletHoles.values()) layer.dispose();
     this.bulletHoles.clear();
+    this.doorDecals.length = 0;
     if (this.world && this.world !== world) this.scene.remove(this.world);
     this.world = world;
     this.worldFar = far;

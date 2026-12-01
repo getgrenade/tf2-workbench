@@ -55,16 +55,22 @@ export async function impactDecalsOf(material: string): Promise<string[]> {
 const entries = new Map<string, Promise<SoundEntry | null>>();
 /** Plays a sound script entry once at `volume` (times the entry's own), at its pitch; muted with the program's sounds. */
 export async function playSoundEntry(name: string, volume = 1) {
-  if (!name || voiceMuted() || volume <= 0) return;
+  await startSoundEntry(name, volume);
+}
+
+/** Starts a sound script entry (or a .wav path) at `volume`; looped when asked. Its stop ends it (as the engine's StopSound). */
+export async function startSoundEntry(name: string, volume = 1, loop = false): Promise<{ stop(): void } | null> {
+  if (!name || voiceMuted() || volume <= 0) return null;
   let p = entries.get(name.toLowerCase());
   if (!p) {
     p = soundEntries([name]).then((r) => r[name.toLowerCase()] ?? null).catch(() => null);
     entries.set(name.toLowerCase(), p);
   }
-  const e = await p;
-  if (!e?.waves.length) return;
+  // (a bare wave, as a door's noise may name one)
+  const e = /\.(wav|mp3)$/i.test(name) ? { waves: [name.replace(/\\/g, "/")], pitch: undefined, volume: 1 } : await p;
+  if (!e?.waves.length) return null;
   const buffer = await loadVoice(e.waves[Math.floor(Math.random() * e.waves.length)]);
-  if (!buffer || voiceMuted()) return;
+  if (!buffer || voiceMuted()) return null;
   const a = audioContext();
   const source = a.createBufferSource();
   source.buffer = buffer;
@@ -72,8 +78,10 @@ export async function playSoundEntry(name: string, volume = 1) {
   source.playbackRate.value = lo + Math.random() * (hi - lo);
   const gain = a.createGain();
   gain.gain.value = volume * (e.volume ?? 1);
+  source.loop = loop;
   source.connect(gain).connect(soundOutput());
   source.start();
+  return { stop: () => { try { source.stop(); } catch { /* ended */ } } };
 }
 
 /**

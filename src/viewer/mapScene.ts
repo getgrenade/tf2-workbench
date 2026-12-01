@@ -75,7 +75,7 @@ interface MapJson {
   /** Its fog (env_fog_controller). */
   fog?: MapFog | null;
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
-  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[] }[];
+  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null }[];
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
   /** Where its cubemaps were taken (their pictures: `maps/<map>/c<x>_<y>_<z>`). */
   cubemaps?: V3[];
@@ -114,7 +114,7 @@ function split(buf: ArrayBuffer) {
 
 /** A model the map places: its static number (what its baked light is named by), model, place, turn, skin, size and light. */
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
-export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal) */ door?: boolean }
+export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
 export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
 
@@ -490,9 +490,11 @@ const fragmentShader = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
+/** A door's sounds (CBaseDoor: noise1 / noise2, startclosesound / closesound, loopmovesound). */
+export interface DoorSoundsJson { moving: string; arrived: string; movingClosed?: string | null; arrivedClosed?: string | null; loop: boolean }
 /** A sliding door of the map (see MapScene.updateDoors): its triangles (map units, where it is closed) move with its group. */
 interface MapDoor {
-  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array;
+  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null;
   anims: { on: string; target: string; sequence: string }[];
 }
 
@@ -906,7 +908,7 @@ export class MapScene {
       group.matrixAutoUpdate = false;
       this.world.add(group);
       const pos = d.startOpen ? d.distance : 0;
-      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [] };
+      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null };
       group.matrix.makeTranslation(door.dir.x * pos, door.dir.y * pos, door.dir.z * pos);
       return door;
     });
@@ -1795,8 +1797,8 @@ export class MapScene {
       if (tMx < tMy) { ix += stepX; tMx += tDx; } else { iy += stepY; tMy += tDy; }
     }
     // the doors, where they are now (a few triangles each: all of them)
-    let hitTris = tris;
-    for (const door of this.doors) {
+    let hitTris = tris, hitDoor = -1;
+    for (const [doorIndex, door] of this.doors.entries()) {
       const dt = door.tris;
       if (!dt.length) continue;
       const ox = o.x - door.dir.x * door.pos, oy = o.y - door.dir.y * door.pos, oz = o.z - door.dir.z * door.pos;
@@ -1814,7 +1816,7 @@ export class MapScene {
         const w = (d.x * qx + d.y * qy + d.z * qz) * inv;
         if (w < 0 || u + w > 1) continue;
         const dist = (e2x * qx + e2y * qy + e2z * qz) * inv;
-        if (dist > 1e-4 && dist < best) { best = dist; bestTri = k / 9; hitTris = dt as Float32Array<ArrayBuffer>; }
+        if (dist > 1e-4 && dist < best) { best = dist; bestTri = k / 9; hitTris = dt as Float32Array<ArrayBuffer>; hitDoor = doorIndex; }
       }
     }
     if (bestTri < 0) return null;
@@ -1825,7 +1827,7 @@ export class MapScene {
     if (n.dot(d) > 0) n.negate();
     const point = o.addScaledVector(d, best).applyMatrix4(this.group.matrix);
     // (what it is: the map's own triangles know; a door's are of metal, the usual stuff of the game's doors)
-    const surface = hitTris === tris ? this.triSurface[bestTri] : { material: "", model: "" , door: true } as MapSurface;
+    const surface = hitTris === tris ? this.triSurface[bestTri] : { material: "", model: "", door: true, doorIndex: hitDoor } as MapSurface;
     return { point, normal: n.transformDirection(this.group.matrix), distance: best, surface };
   }
 
@@ -1839,6 +1841,8 @@ export class MapScene {
   private setDoor(d: MapDoor, open: boolean) {
     if (d.open === open) return;
     d.open = open;
+    // (turned back on its way: its moving sound again, the other way's)
+    if (d.moving) this.doorSound(d, "start");
     for (const a of d.anims) {
       if (a.on !== (open ? "open" : "close")) continue;
       for (const s of this.scripted) {
@@ -1848,6 +1852,33 @@ export class MapScene {
         s.playback.time = 0;
         s.playback.playing = true;
       }
+    }
+  }
+  /**
+   * Plays a door's sounds (the program's: a sound, how loud for where it is in the view, looped; returns its stop), null for none.
+   */
+  onDoorSound: ((name: string, at: THREE.Vector3, loop: boolean) => Promise<{ stop(): void } | null>) | null = null;
+  /**
+   * A door starts moving or arrives (CBaseDoor::StartMovingSound / DoorHitTop / DoorHitBottom): its moving sound (noise1, or
+   * startclosesound as it closes when given) until it arrives, then its arrived one (noise2, or closesound as it closes when given).
+   */
+  private doorSound(d: MapDoor, what: "start" | "arrive") {
+    d.moving = what === "start";
+    d.movingSound?.stop();
+    d.movingSound = null;
+    const s = d.sounds;
+    if (!s || !this.onDoorSound) return;
+    const at = d.center.clone().add(d.dir.clone().multiplyScalar(d.pos)).applyMatrix4(this.group.matrix);
+    // (opening is "going up": its moving sound noise1, its arrival at the top noise2; closing's the closed ones when given)
+    const closing = !d.open;
+    if (what === "start") {
+      const name = closing && s.movingClosed ? s.movingClosed : s.moving;
+      void this.onDoorSound(name, at, s.loop).then((h) => {
+        if (d.moving && !d.movingSound) d.movingSound = h;
+        else h?.stop();
+      });
+    } else {
+      void this.onDoorSound(closing && s.arrivedClosed ? s.arrivedClosed : s.arrived, at, false);
     }
   }
   /** The map has doors (that a trigger opens). */
@@ -1878,6 +1909,14 @@ export class MapScene {
    * Moves the doors on by `dt` seconds: a trigger with someone in it (`points`: where the characters stand, in the view) opens the doors
    * it names, and closes them once it is left (the team a trigger lets through is not asked). Returns whether a door moved.
    */
+  /** How far a door has moved from where it is closed (the view's space: the map's placement applied). */
+  doorOffset(index: number): THREE.Vector3 {
+    const d = this.doors[index];
+    if (!d) return new THREE.Vector3();
+    const zero = new THREE.Vector3().applyMatrix4(this.group.matrix);
+    return new THREE.Vector3(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos).applyMatrix4(this.group.matrix).sub(zero);
+  }
+
   /** The doors as what a player runs into: each one's faces (map units, closed) and where it has moved to now (map units). */
   doorSolids(): { tris: Float32Array; offset: () => [number, number, number] }[] {
     return this.doors.map((d) => ({ tris: d.tris, offset: () => [d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos] as [number, number, number] }));
@@ -1899,7 +1938,9 @@ export class MapScene {
       const target = d.open ? d.distance : 0;
       if (d.pos === target) continue;
       const step = d.speed * dt;
+      if (!d.moving) this.doorSound(d, "start");
       d.pos = d.pos < target ? Math.min(target, d.pos + step) : Math.max(target, d.pos - step);
+      if (d.pos === target) this.doorSound(d, "arrive");
       d.group.matrix.makeTranslation(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos);
       d.group.updateMatrixWorld(true);
       moved = true;
@@ -1909,6 +1950,7 @@ export class MapScene {
 
   dispose() {
     this.disposed = true;
+    for (const d of this.doors) { d.movingSound?.stop(); d.movingSound = null; d.moving = false; }
     this.effects.dispose();
     this.group.removeFromParent();
     this.skybox.removeFromParent();

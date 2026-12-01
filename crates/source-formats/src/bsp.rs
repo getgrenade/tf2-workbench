@@ -178,6 +178,20 @@ pub struct MapDoor {
     /// The animations it starts on props as it opens or closes (`OnOpen`/`OnClose` outputs to `SetAnimation`): (`open` or `close`, the
     /// prop's name, a pattern maybe ending in `*`, the sequence).
     pub anims: Vec<(String, String, String)>,
+    /// Its sounds (CBaseDoor: noise1 as it moves, noise2 when it arrives, startclosesound / closesound for closing when given;
+    /// DoorSound.DefaultMove / DefaultArrive when not; none when silent, spawnflag 4096), whether its moving sound loops
+    /// (loopmovesound), and where it is (its middle).
+    pub sounds: Option<DoorSounds>,
+    pub center: [f32; 3],
+}
+
+#[derive(Clone, Debug)]
+pub struct DoorSounds {
+    pub moving: String,
+    pub arrived: String,
+    pub moving_closed: Option<String>,
+    pub arrived_closed: Option<String>,
+    pub looping: bool,
 }
 
 /// Whether an entity's name is what an output targets (a name, or the start of names ending in `*`; lower case).
@@ -1224,7 +1238,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let mut fog = None;
     // the doors (model, name, movedir angles, speed, lip, starts open), the triggers (model, origin, opens, closes), and the doors that
     // something other than a trigger opens
-    let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>)> = Vec::new();
+    let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>, Option<DoorSounds>, [f32; 3])> = Vec::new();
     let mut trigger_ents: Vec<(usize, [f32; 3], Vec<String>, Vec<String>)> = Vec::new();
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
     // the prop entities attached to something (by its name): the ones on a door move with it
@@ -1364,7 +1378,16 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                         }
                     }
                 }
-                door_ents.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), num("lip").unwrap_or(0.0), start_open, anims));
+                // (its sounds, CBaseDoor::Precache's defaults for the ones not given; none for a silent one)
+                let snd = |k: &str| e.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let sounds = (num("spawnflags").map_or(0, |f| f as i64) & 4096 == 0).then(|| DoorSounds {
+                    moving: snd("noise1").unwrap_or_else(|| "DoorSound.DefaultMove".into()),
+                    arrived: snd("noise2").unwrap_or_else(|| "DoorSound.DefaultArrive".into()),
+                    moving_closed: snd("startclosesound"),
+                    arrived_closed: snd("closesound"),
+                    looping: num("loopmovesound").is_some_and(|v| v != 0.0),
+                });
+                door_ents.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), num("lip").unwrap_or(0.0), start_open, anims, sounds, origin));
             }
             ("trigger_multiple" | "trigger_once", Some(n)) => {
                 let open = targets(&["onstarttouch", "ontrigger"], "open");
@@ -1618,7 +1641,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let opened_by_trigger: Vec<&String> = trigger_ents.iter().flat_map(|t| t.2.iter()).collect();
     let mut doors = Vec::new();
     let mut door_of: HashMap<usize, usize> = HashMap::new();
-    for (n, name, movedir, speed, lip, start_open, anims) in &door_ents {
+    for (n, name, movedir, speed, lip, start_open, anims, sounds, origin) in &door_ents {
         let Some((lo, hi)) = model_box(*n) else { continue };
         let (p, y) = (movedir[0].to_radians(), movedir[1].to_radians());
         let dir = [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()];
@@ -1629,7 +1652,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             && opened_elsewhere.iter().any(|t| name_matches(name, t))
             && !opened_by_trigger.iter().any(|t| name_matches(name, t));
         door_of.insert(*n, doors.len());
-        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone() });
+        let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
+        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center });
     }
     for (n, parent) in prop_parents {
         props[n].door = doors.iter().position(|d: &MapDoor| d.name == parent);

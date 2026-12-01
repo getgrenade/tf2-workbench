@@ -11,7 +11,7 @@ import type { WeaponParticleSnapshot } from "./weaponSnapshot";
 import { ParticleDraw } from "./render";
 import { ParticleRopeDraw } from "./rope";
 
-import { WeaponProjectiles,type ProjectileInteractions } from "./projectiles";
+import { WeaponProjectiles,projectileReport,type ProjectileInteractions } from "./projectiles";
 
 type Draw = ParticleDraw | ParticleRopeDraw;
 export type ShellLoader = (path: string) => Promise<{ model: ModelData; materials: Map<string, MaterialData | null> }>;
@@ -238,6 +238,7 @@ export class WeaponEffects {
     // a weapon without a muzzle (the Crusader's Crossbow) fires from the eye: GetProjectileFireSetup( 23.5 forward, 8 right, 3 down )
     const origin=this.attachment("muzzle") ?? (thrown && direction ? this.throwOrigin(direction) : this.profile.projectile?.kind==="arrow" && direction ? this.eyeOrigin(direction,23.5,8,-3) : this.profile.projectile?.kind==="plate" && direction ? this.eyeOrigin(direction,0,0,-8) : null);
     if(origin && this.projectiles) this.projectiles.shot(origin,direction ?? new THREE.Vector3().setFromMatrixColumn(origin,0),charge,this.profile.charge?.seconds,thrown?.delay ?? 0);
+    else if(this.profile.projectile) projectileReport(`${this.profile.projectile.kind}: not fired (${!this.projectiles ? "its projectiles were not made" : "no muzzle attachment on the weapon model"})`);
     if (this.template) for (const delay of this.profile.ejectTimes.length ? this.profile.ejectTimes : [0]) this.pendingShells.push(this.time+delay);
   }
   /** Where a thrown jar starts (CTFJar::TossJarThink): the eye, 16 units ahead, 8 to the right and 6 below. */
