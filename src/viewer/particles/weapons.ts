@@ -290,6 +290,11 @@ export class WeaponEffects {
         }
       }
     }
+    // the muzzle flash on the muzzle as it moves (walking, turning): its particles are locked to it, and the helper's answer is a moment late
+    for(const sim of this.muzzleSims) {
+      const drift=sim.drift(_drift),nodes=new Set(sim.walk());
+      for(const draw of this.draws) if(nodes.has(draw.simulation as NativeRenderNode)) {draw.mesh.position.copy(drift);draw.mesh.updateMatrix();}
+    }
     this.group.updateWorldMatrix(true,true);for(const draw of this.draws) draw.update(camera);this.projectiles?.draw(camera);
   }
   get needsSceneDepth() {return this.draws.some(d=>d instanceof ParticleDraw && d.needsSceneDepth);}
@@ -297,3 +302,4 @@ export class WeaponEffects {
   setSceneDepth(texture:THREE.Texture|null,camera:THREE.Camera,width:number,height:number,color:THREE.Texture|null=null) {for(const draw of this.draws) if(draw instanceof ParticleDraw) draw.setSceneDepth(texture,camera,width,height,color);}
   dispose() {this.disposed=true;this.projectiles?.dispose();for(const sim of this.sims) sim.dispose();for(const draw of this.draws) draw.dispose();for(const shell of this.shells) this.removeShell(shell);for(const geo of this.geometries) geo.dispose();this.group.removeFromParent();}
 }
+const _drift = new THREE.Vector3();

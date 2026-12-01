@@ -40,7 +40,10 @@ export class WeaponSounds {
     return name ? this.entries[name.toLowerCase()] : undefined;
   }
 
-  /** Plays a sound of the weapon once (`volume`: 0..1, a far explosion's). */
+  /** The one-shot sound on the weapon's channel (CHAN_WEAPON): the next one there stops it, as the engine's channels do. */
+  private weaponChannel: AudioBufferSourceNode | null = null;
+
+  /** Plays a sound of the weapon once (`volume`: 0..1, a far explosion's), at its script's volume and pitch. */
   async play(kind: string, volume = 1) {
     const e = this.entry(kind);
     if (!e?.waves.length || voiceMuted() || this.disposed) return;
@@ -49,9 +52,14 @@ export class WeaponSounds {
     const a = audioContext();
     const source = a.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = rate(e);
     const gain = a.createGain();
-    gain.gain.value = volume;
+    gain.gain.value = volume * (e.volume ?? 1);
     source.connect(gain).connect(this.out);
+    if (e.channel === "CHAN_WEAPON") {
+      try { this.weaponChannel?.stop(); } catch { /* ended */ }
+      this.weaponChannel = source;
+    }
     source.start();
   }
 
@@ -71,6 +79,8 @@ export class WeaponSounds {
     const a = audioContext();
     const source = a.createBufferSource();
     const gain = a.createGain();
+    gain.gain.value = e.volume ?? 1;
+    source.playbackRate.value = rate(e);
     source.loop = true;
     source.connect(gain).connect(this.out);
     this.loops.set(kind, { source, gain });
@@ -91,4 +101,10 @@ export class WeaponSounds {
     this.disposed = true;
     this.out.disconnect();
   }
+}
+
+/** A playback rate within the entry's pitch range (the game picks one each time it plays). */
+function rate(e: SoundEntry): number {
+  const [lo, hi] = e.pitch ?? [1, 1];
+  return lo + Math.random() * (hi - lo);
 }

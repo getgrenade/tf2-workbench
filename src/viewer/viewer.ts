@@ -1283,6 +1283,14 @@ void main() {
   /** The viewmodel came into the view or left it (the animation panel goes over to it, or back). */
   onViewmodelShown: (shown: boolean) => void = () => {};
   /** Carries the viewmodel with the camera (at its eye, turned as it looks) and moves its animation on. */
+  /** Draws a mesh of the viewmodel within the front tenth of the depth (the game's viewmodel depth range), from the view's camera only. */
+  private inViewmodelDepth(mesh: THREE.Object3D) {
+    if (mesh.userData.vmDepth) return;
+    mesh.userData.vmDepth = true;
+    const gl = this.renderer.getContext();
+    mesh.onBeforeRender = (_r, _s, camera) => { if (camera === this.camera) gl.depthRange(0, 0.1); };
+    mesh.onAfterRender = (_r, _s, camera) => { if (camera === this.camera) gl.depthRange(0, 1); };
+  }
   private updateViewmodel(dt: number) {
     const a = this.vmActor;
     const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active;
@@ -1290,6 +1298,8 @@ void main() {
     if (!a || !a.hasModel) return;
     a.setFirstPersonHidden(!shown);
     if (!shown) return;
+    // in front of everything, as the game draws it (the viewmodel's own depth range, 0 to 0.1: a wall it reaches into does not cover it)
+    for (const m of a.meshes(true)) this.inViewmodelDepth(m);
     this.camera.updateMatrixWorld(true);
     // drawn with the view's lens, made to look as it would through its own (narrower) one: squeezed across the view by as much
     const vertical = (deg: number) => 2 * Math.atan(Math.tan((deg * Math.PI) / 360) * 0.75);

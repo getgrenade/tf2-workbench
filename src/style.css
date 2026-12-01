@@ -1945,3 +1945,8 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .volumePop[hidden] { display: none; }
 .volumePop input { width: 110px; accent-color: var(--accent); }
 .volumePop output { min-width: 3.2em; text-align: right; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+/* Play mode in the player's eyes: the view is the game's, the viewport's tools put away (the keys' guide and Esc stay) */
+#canvasWrap.fpClean #viewHeader, #canvasWrap.fpClean #viewTools, #canvasWrap.fpClean #viewHud, #canvasWrap.fpClean #viewFollow, #canvasWrap.fpClean #navTools { display: none !important; }
+/* the keys of Play mode without a button of their own, in the action bar's guide */
+#viewActions .playKey { display: flex; align-items: center; gap: var(--ui-3); height: var(--ui-h); padding: 0 var(--ui-3) 0 var(--ui-2); border-radius: var(--ui-radius-l); background: var(--ui-float); border: 1px solid transparent; color: var(--ui-text-dim, var(--dim)); backdrop-filter: blur(4px); font-size: var(--ui-fs-small); white-space: nowrap; }

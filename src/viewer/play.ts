@@ -90,6 +90,8 @@ export interface PlayHost {
   onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
   /** The flamethrower's compression blast (mouse 2): its puff at the muzzle. */
   onAirblast?: (direction: THREE.Vector3) => void;
+  /** F1 to F9: play as another class (0 Scout ... 8 Spy, the game's order). */
+  switchClass?: (index: number) => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
   setHeldHidden?: (hidden: boolean) => void;
   /** Eating and drinking (a lunchbox is a taunt): the moments the app has to show something for. */
@@ -412,7 +414,7 @@ export class PlayController {
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
-    const mine = /^(Key[WASDQERGKLJVF]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|Escape)$/.test(code);
+    const mine = /^(Key[WASDQERGKLJVF]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|F[1-9]|Escape)$/.test(code);
     // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
     if (!mine || (down && ev.metaKey)) return;
     ev.preventDefault();
@@ -436,6 +438,8 @@ export class PlayController {
     else if (code === "KeyR") this.trigger("reload");
     else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
     else if (code === "KeyF") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
+    // F1 to F9: the class, in the game's order (Scout, Soldier, Pyro, Demoman, Heavy, Engineer, Medic, Sniper, Spy)
+    else if (/^F[1-9]$/.test(code)) this.host.switchClass?.(Number(code.slice(1)) - 1);
     else if (/^Digit[1-4]$/.test(code)) this.selectSlot(PLAY_SLOTS[Number(code.slice(5)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
     else if (code === "KeyK" || code === "KeyJ" || code === "KeyL") {
       const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(3));
@@ -907,7 +911,8 @@ export class PlayController {
     if (this.taunting) return; // (a taunt holds the player as he stands: the mouse does not turn him)
     const m = this.motion;
     m.yaw -= x * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);
-    m.pitch = Math.min(Math.max(m.pitch - y * MOUSE_DEGREES_PER_PIXEL, this.pitchRange.start), this.pitchRange.end);
+    // (the view looks as far up and down as the game's, cl_pitchup / cl_pitchdown 89; the body's aim follows only as far as it bends)
+    m.pitch = Math.min(Math.max(m.pitch - y * MOUSE_DEGREES_PER_PIXEL, -89), 89);
   }
 
   private frame(dt: number) {
@@ -1136,7 +1141,7 @@ export class PlayController {
     };
     set("move_x", moveX);
     set("move_y", moveY);
-    set("body_pitch", level ? 0 : this.motion.pitch);
+    set("body_pitch", level ? 0 : Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
     // the model's body_yaw turns the torso the other way round to the way the feet are measured against the aim
     set("body_yaw", level ? 0 : -bodyYawDegrees(this.motion));
     return out;

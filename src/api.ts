@@ -208,7 +208,7 @@ export const npcVoiceLines = (voice: { sounds?: string[]; skip?: string[]; folde
 /** The lip sync of a wave (the game's phoneme data for its voice lines), or null. */
 export const lipSync = (wave: string) => invoke<import("./viewer/faceScene").LipSync | null>("lip_sync", { wave });
 /** A sound script entry: what it plays (paths from `sound/`). */
-export interface SoundEntry { name: string; waves: string[] }
+export interface SoundEntry { name: string; waves: string[]; /** 0..1 */ volume?: number; /** CHAN_WEAPON, CHAN_STATIC... ("" unknown) */ channel?: string; /** playback rates, low and high */ pitch?: [number, number] }
 /** An animation event of a sequence: seconds after its start, its name (`AE_CL_PLAYSOUND`) and options (the sound, or the particle system and where). */
 export interface AnimEvent { time: number; name: string; options: string }
 /** A sequence's animation events and the sound script entries its sound events play (by lower case name). */

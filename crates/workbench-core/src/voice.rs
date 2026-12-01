@@ -307,7 +307,9 @@ pub fn sound_entries(state: &AppState, names: &[String]) -> Result<Value, String
     let v = state.voice()?;
     let mut out = serde_json::Map::new();
     for name in names {
-        out.insert(name.to_ascii_lowercase(), json!({ "name": name, "waves": waves_of(&v, name) }));
+        let entry = v.sounds.get(&name.to_ascii_lowercase());
+        out.insert(name.to_ascii_lowercase(), json!({ "name": name, "waves": waves_of(&v, name),
+            "volume": entry.map_or(1.0, |e| e.volume), "channel": entry.map_or("", |e| e.channel.as_str()), "pitch": entry.map_or([1.0, 1.0], |e| [e.pitch.0, e.pitch.1]) }));
     }
     Ok(Value::Object(out))
 }
