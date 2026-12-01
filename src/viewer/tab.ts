@@ -153,6 +153,29 @@ const loadModel = (path: string, lod?: number) => viewLoads.track(apiLoadModel(p
 const loadModelFile = (path: string) => viewLoads.track(apiLoadModelFile(path));
 const loadMaterial = (path: string) => viewLoads.track(apiLoadMaterial(path));
 
+/** A loadout slot as the first-person animation tabs group it: the PDAs, the Engineer's toolbox and the Spy's sapper together. */
+function vmSlotTab(slot: string): string {
+  const s = slot.toLowerCase();
+  return s === "primary" || s === "secondary" || s === "melee" || s === "action" ? s : /^(pda|pda2|building)$/.test(s) ? "pda" : "other";
+}
+/** The animation set of a viewmodel sequence's activity (ACT_ITEM1_VM_DRAW: item1; ACT_GRAPPLE_PULL_IDLE: grapple); "" for the generic ACT_VM_. */
+function vmActivitySet(activity: string): string {
+  const a = activity.toUpperCase();
+  if (!a.startsWith("ACT_") || a.startsWith("ACT_VM_")) return "";
+  const rest = a.slice(4);
+  const m = /^(.+?)_(?:VM_|RELOAD_|RELOAD$|PRIMARYATTACK|DRAW|IDLE|FIRE_|PULL_|ATTACK_)/.exec(rest);
+  return (m ? m[1] : rest).toLowerCase();
+}
+/** The slot of an animation set no weapon of the class names, by its name. */
+function vmSetGuess(set: string): string {
+  if (/^primary/.test(set)) return "primary";
+  if (/^secondary|revolver/.test(set)) return "secondary";
+  if (/^melee|backstab/.test(set)) return "melee";
+  if (/pda|bld|building|sapper/.test(set)) return "pda";
+  if (/grapple|spell|throwable|ball|passtime/.test(set)) return "action";
+  return "other";
+}
+
 /** What the characters of Add > All classes start in, with its label in the menu. */
 type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "primary" | "secondary" | "melee";
 const ALL_CLASSES_STARTS: [ClassesStart, string][] = [
@@ -1770,6 +1793,29 @@ export function createViewTab(els: Els) {
   let vmRowSync = () => {};
   /** The hands' animation state (the Animation panel's, in first person). */
   const vmAnim = newAnimState();
+  /** Per class: the loadout slot of each animation set of its weapons (the Buff Banner's ITEM1: secondary), from the items. */
+  const vmSetSlots = new Map<string, Map<string, string>>();
+  async function learnVmSlots(cls: string) {
+    if (vmSetSlots.has(cls)) return;
+    const db = await loadItemDb();
+    const sets = new Map<string, string>();
+    for (const w of db.weapons) {
+      if (!itemUsableBy(w, cls)) continue;
+      const slot = vmSlotTab(slotForClass(w, cls));
+      for (const set of animationSets(w, cls)) if (!sets.has(set.toLowerCase())) sets.set(set.toLowerCase(), slot);
+    }
+    vmSetSlots.set(cls, sets);
+  }
+  /** The hands' sequences in tabs by loadout slot, as the weapons that play them are (a slot the class has no animation of is not shown). */
+  vmAnim.tabs = {
+    list: [["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"], ["pda", "PDA"], ["action", "Action"], ["other", "Other"]],
+    of: (q) => {
+      const set = vmActivitySet(q.activity ?? "");
+      if (!set) return "other";
+      const e = vmEntity();
+      return vmSetSlots.get(e ? gameClassOf(e.cls) : "")?.get(set) ?? vmSetGuess(set);
+    },
+  };
   /** The first-person settings over the Animation panel's list: the hands on or off, their field of view, the arms model. */
   const vmRow = document.createElement("div");
   vmRow.className = "vmRow";
@@ -1853,7 +1899,8 @@ export function createViewTab(els: Els) {
       if (token !== vm.token) return;
       vm.info = info;
       vm.hands = hands;
-      // the hands' sequences in the Animation panel's state of their own; the weapon drawn
+      // the hands' sequences in the Animation panel's state of their own (in tabs by slot); the weapon drawn
+      await learnVmSlots(cls).catch(() => undefined);
       await anim.attach(actor, vmAnim, hands);
       if (token !== vm.token) return;
       // (a sequence picked in the panel that brought this weapon goes on playing; else the weapon is drawn)
