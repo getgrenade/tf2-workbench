@@ -20,10 +20,11 @@ async function slot<T>(job: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The item pictures shipped with the program (an image named `builtin:<name>`: the Pyroland looks' baby bottles). */
+/** The item pictures shipped with the program (an image named `builtin:<name>`: the Pyroland looks' baby bottles, the PASS Time JACK). */
 const BUILTIN: Record<string, string> = {
   baby_bottles: new URL("../assets/baby_bottles.png", import.meta.url).href,
   toolbox: new URL("../assets/toolbox.png", import.meta.url).href,
+  passtime_jack: new URL("../assets/passtime_jack.png", import.meta.url).href,
 };
 
 async function decode(image: string): Promise<string | null> {
