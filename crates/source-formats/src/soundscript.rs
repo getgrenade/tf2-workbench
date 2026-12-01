@@ -12,6 +12,27 @@ pub struct SoundEntry {
     /// Paths from `sound/`, with forward slashes, in lower case, without the leading characters that set how a sound plays (`)`, `^`,
     /// `#`, `*`, `@`, ...).
     pub waves: Vec<String>,
+    /// How loud (`volume`: 0..1; a range "lo,hi" or VOL_NORM as the engine reads them: here its middle, VOL_NORM 1).
+    pub volume: f32,
+    /// What it plays on (`channel`, upper case: CHAN_WEAPON, CHAN_STATIC...; "" when the script does not say). A sound started on an
+    /// entity's channel stops what played on it before, except CHAN_STATIC (and CHAN_AUTO), which play on top.
+    pub channel: String,
+    /// Its pitch as a range of rates (`pitch`: "95,105" is 0.95..1.05; PITCH_NORM 1), picked at random each time.
+    pub pitch: (f32, f32),
+}
+
+/// A sound script number or range ("0.8", ".25", "95,105", "VOL_NORM", "PITCH_LOW") as (low, high), with `norm` for the *_NORM names.
+fn range(text: &str, norm: f32) -> Option<(f32, f32)> {
+    let word = |w: &str| match w.trim().to_ascii_uppercase().as_str() {
+        "VOL_NORM" | "PITCH_NORM" => Some(norm),
+        "PITCH_LOW" => Some(95.0),
+        "PITCH_HIGH" => Some(120.0),
+        t => t.parse::<f32>().ok(),
+    };
+    let mut parts = text.split(',').map(word);
+    let lo = parts.next().flatten()?;
+    let hi = parts.next().flatten().unwrap_or(lo);
+    Some((lo.min(hi), lo.max(hi)))
 }
 
 /// A wave path as the engine looks it up (`)vo\Heavy_Taunts05.mp3` -> `vo/heavy_taunts05.mp3`).
@@ -32,7 +53,11 @@ pub fn parse_script(text: &str, into: &mut BTreeMap<String, SoundEntry>) {
     for entry in &nodes {
         let Some(body) = entry.block() else { continue };
         let mut waves = Vec::new();
+        let (mut volume, mut channel, mut pitch) = (1.0f32, String::new(), (1.0f32, 1.0f32));
         for n in body {
+            if n.key.eq_ignore_ascii_case("volume") { if let Some((a, b)) = n.as_str().and_then(|t| range(t, 1.0)) { volume = ((a + b) / 2.0).clamp(0.0, 1.0); } }
+            if n.key.eq_ignore_ascii_case("channel") { channel = n.as_str().unwrap_or("").trim().to_ascii_uppercase(); }
+            if n.key.eq_ignore_ascii_case("pitch") { if let Some((a, b)) = n.as_str().and_then(|t| range(t, 100.0)) { pitch = ((a / 100.0).clamp(0.01, 2.55), (b / 100.0).clamp(0.01, 2.55)); } }
             if n.key.eq_ignore_ascii_case("wave") {
                 waves.extend(n.as_str().map(clean_wave));
             } else if n.key.eq_ignore_ascii_case("rndwave") {
@@ -40,7 +65,7 @@ pub fn parse_script(text: &str, into: &mut BTreeMap<String, SoundEntry>) {
             }
         }
         if !waves.is_empty() {
-            into.insert(entry.key.to_ascii_lowercase(), SoundEntry { name: entry.key.clone(), waves });
+            into.insert(entry.key.to_ascii_lowercase(), SoundEntry { name: entry.key.clone(), waves, volume, channel, pitch });
         }
     }
 }
@@ -61,5 +86,21 @@ mod tests {
         assert_eq!(map["heavy.taunts05"].waves, vec!["vo/heavy_taunts05.mp3"]);
         assert_eq!(map["heavy.laugh"].waves, vec!["vo/heavy_laugh01.mp3", "vo/heavy_laugh02.mp3"]);
         assert!(!map.contains_key("heavy.nothing"));
+        assert_eq!(map["heavy.taunts05"].channel, "CHAN_VOICE");
+    }
+
+    #[test]
+    fn volume_channel_and_pitch() {
+        let mut map = BTreeMap::new();
+        parse_script(
+            r#""Weapon_FlameThrower.PilotLoop" { "channel" "CHAN_WEAPON" "volume" ".25" "wave" "weapons/flame_thrower_pilot.wav" }
+               "Weapon_FlameThrower.AirBurstAttack" { "channel" "CHAN_WEAPON" "volume" "1.0" "pitch" "95,105" "wave" "a.wav" }
+               "X" { "volume" "VOL_NORM" "pitch" "PITCH_NORM" "wave" "b.wav" }"#,
+            &mut map,
+        );
+        let pilot = &map["weapon_flamethrower.pilotloop"];
+        assert_eq!((pilot.volume, pilot.channel.as_str()), (0.25, "CHAN_WEAPON"));
+        assert_eq!(map["weapon_flamethrower.airburstattack"].pitch, (0.95, 1.05));
+        assert_eq!((map["x"].volume, map["x"].pitch), (1.0, (1.0, 1.0)));
     }
 }

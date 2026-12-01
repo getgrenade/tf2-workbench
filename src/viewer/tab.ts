@@ -109,7 +109,7 @@ import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
-import { PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
+import { PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
 import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
@@ -6089,6 +6089,14 @@ export function createViewTab(els: Els) {
   }
 
   PLAY_DAMAGE_ACTIONS.slice(2).forEach(addDamageAction);
+  // (and the keys with no button: the weapons, inspect, taunt, noclip, the view, the class)
+  for (const k of PLAY_KEYS) {
+    const tag = document.createElement("span");
+    tag.className = "playKey";
+    tag.innerHTML = `<kbd>${k.key}</kbd>`;
+    tag.append(k.label);
+    actionBar.appendChild(tag);
+  }
 
   /** A character left in mid-air by play mode: where it hangs, and the floor it jumped from. */
   const leftAirborne = new WeakMap<Actor, { y: number; ground: number }>();
@@ -6363,17 +6371,22 @@ export function createViewTab(els: Els) {
         if(profile?.continuous && firing!==wasFiring) {
           wasFiring=firing;
           if(profile.weaponClass==="tf_weapon_flamethrower") {
-            // the flamethrower: its burst as the flame starts, the flame's loop while it burns, its wind down as it stops
+            // the flamethrower: its burst as the flame starts, the flame's loop while it burns (the pilot light quiet meanwhile, as the
+            // game's weapon channel has one at a time), its wind down as it stops and the pilot light again
             if(firing) void weaponSounds?.play("single_shot"); else void weaponSounds?.play("special3");
+            void weaponSounds?.loop("special2",!firing);
             void weaponSounds?.loop("special1",firing);
           } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
         }
       },
       onAirblast: () => v.airblastWeapon(e.actor),
+      switchClass: (index) => { const c = CLASSES[index]; if (c && selected === e && e.cls !== c[1]) pick(c[1]); },
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
       onFrame: (x, z, yaw) => {
+        // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
+        els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
         if (mode === "behind" || mode === "first") { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
@@ -6516,6 +6529,7 @@ export function createViewTab(els: Els) {
     actionBar.hidden = !gaming;
     playHint.hidden = !gaming;
     els.wrap.classList.toggle("playMode", gaming);
+    if (!gaming) els.wrap.classList.remove("fpClean");
     const state = `${playing}|${posing}|${!!actor?.playback.clip}|${gaming}|${!!actor?.holdsPose}`;
     const flying = !!viewer?.flying;
     hudFly.classList.toggle("on", flying);
