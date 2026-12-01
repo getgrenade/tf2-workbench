@@ -89,6 +89,22 @@ export class NativeSimulation {
     private readonly onError: (error: unknown) => void, private readonly flame: number[], private readonly colors: number[], private readonly instances: () => number[][],private readonly target:()=>number[],
     private readonly floor: () => number | null, private readonly oriented: boolean) {}
 
+  /**
+   * As `create`, for what can go without (a weapon's muzzle flash, a rocket's trail and burst): null when the particle helper is missing or
+   * fails, with the reason kept for the status line (see nativeParticleProblem), so the weapon still fires and its projectiles still fly.
+   */
+  static async tryCreate(...args: Parameters<typeof NativeSimulation.create>): Promise<NativeSimulation | null> {
+    try {
+      const sim = await NativeSimulation.create(...args);
+      if (!sim) problem = "the particle helper (native/particle-probe.exe) is not installed";
+      return sim;
+    } catch (error) {
+      problem = `the particle helper failed: ${error instanceof Error ? error.message : String(error)}`;
+      console.warn("particle helper", args[4], error);
+      return null;
+    }
+  }
+
   static async create(definitions: Map<string, ParticleDefinition>, cp: () => THREE.Matrix4,
     onError: (error: unknown) => void, file = "particles/smissmas2022_unusuals.pcf", system = "unusual_sheetmusic_silver_parent",
     boxes: () => number[][] = () => [], refire = 0, flame: number[] = [], colors: number[] = [], slots = 1, instances: () => number[][] = () => [],target:()=>number[]=()=>[],
@@ -186,3 +202,9 @@ export class NativeSimulation {
     void stopNativeParticles(this.handle).catch(console.error);
   }
 }
+
+/** Why the last weapon particle effect could not run on the particle helper (null: none failed). */
+let problem: string | null = null;
+export const nativeParticleProblem = () => problem;
+/** Forgets the last problem (before a weapon's effects are made again). */
+export const clearNativeParticleProblem = () => { problem = null; };

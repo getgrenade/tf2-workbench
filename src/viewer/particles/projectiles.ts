@@ -100,25 +100,24 @@ export class WeaponProjectiles {
       const system = profile.projectile.trail;
       if (system) {
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
-        const sim = await NativeSimulation.create(definitions, () => new THREE.Matrix4(), console.error, file, system, () => [], 0, [], profile.weaponClass === "tf_weapon_raygun" ? [...(profile.colors ?? []).slice(3), ...(profile.colors ?? []).slice(0,3)] : profile.colors, count, () => result.slots.map(slot => {
+        const sim = await NativeSimulation.tryCreate(definitions, () => new THREE.Matrix4(), console.error, file, system, () => [], 0, [], profile.weaponClass === "tf_weapon_raygun" ? [...(profile.colors ?? []).slice(3), ...(profile.colors ?? []).slice(0,3)] : profile.colors, count, () => result.slots.map(slot => {
           const row = [...nativeControlPoint(slot.matrix), slot.action]; slot.action = 0; return row;
         }));
-        if (!sim) throw new Error("Native helper is required for projectile trails");
-        await register(sim, file);
+        // (without the particle helper the projectile flies without its trail)
+        if (sim) await register(sim, file);
       }
       for(const name of new Set([profile.projectile.impact,profile.projectile.impactAir].filter((s):s is string=>!!s))) {
         const file=await particleSystemFile(name), definitions=await loadDefinitions(file);
         const slots=Array.from({length:8},()=>({matrix:new THREE.Matrix4(),action:0}));result.impacts.set(name,slots);
-        const sim=await NativeSimulation.create(definitions,()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],profile.colors,slots.length,
+        const sim=await NativeSimulation.tryCreate(definitions,()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],profile.colors,slots.length,
           ()=>slots.map(slot=>{const row=[...nativeControlPoint(slot.matrix),slot.action];slot.action=0;return row;}));
-        if(!sim) throw new Error("Native helper is required for projectile impacts");
-        await register(sim,file);
+        if(sim) await register(sim,file);
       }
       if(profile.projectile.kind==="sticky") {
         const name=profile.projectile.team ? "stickybomb_pulse_blue" : "stickybomb_pulse_red",file=await particleSystemFile(name);
-        const sim=await NativeSimulation.create(await loadDefinitions(file),()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],[],count,
+        const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],[],count,
           ()=>result.slots.map(slot=>{const row=[...nativeControlPoint(slot.matrix),slot.pulseAction ?? 0];slot.pulseAction=0;return row;}));
-        if(!sim) throw new Error("Native helper is required for sticky arming effects");await register(sim,file);
+        if(sim) await register(sim,file);
       }
       return result;
     } catch (error) { result.dispose(); throw error; }
