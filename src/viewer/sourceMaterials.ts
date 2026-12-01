@@ -418,6 +418,7 @@ export class SourceMaterials {
         uModulation: { value: new THREE.Vector3(modulation[0], modulation[1], modulation[2]) },
         uUvXf: { value: new THREE.Matrix3().set(xf?.[0] ?? 1, xf?.[1] ?? 0, xf?.[2] ?? 0, xf?.[3] ?? 0, xf?.[4] ?? 1, xf?.[5] ?? 0, 0, 0, 1) },
         uGray: { value: fx?.gray ? 1 : 0 },
+        uGrayColor: { value: new THREE.Color().setRGB(...((fx?.grayColor ?? [115, 115, 115]).map((c) => c / 255) as [number, number, number]), THREE.SRGBColorSpace) },
         uCloak: { value: fx?.cloak ?? 0 },
         uCloakTint: { value: new THREE.Vector3(...(fx?.cloakTint ?? [1, 1, 1])) },
         uBlendTint: { value: blendTint },
@@ -434,7 +435,7 @@ export class SourceMaterials {
     // Plain grey: lit by the lights alone (no normal map, specular, environment, rim or glow), the texture's alpha still cutting the shape out
     if (fx?.gray) {
       const u = material.uniforms;
-      u.uHasBump.value = false;
+      if (!fx.grayBump) u.uHasBump.value = false;
       u.uPhong.value = false;
       u.uHasEnv.value = false;
       u.uRim.value = false;

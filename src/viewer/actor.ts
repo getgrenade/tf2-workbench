@@ -927,10 +927,21 @@ export class Actor {
 
   /** The character's own body (and eyes) in plain grey (RGB 115), on top of the team: icons in the grey clay style. What it wears and holds keeps its look. */
   gray = false;
+  /** The grey's colour (sRGB, 0..255) and whether the grey keeps the normal maps' bumps. */
+  grayColor: [number, number, number] = [115, 115, 115];
+  grayBump = false;
   setGray(on: boolean) {
     if (this.gray === on) return;
     this.gray = on;
     this.applyGray();
+  }
+  /** The grey's colour and normal mapping (the GRAY switch's options): its materials are made again with them. */
+  setGrayLook(color: [number, number, number], bump: boolean) {
+    if (color.every((c, i) => c === this.grayColor[i]) && bump === this.grayBump) return;
+    this.grayColor = [...color];
+    this.grayBump = bump;
+    this.classGroup?.traverse((o) => { if (o instanceof THREE.SkinnedMesh) delete o.userData.grayMaterial; });
+    if (this.gray) this.applyGray();
   }
 
   /** Gives the class's meshes the grey materials, or their own back. */
@@ -941,7 +952,8 @@ export class Actor {
       if (this.gray) {
         if (!ud.ownMaterial) ud.ownMaterial = o.material;
         if (!ud.grayMaterial) {
-          const grey = this.ctx.mats.material((ud.grayData?.data as MaterialData | null | undefined) ?? null, undefined, null, { gray: true });
+          const grey = this.ctx.mats.material((ud.grayData?.data as MaterialData | null | undefined) ?? null, undefined, null,
+            { gray: true, ...(this.grayColor.some((c) => c !== 115) ? { grayColor: this.grayColor } : {}), ...(this.grayBump ? { grayBump: true } : {}) });
           const mask = ud.bodyMask as { texture: THREE.Texture; bits: number } | undefined;
           if (mask) {
             // a part of the body hidden by a mask: the grey material hides it too (a material of its own, with the shared uniforms)

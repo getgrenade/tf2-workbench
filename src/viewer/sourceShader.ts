@@ -71,6 +71,7 @@ uniform float uDetailBlend;
 uniform float uCloak;                   // $cloakfactor of a cloaking Spy (0: not cloaked)
 uniform vec3 uCloakTint;                // the team's tint of what is seen through him
 uniform float uGray;                    // plain grey (RGB 115) instead of the texture (the alpha of the texture still cuts the shape out)
+uniform vec3 uGrayColor;                // the grey's colour, linear (sRGB 115 by default; the GRAY switch's tint)
 uniform sampler2D tDetailMat;    // $detail of blend mode 0 / 1 / 8, mixed into the base colour
 uniform int uDetailMode;         // -1: none
 uniform mat3 uDetailXf;          // $detailtexturetransform after proxies
@@ -249,7 +250,7 @@ ${bodyMaskDiscard}
     albedo *= second.rgb * (uMod2x > 0.5 ? 2.0 : 1.0);
     baseTex.a *= second.a;
   }
-  if (uGray > 0.5) albedo = vec3(0.17144);   // sRGB 115, as the texture of a material without one (see grey in sourceMaterials.ts)
+  if (uGray > 0.5) albedo = uGrayColor;   // sRGB 115, as the texture of a material without one (see grey in sourceMaterials.ts)
   albedo = visDevAlbedo(albedo, N);   // the compiler's vis dev look (visDev.ts), where the geometry has it
   vec3 diffuseComponent = uUnlit ? albedo : albedo * diffuseLighting;
 

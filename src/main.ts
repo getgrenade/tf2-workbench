@@ -62,6 +62,7 @@ app.innerHTML = `
       <div id="classBlock">
       <div id="cls" class="classes" role="group" aria-label="Class"></div></div>
       <div class="teams"><button id="teamRed" class="team red">RED</button><button id="teamBlu" class="team blu">BLU</button><button id="teamGray" class="team gray" title="Plain grey (RGB 115) instead of the character's own colours and shine (on top of the team): for icons in the grey clay style" aria-pressed="false">GRAY</button></div>
+      <div class="grayLook" id="grayLook" hidden><label title="The grey's colour (RGB 115 is the grey clay style's)">Tint <input type="color" id="grayColor" value="#737373" /></label><button id="grayColorReset" title="Back to the clay grey (RGB 115)">Reset</button><label title="Keep the materials' normal maps: their bumps and creases lit on the grey (no shine)"><input type="checkbox" id="grayBump" /> Normal mapping</label></div>
       <div class="teams propSkins" id="propSkins" hidden></div>
       <label hidden><input type="checkbox" id="wire" /> Wireframe</label>
       <div id="bodyBlock">
