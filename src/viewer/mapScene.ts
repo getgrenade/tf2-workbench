@@ -2,6 +2,7 @@ import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
 import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
+import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
 import { bakeClip } from "./animUi";
 import { buildGeometry } from "./geometryCache";
@@ -83,6 +84,8 @@ interface MapJson {
   sprites?: MapSpriteJson[];
   /** Its ropes (move_rope / keyframe_rope: see mapRopes.ts). */
   ropes?: MapRopeJson[];
+  /** Its particle systems that play from the start (info_particle_system: see particles/mapParticles.ts). */
+  particles?: MapParticleJson[];
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
 }
@@ -635,6 +638,9 @@ export class MapScene {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private disposed = false;
   private readonly world = new THREE.Group();
+  /** The map's particle systems that play from the start, and the group in the map's units their particles go in. */
+  particles: MapParticleJson[] = [];
+  get particleParent(): THREE.Object3D { return this.world; }
   /** Shared by every material: the exposure, the lightmap, the eye, the characters' shadow. */
   private readonly shared = {
     uExposure: { value: 1 },
@@ -957,6 +963,7 @@ export class MapScene {
     }, () => this.disposed);
     this.buildColliders();
     this.cubemaps = json.cubemaps ?? [];
+    this.particles = json.particles ?? [];
     await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
     await this.loadRopes(json.ropes ?? []).catch((err) => console.warn("map ropes", err));
     await this.loadProps(json.props, progress);

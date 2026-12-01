@@ -744,6 +744,12 @@ impl VpkSet {
         Ok(())
     }
 
+    /// A file packed in a mounted map (its pakfile), not one of the game's: what a map brings of its own (its particles).
+    pub fn map_packed(&self, path: &str) -> Option<Vec<u8>> {
+        let key = Self::norm(path);
+        self.maps.read().unwrap().iter().find_map(|(_, zip)| zip.read(&key))
+    }
+
     /// The paths (lower case) of the game's files and of the mounted maps' packed files that start with `prefix`, sorted.
     pub fn files_with_prefix(&self, prefix: &str) -> Vec<String> {
         let prefix = Self::norm(prefix);
