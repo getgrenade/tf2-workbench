@@ -75,6 +75,10 @@ export class NativeRenderNode implements ParticleRenderSource {
 }
 
 /** No JS emission or operators run for this backend. The helper owns all particle state. */
+let helperMissing = false;
+/** Whether the particle helper (particle-probe.exe) was not found when an effect was started: no effect can run without it. */
+export const particleHelperMissing = () => helperMissing;
+
 export class NativeSimulation {
   private disposed = false;
   private inFlight = false;
@@ -102,7 +106,11 @@ export class NativeSimulation {
     documentGeneration ??= resetNativeParticles().catch((error) => { documentGeneration = null; throw error; });
     const generation = await documentGeneration;
     let start = await startNativeParticles(nativeControlPoint(cp()), generation, file, system, boxes(), refire, slots, seed);
-    if (!start) return null;
+    if (!start) {
+      if (!helperMissing) console.warn("The particle helper (particle-probe.exe) was not found: effects cannot run. See native/particle-probe/README.md.");
+      helperMissing = true;
+      return null;
+    }
     // More than one control point after the first (a weapon unusual effect's unusual_1..5) needs a helper built since it took them: an
     // older one quits on them. Tried once, with a step of no time; when it fails the effect runs on a fresh helper with control point 1 only.
     let points = target;

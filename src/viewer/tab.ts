@@ -124,6 +124,7 @@ import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type Fol
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
 import { blankUnusuals, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
+import { particleHelperMissing } from "./particles/native";
 import { DEFAULT_SHADOW, type ShadowParams } from "./shadowMath";
 import { parseStudio, studioAo, studioRigLights, DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, type StudioLight } from "./studioLight";
 import { createLightRigPanel, DEFAULT_SCENE_RIG } from "./lightRigPanel";
@@ -1139,7 +1140,10 @@ export function createViewTab(els: Els) {
     els.unusual.tauntClear.disabled = !e || !els.unusual.taunt.value;
     syncPanePickers();
     els.unusual.restart.disabled = !e || !(e.unusuals.silver || e.unusuals.arctic || e.unusuals.hatEffect || e.unusuals.tauntEffect);
-    els.unusual.status.textContent = e?.unusualError || (e?.unusuals.silver
+    const anyEffect = !!e && !!(e.unusuals.silver || e.unusuals.hatEffect || e.unusuals.tauntEffect);
+    els.unusual.status.textContent = anyEffect && particleHelperMissing()
+      ? "Particle helper not found (particle-probe.exe): effects can't run. A development build needs native/particle-probe/bin or a build of it (see its README)."
+      : e?.unusualError || (e?.unusuals.silver
       ? viewer?.unusualUsesNativeSilver(e.actor) ? "Silver Serenade: native simulation" : "Silver Serenade: compatibility preview"
       : e?.unusuals.hatEffect || e?.unusuals.tauntEffect ? "Native Source simulation · preview rendering" : "");
   }

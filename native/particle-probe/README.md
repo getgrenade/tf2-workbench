@@ -4,23 +4,34 @@ This helper runs the original PCF through Valve's SDK `particles.lib`. The viewe
 
 Any installed hat/taunt PCF system can be requested. The query adapter receives posed hitboxes and implements Source hitbox sampling, normalized relative coordinates, hitbox transforms and containment. It supplies white lighting, unobstructed world traces and full visibility. These environment queries and exact mesh-inside tests still differ from the game. Arctic Delight retains its visually approved compatibility backend.
 
-## Build and use
+## Getting the helper
 
-Requires Visual Studio C++ x64 tools, the local Source SDK 2013 checkout and installed 64-bit TF2 runtime DLLs. No downloads or changes to the SDK/game installation are required.
+The app needs this helper for every particle effect (unusuals, taunts, weapons, projectiles); there is no other simulation. A built copy is kept in the repository at `native/particle-probe/bin/particle-probe.exe`, so a development build has particles without building anything. Development builds use whichever is newer: that copy or one built here (`target/particle-probe/particle-probe.exe`). Without either, the Particles panel says the helper was not found.
+
+## Building it (to change it)
+
+Requires Visual Studio's C++ x64 build tools, Git and an installed 64-bit TF2 (for its runtime DLLs).
 
 ```powershell
+# builds target/particle-probe/particle-probe.exe; the Source SDK 2013 is found or downloaded (see below)
 & ./native/particle-probe/build.ps1
-# If the SDK checkout moved:
-& ./native/particle-probe/build.ps1 -SdkRoot 'C:\Projects\Source SDK 2013\source-sdk-2013\src'
-# Compile an investigation build while the live helper is locked:
+# also copies it to native/particle-probe/bin: commit that exe together with the change to main.cpp
+& ./native/particle-probe/build.ps1 -Publish
+# an investigation build while the live helper is locked
 & ./native/particle-probe/build.ps1 -ExecutableName particle-probe-test
 ```
 
-The script builds SDK mathlib/tier1 sources and links Valve's particle/DMX libraries. Outputs/logs stay under ignored `target/particle-probe`. SDK dependencies are cached; changing the build script rebuilds them. Changes to SDK sources require removing the two cached `.lib` files before rebuilding. Disable active native effects before replacing the default helper, since Windows can lock a running executable. Alternate executable names are for standalone investigation only; the viewer still uses `particle-probe.exe`.
+The Source SDK 2013 is Valve's public repository (github.com/ValveSoftware/source-sdk-2013), pinned in `build.ps1` to commit `b8cfb12c` (the May 2025 update, with the x64 libraries). The script uses `-SdkRoot <its src folder>`, else `$env:SOURCE_SDK_2013`, else a checkout at `target/source-sdk-2013` or `C:\Projects\Source SDK 2013\source-sdk-2013`, else downloads that commit to `target/source-sdk-2013` (about 600 MB, once).
+
+The particle engine itself is Valve's precompiled `particles.lib` from the SDK (its source is not public), linked into the helper; what can be changed is this helper (`main.cpp`: what the effects are given and what is sent back) and the drawing in `src/viewer/particles`. At run time the helper loads the installed game's own `filesystem_stdio`, `materialsystem`, `vstdlib` and `shaderapiempty` DLLs from `bin/x64`.
+
+The script builds SDK mathlib/tier1 sources and links Valve's particle/DMX libraries. Outputs/logs stay under ignored `target/particle-probe`. SDK dependencies are cached; changing the build script rebuilds them. Changes to SDK sources require removing the two cached `.lib` files before rebuilding. Disable active native effects before replacing the default helper, since Windows can lock a running executable. Alternate executable names are for standalone investigation only; the viewer uses `particle-probe.exe`.
+
+`build.bat` compiles a separate `particle-probe-package.exe` (so the development helper can stay running), then copies it as `native/particle-probe.exe` beside both the release viewer and the portable viewer in `share/TF2Workbench`. The ZIP contains the entire portable folder; keep its `native` folder beside the viewer. Run `build.bat --no-pause` for unattended validation. Runtime prerequisites remain installed 64-bit TF2 and WebView2; game DLLs/assets are read from the local install, not bundled.
 
 The viewer passes `-seed <n>` (the collections' random seed, 273 when absent): the same seed, control points and ticks give the same particles every time, which is how a promo shot comes out the same each time it is taken.
 
-Development builds automatically find `target/particle-probe/particle-probe.exe`. Enable Silver; the panel says **Silver Serenade: native simulation**. Without the executable the existing compatibility preview remains available and is labeled accordingly. A present helper that fails produces an error instead of silently replacing its motion.
+A present helper that fails produces an error instead of silently replacing its motion.
 
 `build.bat` compiles a separate `particle-probe-package.exe` (so the development helper can stay running), then copies it as `native/particle-probe.exe` beside both the release viewer and the portable viewer in `share/TF2Workbench`. The ZIP contains the entire portable folder; keep its `native` folder beside the viewer. Existing portable poses are preserved when rebuilding. Run `build.bat --no-pause` for unattended validation. Build prerequisites include the Visual Studio C++ tools and Source SDK checkout above. Runtime prerequisites remain installed 64-bit TF2 and WebView2; game DLLs/assets are read from the local install, not bundled. Redistribution of SDK-linked code still requires reviewing Valve's applicable license before publishing a distribution.
 
