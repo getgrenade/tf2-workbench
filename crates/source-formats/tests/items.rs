@@ -305,3 +305,13 @@ fn a_weapon_is_seen_with_its_world_model_and_the_hot_hand_takes_the_pyros_glove_
     assert_eq!(axe.model.as_deref(), Some("models/weapons/c_models/c_fireaxe_pyro/c_fireaxe_pyro.mdl"));
     assert!(axe.bodygroups.is_empty());
 }
+
+#[test]
+fn the_passtime_jack_is_an_action_item_held_in_the_hand() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let Ok(vpk) = source_formats::vpk::VpkSet::open_folder(&tf) else { return };
+    let Ok(db) = source_formats::items::load(&vpk) else { return };
+    let jack = db.weapons.iter().find(|w| w.id == 1155).expect("the JACK is listed");
+    assert_eq!(jack.slot, "action");
+    assert_eq!(jack.display_name, "PASS Time JACK");
+}

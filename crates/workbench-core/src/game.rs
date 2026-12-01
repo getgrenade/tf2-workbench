@@ -257,7 +257,9 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         let raw = format!("ACT_{action}");
         let mapped = [team_visuals,visuals].iter().find_map(|v|kv::find(v,"animation_replacement").and_then(kv::Node::block)
             .and_then(|b|kv::find(b,&raw)).and_then(kv::Node::as_str)).map(str::to_owned);
-        let names = [mapped, Some(format!("ACT_{role}_{action}")), Some(raw.clone())];
+        // (the arms name some sets otherwise than the items: the PASS Time JACK's PASSTIME_BALL is their BALL)
+        let vm_role = if role == "PASSTIME_BALL" { "BALL" } else { role.as_str() };
+        let names = [mapped, Some(format!("ACT_{vm_role}_{action}")), Some(raw.clone())];
         names.iter().flatten().find_map(|want| set.sequences().into_iter().find(|s| set.activity_name(s.index).eq_ignore_ascii_case(want)).map(|s| s.name))
     };
     let mut vm_seqs = serde_json::Map::new();
@@ -615,6 +617,10 @@ mod viewmodel_tests {
         let vm = &p["viewmodel"];
         assert!(vm["hands"].as_str().unwrap().contains("scout_arms"), "{vm}");
         for k in ["idle", "draw", "fire", "reload"] { assert!(vm["sequences"][k].is_string(), "{k}: {vm}"); }
+        // the PASS Time JACK: the arms' BALL set
+        let p = weapon_profile(&vpk, 1155, "soldier", 0).unwrap();
+        assert!(p["viewmodel"]["sequences"]["idle"].is_string(), "{}", p["viewmodel"]);
+        eprintln!("JACK {}", p["viewmodel"]);
         let p = weapon_profile(&vpk, 0, "scout", 0).unwrap(); // the Bat swings
         assert!(p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
         // the all-class melee is each class's melee weapon, with its own all-class animations (the Frying Pan, on the Soldier)
