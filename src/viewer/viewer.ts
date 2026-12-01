@@ -1794,7 +1794,11 @@ void main() {
     const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge);
     if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction);
     if(effect?.profile?.hitscan && direction){
-      const start=effect.muzzlePosition;if(!start)return;
+      const muzzle=effect.muzzlePosition;if(!muzzle)return;
+      // (the bullets leave from the eyes, Weapon_ShootPosition, as FX_FireBullets fires them; the tracer from the muzzle)
+      const root=SOURCE_TO_VIEWER.clone().invert().multiply(actor.particleRootFrame());
+      const eye=actor.eyeFrame();
+      const start=eye ? new THREE.Vector3().setFromMatrixPosition(root.multiply(eye)) : muzzle;
       // the map stops the bullet first (and keeps its hole)
       const wall=this.worldHit(start,direction,effect.profile.range ?? 8192);
       const range=wall ? wall.distance : effect.profile.range ?? 8192,far=start.clone().addScaledVector(direction,range);
@@ -1837,6 +1841,8 @@ void main() {
     const prop=this.hitReactionsEnabled || this.propSim ? this.propHit(start,end) : null;
     if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
     if(hit){reactions.ragdoll(hit.actor,direction,0,hit.point);return "flesh";}
+    // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound
+    if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
     return wall ? "world" : null;
   }
   /** Where a melee swing (Source space) meets the map: the nearest of a line and four along the edges of its hull; null with no map. */
@@ -1844,7 +1850,7 @@ void main() {
     const dir=direction.clone().normalize(),right=new THREE.Vector3(dir.y,-dir.x,0);
     if(right.lengthSq()<1e-6) right.set(1,0,0); else right.normalize();
     const up=right.clone().cross(dir).normalize();
-    let best:{point:THREE.Vector3;normal:THREE.Vector3;distance:number}|null=null;
+    let best:{point:THREE.Vector3;normal:THREE.Vector3;distance:number;surface?:MapSurface}|null=null;
     for(const [r,u] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) {
       const from=start.clone().addScaledVector(right,r*hull*0.5).addScaledVector(up,u*hull*0.5);
       const w=this.worldHit(from,dir,range);

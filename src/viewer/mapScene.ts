@@ -1,6 +1,7 @@
 import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
-import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapMaterialsReflect } from "../api";
+import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
+import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
 import { bakeClip } from "./animUi";
 import { buildGeometry } from "./geometryCache";
@@ -80,6 +81,8 @@ interface MapJson {
   /** Its rotating brushes, sprites and spotlight beams (see MapEffects). */
   spins?: MapSpinJson[];
   sprites?: MapSpriteJson[];
+  /** Its ropes (move_rope / keyframe_rope: see mapRopes.ts). */
+  ropes?: MapRopeJson[];
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
 }
@@ -955,6 +958,7 @@ export class MapScene {
     this.buildColliders();
     this.cubemaps = json.cubemaps ?? [];
     await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
+    await this.loadRopes(json.ropes ?? []).catch((err) => console.warn("map ropes", err));
     await this.loadProps(json.props, progress);
     progress("");
   }
@@ -981,6 +985,41 @@ export class MapScene {
     const len = from.distanceTo(to);
     return len > 0 && !!this.raycast(a, d.normalize(), len, true);
   });
+
+  /** The map's ropes: hung as the game hangs them, lit where their nodes are, drawn with their materials (in the world group). */
+  private async loadRopes(ropes: MapRopeJson[]) {
+    if (!ropes.length) return;
+    const hung = ropes.map((r) => hangRope(r, null));
+    // (ComputeLighting at each node: the light of the map there, its ambient cube's average and its brightest light)
+    const points = hung.flat();
+    const lights = (await mapLightAt(this.name, points).catch(() => null)) ?? [];
+    if (this.disposed) return;
+    const lightOf = (i: number): [number, number, number] => {
+      const l = lights[i];
+      if (!l) return [1, 1, 1];
+      const avg = [0, 1, 2].map((c) => l.cube.reduce((s, v) => s + v[c], 0) / Math.max(1, l.cube.length));
+      return [0, 1, 2].map((c) => avg[c] + (l.key?.color[c] ?? 0)) as [number, number, number];
+    };
+    const pictures = new Map<string, Promise<{ texture: THREE.Texture | null; height: number }>>();
+    const picture = (name: string) => {
+      let p = pictures.get(name);
+      if (!p) {
+        p = this.spritePicture(`materials/${name.replace(/^materials\//, "")}`).then((x) => ({ texture: x?.texture ?? null, height: x?.height ?? 1 })).catch(() => ({ texture: null, height: 1 }));
+        pictures.set(name, p);
+      }
+      return p;
+    };
+    let at = 0;
+    for (let i = 0; i < ropes.length; i++) {
+      const r = ropes[i], nodes = hung[i];
+      const light = nodes.map((_, k) => lightOf(at + k));
+      at += nodes.length;
+      const material = await picture(r.material);
+      if (this.disposed) return;
+      const mesh = ropeMesh(r, ropePoints(nodes, r), light, material, this.shared.uExposure);
+      this.world.add(mesh);
+    }
+  }
 
   /** A sprite's picture (its material's base texture, in sRGB) and size. */
   private async spritePicture(name: string): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {

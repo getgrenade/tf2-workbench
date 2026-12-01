@@ -334,6 +334,11 @@ pub struct MapLight {
     pub sun: Option<MapSun>,
     /// The solid displacements (the terrain, which blocks light as brushes do): their bounds and triangles.
     disps: Vec<([f32; 3], [f32; 3], Vec<[[f32; 3]; 3]>)>,
+    /// The brush entities a player runs into where they stand (a func_brush, func_wall, func_breakable...: not the ones that move, whose
+    /// place changes): their model's head node, origin and angles.
+    pub(crate) solid_models: Vec<(i32, [f32; 3], [f32; 3])>,
+    /// The prop entities a player runs into (prop_dynamic and the like that are solid and stay put): their collision, placed.
+    pub(crate) entity_tris: Vec<[[f32; 3]; 3]>,
     /// The static props' collision (what the engine's light traces hit besides the world: static props, not entities).
     props: Occluders,
 }
@@ -494,13 +499,45 @@ impl MapLight {
                 stack.extend(children);
             }
         }
-        let brushes: Vec<&(i32, usize, usize, bool)> = self.brushes.iter().enumerate().filter(|(i, b)| world[*i] && b.0 & MASK_PLAYERSOLID != 0).map(|(_, b)| b).collect();
-        let tris: Vec<&[[f32; 3]; 3]> = self.disps.iter().flat_map(|d| d.2.iter()).chain(self.props.tris.iter()).collect();
+        let mut brushes: Vec<(usize, usize)> = self.brushes.iter().enumerate().filter(|(i, b)| world[*i] && b.0 & MASK_PLAYERSOLID != 0).map(|(_, b)| (b.1, b.2)).collect();
+        // the solid brush entities' brushes, where the entity puts them: their sides' planes turned and moved (added after the world's)
+        let mut planes = self.planes.clone();
+        let mut sides: Vec<usize> = self.sides.iter().map(|(p, _)| *p).collect();
+        for &(headnode, origin, angles) in &self.solid_models {
+            let rot = rotation(angles);
+            let mut own = std::collections::BTreeSet::new();
+            let mut stack = vec![headnode];
+            while let Some(n) = stack.pop() {
+                if n < 0 {
+                    if let Some(leaf) = self.leaves.get((-1 - n) as usize) {
+                        for i in leaf.first_brush..leaf.first_brush + leaf.brush_count {
+                            if let Some(&b) = self.leaf_brushes.get(i) { own.insert(b as usize); }
+                        }
+                    }
+                } else if let Some(&(_, children)) = self.nodes.get(n as usize) {
+                    stack.extend(children);
+                }
+            }
+            for b in own {
+                let Some(&(contents, first, count, _)) = self.brushes.get(b) else { continue };
+                if contents & MASK_PLAYERSOLID == 0 { continue; }
+                let start = sides.len();
+                for k in first..first + count {
+                    let Some(&(plane, _)) = self.sides.get(k) else { continue };
+                    let Some(&(n, d)) = self.planes.get(plane) else { continue };
+                    let n2 = mul3(&rot, n);
+                    planes.push((n2, d + dot(n2, origin)));
+                    sides.push(planes.len() - 1);
+                }
+                brushes.push((start, sides.len() - start));
+            }
+        }
+        let tris: Vec<&[[f32; 3]; 3]> = self.disps.iter().flat_map(|d| d.2.iter()).chain(self.props.tris.iter()).chain(self.entity_tris.iter()).collect();
         let mut out = Vec::new();
-        for n in [self.planes.len(), brushes.len(), self.sides.len(), tris.len()] { out.extend_from_slice(&(n as u32).to_le_bytes()); }
-        for (n, d) in &self.planes { for v in [n[0], n[1], n[2], *d] { out.extend_from_slice(&v.to_le_bytes()); } }
-        for b in &brushes { out.extend_from_slice(&(b.1 as u32).to_le_bytes()); out.extend_from_slice(&(b.2 as u32).to_le_bytes()); }
-        for (plane, _) in &self.sides { out.extend_from_slice(&(*plane as u32).to_le_bytes()); }
+        for n in [planes.len(), brushes.len(), sides.len(), tris.len()] { out.extend_from_slice(&(n as u32).to_le_bytes()); }
+        for (n, d) in &planes { for v in [n[0], n[1], n[2], *d] { out.extend_from_slice(&v.to_le_bytes()); } }
+        for b in &brushes { out.extend_from_slice(&(b.0 as u32).to_le_bytes()); out.extend_from_slice(&(b.1 as u32).to_le_bytes()); }
+        for plane in &sides { out.extend_from_slice(&(*plane as u32).to_le_bytes()); }
         for t in tris { for p in t { for v in p { out.extend_from_slice(&v.to_le_bytes()); } } }
         out
     }
@@ -944,7 +981,7 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32], disps: Vec<(
         .collect();
     // the sun: the map's sky light (its colour as the compile made it), else light_environment's
     let sun = lights.iter().find(|l| l.kind == EMIT_SKYLIGHT).map(|l| MapSun { dir: normalize(l.normal.map(|v| -v)), color: l.intensity }).or(sun);
-    MapLight { planes, nodes, head, leaves, leaf_brushes, brushes, sides, samples, lights, sun, disps, props: Occluders::default() }
+    MapLight { planes, nodes, head, leaves, leaf_brushes, brushes, sides, samples, lights, sun, disps, solid_models: Vec::new(), entity_tris: Vec::new(), props: Occluders::default() }
 }
 
 /// A light's reach as the engine sets it when it loads the map (ComputeLightRadius): its own, else where it falls below the least light
@@ -1181,6 +1218,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let mut spawns = Vec::new();
     let mut sky = None;
     let mut shown_models: Vec<(usize, [f32; 3], [f32; 3], Option<[u8; 3]>)> = vec![(0, [0.0; 3], [0.0; 3], None)];
+    let mut solid_entity_models: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
     let mut sun = None;
     let mut sky_camera = None;
     let mut fog = None;
@@ -1344,6 +1382,16 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             continue;
         }
         if let Some(n) = model.strip_prefix('*') {
+            // (what a player runs into: the brush entities that are solid and stay where they are; func_brush unless its Solidity is
+            // "never", 1)
+            let solid = match class {
+                "func_brush" => e.get("solidity").map_or(true, |v| v.trim() != "1"),
+                "func_wall" | "func_wall_toggle" | "func_breakable" | "func_physbox" | "func_physbox_multiplayer" | "func_button" | "func_detail_blocker" => true,
+                _ => false,
+            };
+            if solid && e.get("parentname").map_or(true, |p| p.is_empty()) {
+                if let Ok(n) = n.parse::<usize>() { solid_entity_models.push((n, origin, angles)); }
+            }
             let portal_picture = e.get("targetname").is_some_and(|n| portal_pictures.contains(&n.to_ascii_lowercase()));
             if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && !portal_picture {
                 if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e))); }
@@ -1364,7 +1412,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 sky: false,
                 name: e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).filter(|n| !n.is_empty()),
                 door: None,
-                solid: 0,
+                // (its Solid key: 6, VPhysics, unless it says; a prop_physics is always solid; one attached to something moves with it)
+                solid: if e.get("parentname").is_some_and(|p| !p.is_empty()) { 0 } else if class.starts_with("prop_physics") { 6 } else if class.starts_with("prop_dynamic") || class == "prop_static" { e.get("solid").and_then(|v| v.trim().parse().ok()).unwrap_or(6) } else { 0 },
                 tint: render_tint(e).map(linear_tint),
                 leaves: Vec::new(),
             });
@@ -1432,6 +1481,18 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         occluders.extend(tris.iter().map(|t| t.map(place)));
     }
     light.props = Occluders::build(occluders);
+    // the prop entities that are solid, for the player (not the light: the game's light traces hit static props only); a door's are not
+    let mut entity_tris = Vec::new();
+    for p in props.iter().filter(|p| p.static_index.is_none() && p.solid != 0 && p.door.is_none()) {
+        let Some(tris) = shapes.entry((p.model.clone(), p.solid)).or_insert_with(|| collision(&p.model, p.solid)) else { continue };
+        let rot = rotation(p.angles);
+        let s = p.scale;
+        let place = |v: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| p.origin[i] + (rot[i][0] * v[0] + rot[i][1] * v[1] + rot[i][2] * v[2]) * s) };
+        entity_tris.extend(tris.iter().map(|t| t.map(place)));
+    }
+    light.entity_tris = entity_tris;
+    // the solid brush entities' head nodes (a dmodel_t's at 36)
+    light.solid_models = solid_entity_models.iter().filter_map(|&(n, o, a)| models.data.get(n * 48..n * 48 + 48).and_then(|m| i32_at(m, 36)).map(|h| (h, o, a))).collect();
     let sun = light.sun;
     // the 3D skybox (the small copy of the scenery around the map that the game draws far away): what is in its area is marked
     let sky_area = sky_camera.and_then(|c| light.area_at(c.origin)).filter(|&a| a != 0);
