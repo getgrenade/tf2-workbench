@@ -1,5 +1,7 @@
 import { Precipitation, type WeatherState } from "./weather";
-import { BloodDecals, IMPACT_CONCRETE_DECALS, loadDecalAssets } from "./particles/decals";
+import type { MapSurface } from "./mapScene";
+import { BloodDecals, loadDecalAssets } from "./particles/decals";
+import { impactDecalsOf, playSoundEntry, surfaceOf } from "./surfaces";
 import {HitReactions} from "./hitReactions";
 import { SOURCE_TO_VIEWER } from "./animator";
 
@@ -1762,7 +1764,7 @@ void main() {
       const prop=this.propHit(start,far);
       if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,700);effect.tracer(direction,prop.source,range);return;}
       if(hit && this.hitReactionsEnabled)this.reactionSystem().ragdoll(hit.actor,direction,0,hit.point);
-      else if(wall) this.bulletHole(wall.point,wall.normal);
+      else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
       effect.tracer(direction,hit?.point ?? wall?.point ?? null,range);
     }
   }
@@ -1812,21 +1814,35 @@ void main() {
     return best;
   }
   /** Where a line from a point (Source space) first meets the map, with the surface's normal (null: no map, or nothing within `range`). */
-  private worldHit(start:THREE.Vector3,direction:THREE.Vector3,range:number):{point:THREE.Vector3;normal:THREE.Vector3;distance:number}|null {
+  private worldHit(start:THREE.Vector3,direction:THREE.Vector3,range:number):{point:THREE.Vector3;normal:THREE.Vector3;distance:number;surface?:MapSurface}|null {
     if(!this.world?.visible || !this.worldRaycast) return null;
     const toSource=SOURCE_TO_VIEWER.clone().invert();
     const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range);
-    return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance} : null;
+    return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance,surface:r.surface} : null;
   }
-  /** The bullet holes in the map (the game's Impact.Concrete decals), cleared with it. */
-  private bulletHoles:BloodDecals|null=null;
-  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3) {
-    if(!this.bulletHoles) {
-      this.bulletHoles=new BloodDecals(()=>loadDecalAssets(IMPACT_CONCRETE_DECALS));
-      this.bulletHoles.group.name="Bullet holes";
-      this.scene.add(this.bulletHoles.group);
-    }
-    this.bulletHoles.add(point,normal);
+  /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
+  private readonly bulletHoles=new Map<string,BloodDecals>();
+  /**
+   * A bullet's impact on the map (UTIL_ImpactTrace): the decal of what it struck (its surface's game material: Impact.Concrete, .Wood,
+   * .Metal...; none on what the game leaves none) and its bullet impact sound, quieter the farther it is.
+   */
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface) {
+    const world=this.world;
+    void surfaceOf(surface).then(async(info)=>{
+      if(this.world!==world) return;
+      const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
+      void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
+      const materials=await impactDecalsOf(info.material);
+      if(!materials.length || this.world!==world) return;
+      let layer=this.bulletHoles.get(info.material);
+      if(!layer) {
+        layer=new BloodDecals(()=>loadDecalAssets(materials));
+        layer.group.name=`Bullet holes (${info.material})`;
+        this.scene.add(layer.group);
+        this.bulletHoles.set(info.material,layer);
+      }
+      layer.add(point,normal);
+    });
   }
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
   onWeaponExplosion: (actor: Actor, position: THREE.Vector3) => void = () => {};
@@ -3852,11 +3868,11 @@ void main() {
   /** The grid was on when a map came in (it comes back when the map goes). */
   private gridHiddenForWorld = false;
   /** What a ray meets in the map (see MapScene.raycast); null: no map. */
-  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null) | null = null;
+  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
-    this.bulletHoles?.dispose();
-    this.bulletHoles = null;
+    for (const layer of this.bulletHoles.values()) layer.dispose();
+    this.bulletHoles.clear();
     if (this.world && this.world !== world) this.scene.remove(this.world);
     this.world = world;
     this.worldFar = far;

@@ -1,5 +1,6 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
+import { playSoundEntry, stepVolume, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
@@ -6370,6 +6371,18 @@ export function createViewTab(els: Els) {
       onMelee: (direction,profile) => {
         const struck=v.meleeWeapon(e.actor,direction,profile);
         if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
+      },
+      onFootstep: (step) => {
+        // (what the feet stand on: its surface's step sounds, as loud as its game material says)
+        const map = worldMap;
+        if (!map) return;
+        const dir = step.to.clone().sub(step.from);
+        const hit = map.raycast(step.from, dir.clone().normalize(), dir.length());
+        if (!hit) return;
+        void surfaceOf(hit.surface).then((info) => {
+          const volume = stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
+          void playSoundEntry(step.right ? info.stepRight : info.stepLeft, volume);
+        });
       },
       onWeaponSound: (kind,on) => { if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on); },
       onShot: (direction,charge) => v.fireWeapon(e.actor,direction,charge),

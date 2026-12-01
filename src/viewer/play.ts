@@ -107,6 +107,11 @@ export interface PlayHost {
   onShot?: (direction: THREE.Vector3, charge?:number) => void;
   /** A sound of the weapon held (by the kinds of its profile's sounds: single_shot, reload, melee_miss, special1...): once, or (with `on`) a loop on or off. */
   onWeaponSound?: (kind: string, on?: boolean) => void;
+  /**
+   * A footstep (CBasePlayer::UpdateStepSound): the left or right foot, its loudness before the surface's (walking or running, crouched),
+   * and the ray down from the feet to what they stand on (the view's space) that says what it sounds like.
+   */
+  onFootstep?: (step: { right: boolean; walking: boolean; ducked: boolean; from: THREE.Vector3; to: THREE.Vector3 }) => void;
   onSecondary?: (direction:THREE.Vector3) => void;
   onHealing?: (direction:THREE.Vector3,attack:boolean) => boolean;
   onFiring?: (firing: boolean) => void;
@@ -1013,6 +1018,31 @@ export class PlayController {
    * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
    * ducked or not. False when it can not (the feet not placed yet).
    */
+  /** The time to the next footstep (ms) and the foot it is. */
+  private stepTime = 0;
+  private stepRight = false;
+  /**
+   * The footsteps, a tick of them (CBasePlayer::UpdateStepSound, with TF's GetStepSoundVelocities): on the ground and moving at least at
+   * the walking speed (30% of the class's speed, 25% crouched), a step every 400 ms walking (under 80%, 30% crouched) or 300 ms running,
+   * 100 ms more crouched; the feet take turns.
+   */
+  private stepSound(bridge: WorldBridge, p: WorldPlayer, maxSpeed: number) {
+    if (this.stepTime > 0) this.stepTime = Math.max(0, this.stepTime - TICK * 1000);
+    if (this.stepTime > 0 || !p.onGround) return;
+    const speed = Math.hypot(p.vel[0], p.vel[1]);
+    const velWalk = maxSpeed * (p.ducked ? 0.25 : 0.3), velRun = maxSpeed * (p.ducked ? 0.3 : 0.8);
+    if (speed <= 0 || speed < velWalk) return;
+    const walking = speed < velRun;
+    this.stepTime = (walking ? 400 : 300) + (p.ducked ? 100 : 0);
+    this.stepRight = !this.stepRight;
+    const at = p.pos;
+    const from = bridge.fromMap([at[0], at[1], at[2] + 8]), to = bridge.fromMap([at[0], at[1], at[2] - 32]);
+    this.host.onFootstep?.({
+      right: this.stepRight, walking, ducked: p.ducked,
+      from: new THREE.Vector3(from.x, from.y, from.z), to: new THREE.Vector3(to.x, to.y, to.z),
+    });
+  }
+
   private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean }, run: number, dt: number): boolean {
     const m = this.motion, o = this.startPose;
     if (this.floorY === null) return false;
@@ -1042,6 +1072,7 @@ export class PlayController {
         airJumps: this.host.gameClass === "scout" ? 1 : 0,
       });
       jump = false;
+      this.stepSound(bridge, p, run);
     }
     // (a jump pressed between ticks waits for the next one)
     this.jumpLeft = jump;

@@ -1,0 +1,89 @@
+/**
+ * What the map's surfaces are made of, as the game knows it, and what they sound like: a face's material's `$surfaceprop` (a prop's: its
+ * QC's), its surface property (scripts/surfaceproperties*.txt: its game material letter, its step and bullet impact sounds) and the letter's
+ * impact decals (scripts/decals_subrect.txt). For the bullets' holes and impacts and the player's footsteps.
+ */
+import { impactData, loadMaterial, modelSurfaceprop, soundEntries, type SoundEntry, type SurfaceInfo } from "../api";
+import { parseMaterial } from "./payload";
+import type { MapSurface } from "./mapScene";
+import { audioContext, loadVoice, soundOutput, voiceMuted } from "./voicePlayer";
+
+type Tables = { surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> };
+let tables: Promise<Tables> | null = null;
+/** The surface and decal tables (read once). */
+export function impactTables(): Promise<Tables> {
+  tables ??= impactData().catch((err) => {
+    console.warn("surface properties", err);
+    tables = null;
+    return { surfaces: {}, decals: {} };
+  });
+  return tables;
+}
+
+const DEFAULT: SurfaceInfo = { material: "C", stepLeft: "Default.StepLeft", stepRight: "Default.StepRight", bulletImpact: "Default.BulletImpact" };
+const props = new Map<string, Promise<string>>();
+
+/** The surface property of a hit's surface (a material's $surfaceprop, a model's QC's), "default" when it has none. */
+function surfaceprop(surface: MapSurface | undefined): Promise<string> {
+  if (!surface) return Promise.resolve("default");
+  if (surface.door) return Promise.resolve("metal");
+  const key = surface.model ? `m:${surface.model}` : `t:${surface.material ?? ""}`;
+  let p = props.get(key);
+  if (!p) {
+    p = (surface.model
+      ? modelSurfaceprop(surface.model)
+      : surface.material
+        ? loadMaterial(`materials/${surface.material}.vmt`).then((b) => parseMaterial(b).params["$surfaceprop"] ?? "")
+        : Promise.resolve("")
+    ).then((s) => s.trim().toLowerCase() || "default").catch(() => "default");
+    props.set(key, p);
+  }
+  return p;
+}
+
+/** What a hit's surface is: its game material and sounds (the default surface's when it is not known). */
+export async function surfaceOf(surface: MapSurface | undefined): Promise<SurfaceInfo> {
+  const [t, name] = await Promise.all([impactTables(), surfaceprop(surface)]);
+  return t.surfaces[name] ?? t.surfaces["default"] ?? DEFAULT;
+}
+
+/** The impact decal materials of a game material (none: no decal, as the game leaves none on it). */
+export async function impactDecalsOf(material: string): Promise<string[]> {
+  return (await impactTables()).decals[material] ?? [];
+}
+
+const entries = new Map<string, Promise<SoundEntry | null>>();
+/** Plays a sound script entry once at `volume` (times the entry's own), at its pitch; muted with the program's sounds. */
+export async function playSoundEntry(name: string, volume = 1) {
+  if (!name || voiceMuted() || volume <= 0) return;
+  let p = entries.get(name.toLowerCase());
+  if (!p) {
+    p = soundEntries([name]).then((r) => r[name.toLowerCase()] ?? null).catch(() => null);
+    entries.set(name.toLowerCase(), p);
+  }
+  const e = await p;
+  if (!e?.waves.length) return;
+  const buffer = await loadVoice(e.waves[Math.floor(Math.random() * e.waves.length)]);
+  if (!buffer || voiceMuted()) return;
+  const a = audioContext();
+  const source = a.createBufferSource();
+  source.buffer = buffer;
+  const [lo, hi] = e.pitch ?? [1, 1];
+  source.playbackRate.value = lo + Math.random() * (hi - lo);
+  const gain = a.createGain();
+  gain.gain.value = volume * (e.volume ?? 1);
+  source.connect(gain).connect(soundOutput());
+  source.start();
+}
+
+/**
+ * How loud a step is on a game material (CBasePlayer::UpdateStepSound): walking or running; the engine's 65% more when crouched is the
+ * caller's.
+ */
+export function stepVolume(material: string, walking: boolean): number {
+  switch (material) {
+    case "D": return walking ? 0.25 : 0.55;
+    case "V": return walking ? 0.4 : 0.7;
+    default: return walking ? 0.2 : 0.5;
+  }
+}

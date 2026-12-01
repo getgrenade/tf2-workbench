@@ -43,6 +43,8 @@ export function parseSubrect(params: Record<string, string>): DecalRect | null {
 export interface DecalAssets {
   atlas: TextureData;
   variants: DecalRect[];
+  /** How the atlas is drawn: modulate 2x (decals_mod2x: it darkens the surface under it), or over it by its alpha (decals_lit). */
+  blend?: "mod2x" | "alpha";
 }
 
 /** The bullet holes of the "Impact.Concrete" decal group (scripts/decals_subrect.txt), in the same modulate-2x atlas as the blood. */
@@ -52,15 +54,18 @@ export const loadBloodDecalAssets = () => loadDecalAssets(BLOOD_DECAL_MATERIALS)
 
 /** The atlas and the sub-rectangles of a decal group's "Subrect" materials. */
 export async function loadDecalAssets(materials: readonly string[]): Promise<DecalAssets> {
-  const atlas = parseMaterial(await loadMaterial(`materials/${DECAL_ATLAS}.vmt`)).textures.base;
+  // (the atlas the group's Subrects are cut from: their $material, decals_mod2x unless they say)
+  const subrects = await Promise.all(materials.map(async (name) => parseMaterial(await loadMaterial(`materials/${name}.vmt`)).params));
+  const atlasName = (subrects.find((p) => p["$material"])?.["$material"] ?? DECAL_ATLAS).replace(/\\/g, "/").toLowerCase().replace(/\.vmt$/, "");
+  const atlas = parseMaterial(await loadMaterial(`materials/${atlasName}.vmt`)).textures.base;
   if (!atlas) throw new Error("The decal atlas has no texture");
   const variants: DecalRect[] = [];
-  for (const name of materials) {
-    const rect = parseSubrect(parseMaterial(await loadMaterial(`materials/${name}.vmt`)).params);
+  for (const params of subrects) {
+    const rect = parseSubrect(params);
     if (rect) variants.push(rect);
   }
   if (!variants.length) throw new Error("No decal variants");
-  return { atlas, variants };
+  return { atlas, variants, blend: atlasName.includes("mod2x") ? "mod2x" : "alpha" };
 }
 
 /** What the hit reactions need from a decal layer (the real one below, or a stand-in in tests). */
@@ -79,6 +84,16 @@ void main() {
   vec3 tex = texture2D(map, mix(rect.xy, rect.zw, vec2(vUv.x, 1.0 - vUv.y))).rgb;
   // The game modulates in gamma space (2 * surface * decal); the scene here is linear, so the decal is linearised and 2^2.2 / 2 scales it.
   gl_FragColor = vec4(pow(tex, vec3(2.2)) * 2.2974, 1.0);
+}`;
+
+/** A lit decal (decals_lit: a wood hole), drawn over the surface by its alpha, about as the surface around it is lit. */
+const FRAGMENT_ALPHA = /* glsl */ `
+uniform sampler2D map;
+uniform vec4 rect;
+varying vec2 vUv;
+void main() {
+  vec4 tex = texture2D(map, mix(rect.xy, rect.zw, vec2(vUv.x, 1.0 - vUv.y)));
+  gl_FragColor = vec4(pow(tex.rgb, vec3(2.2)) * 0.75, tex.a);
 }`;
 
 /** The blood decals of a scene, in Source space (the group carries the conversion to the viewer's). */
@@ -104,7 +119,7 @@ export class BloodDecals implements DecalSink {
     });
   }
 
-  private build({ atlas, variants }: DecalAssets) {
+  private build({ atlas, variants, blend = "mod2x" }: DecalAssets) {
     if (this.disposed) return;
     const texture = new THREE.DataTexture(atlas.rgba, atlas.width, atlas.height, THREE.RGBAFormat);
     texture.flipY = false; // pixel rows run top to bottom, like the UVs
@@ -118,11 +133,13 @@ export class BloodDecals implements DecalSink {
     this.materials = variants.map((v) => new THREE.ShaderMaterial({
       uniforms: { map: { value: texture }, rect: { value: new THREE.Vector4(v.x / atlas.width, v.y / atlas.height, (v.x + v.w) / atlas.width, (v.y + v.h) / atlas.height) } },
       vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: FRAGMENT,
+      fragmentShader: blend === "mod2x" ? FRAGMENT : FRAGMENT_ALPHA,
       transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide, toneMapped: false,
-      // modulate 2x: destination * source + source * destination
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor,
-      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      // modulate 2x: destination * source + source * destination; a lit decal over the surface by its alpha
+      ...(blend === "mod2x" ? {
+        blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor,
+        blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      } : { blending: THREE.NormalBlending }),
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       userData: { noShadow: true },
     }));
