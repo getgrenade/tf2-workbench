@@ -192,142 +192,470 @@ export const HULL_MAX: Vec3 = [24, 24, 82];
 export const DUCK_HULL_MAX: Vec3 = [24, 24, 62];
 /** The server's tick (TF2 runs at 66.67 a second): the movement is simulated in steps of this, as the game's is. */
 export const TICK = 0.015;
-const STEP = 18;
-const FLOOR_Z = 0.7;
-const NON_JUMP_VELOCITY = 140;
+// ---- The movement: a port of CTFGameMovement (src/game/shared/tf/tf_gamemovement.cpp) over CGameMovement (gamemovement.cpp), Source
+// SDK 2013, for a player walking (MOVETYPE_WALK, out of water) at TF2's settings. Names follow the game's.
+
+/** sv_stepsize, sv_gravity, sv_friction, sv_stopspeed, sv_accelerate, sv_airaccelerate, sv_maxvelocity; GetAirSpeedCap. */
+const STEP_SIZE = 18;
 const GRAVITY = 800;
-const JUMP_SPEED = 268.3281573;
 const FRICTION = 4;
 const STOP_SPEED = 100;
 const ACCELERATE = 10;
 const AIR_ACCELERATE = 10;
+const MAX_VELOCITY = 3500;
 const AIR_SPEED_CAP = 30;
+/** cl_forwardspeed / cl_sidespeed: what a key asks for (cut to the class's speed by CheckParameters). */
 const KEY_SPEED = 450;
-const BACKPEDAL_SCALE = 0.9;
-const DUCK_SPEED_SCALE = 1 / 3;
-/** How far the feet come up when ducking in the air (the hulls' difference). */
+/** TF_MAX_SPEED: the most mv->m_flMaxSpeed is (400 * 1.3). */
+const TF_MAX_SPEED = 400 * 1.3;
+/** tf_clamp_back_speed, tf_clamp_back_speed_min. */
+const BACK_SPEED = 0.9;
+const BACK_SPEED_MIN = 100;
+/** CTFGameMovement::CheckJumpButton: 289 (2 * gravity * jump height); AirDash: 268.33. */
+const JUMP_SPEED = 289;
+const AIR_DASH_SPEED = 268.3281572999747;
+/** BUNNYJUMP_MAX_SPEED_FACTOR. */
+const BUNNYJUMP_MAX_SPEED_FACTOR = 1.2;
+/** GAMEMOVEMENT_DUCK_TIME (ms), TIME_TO_DUCK / TIME_TO_UNDUCK (s) for TF, TF_TIME_TO_DUCK, TF_AIRDUCKED_COUNT. */
+const DUCK_TIME = 1000;
+const TIME_TO_DUCK = 0.2;
+const TIME_TO_UNDUCK = 0.2;
+const TF_TIME_TO_DUCK = 0.3;
+const TF_AIRDUCKED_COUNT = 2;
+/** COORD_RESOLUTION. */
+const COORD_RESOLUTION = 1 / 32;
+/** How far the hull grows standing (VEC_HULL - VEC_DUCK_HULL). */
 const DUCK_DELTA = HULL_MAX[2] - DUCK_HULL_MAX[2];
-/** COORD_RESOLUTION / 2: StayOnGround moves the player down only by more than this. */
-const HALF_COORD = 0.5 / 32;
 
 /** A player moving through a map: where his feet are, how fast he goes (map units and axes), on the ground or not, ducked or not. */
 export interface WorldPlayer {
   pos: Vec3;
   vel: Vec3;
+  /** GetGroundEntity() != NULL. */
   onGround: boolean;
+  /** FL_DUCKING: the ducked hull. */
   ducked: boolean;
-  /** Jumps left in the air (the Scout's second one). */
+  /** m_Local.m_bDucking (going down or up), m_bDucked, m_flDucktime (ms). */
+  ducking: boolean;
+  duckedLocal: boolean;
+  duckTime: number;
+  /** How far the view is down toward the ducked eyes (SetDuckedEyeOffset's fraction, 0..1). */
+  duckFraction: number;
+  /** The buttons held last tick (m_nOldButtons: IN_JUMP, IN_DUCK). */
+  oldJump: boolean;
+  oldDuck: boolean;
+  /** The Scout's air dashes (m_Shared.GetAirDash), the ducks in the air (AirDuckedCount), and when a duck may start again (GetDuckTimer). */
   airJumps: number;
+  airDucked: number;
+  duckTimer: number;
+  /** m_surfaceFriction, and the clock (gpGlobals->curtime). */
+  surfaceFriction: number;
+  time: number;
 }
 
 export interface WorldInput {
   /** W / S (+1 / -1) and D / A. */
   forward: number;
   right: number;
+  /** IN_DUCK and IN_JUMP held this tick. */
   crouch: boolean;
-  /** Jump pressed this tick (a press, not held). */
   jump: boolean;
   /** Where the view faces and its right, flat (unit vectors in the map's axes). */
   forwardDir: Vec3;
   rightDir: Vec3;
-  /** The class's speed (its maxspeed: slowed when aiming). */
+  /** The class's speed (m_flMaxspeed: slowed when aiming). */
   maxSpeed: number;
-  /** Jumps the class has in the air (1 for the Scout). */
+  /** Air dashes the class has (tf_scout_air_dash_count: 1 for the Scout). */
   airJumps: number;
 }
 
-export const newWorldPlayer = (pos: Vec3): WorldPlayer => ({ pos: [...pos], vel: [0, 0, 0], onGround: false, ducked: false, airJumps: 0 });
+export const newWorldPlayer = (pos: Vec3): WorldPlayer => ({
+  pos: [...pos], vel: [0, 0, 0], onGround: false, ducked: false, ducking: false, duckedLocal: false, duckTime: 0, duckFraction: 0,
+  oldJump: false, oldDuck: false, airJumps: 0, airDucked: 0, duckTimer: 0, surfaceFriction: 1, time: 0,
+});
 
 const hullMax = (p: WorldPlayer) => (p.ducked ? DUCK_HULL_MAX : HULL_MAX);
 
-/** ClipVelocity: the velocity along a plane (what goes into it taken off). */
-function clipVelocity(v: Vec3, n: Vec3, overbounce = 1): Vec3 {
-  const back = dot(v, n) * overbounce;
-  const out: Vec3 = [v[0] - n[0] * back, v[1] - n[1] * back, v[2] - n[2] * back];
+/** One tick's movement state: the player and the command (CMoveData). */
+interface Move {
+  w: WorldCollision;
+  p: WorldPlayer;
+  dt: number;
+  forwardMove: number;
+  sideMove: number;
+  maxSpeed: number;
+  forward: Vec3;
+  right: Vec3;
+  jump: boolean;
+  duck: boolean;
+  airDashes: number;
+  clientMaxSpeed: number;
+  speedCropped: boolean;
+}
+
+const trace = (m: Move, from: Vec3, to: Vec3, maxs = hullMax(m.p), mins: Vec3 = HULL_MIN) => m.w.trace(from, to, mins, maxs);
+
+/** CGameMovement::ClipVelocity (no redirect). */
+function clipVelocity(v: Vec3, n: Vec3, overbounce: number): Vec3 {
+  const backoff = dot(v, n) * overbounce;
+  const out: Vec3 = [v[0] - n[0] * backoff, v[1] - n[1] * backoff, v[2] - n[2] * backoff];
   const adjust = dot(out, n);
   if (adjust < 0) { out[0] -= n[0] * adjust; out[1] -= n[1] * adjust; out[2] -= n[2] * adjust; }
   return out;
 }
 
-/** TryPlayerMove: along the velocity for `dt`, sliding along what is met (four bumps at most), as CGameMovement does. */
-function tryPlayerMove(w: WorldCollision, p: WorldPlayer, dt: number) {
-  const maxs = hullMax(p);
+/** CGameMovement::CheckVelocity. */
+function checkVelocity(m: Move) {
+  for (let i = 0; i < 3; i++) {
+    if (Number.isNaN(m.p.vel[i])) m.p.vel[i] = 0;
+    m.p.vel[i] = Math.max(-MAX_VELOCITY, Math.min(MAX_VELOCITY, m.p.vel[i]));
+  }
+}
+
+/** CGameMovement::TryPlayerMove: along the velocity for the tick, sliding along what is met (four bumps at most). */
+function tryPlayerMove(m: Move, firstDest?: Vec3, firstTrace?: Trace): number {
+  const p = m.p;
   let original: Vec3 = [...p.vel];
   const primal: Vec3 = [...p.vel];
   const planes: Vec3[] = [];
-  let left = dt, all = 0;
+  let timeLeft = m.dt, allFraction = 0, blocked = 0;
   for (let bump = 0; bump < 4; bump++) {
-    const v = p.vel;
-    if (!v[0] && !v[1] && !v[2]) break;
-    const tr = w.trace(p.pos, [p.pos[0] + v[0] * left, p.pos[1] + v[1] * left, p.pos[2] + v[2] * left], HULL_MIN, maxs);
-    all += tr.fraction;
-    if (tr.allSolid) { p.vel = [0, 0, 0]; return; }
-    if (tr.fraction > 0) { p.pos = tr.end; original = [...p.vel]; planes.length = 0; }
-    if (tr.fraction === 1) break;
-    left -= left * tr.fraction;
+    if (Math.hypot(p.vel[0], p.vel[1], p.vel[2]) === 0) break;
+    const end: Vec3 = [p.pos[0] + p.vel[0] * timeLeft, p.pos[1] + p.vel[1] * timeLeft, p.pos[2] + p.vel[2] * timeLeft];
+    const pm = firstDest && firstTrace && end[0] === firstDest[0] && end[1] === firstDest[1] && end[2] === firstDest[2] ? firstTrace : trace(m, p.pos, end);
+    allFraction += pm.fraction;
+    if (pm.allSolid) { p.vel = [0, 0, 0]; return 4; }
+    if (pm.fraction > 0) {
+      if (pm.fraction === 1) {
+        // (a swept box can end inside a triangle: tested again unswept)
+        const stuck = trace(m, pm.end, pm.end);
+        if (stuck.startSolid || stuck.fraction !== 1) { p.vel = [0, 0, 0]; break; }
+      }
+      p.pos = [...pm.end];
+      original = [...p.vel];
+      planes.length = 0;
+    }
+    if (pm.fraction === 1) break;
+    if (pm.normal[2] > 0.7) blocked |= 1;
+    if (!pm.normal[2]) blocked |= 2;
+    timeLeft -= timeLeft * pm.fraction;
     if (planes.length >= 5) { p.vel = [0, 0, 0]; break; }
-    // (the same plane again: nudged off it)
-    if (planes.some((q) => dot(q, tr.normal) > 0.99)) {
-      p.vel = [p.vel[0] + tr.normal[0], p.vel[1] + tr.normal[1], p.vel[2] + tr.normal[2]];
-      continue;
-    }
-    planes.push(tr.normal);
+    planes.push([...pm.normal]);
     if (planes.length === 1 && !p.onGround) {
-      p.vel = original = clipVelocity(original, planes[0], 1);
-      continue;
+      // (sv_bounce 0: an overbounce of 1 on walls as on floors)
+      original = clipVelocity(original, planes[0], 1);
+      p.vel = [...original];
+    } else {
+      let i = 0;
+      for (; i < planes.length; i++) {
+        p.vel = clipVelocity(original, planes[i], 1);
+        let j = 0;
+        for (; j < planes.length; j++) if (j !== i && dot(p.vel, planes[j]) < 0) break;
+        if (j === planes.length) break;
+      }
+      if (i === planes.length) {
+        if (planes.length !== 2) { p.vel = [0, 0, 0]; break; }
+        const dir = norm(cross(planes[0], planes[1])) ?? [0, 0, 0];
+        const d = dot(dir, p.vel);
+        p.vel = [dir[0] * d, dir[1] * d, dir[2] * d];
+      }
+      if (dot(p.vel, primal) <= 0) { p.vel = [0, 0, 0]; break; }
     }
-    let i = 0;
-    for (; i < planes.length; i++) {
-      p.vel = clipVelocity(original, planes[i], 1);
-      let j = 0;
-      for (; j < planes.length; j++) if (j !== i && dot(p.vel, planes[j]) < 0) break;
-      if (j === planes.length) break;
-    }
-    if (i === planes.length) {
-      if (planes.length !== 2) { p.vel = [0, 0, 0]; break; }
-      const dir = norm(cross(planes[0], planes[1]));
-      if (!dir) { p.vel = [0, 0, 0]; break; }
-      const d = dot(dir, p.vel);
-      p.vel = [dir[0] * d, dir[1] * d, dir[2] * d];
-    }
-    if (dot(p.vel, primal) <= 0) { p.vel = [0, 0, 0]; break; }
   }
-  if (all === 0) p.vel = [0, 0, 0];
+  if (allFraction === 0) p.vel = [0, 0, 0];
+  return blocked;
 }
 
-/** StayOnGround: down a step or a slope with the floor, not off it into the air. */
-function stayOnGround(w: WorldCollision, p: WorldPlayer) {
-  const maxs = hullMax(p);
-  const lift = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] + 2], HULL_MIN, maxs);
-  const tr = w.trace(lift.end, [p.pos[0], p.pos[1], p.pos[2] - STEP], HULL_MIN, maxs);
-  if (tr.fraction > 0 && tr.fraction < 1 && !tr.startSolid && tr.normal[2] >= FLOOR_Z && Math.abs(p.pos[2] - tr.end[2]) > HALF_COORD) p.pos = tr.end;
+/** CGameMovement::SetGroundEntity with CTFGameMovement's (on the ground: no more air dashes or air ducks). */
+function setGroundEntity(m: Move, ground: boolean) {
+  m.p.onGround = ground;
+  if (ground) {
+    m.p.vel[2] = 0;
+    m.p.airJumps = 0;
+    m.p.airDucked = 0;
+  }
 }
 
-/** StepMove: the move as it is, and from a step up put down again after; the one that got farther. */
-function stepMove(w: WorldCollision, p: WorldPlayer, dt: number) {
-  const maxs = hullMax(p);
+/** TracePlayerBBoxForGround: four quarter boxes, for a floor one of them can stand on. */
+function traceForGround(m: Move, start: Vec3, end: Vec3): Trace | null {
+  const mx = hullMax(m.p), mn = HULL_MIN;
+  const boxes: [Vec3, Vec3][] = [
+    [mn, [Math.min(0, mx[0]), Math.min(0, mx[1]), mx[2]]],
+    [[Math.max(0, mn[0]), Math.max(0, mn[1]), mn[2]], mx],
+    [[mn[0], Math.max(0, mn[1]), mn[2]], [Math.min(0, mx[0]), mx[1], mx[2]]],
+    [[Math.max(0, mn[0]), mn[1], mn[2]], [mx[0], Math.min(0, mx[1]), mx[2]]],
+  ];
+  for (const [lo, hi] of boxes) {
+    const tr = m.w.trace(start, end, lo, hi);
+    if (tr.fraction < 1 && tr.normal[2] >= 0.7) return tr;
+  }
+  return null;
+}
+
+/** CTFGameMovement::CategorizePosition: on the ground or not (and, walking on it, kept on it down steps and slopes). */
+function categorizePosition(m: Move) {
+  const p = m.p;
+  p.surfaceFriction = 1;
+  if (p.vel[2] > 250) { setGroundEntity(m, false); return; }
+  const start: Vec3 = [...p.pos];
+  const end: Vec3 = [p.pos[0], p.pos[1], p.pos[2] - 2];
+  // (walking and still on the ground: down by a step, so it does not bounce down slopes)
+  const moveToEnd = p.onGround;
+  if (moveToEnd) end[2] -= STEP_SIZE;
+  let tr = trace(m, start, end);
+  let inAir = false;
+  if (tr.normal[2] < 0.7) {
+    const quarter = traceForGround(m, start, end);
+    if (!quarter) {
+      inAir = true;
+      if (p.vel[2] > 0) p.surfaceFriction = 0.25;
+    } else tr = { ...quarter, fraction: tr.fraction, end: tr.end };
+  } else if (moveToEnd && !tr.startSolid && tr.fraction > 0 && tr.fraction < 1) {
+    if (Math.abs(p.pos[2] - tr.end[2]) > 0.5 * COORD_RESOLUTION) p.pos = [p.pos[0], p.pos[1], tr.end[2]];
+  }
+  setGroundEntity(m, !inAir);
+}
+
+/** CGameMovement::StartGravity / FinishGravity: half the tick's gravity before the move and half after. */
+function startGravity(m: Move) { m.p.vel[2] -= GRAVITY * 0.5 * m.dt; checkVelocity(m); }
+function finishGravity(m: Move) { m.p.vel[2] -= GRAVITY * m.dt * 0.5; checkVelocity(m); }
+
+/** CGameMovement::Friction. */
+function friction(m: Move) {
+  const p = m.p;
+  const speed = Math.hypot(p.vel[0], p.vel[1], p.vel[2]);
+  if (speed < 0.1) return;
+  let drop = 0;
+  if (p.onGround) {
+    const control = speed < STOP_SPEED ? STOP_SPEED : speed;
+    drop += control * FRICTION * p.surfaceFriction * m.dt;
+  }
+  let newSpeed = Math.max(0, speed - drop);
+  if (newSpeed !== speed) {
+    newSpeed /= speed;
+    p.vel = [p.vel[0] * newSpeed, p.vel[1] * newSpeed, p.vel[2] * newSpeed];
+  }
+}
+
+/** CGameMovement::Accelerate / AirAccelerate. */
+function accelerate(m: Move, wishDir: Vec3, wishSpeed: number, accel: number) {
+  const add = wishSpeed - dot(m.p.vel, wishDir);
+  if (add <= 0) return;
+  const step = Math.min(accel * m.dt * wishSpeed * m.p.surfaceFriction, add);
+  for (let i = 0; i < 3; i++) m.p.vel[i] += step * wishDir[i];
+}
+function airAccelerate(m: Move, wishDir: Vec3, wishSpeed: number, accel: number) {
+  const add = Math.min(wishSpeed, AIR_SPEED_CAP) - dot(m.p.vel, wishDir);
+  if (add <= 0) return;
+  const step = Math.min(accel * wishSpeed * m.dt * m.p.surfaceFriction, add);
+  for (let i = 0; i < 3; i++) m.p.vel[i] += step * wishDir[i];
+}
+
+/** The wish of the keys along the view, flat: its direction and speed. */
+function wish(m: Move): [Vec3, number] {
+  const v: Vec3 = [m.forward[0] * m.forwardMove + m.right[0] * m.sideMove, m.forward[1] * m.forwardMove + m.right[1] * m.sideMove, 0];
+  const speed = Math.hypot(v[0], v[1]);
+  return [speed > 0 ? [v[0] / speed, v[1] / speed, 0] : [0, 0, 0], speed];
+}
+
+/** CTFGameMovement::StepMove: the "high road" (up a step, over, down again), and the "low road" when that one does not stand or go. */
+function stepMove(m: Move, dest: Vec3, first: Trace) {
+  const p = m.p;
   const pos: Vec3 = [...p.pos], vel: Vec3 = [...p.vel];
-  tryPlayerMove(w, p, dt);
-  const downPos = p.pos, downVel = p.vel;
-  p.pos = [...pos]; p.vel = [...vel];
-  const up = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] + STEP], HULL_MIN, maxs);
-  if (!up.startSolid && !up.allSolid) p.pos = up.end;
-  tryPlayerMove(w, p, dt);
-  const down = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] - STEP - EPS], HULL_MIN, maxs);
-  if (!down.startSolid && !down.allSolid) p.pos = down.end;
-  if (down.fraction === 1 || down.normal[2] < FLOOR_Z) { p.pos = downPos; p.vel = downVel; return; }
-  const dd = (downPos[0] - pos[0]) ** 2 + (downPos[1] - pos[1]) ** 2, du = (p.pos[0] - pos[0]) ** 2 + (p.pos[1] - pos[1]) ** 2;
-  if (dd > du) { p.pos = downPos; p.vel = downVel; }
-  else p.vel = [p.vel[0], p.vel[1], downVel[2]];
+  let lowRoad = false, upRoad = true;
+  const up = trace(m, p.pos, [p.pos[0], p.pos[1], p.pos[2] + STEP_SIZE + EPS]);
+  if (!up.startSolid && !up.allSolid) p.pos = [...up.end];
+  tryPlayerMove(m);
+  const down = trace(m, p.pos, [p.pos[0], p.pos[1], p.pos[2] - STEP_SIZE - EPS]);
+  if (!down.startSolid && !down.allSolid) p.pos = [...down.end];
+  if ((down.fraction !== 1 && down.normal[2] < 0.7) || (p.pos[0] === pos[0] && p.pos[1] === pos[1] && p.pos[2] === pos[2])) {
+    lowRoad = true;
+    upRoad = false;
+  }
+  if (lowRoad) {
+    const upPos: Vec3 = [...p.pos], upVel: Vec3 = [...p.vel];
+    p.pos = [...pos];
+    p.vel = [...vel];
+    tryPlayerMove(m, dest, first);
+    if (upRoad) {
+      const downPos: Vec3 = [...p.pos], downVel: Vec3 = [...p.vel];
+      const upDist = (upPos[0] - pos[0]) ** 2 + (upPos[1] - pos[1]) ** 2;
+      const downDist = (downPos[0] - pos[0]) ** 2 + (downPos[1] - pos[1]) ** 2;
+      if (upDist >= downDist) { p.pos = upPos; p.vel = [upVel[0], upVel[1], downVel[2]]; }
+    }
+  }
 }
 
-/** CategorizePosition: on the ground when a standable floor is within two units under the feet and it is not going up fast. */
-function categorize(w: WorldCollision, p: WorldPlayer) {
-  if (p.vel[2] > NON_JUMP_VELOCITY) { p.onGround = false; return; }
-  const tr = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] - 2], HULL_MIN, hullMax(p));
-  p.onGround = tr.fraction < 1 && !tr.allSolid && tr.normal[2] >= FLOOR_Z;
-  // (onto it: the feet on the floor, not hovering over it)
-  if (p.onGround && !tr.startSolid) p.pos = tr.end;
+/** CTFGameMovement::WalkMove. */
+function walkMove(m: Move) {
+  const p = m.p;
+  const [wishDir, ws] = wish(m);
+  const wishSpeed = Math.max(0, Math.min(ws, m.maxSpeed));
+  p.vel[2] = 0;
+  let accel = ACCELERATE;
+  const fric = FRICTION * p.surfaceFriction;
+  // (a wish too slow to get over friction: accelerated more)
+  if (wishSpeed > 0 && wishSpeed < (100 * fric) / ACCELERATE) {
+    const speed = Math.hypot(p.vel[0], p.vel[1], p.vel[2]);
+    const control = speed < STOP_SPEED ? STOP_SPEED : speed;
+    accel = (control * fric) / wishSpeed + 1;
+  }
+  accelerate(m, wishDir, wishSpeed, accel);
+  const max = m.maxSpeed;
+  let speed = Math.hypot(p.vel[0], p.vel[1], p.vel[2]);
+  if (speed > max) { p.vel[0] *= max / speed; p.vel[1] *= max / speed; }
+  // backwards: at most tf_clamp_back_speed of the max
+  if (BACK_SPEED < 1 && Math.hypot(p.vel[0], p.vel[1], p.vel[2]) > BACK_SPEED_MIN) {
+    const back = dot(m.forward, p.vel);
+    if (back < 0) {
+      let bx = m.forward[0] * back, by = m.forward[1] * back, bz = m.forward[2] * back;
+      const side = dot(m.right, p.vel);
+      const backSpeed = Math.hypot(bx, by, bz), maxBack = max * BACK_SPEED;
+      if (backSpeed > maxBack) { bx *= maxBack / backSpeed; by *= maxBack / backSpeed; bz *= maxBack / backSpeed; }
+      p.vel = [bx + m.right[0] * side, by + m.right[1] * side, bz + m.right[2] * side];
+      speed = Math.hypot(p.vel[0], p.vel[1], p.vel[2]);
+      if (speed > max) { p.vel[0] *= max / speed; p.vel[1] *= max / speed; }
+    }
+  }
+  if (Math.hypot(p.vel[0], p.vel[1], p.vel[2]) < 1) { p.vel = [0, 0, 0]; return; }
+  const dest: Vec3 = [p.pos[0] + p.vel[0] * m.dt, p.pos[1] + p.vel[1] * m.dt, p.pos[2]];
+  const tr = trace(m, p.pos, dest);
+  if (tr.fraction === 1) { p.pos = [...tr.end]; return; }
+  stepMove(m, dest, tr);
+}
+
+/** CTFGameMovement::AirMove. */
+function airMove(m: Move) {
+  const [wishDir, ws] = wish(m);
+  const wishSpeed = ws !== 0 && ws > m.maxSpeed ? m.maxSpeed : ws;
+  airAccelerate(m, wishDir, wishSpeed, AIR_ACCELERATE);
+  tryPlayerMove(m);
+}
+
+/** CTFGameMovement::CheckJumpButton (and AirDash, PreventBunnyJumping). */
+function checkJumpButton(m: Move) {
+  const p = m.p;
+  const onGround = p.onGround;
+  if (p.ducked && !(m.airDashes > 0 && !onGround)) return;
+  if ((p.ducking && p.ducked)) return;
+  if (p.oldJump) return;
+  if (!onGround) {
+    if (p.airJumps < m.airDashes) {
+      // AirDash: the wish (the keys' amounts along the view) and the dash up
+      p.vel = [m.forward[0] * m.forwardMove + m.right[0] * m.sideMove, m.forward[1] * m.forwardMove + m.right[1] * m.sideMove, AIR_DASH_SPEED];
+      p.airJumps++;
+      p.airDucked = 0;
+      return;
+    }
+    p.oldJump = true;
+    return;
+  }
+  // PreventBunnyJumping
+  const most = BUNNYJUMP_MAX_SPEED_FACTOR * m.clientMaxSpeed;
+  const speed = Math.hypot(p.vel[0], p.vel[1], p.vel[2]);
+  if (most > 0 && speed > most) { const k = most / speed; p.vel = [p.vel[0] * k, p.vel[1] * k, p.vel[2] * k]; }
+  setGroundEntity(m, false);
+  if (p.ducking || p.ducked) p.vel[2] = JUMP_SPEED;
+  else p.vel[2] += JUMP_SPEED;
+  finishGravity(m);
+  p.oldJump = true;
+}
+
+/** CGameMovement::SetDuckedEyeOffset's fraction, and SimpleSpline. */
+const simpleSpline = (v: number) => 3 * v * v - 2 * v * v * v;
+
+/** CGameMovement::CanUnduck: the standing hull fits where it would stand. */
+function canUnduck(m: Move): boolean {
+  const p = m.p;
+  const to: Vec3 = p.onGround ? [...p.pos] : [p.pos[0], p.pos[1], p.pos[2] - DUCK_DELTA];
+  const tr = m.w.trace(p.pos, to, HULL_MIN, HULL_MAX);
+  return !tr.startSolid && tr.fraction === 1;
+}
+function finishDuck(m: Move) {
+  const p = m.p;
+  if (p.ducked) return;
+  p.ducked = true;
+  p.duckedLocal = true;
+  p.ducking = false;
+  p.duckFraction = 1;
+  // (in the air the feet come up: the head stays where it was)
+  if (!p.onGround) p.pos = [p.pos[0], p.pos[1], p.pos[2] + DUCK_DELTA];
+  // FixPlayerCrouchStuck (up)
+  if (solidAt(m.w, p.pos, DUCK_HULL_MAX)) {
+    const was: Vec3 = [...p.pos];
+    for (let i = 0; i < 36; i++) {
+      p.pos = [p.pos[0], p.pos[1], p.pos[2] + 1];
+      if (!solidAt(m.w, p.pos, DUCK_HULL_MAX)) break;
+    }
+    if (solidAt(m.w, p.pos, DUCK_HULL_MAX)) p.pos = was;
+  }
+  categorizePosition(m);
+}
+function finishUnDuck(m: Move) {
+  const p = m.p;
+  if (!p.onGround) p.pos = [p.pos[0], p.pos[1], p.pos[2] - DUCK_DELTA];
+  p.ducked = false;
+  p.duckedLocal = false;
+  p.ducking = false;
+  p.duckFraction = 0;
+  p.duckTime = 0;
+  categorizePosition(m);
+}
+
+/** CTFGameMovement::Duck (DuckOverrides, HandleDuckingSpeedCrop, OnDuck / OnUnDuck). */
+function duck(m: Move) {
+  const p = m.p;
+  const onGroundNow = p.onGround;
+  // DuckOverrides (tf_clamp_airducks): not again too soon on the ground, not while finishing, and twice at most in the air
+  let duckButton = m.duck;
+  if (p.time < p.duckTimer && onGroundNow) duckButton = false;
+  if (p.duckedLocal && p.ducking) duckButton = false;
+  if (!onGroundNow && p.airDucked >= TF_AIRDUCKED_COUNT) duckButton = false;
+  const pressed = duckButton && !p.oldDuck, released = !duckButton && p.oldDuck;
+  p.oldDuck = duckButton;
+  // HandleDuckingSpeedCrop
+  if (!m.speedCropped && p.ducked && p.onGround) {
+    m.forwardMove *= 0.33333333; m.sideMove *= 0.33333333;
+    m.speedCropped = true;
+  }
+  const inAir = !p.onGround, inDuck = p.ducked;
+  if (!(duckButton || p.ducking || inDuck)) return;
+  if (duckButton) {
+    // OnDuck
+    if (pressed && !inDuck) { p.duckTime = DUCK_TIME; p.ducking = true; }
+    if (p.ducking) {
+      const seconds = Math.max(0, DUCK_TIME - p.duckTime) * 0.001;
+      if (seconds > TIME_TO_DUCK || inDuck || inAir) finishDuck(m);
+      else p.duckFraction = simpleSpline(seconds / TIME_TO_DUCK);
+    }
+    return;
+  }
+  // OnUnDuck
+  if (released) {
+    p.duckTimer = p.time + TF_TIME_TO_DUCK;
+    if (inAir) p.airDucked++;
+  }
+  if (released) {
+    if (inDuck) p.duckTime = DUCK_TIME;
+    else if (p.ducking && !p.duckedLocal) {
+      const elapsed = DUCK_TIME - p.duckTime;
+      const frac = elapsed / (1000 * TIME_TO_DUCK);
+      p.duckTime = DUCK_TIME - 1000 * TIME_TO_UNDUCK + frac * 1000 * TIME_TO_UNDUCK;
+    }
+  }
+  if (canUnduck(m)) {
+    if (p.ducking || p.duckedLocal) {
+      const seconds = Math.max(0, DUCK_TIME - p.duckTime) * 0.001;
+      if (seconds > TIME_TO_UNDUCK || inAir) finishUnDuck(m);
+      else { p.duckFraction = simpleSpline(1 - seconds / TIME_TO_UNDUCK); p.ducking = true; }
+    }
+  } else if (p.duckTime !== DUCK_TIME) {
+    p.duckFraction = 1;
+    p.duckTime = DUCK_TIME;
+    p.duckedLocal = true;
+    p.ducking = false;
+    p.ducked = true;
+  }
 }
 
 /** Whether the hull at a point is in something solid. */
@@ -335,7 +663,7 @@ export function solidAt(w: WorldCollision, pos: Vec3, maxs: Vec3): boolean {
   return w.trace(pos, pos, HULL_MIN, maxs).startSolid;
 }
 
-/** Out of something solid the hull starts in (put exactly on a floor, or into a brush): up a little at a time. */
+/** Out of something solid the hull starts in (put exactly on a floor, or into a brush): up a little at a time (CheckStuck's way out). */
 export function unstick(w: WorldCollision, p: WorldPlayer) {
   const maxs = hullMax(p);
   if (!solidAt(w, p.pos, maxs)) return;
@@ -346,78 +674,44 @@ export function unstick(w: WorldCollision, p: WorldPlayer) {
 }
 
 /**
- * One tick of CGameMovement::FullWalkMove at TF2's settings: ducking (in the air the feet come up), half the gravity, the jump, friction
- * and acceleration on the ground (WalkMove: straight, else StepMove, then StayOnGround) or air acceleration (AirMove: TryPlayerMove), then
- * CategorizePosition and the other half of the gravity.
+ * One tick of the player's movement as TF2 runs it: CTFGameMovement::ProcessMovement -> CGameMovement::PlayerMove (CheckParameters,
+ * ReduceTimers, CategorizePosition, Duck) -> CTFGameMovement::FullWalkMove (gravity, the jump, Friction and WalkMove on the ground or
+ * AirMove, CategorizePosition, the rest of the gravity).
  */
 export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput, dt = TICK) {
   unstick(w, p);
-  // ducking (instant, as Play's animations are); standing up only where the standing hull fits
-  if (input.crouch && !p.ducked) {
-    p.ducked = true;
-    if (!p.onGround) {
-      const tr = w.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] + DUCK_DELTA], HULL_MIN, DUCK_HULL_MAX);
-      p.pos = tr.end;
-    }
-  } else if (!input.crouch && p.ducked) {
-    const to: Vec3 = p.onGround ? [...p.pos] : [p.pos[0], p.pos[1], p.pos[2] - DUCK_DELTA];
-    const tr = w.trace(p.pos, to, HULL_MIN, HULL_MAX);
-    if (!tr.startSolid && tr.fraction === 1) { p.ducked = false; p.pos = to; }
-    else if (!p.onGround && !solidAt(w, p.pos, HULL_MAX)) p.ducked = false;
-  }
-  // the wish: the keys along the view, flat
-  const fm = input.forward * KEY_SPEED, sm = input.right * KEY_SPEED;
-  const f = input.forwardDir, r = input.rightDir;
-  const wish: Vec3 = [f[0] * fm + r[0] * sm, f[1] * fm + r[1] * sm, 0];
-  let wishSpeed = Math.hypot(wish[0], wish[1]);
-  const wishDir: Vec3 = wishSpeed > 0 ? [wish[0] / wishSpeed, wish[1] / wishSpeed, 0] : [0, 0, 0];
-  const maxSpeed = input.maxSpeed * (p.ducked ? DUCK_SPEED_SCALE : 1) * (input.forward < 0 ? BACKPEDAL_SCALE : 1);
-  wishSpeed = Math.min(wishSpeed, maxSpeed);
-  const accelerate = (rate: number, cap: number) => {
-    const add = Math.min(wishSpeed, cap) - dot(p.vel, wishDir);
-    if (add <= 0) return;
-    const step = Math.min(rate * dt * wishSpeed, add);
-    p.vel = [p.vel[0] + step * wishDir[0], p.vel[1] + step * wishDir[1], p.vel[2]];
+  p.time += dt;
+  const m: Move = {
+    w, p, dt,
+    forwardMove: input.forward * KEY_SPEED, sideMove: input.right * KEY_SPEED,
+    maxSpeed: TF_MAX_SPEED, forward: input.forwardDir, right: input.rightDir,
+    jump: input.jump, duck: input.crouch, airDashes: input.airJumps,
+    clientMaxSpeed: input.maxSpeed, speedCropped: false,
   };
-
-  if (!p.onGround) p.vel[2] -= GRAVITY * dt * 0.5;
-  if (input.jump) {
-    if (p.onGround && !p.ducked) {
-      p.vel[2] = JUMP_SPEED;
-      p.onGround = false;
-    } else if (!p.onGround && p.airJumps > 0) {
-      p.airJumps--;
-      p.vel = [wishDir[0] * wishSpeed, wishDir[1] * wishSpeed, JUMP_SPEED];
-    }
+  // CheckParameters: the command's speed cut to the class's
+  if (m.clientMaxSpeed !== 0) m.maxSpeed = Math.min(m.clientMaxSpeed, m.maxSpeed);
+  const spd = m.forwardMove ** 2 + m.sideMove ** 2;
+  if (spd !== 0 && spd > m.maxSpeed * m.maxSpeed) {
+    const ratio = m.maxSpeed / Math.sqrt(spd);
+    m.forwardMove *= ratio; m.sideMove *= ratio;
   }
+  // ReduceTimers
+  if (p.duckTime > 0) p.duckTime = Math.max(0, p.duckTime - 1000 * dt);
+  // (sv_optimizedmovement: going up fast leaves the ground; else the position as the last tick left it)
+  if (p.vel[2] > 250) setGroundEntity(m, false);
+  duck(m);
+  // FullWalkMove
+  startGravity(m);
+  if (m.jump) checkJumpButton(m);
+  else p.oldJump = false;
+  checkVelocity(m);
   if (p.onGround) {
-    p.airJumps = input.airJumps;
     p.vel[2] = 0;
-    // Friction
-    const speed = Math.hypot(p.vel[0], p.vel[1]);
-    if (speed < 0.1) p.vel = [0, 0, 0];
-    else {
-      const scale = Math.max(speed - Math.max(speed, STOP_SPEED) * FRICTION * dt, 0) / speed;
-      p.vel = [p.vel[0] * scale, p.vel[1] * scale, 0];
-    }
-    // WalkMove
-    accelerate(ACCELERATE, Infinity);
-    p.vel[2] = 0;
-    const spd = Math.hypot(p.vel[0], p.vel[1]);
-    if (spd > maxSpeed) p.vel = [p.vel[0] * maxSpeed / spd, p.vel[1] * maxSpeed / spd, 0];
-    if (spd < 1) p.vel = [0, 0, 0];
-    else {
-      const dest: Vec3 = [p.pos[0] + p.vel[0] * dt, p.pos[1] + p.vel[1] * dt, p.pos[2]];
-      const tr = w.trace(p.pos, dest, HULL_MIN, hullMax(p));
-      if (tr.fraction === 1) p.pos = dest;
-      else stepMove(w, p, dt);
-      stayOnGround(w, p);
-    }
-  } else {
-    accelerate(AIR_ACCELERATE, AIR_SPEED_CAP);
-    tryPlayerMove(w, p, dt);
-  }
-  categorize(w, p);
-  if (!p.onGround) p.vel[2] -= GRAVITY * dt * 0.5;
-  else p.vel[2] = 0;
+    friction(m);
+    walkMove(m);
+  } else airMove(m);
+  categorizePosition(m);
+  finishGravity(m);
+  if (p.onGround) p.vel[2] = 0;
+  checkVelocity(m);
 }

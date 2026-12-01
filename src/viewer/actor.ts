@@ -1992,6 +1992,12 @@ export class Actor {
   viewHeight: number | null = null;
   /** Crouched (Play mode): the first-person camera is at the crouched eye height. */
   crouched = false;
+  /**
+   * Play mode on a map: how far the view is down toward the ducked eyes (the game's SetDuckedEyeOffset fraction; null when the game's
+   * movement does not move it), and whether the feet are on the ground (for the view's smoothing up and down steps).
+   */
+  liveDuck: number | null = null;
+  liveOnGround = false;
   /** The taunt prop out of sight (play mode: it is out only while the taunt plays). */
   private propHidden = false;
   /** The taunt prop's scene is over for now (see poseProp). */

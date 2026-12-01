@@ -225,6 +225,9 @@ export type FollowMode = "static" | "behind" | "first";
 interface FollowState {
   /** The first-person camera's height over the feet now (it goes to the crouched one and back as the game's view does). */
   eyeHeight?: number;
+  /** C_BasePlayer::SmoothViewOnStairs: the height the view is easing to after a step (m_flOldPlayerZ), and the eye height it saw. */
+  oldZ?: number;
+  oldEye?: number;
   actor: Actor;
   at: THREE.Vector3;
   mode: FollowMode;
@@ -4445,9 +4448,24 @@ void main() {
       // (in Play mode the place the movement has reached, not the pose shown, which comes back unevenly: the view stays smooth)
       const feet = f.actor.livePlace ?? f.actor.offset;
       if (f.actor.viewHeight !== null) {
-        const want = f.actor.crouched ? 45 : f.actor.viewHeight;
-        f.eyeHeight = f.eyeHeight === undefined ? want : f.eyeHeight + (want - f.eyeHeight) * (1 - Math.exp(-dt / 0.06));
+        const duck = f.actor.liveDuck;
+        if (duck !== null) {
+          // the game's movement: the view between the class's eyes and VEC_DUCK_VIEW (45) as SetDuckedEyeOffset puts it
+          f.eyeHeight = 45 * duck + f.actor.viewHeight * (1 - duck);
+        } else {
+          const want = f.actor.crouched ? 45 : f.actor.viewHeight;
+          f.eyeHeight = f.eyeHeight === undefined ? want : f.eyeHeight + (want - f.eyeHeight) * (1 - Math.exp(-dt / 0.06));
+        }
         eye = feet.clone().add(new THREE.Vector3(0, f.eyeHeight * f.actor.scale.y, 0));
+        // C_BasePlayer::SmoothViewOnStairs: on the ground, a step up or down eases the view after it at 150 units a second, 18 at most behind
+        const s = f.actor.scale.y, z = feet.y;
+        if (duck !== null && f.actor.liveOnGround && f.oldZ !== undefined && z !== f.oldZ && f.oldEye === f.eyeHeight) {
+          const dir = z > f.oldZ ? 1 : -1;
+          f.oldZ += dt * 150 * s * dir;
+          if (dir > 0) f.oldZ = Math.max(Math.min(f.oldZ, z), z - 18 * s);
+          else f.oldZ = Math.min(Math.max(f.oldZ, z), z + 18 * s);
+          eye.y += f.oldZ - z;
+        } else { f.oldZ = z; f.oldEye = f.eyeHeight; }
       } else eye = f.actor.facePoint() ?? f.actor.offset.clone().add(new THREE.Vector3(0, f.spine * 1.25, 0));
       const aim = f.actor.aimView;
       const yaw = aim?.yaw ?? f.actor.yaw;
