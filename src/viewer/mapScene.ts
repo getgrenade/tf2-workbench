@@ -1408,6 +1408,7 @@ export class MapScene {
             // (it stands where the map places it with its door closed, as the door's own triangles: the door's offset moves both, whether
             // the door has moved already or not)
             door.tris = concatFloats(door.tris, triangles(geo, MapScene.propMatrix(props[placed[0]])));
+            this.propParts.set(placed[0], [...(this.propParts.get(placed[0]) ?? []), { inst, i: 0, collider: null }]);
             continue;
           }
           const collider = sky ? null : { geo, matrices: placed.map((n) => MapScene.propMatrix(props[n])), key };
@@ -1555,22 +1556,30 @@ export class MapScene {
     return new THREE.Matrix4().makeTranslation(p.origin[0], p.origin[1], p.origin[2]).multiply(angleMatrix(p.angles)).multiply(new THREE.Matrix4().makeScale(p.scale, p.scale, p.scale));
   }
 
-  /** The prop under a ray of the view (its number), when it is the first thing of the map the ray meets. */
-  propAt(ray: THREE.Raycaster): number | null {
-    if (!this.group.visible) return null;
-    const hits = ray.intersectObject(this.world, true);
-    for (const hit of hits) {
+  /**
+   * The props under a ray of the view, up to the first wall of the map (one prop behind another: both): the solid ones nearest first,
+   * then the see-through ones (a light shaft or a glass pane in front of a door: the door first).
+   */
+  propsAt(ray: THREE.Raycaster): number[] {
+    if (!this.group.visible) return [];
+    const out: number[] = [];
+    const seeThrough: number[] = [];
+    for (const hit of ray.intersectObject(this.world, true)) {
+      const m = (hit.object as THREE.Mesh).material as THREE.Material;
+      // (a part never drawn, as a material of $alpha 0, is not there)
+      if (m && !m.visible) continue;
       const placed = hit.object.userData.props as number[] | undefined;
       if (!placed) {
         // a see-through surface (water, glass, a decal) is looked through
-        const m = (hit.object as THREE.Mesh).material as THREE.Material;
         if (m?.transparent) continue;
-        return null;
+        break;
       }
       const n = placed[hit.instanceId ?? 0];
-      if (n !== undefined && !this.hiddenProps.has(n)) return n;
+      if (n === undefined || this.hiddenProps.has(n) || out.includes(n)) continue;
+      if (m?.transparent) { if (!seeThrough.includes(n)) seeThrough.push(n); }
+      else out.push(n);
     }
-    return null;
+    return [...out, ...seeThrough.filter((n) => !out.includes(n))];
   }
 
   /** A prop: its model and skin, and where it is in the view (place, rotation as three's "YXZ" Euler: pitch, yaw, roll; size). */
@@ -1583,6 +1592,12 @@ export class MapScene {
     world.decompose(position, q, s);
     const e = new THREE.Euler().setFromQuaternion(q, "YXZ");
     return { model: p.model, skin: p.skin, position, pitch: e.x, yaw: e.y, roll: e.z, scale: p.scale };
+  }
+
+  /** The meshes a prop is drawn with and which of their instances it is (none when it is hidden): to outline it. */
+  propOutlineParts(n: number): { obj: THREE.Object3D; i: number }[] {
+    if (this.hiddenProps.has(n)) return [];
+    return (this.propParts.get(n) ?? []).map((part) => (part.inst ? { obj: part.inst, i: part.i } : { obj: part.mesh!, i: 0 }));
   }
 
   /** Hides a prop of the map (or shows it again): a movable copy of it takes its place. */

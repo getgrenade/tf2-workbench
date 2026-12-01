@@ -297,9 +297,8 @@ export class Viewer {
   readonly blenderRig: BlenderRigApi;
   /** Called when the character being posed went back to playing an animation (the user picked a sequence). */
   onPoseEnded: () => void = () => {};
-  /** Called when the user clicks a character in the view (null: the empty background). */
-  /** A click on a character (or on nothing). `additive`: Shift was held, the click adds to the selection. */
-  onPick: (actor: Actor | null, hit?: PickHit, additive?: boolean) => void = () => {};
+  /** A click on a character (or on nothing; `at`: where, in client coordinates). `additive`: Shift was held, the click adds to the selection. */
+  onPick: (actor: Actor | null, hit?: PickHit, additive?: boolean, at?: { x: number; y: number }) => void = () => {};
   private boneRotate: { set: GizmoSet; pivot: THREE.Object3D } | null = null;
   private boneRotateSpec: { bone: string; actor: Actor; turn: () => BoneTurn; onTurn: (turn: BoneTurn) => void; onEnd: () => void } | null = null;
   private boneRotateStart: { quaternion: THREE.Quaternion; turn: THREE.Quaternion } | null = null;
@@ -2615,7 +2614,7 @@ void main() {
       const marker = this.pickMarker(e.clientX, e.clientY);
       if (marker) { this.onPickTarget(marker, d.shift); return; }
       const hit = this.pickAt(e.clientX, e.clientY);
-      this.onPick(hit?.actor ?? null, hit ? { item: hit.item, x: e.clientX, y: e.clientY } : undefined, d.shift);
+      this.onPick(hit?.actor ?? null, hit ? { item: hit.item, x: e.clientX, y: e.clientY } : undefined, d.shift, { x: e.clientX, y: e.clientY });
     });
     // a double click on something frames it and keeps the view on it (it follows it as it moves); on nothing, lets go
     el.addEventListener("dblclick", (e) => {
@@ -2732,6 +2731,9 @@ void main() {
   private outlined: Actor[] = [];
   private outlinedLights: string[] = [];
   private outlinedCameras: string[] = [];
+  /** A prop of the map outlined as the selection is: its parts (a mesh of the map, and which of its instances). */
+  private outlinedProp: { obj: THREE.Object3D; i: number }[] = [];
+  private propOutlineMaterial: THREE.ShaderMaterial | null = null;
   private flashActors: Actor[] = [];
   /** The cosmetic item the flash is limited to (null: the whole character). */
   private flashItem: number | null = null;
@@ -3075,6 +3077,12 @@ void main() {
     this.applyHighlights();
   }
 
+  /** Outlines a prop of the map as the selection is (its parts: see `MapScene.propOutlineParts`; none: no prop). */
+  setMapPropHighlight(parts: { obj: THREE.Object3D; i: number }[]) {
+    this.outlinedProp = parts;
+    this.applyHighlights();
+  }
+
   /** Turns the selection outline on or off. */
   setSelectionOutline(on: boolean) {
     this.outlineOn = on;
@@ -3085,14 +3093,16 @@ void main() {
     const colour = this.presentMaterial.uniforms.uOutlineColor.value as THREE.Color;
     this.lightGizmos.setHighlight(this.outlineOn ? this.outlinedLights : [], colour);
     this.cameras.setHighlight(this.outlineOn ? this.outlinedCameras : [], colour);
-    if (!this.outlineOn || !this.outlined.length) this.presentMaterial.uniforms.uSelOutline.value = 0;
+    if ((!this.outlineOn || !this.outlined.length) && !this.outlinedProp.length) this.presentMaterial.uniforms.uSelOutline.value = 0;
   }
 
   /** Draws the selected characters flat into the selection target (one extra, flat draw of them per frame) and shows the outline. */
   private updateSelectionOutline() {
     const actors = this.outlineOn ? this.outlined.filter((a) => this.actorList.includes(a) && a.hasModel) : [];
+    // (a clicked prop of the map is outlined whether the selection's outline is on or not: it is how the click shows)
+    const props = this.world?.visible ? this.outlinedProp : [];
     const u = this.presentMaterial.uniforms;
-    if (!actors.length) {
+    if (!actors.length && !props.length) {
       u.uSelOutline.value = 0;
       return;
     }
@@ -3109,18 +3119,36 @@ void main() {
     const prevClear = r.getClearColor(new THREE.Color());
     const prevAlpha = r.getClearAlpha();
     this.scene.background = null;
-    this.scene.overrideMaterial = this.flashMaterial;
     this.camera.layers.set(SELECT_LAYER);
     r.setClearColor(0x000000, 0);
     r.setRenderTarget(this.selectTarget);
-    r.render(this.scene, this.camera);
+    r.clear();
+    const autoClear = r.autoClear;
+    r.autoClear = false;
+    if (meshes.length) {
+      this.scene.overrideMaterial = this.flashMaterial;
+      r.render(this.scene, this.camera);
+    }
+    for (const m of meshes) m.layers.disable(SELECT_LAYER);
+    if (props.length) {
+      // the map's prop: its own instance of the map's mesh, drawn flat (the mesh draws its other instances off screen)
+      const mat = (this.propOutlineMaterial ??= makePropOutlineMaterial());
+      const before = props.map((p) => p.obj.onBeforeRender);
+      for (const p of props) {
+        p.obj.layers.enable(SELECT_LAYER);
+        p.obj.onBeforeRender = () => { mat.uniforms.uInstance.value = p.i; mat.uniformsNeedUpdate = true; };
+      }
+      this.scene.overrideMaterial = mat;
+      r.render(this.scene, this.camera);
+      props.forEach((p, i) => { p.obj.layers.disable(SELECT_LAYER); p.obj.onBeforeRender = before[i]; });
+    }
+    r.autoClear = autoClear;
     r.setRenderTarget(null);
     this.camera.layers.set(0);
     this.scene.overrideMaterial = null;
     this.scene.background = background;
     r.setClearColor(prevClear, prevAlpha);
     hidden.forEach((o, i) => (o.visible = wasVisible[i]));
-    for (const m of meshes) m.layers.disable(SELECT_LAYER);
     u.uSelOutline.value = this.selectionStrength;
     u.uTexel.value.set(1 / buf.x, 1 / buf.y);
   }
@@ -4221,7 +4249,8 @@ void main() {
       return;
     }
     if (!frame) return;
-    this.frameCamera(box, true, undefined, true);
+    // (a little farther than a plain framing: room around what was double-clicked)
+    this.frameCamera(box, true, undefined, true, 1.4);
     const center = box.getCenter(new THREE.Vector3());
     window.setTimeout(() => this.ping(center), this.controls.enableDamping ? 250 : 0);
   }
@@ -4917,18 +4946,18 @@ void main() {
     this.frameCamera(box, keepDirection, direction, glide);
   }
 
-  /** Frames bounds without changing the whole scene's light and shadow measurements. */
-  private frameCamera(box: THREE.Box3, keepDirection: boolean, direction?: THREE.Vector3, glide = false) {
+  /** Frames bounds without changing the whole scene's light and shadow measurements (`room`: how much farther than its size it is seen from). */
+  private frameCamera(box: THREE.Box3, keepDirection: boolean, direction?: THREE.Vector3, glide = false, room = 1.15) {
     if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const radius = Math.max(size.x, size.y, size.z) * 0.5;
     this.cameraPlaced = true;
-    const dist = (radius / Math.tan((this.camera.fov * Math.PI) / 360)) * 1.15;
+    const dist = (radius / Math.tan((this.camera.fov * Math.PI) / 360)) * room;
     const dir = direction ? direction.clone().normalize() : keepDirection ? this.camera.position.clone().sub(this.controls.target).normalize() : new THREE.Vector3(0, 0, 1);
     if (!Number.isFinite(dir.x) || dir.lengthSq() < 0.5) dir.set(0, 0, 1);
     const place = center.clone().addScaledVector(dir, dist);
-    if (this.camera.isOrthographicCamera) { this.camera.halfHeight = radius * 1.15 / Math.min(1, this.camera.aspect); this.camera.zoom = 1; }
+    if (this.camera.isOrthographicCamera) { this.camera.halfHeight = radius * room / Math.min(1, this.camera.aspect); this.camera.zoom = 1; }
     this.camera.near = Math.max(0.1, dist / 100);
     this.camera.far = dist * 20;
     this.camera.updateProjectionMatrix();
@@ -5433,6 +5462,29 @@ function makePickMaterial(id: number, slot: number): THREE.ShaderMaterial {
     side: THREE.DoubleSide,
     blending: THREE.NoBlending,
   }));
+}
+
+/** The flat material of a map prop's outline: one instance of a mesh of the map (`uInstance`), the others moved off screen. */
+function makePropOutlineMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uInstance: { value: 0 } },
+    vertexShader: /* glsl */ `
+      uniform int uInstance;
+      #include <skinning_pars_vertex>
+      void main() {
+        #include <skinbase_vertex>
+        vec3 transformed = vec3(position);
+        #include <skinning_vertex>
+        vec4 p = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          p = instanceMatrix * p;
+        #endif
+        gl_Position = gl_InstanceID == uInstance ? projectionMatrix * modelViewMatrix * p : vec4(2.0, 2.0, 2.0, 1.0);
+      }`,
+    fragmentShader: "void main() { gl_FragColor = vec4(1.0); }",
+    side: THREE.DoubleSide,
+    blending: THREE.NoBlending,
+  });
 }
 
 /** The material of the parts picture (see `partsPicture`): the parts of the bones a vertex follows, weighted, from `groups`. */

@@ -3296,14 +3296,26 @@ export function createViewTab(els: Els) {
           syncPlayHints();
         };
       }
-      viewer.onPick = (actor, hit, additive) => {
+      viewer.onPick = (actor, hit, additive, at) => {
         const e = entities.find((x) => x.actor === actor);
         if (additive) {
           if (e) shiftPick({ kind: "character", id: String(e.id) });
           return;
         }
+        const before = pickedMapProp;
+        pickMapProp(null);
+        if (before === null) lastPropClick = null;
         if (!e) {
           deselectAll();
+          // a prop of the map: outlined, as what the view's right-click menu can make movable; clicked again in the same place, the
+          // prop behind it (one prop in the way of another: each click goes one further, then back to the front one)
+          if (at) {
+            const under = mapPropsAt(at.x, at.y);
+            const again = lastPropClick && Math.hypot(at.x - lastPropClick.x, at.y - lastPropClick.y) <= 6 ? under.indexOf(lastPropClick.n) : -1;
+            const n = again >= 0 ? under[(again + 1) % under.length] : (under[0] ?? null);
+            lastPropClick = n === null ? null : { x: at.x, y: at.y, n };
+            pickMapProp(n);
+          }
           return;
         }
         if (e) {
@@ -9664,10 +9676,27 @@ export function createViewTab(els: Els) {
     return { label: ents.length > 1 ? `Animation for ${ents.length} characters` : "Animation", icon, separator: false, children: items };
   }
 
+  /** The prop of the map that was clicked last (outlined as the selection is), or null; and where it was clicked. */
+  let pickedMapProp: number | null = null;
+  let lastPropClick: { x: number; y: number; n: number } | null = null;
+  function pickMapProp(n: number | null) {
+    if (n === pickedMapProp) return;
+    pickedMapProp = n;
+    viewer?.setMapPropHighlight(n !== null && worldMap ? worldMap.propOutlineParts(n) : []);
+  }
+  /** The props of the map under a point of the view (client coordinates), nearest first. */
+  function mapPropsAt(x: number, y: number): number[] {
+    const ray = worldMap ? viewer?.rayAt(x, y) : null;
+    return ray && worldMap ? worldMap.propsAt(ray) : [];
+  }
+
   function viewMenu(x: number, y: number) {
     const ents = sendTargets();
-    const ray = worldMap ? viewer?.rayAt(x, y) : null;
-    const mapProp = ray && worldMap ? worldMap.propAt(ray) : null;
+    // the prop clicked (outlined) when it is under the pointer (one behind another, picked by clicking again), else the front one;
+    // right-clicked, it is outlined too: what the menu's "Make this prop movable" is about
+    const under = mapPropsAt(x, y);
+    const mapProp = pickedMapProp !== null && under.includes(pickedMapProp) ? pickedMapProp : (under[0] ?? null);
+    if (mapProp !== null) pickMapProp(mapProp);
     const mapPropModel = mapProp !== null ? worldMap?.propPlacement(mapProp)?.model : undefined;
     openMenu({ x, y }, [
       animationMenu(ents),
@@ -11315,6 +11344,7 @@ export function createViewTab(els: Els) {
     if (!worldMap) return;
     worldSounds?.dispose();
     worldSounds = null;
+    pickMapProp(null);
     worldMap.dispose();
     worldMap = null;
     worldSolid = null;
@@ -11651,6 +11681,7 @@ export function createViewTab(els: Els) {
     };
     place();
     map.setPropHidden(n, true);
+    pickMapProp(null);
     entities.push(e);
     selected = e;
     soleSelection(e);
