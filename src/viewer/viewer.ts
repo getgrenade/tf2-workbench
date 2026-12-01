@@ -1650,6 +1650,7 @@ void main() {
       },
       arrow:(start,end,direction,model)=>this.reactionSystem().arrowStrike(actor,start,end,direction,model,floor,()=>this.projectileBounds(floor)),
       explosion:(position,radius)=>{this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
+      world:()=>this.projectileWorld(),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     });
     if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else entry.effect=effect;
@@ -1730,7 +1731,11 @@ void main() {
     if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction);
     if(effect?.profile?.hitscan && direction){
       const start=effect.muzzlePosition;if(!start)return;
-      const range=effect.profile.range ?? 8192,far=start.clone().addScaledVector(direction,range);
+      let range=effect.profile.range ?? 8192;
+      // (a wall of the map stops the bullet first)
+      const wall=this.projectileWorld()?.(start,start.clone().addScaledVector(direction,range),0);
+      if(wall) range=start.distanceTo(wall.point);
+      const far=start.clone().addScaledVector(direction,range);
       const hit=this.hitReactionsEnabled ? this.reactionSystem().trace(actor,start,far) : null;
       // a prop in the way takes the bullet when it is nearer than a character
       const prop=this.propHit(start,far);
@@ -1797,6 +1802,29 @@ void main() {
     effect.setHealingTarget(null);this.healingTargets.delete(actor);return false;
   }
   detonateWeapon(actor:Actor,direction:THREE.Vector3) {for(const effect of [this.weaponEffects.get(actor)?.effect,...(this.storedWeaponEffects.get(actor) ?? [])]) effect?.detonate(direction);}
+  /**
+   * The map's solid world, set by the tab once it is read (view space): where a box swept along a segment first meets it, and the normal
+   * there. Until then the map's drawn surfaces are used.
+   */
+  worldTrace: ((start: THREE.Vector3, end: THREE.Vector3, radius: number) => { point: THREE.Vector3; normal: THREE.Vector3 } | null) | null = null;
+  /** The world for what flies, in its axes (Source's, x forward and z up): null with no map in the scene. */
+  private projectileWorld() {
+    if(!this.world?.visible || (!this.worldTrace && !this.worldRaycast)) return null;
+    const toView=SOURCE_TO_VIEWER,toSource=this.sourceFromView ??= SOURCE_TO_VIEWER.clone().invert();
+    const a=new THREE.Vector3(),b=new THREE.Vector3(),dir=new THREE.Vector3();
+    return (start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{
+      a.copy(start).applyMatrix4(toView);b.copy(end).applyMatrix4(toView);
+      let hit:{point:THREE.Vector3;normal:THREE.Vector3}|null=null;
+      if(this.worldTrace) hit=this.worldTrace(a,b,radius);
+      else {
+        const len=dir.subVectors(b,a).length();if(len<1e-6)return null;
+        const r=this.worldRaycast!(a,dir.divideScalar(len),len);
+        if(r) hit={point:r.point,normal:r.normal};
+      }
+      return hit ? {point:hit.point.clone().applyMatrix4(toSource),normal:hit.normal.clone().transformDirection(toSource)} : null;
+    };
+  }
+  private sourceFromView: THREE.Matrix4 | null = null;
   private projectileBounds(floor:number) {
     const bounds=new THREE.Box3();for(const a of this.actorList) bounds.union(a.computeBounds(new THREE.Box3()));
     bounds.applyMatrix4(SOURCE_TO_VIEWER.clone().invert()).expandByScalar(2048);bounds.min.z=floor;return bounds;
