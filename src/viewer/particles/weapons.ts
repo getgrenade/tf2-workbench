@@ -37,6 +37,9 @@ export class WeaponEffects {
   private shellModel = "";
   private healingTarget:THREE.Vector3|null=null;
   private healingSim:NativeSimulation|null=null;
+  private airblastSim:NativeSimulation|null=null;
+  /** The flamethrower's compression blast: its puff at the muzzle. */
+  airblast() {if(!this.disposed && !this.frozen) this.airblastSim?.emission(1);}
   /** The tracers of a hitscan weapon: a few systems taken in turn, each with the start and the end of the shot it draws (UTIL_ParticleTracer). */
   private readonly tracers:{sim:NativeSimulation;start:THREE.Matrix4;end:THREE.Vector3|null}[]=[];
   private tracerNext=0;
@@ -100,6 +103,15 @@ export class WeaponEffects {
             tracer.sim=sim;effect.tracers.push(tracer);effect.sims.push(sim);sim.emission(2);
             for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
           }
+        }
+      }
+      // the flamethrower's compression blast: its puff at the muzzle, started by airblast() (none without the particle helper)
+      if(profile.weaponClass==="tf_weapon_flamethrower" && effect.attachment("muzzle")) {
+        const system="pyro_blast",file=await particleSystemFile(system).catch(()=>null);
+        const sim=file ? await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system).catch(()=>null) : null;
+        if(sim && file) {
+          effect.airblastSim=sim;effect.sims.push(sim);sim.emission(2);
+          for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
         }
       }
       if(profile.healing) {

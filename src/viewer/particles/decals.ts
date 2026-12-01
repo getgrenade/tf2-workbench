@@ -45,15 +45,21 @@ export interface DecalAssets {
   variants: DecalRect[];
 }
 
-export async function loadBloodDecalAssets(): Promise<DecalAssets> {
+/** The bullet holes of the "Impact.Concrete" decal group (scripts/decals_subrect.txt), in the same modulate-2x atlas as the blood. */
+export const IMPACT_CONCRETE_DECALS = [1, 2, 3, 4, 5].map((n) => `decals/concrete/shot${n}_subrect`);
+
+export const loadBloodDecalAssets = () => loadDecalAssets(BLOOD_DECAL_MATERIALS);
+
+/** The atlas and the sub-rectangles of a decal group's "Subrect" materials. */
+export async function loadDecalAssets(materials: readonly string[]): Promise<DecalAssets> {
   const atlas = parseMaterial(await loadMaterial(`materials/${DECAL_ATLAS}.vmt`)).textures.base;
   if (!atlas) throw new Error("The decal atlas has no texture");
   const variants: DecalRect[] = [];
-  for (const name of BLOOD_DECAL_MATERIALS) {
+  for (const name of materials) {
     const rect = parseSubrect(parseMaterial(await loadMaterial(`materials/${name}.vmt`)).params);
     if (rect) variants.push(rect);
   }
-  if (!variants.length) throw new Error("No blood decal variants");
+  if (!variants.length) throw new Error("No decal variants");
   return { atlas, variants };
 }
 

@@ -22,6 +22,27 @@ export function setVoiceMuted(on: boolean) {
 /** The audio of the program (shared by the voice lines and a map's sounds). */
 export const audioContext = () => audio();
 
+const VOLUME_KEY = "tf2workbench.soundVolume";
+/** The program's sound volume (0..1, the sound button's slider); remembered. */
+let volume = (() => { try { const v = Number(localStorage.getItem(VOLUME_KEY)); return localStorage.getItem(VOLUME_KEY) !== null && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; } catch { return 1; } })();
+let master: GainNode | null = null;
+export const soundVolume = () => volume;
+export function setSoundVolume(v: number) {
+  volume = Math.min(1, Math.max(0, v));
+  try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch { /* not kept */ }
+  if (master) master.gain.value = volume;
+}
+/** Where every sound of the program goes (through the volume): the voices, a map's sounds, the weapons'. */
+export function soundOutput(): AudioNode {
+  if (!master) {
+    const a = audio();
+    master = a.createGain();
+    master.gain.value = volume;
+    master.connect(a.destination);
+  }
+  return master;
+}
+
 function audio(): AudioContext {
   ctx ??= new AudioContext();
   if (ctx.state === "suspended") void ctx.resume();
@@ -79,7 +100,7 @@ export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offs
   stop(key);
   const source = a.createBufferSource();
   source.buffer = buffer;
-  source.connect(a.destination);
+  source.connect(soundOutput());
   source.start(0, offset);
   const entry = { source, zero: a.currentTime - offset };
   source.onended = () => { if (playing.get(key) === entry) playing.delete(key); };
