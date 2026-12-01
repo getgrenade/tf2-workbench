@@ -155,7 +155,11 @@ export class ActorEffects {
   }
   private readonly worldFrame = new THREE.Matrix4();
   private updateFrame() { this.toWorld.multiplyMatrices(TO_SOURCE, this.actor.particleRootFrame()); }
-  private attach() { if (this.world) this.actor.attachWorldParticles(this.group); else this.actor.attachParticles(this.group); }
+  private attach() {
+    // (an unusual effect is on the player's body and what he wears: not seen from his own eyes)
+    this.group.userData.hideFirstPerson = true;
+    if (this.world) this.actor.attachWorldParticles(this.group); else this.actor.attachParticles(this.group);
+  }
   /** Runs the effect `seconds` ahead at once (every simulation of it), as if that much time had passed. */
   async advance(seconds: number): Promise<void> {
     if (this.disposed || seconds <= 0) return;
