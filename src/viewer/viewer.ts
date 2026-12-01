@@ -929,7 +929,6 @@ void main() {
       this.tauntParticles.step(dt, this.camera);
       for (const screens of this.dispenserScreens.values()) screens.step(dt);
       if (this.conditionTimers.size && !this.conditionsPaused) this.stepConditions(dt);
-      for (const effect of this.weaponEffectList()) effect.step(dt,this.camera);
       this.reactions?.step(dt,this.camera);
       if (this.selectionTouched) {
         this.selectionTouched = false;
@@ -950,6 +949,9 @@ void main() {
       else if (!this.cameras.active) this.controls.update();
       this.fitNearPlane();
       this.updateViewmodel(dt);
+      // (the weapons' effects after the camera and the viewmodel have moved: a muzzle flash is drawn on the muzzle as it is this frame, not
+      // the last, which while walking left it behind)
+      for (const effect of this.weaponEffectList()) effect.step(dt,this.camera);
       this.aimEyesAt(this.camera);
       this.updateLight();
       this.updatePointLight();
@@ -1287,9 +1289,11 @@ void main() {
   private inViewmodelDepth(mesh: THREE.Object3D) {
     if (mesh.userData.vmDepth) return;
     mesh.userData.vmDepth = true;
-    const gl = this.renderer.getContext();
-    mesh.onBeforeRender = (_r, _s, camera) => { if (camera === this.camera) gl.depthRange(0, 0.1); };
-    mesh.onAfterRender = (_r, _s, camera) => { if (camera === this.camera) gl.depthRange(0, 1); };
+    const gl = this.renderer.getContext(), viewer = this;
+    // (along with the hooks it has: the map's light on it sets one too, and either may come first)
+    const before = mesh.onBeforeRender, after = mesh.onAfterRender;
+    mesh.onBeforeRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onBeforeRender"]>) { before.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 0.1); };
+    mesh.onAfterRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onAfterRender"]>) { after.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 1); };
   }
   private updateViewmodel(dt: number) {
     const a = this.vmActor;
@@ -3797,7 +3801,10 @@ void main() {
         if (!mesh.userData.worldLightHooked) {
           mesh.userData.worldLightHooked = true;
           const viewer = this;
-          mesh.onBeforeRender = function (this: THREE.Mesh, _r, _s, _c, _g, material) {
+          // (keeping a hook it had: the viewmodel's depth range)
+          const before = mesh.onBeforeRender;
+          mesh.onBeforeRender = function (this: THREE.Mesh, r, s, c, g, material, group) {
+            before.call(this, r, s, c, g, material, group);
             if (viewer.useLight((this.userData.worldLight as WorldLight | null) ?? null) && (material as THREE.ShaderMaterial).isShaderMaterial) {
               (material as THREE.ShaderMaterial).uniformsNeedUpdate = true;
             }
