@@ -11314,7 +11314,18 @@ export function createViewTab(els: Els) {
       v.setWorld(map.group, Math.max(20000, map.extent * 1.5), map.skyboxDraw);
       // the world a player walks in, as the game's (read once the map is placed; until then Play uses the floor's raycasts)
       void mapCollision(name).then((buffer) => {
-        if (worldMap === map && buffer?.byteLength) worldSolid = { map, collision: new WorldCollision(buffer) };
+        if (worldMap !== map || !buffer?.byteLength) return;
+        worldSolid = { map, collision: new WorldCollision(buffer) };
+        // (what flies meets it too: rockets burst on its walls, grenades bounce off them, bullets stop at them)
+        v.worldTrace = (start, end, radius) => {
+          const w = worldForPlay();
+          if (!w) return null;
+          const tr = w.collision.trace(w.toMap(start), w.toMap(end), [-radius, -radius, -radius], [radius, radius, radius]);
+          if (tr.startSolid) return { point: start.clone(), normal: end.clone().sub(start).normalize().negate() };
+          if (tr.fraction >= 1) return null;
+          const p = w.fromMap(tr.end), n = w.dirFromMap(tr.normal);
+          return { point: new THREE.Vector3(p.x, p.y, p.z), normal: new THREE.Vector3(n.x, n.y, n.z) };
+        };
       }).catch((err) => console.warn("map collision", err));
       syncWorldForTab();
       if (map.sky) {
@@ -11348,6 +11359,7 @@ export function createViewTab(els: Els) {
     worldMap.dispose();
     worldMap = null;
     worldSolid = null;
+    if (viewer) viewer.worldTrace = null;
     mapStatus = "";
     viewer?.setWorld(null);
     viewer?.setSkyExposure(1);

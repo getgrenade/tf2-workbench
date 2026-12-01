@@ -65,9 +65,11 @@ export function stepProjectile(m: ProjectileMotion, profile: ProjectileProfile, 
   if (m.age >= profile.lifetime) m.active = false;
 }
 
-export interface ProjectileInteractions {hit:(start:THREE.Vector3,end:THREE.Vector3)=>THREE.Vector3|null;/** An arrow's own test: it also leaves the arrow in whatever it strikes (given the flying arrow, to copy). */arrow?:(start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D)=>THREE.Vector3|null;explosion:(position:THREE.Vector3,radius:number)=>void;/** A jar burst at this point; everything within the radius gets wet. */splash?:(position:THREE.Vector3,radius:number)=>void}
+export interface ProjectileInteractions {hit:(start:THREE.Vector3,end:THREE.Vector3)=>THREE.Vector3|null;/** An arrow's own test: it also leaves the arrow in whatever it strikes (given the flying arrow, to copy). */arrow?:(start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D)=>THREE.Vector3|null;explosion:(position:THREE.Vector3,radius:number)=>void;/** The map's solid world, when one is in the scene: where a box (half-size `radius`) swept from start to end first meets it, with the surface's normal (null: it does not). Its floor and walls are then the projectile's, in place of the scene's floor and bounds. */world?:()=>((start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{point:THREE.Vector3;normal:THREE.Vector3}|null)|null;/** A jar burst at this point; everything within the radius gets wet. */splash?:(position:THREE.Vector3,radius:number)=>void}
 interface Slot { group: THREE.Group; matrix: THREE.Matrix4; motion: ProjectileMotion | null; action: number; stopped: number; model: string; team: number; profile?:ProjectileProfile; pulseAction?:number; pulsed?:boolean; trailStopped?:boolean }
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
+/** No floor or walls of the scene's own (a map's world takes their place). */
+const OPEN = new THREE.Box3(new THREE.Vector3(-1e9, -1e9, -1e9), new THREE.Vector3(1e9, 1e9, 1e9));
 export class WeaponProjectiles {
   readonly group = new THREE.Group();
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -79,6 +81,27 @@ export class WeaponProjectiles {
   /** Throws that wait for their moment (a jar leaves the hand 0.1 s into the animation). */
   private readonly pending: {at:number;origin:THREE.Matrix4;direction:THREE.Vector3}[] = [];
   private constructor(private readonly profile: ProjectileProfile, private readonly floor: number,private readonly bounds?:THREE.Box3,private readonly interactions?:ProjectileInteractions) {}
+  /**
+   * The step's path against the map's world: a rocket (and every other that bursts) stops where it strikes and bursts there, a sticky, an
+   * arrow or a cleaver stays in it, a grenade (a cannonball, a plate) bounces off losing most of its speed and comes to rest on a floor.
+   * True when it met the world.
+   */
+  private hitWorld(m:ProjectileMotion,profile:ProjectileProfile,world:(start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{point:THREE.Vector3;normal:THREE.Vector3}|null,start:THREE.Vector3) {
+    const bouncy=["grenade","cannon","plate"].includes(profile.kind);
+    const hit=world(start,m.position,bouncy || ["sticky","jar","cleaver"].includes(profile.kind) ? 2 : 1);
+    if(!hit) return false;
+    m.position.copy(hit.point);m.impactNormal=hit.normal.clone();
+    if(["sticky","arrow","cleaver"].includes(profile.kind)) {m.settled=true;m.velocity.set(0,0,0);m.angular.set(0,0,0);}
+    else if(bouncy) {
+      const into=m.velocity.dot(hit.normal);
+      m.velocity.addScaledVector(hit.normal,-2*into).multiplyScalar(.45);
+      // (off the surface a little, so the next step does not start in it)
+      m.position.addScaledVector(hit.normal,.1);
+      if(m.velocity.lengthSq()<900 && hit.normal.z>.7) {m.settled=true;m.velocity.set(0,0,0);m.angular.set(0,0,0);}
+    }
+    else m.active=false;
+    return true;
+  }
   static async create(profile: WeaponProfile, load: ShellLoader, materials: SourceMaterials, floor: number, register: (sim: NativeSimulation, file: string) => Promise<void>,bounds?:THREE.Box3,interactions?:ProjectileInteractions) {
     if (!profile.projectile) return null;
     const result = new WeaponProjectiles(profile.projectile, floor,bounds,interactions);
@@ -189,7 +212,10 @@ export class WeaponProjectiles {
     for (const slot of this.slots) {
       const motion = slot.motion; if (!motion) continue;
       let remaining = Math.min(dt, .1);
-      while (remaining > 1e-8 && motion.active) { const h = Math.min(1 / 120, remaining); const start=this.stepStart.copy(motion.position);stepProjectile(motion, slot.profile ?? this.profile, h, this.floor,this.bounds);
+      const world=this.interactions?.world?.() ?? null;
+      while (remaining > 1e-8 && motion.active) { const h = Math.min(1 / 120, remaining); const start=this.stepStart.copy(motion.position);const wasSettled=!!motion.settled;
+        stepProjectile(motion, slot.profile ?? this.profile, h, world ? -1e9 : this.floor,world ? OPEN : this.bounds);
+        if(world && !wasSettled && this.hitWorld(motion,slot.profile ?? this.profile,world,start)) {remaining -= h;continue;}
         const hit=motion.settled || this.profile.kind==="sticky" ? null : this.profile.kind==="arrow" && this.interactions?.arrow ? this.interactions.arrow(start,motion.position,motion.velocity,slot.group) : this.interactions?.hit(start,motion.position) ?? null;
         if(hit){motion.position.copy(hit);motion.impactNormal=motion.velocity.clone().negate().normalize();motion.active=false;}
         remaining -= h; }
