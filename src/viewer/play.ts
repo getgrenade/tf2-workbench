@@ -90,6 +90,8 @@ export interface PlayHost {
   onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
   /** The flamethrower's compression blast (mouse 2): its puff at the muzzle. */
   onAirblast?: (direction: THREE.Vector3) => void;
+  /** A taunt (or a lunchbox's eating, drinking) starts or ends: from the player's eyes the game puts the camera behind him meanwhile. */
+  onTauntCamera?: (on: boolean) => void;
   /** F1 to F9: play as another class (0 Scout ... 8 Spy, the game's order). */
   switchClass?: (index: number) => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
@@ -380,6 +382,7 @@ export class PlayController {
     this.host.actor.crouched = false;
     this.host.setHeldHidden?.(false);
     this.host.actor.setHandLock(null);
+    if (this.meal || this.taunting) this.host.onTauntCamera?.(false);
     this.meal = null;
     this.taunting = null;
     this.tauntFade = null;
@@ -689,6 +692,7 @@ export class PlayController {
     this.motion.vx = this.motion.vz = 0;
     const t = Math.min(Math.max(0, from), (clip.frames - 1) / clip.fps);
     this.taunting = { plan, kind: "main", part: plan.main, t, propT: t, speed: 0, turn: 0 };
+    this.host.onTauntCamera?.(true);
     const snap = continuing ? null : this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.showTauntFrame();
@@ -777,6 +781,7 @@ export class PlayController {
     const snap = this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.taunting = null;
+    if (!this.meal) this.host.onTauntCamera?.(false);
     this.motion.vx = this.motion.vz = 0;
     this.cur = this.prev = null; // (play mode poses from the stand again, not from before the taunt)
     this.host.showTaunt?.(null, 0);
@@ -821,11 +826,13 @@ export class PlayController {
     if (seq === undefined || !info || info.fps <= 0) return;
     this.fight = this.signal = null;
     this.meal = { t: 0, length: Math.max(0.2, (info.frames - 1) / info.fps), seq, drank: false, bites: 0 };
+    this.host.onTauntCamera?.(true);
   }
 
   private finishMeal(profile: WeaponProfile) {
     const c = profile.consumable!;
     this.meal = null;
+    if (!this.taunting) this.host.onTauntCamera?.(false);
     this.host.onMeal?.({ type: "end" }, profile);
     this.useUp(profile, !!c.stays && c.kind === "food");
   }
