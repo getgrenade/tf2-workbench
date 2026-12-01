@@ -92,6 +92,8 @@ export interface PlayHost {
   onAirblast?: (direction: THREE.Vector3) => void;
   /** A taunt (or a lunchbox's eating, drinking) starts or ends: from the player's eyes the game puts the camera behind him meanwhile. */
   onTauntCamera?: (on: boolean) => void;
+  /** The mouse during a taunt (degrees across and down): the taunt camera turns about the player. */
+  turnTauntCamera?: (yawDegrees: number, pitchDegrees: number) => void;
   /** F1 to F9: play as another class (0 Scout ... 8 Spy, the game's order). */
   switchClass?: (index: number) => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
@@ -909,7 +911,8 @@ export class PlayController {
     if (this.picking) { this.host.tauntPicker?.move(x, y); return; }
     if (this.altHeld && this.host.orbitCamera?.(x, y)) return;
     if (this.middleHeld && this.host.panCamera?.(x, y)) return;
-    if (this.taunting) return; // (a taunt holds the player as he stands: the mouse does not turn him)
+    // (a taunt holds the player as he stands: the mouse turns the taunt camera about him instead, as the game's does)
+    if (this.taunting || this.meal) { this.host.turnTauntCamera?.(x * MOUSE_DEGREES_PER_PIXEL, y * MOUSE_DEGREES_PER_PIXEL); return; }
     const m = this.motion;
     m.yaw -= x * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);
     // (the view looks as far up and down as the game's, cl_pitchup / cl_pitchdown 89; the body's aim follows only as far as it bends)
