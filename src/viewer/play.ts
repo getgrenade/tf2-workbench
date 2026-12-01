@@ -590,7 +590,10 @@ export class PlayController {
       this.ammo.set(profile.itemId,this.weapon);
     }
     if (profile.consumable) { this.updateMeal(profile, dt); return; }
-    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready");
+    // (the Grappling Hook shoots its hook once a press, as the game's does: its script's 1/60 s refire is the pull's, not more shots)
+    const grapple = this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook";
+    if (!this.primaryDown) this.grappleShot = false;
+    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready") && !(grapple && this.grappleShot);
     if(profile.healing) {
       const healing=this.host.onHealing?.(this.aimDirection(),attack) ?? false;
       if(healing!==this.healing || (healing && this.motion.crouching!==this.healingCrouch)) {
@@ -627,10 +630,14 @@ export class PlayController {
     this.host.onAirblast?.(this.aimDirection());
   }
 
+  /** The Grappling Hook shot this press (it shoots again only once the button is let go). */
+  private grappleShot = false;
+
   private weaponEvent(event: WeaponEvent) {
     // (the viewmodel plays it too: the shot, each step of a reload)
     this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
+      if (this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook") this.grappleShot = true;
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
       if (!this.weapon?.profile.continuous || !this.fight?.looping) {
         this.animate("attack");

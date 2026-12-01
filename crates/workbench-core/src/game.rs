@@ -259,7 +259,10 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             .and_then(|b|kv::find(b,&raw)).and_then(kv::Node::as_str)).map(str::to_owned);
         // (the arms name some sets otherwise than the items: the PASS Time JACK's PASSTIME_BALL is their BALL)
         let vm_role = if role == "PASSTIME_BALL" { "BALL" } else { role.as_str() };
-        let names = [mapped, Some(format!("ACT_{vm_role}_{action}")), Some(raw.clone())];
+        // (and an anim slot the arms have no sequences of falls back to the item's loadout slot's: the Cow Mangler's PRIMARY2 on the
+        // Soldier's arms is their PRIMARY)
+        let slot_role = value(&item,"item_slot").to_uppercase();
+        let names = [mapped, Some(format!("ACT_{vm_role}_{action}")), (!slot_role.is_empty()).then(|| format!("ACT_{slot_role}_{action}")), Some(raw.clone())];
         names.iter().flatten().find_map(|want| set.sequences().into_iter().find(|s| set.activity_name(s.index).eq_ignore_ascii_case(want)).map(|s| s.name))
     };
     let mut vm_seqs = serde_json::Map::new();
@@ -645,6 +648,10 @@ mod viewmodel_tests {
         let p = weapon_profile(&vpk, 1155, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].is_string(), "{}", p["viewmodel"]);
         eprintln!("JACK {}", p["viewmodel"]);
+        // the Cow Mangler's PRIMARY2: the arms' PRIMARY sequences
+        let p = weapon_profile(&vpk, 441, "soldier", 0).unwrap();
+        assert!(p["viewmodel"]["sequences"]["idle"].is_string() && p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
+        eprintln!("COW {}", p["viewmodel"]);
         // the Grappling Hook plays the arms' grapple sequences; the Rocket Launcher has its shot and its rockets' burst
         let p = weapon_profile(&vpk, 1152, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].as_str().is_some_and(|s| s.to_lowercase().contains("grapple")), "{}", p["viewmodel"]);
