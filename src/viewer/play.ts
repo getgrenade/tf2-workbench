@@ -112,6 +112,8 @@ export interface PlayHost {
    * play mode), and how a moving taunt moves. It plays when its slot is taken out, or with G.
    */
   tauntPlan?: () => Promise<TauntPlan | null>;
+  /** The taunt of the weapon held (the class's taunt the game plays for it: G twice, as the game's taunt key with its menu open); null none. */
+  weaponTauntPlan?: () => Promise<TauntPlan | null>;
   /**
    * The taunt picker (G held): `open` shows it (false: there is nothing to pick), the mouse moves its cursor, the wheel scrolls it, letters
    * narrow it; `close` hides it, and with `pick` puts the taunt under its cursor on (resolving true when one was), to be played.
@@ -161,8 +163,6 @@ export interface TauntPlan {
 const approach = (v: number, goal: number, step: number) => (v < goal ? Math.min(goal, v + step) : Math.max(goal, v - step));
 
 const FADE_TIME = 0.15;
-/** How long G is held before the taunt picker opens (a shorter press is a tap: it plays or stops the taunt). */
-const TAUNT_PICKER_HOLD_MS = 250;
 /** Seconds a taunt crossfades in from the pose the player was in, and out into play mode's again (studiomdl's default sequence fade, 0.2 s: the game's sequence transition). */
 const TAUNT_FADE = 0.2;
 const MOUSE_DEGREES_PER_PIXEL = 0.25;
@@ -408,7 +408,8 @@ export class PlayController {
       if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      if (code === "KeyG") { if (!down) this.closePicker(true); return; }
+      // (G again with the menu open: the weapon's own taunt, as in the game)
+      if (code === "KeyG") { if (down && !ev.repeat) { this.closePicker(false); void this.startTaunt(false, 0, false, true); } return; }
       if (!down) return;
       if (code === "Escape") this.closePicker(false);
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
@@ -421,12 +422,6 @@ export class PlayController {
     ev.stopImmediatePropagation();
     if (!down) {
       this.keys.delete(code);
-      // G let go before the picker opened: a tap, which plays the taunt (or stops it)
-      if (code === "KeyG" && this.gHold) {
-        clearTimeout(this.gHold);
-        this.gHold = 0;
-        if (this.taunting) this.stopTaunt(); else void this.startTaunt(true);
-      }
       return;
     }
     if (ev.repeat) return;
@@ -446,16 +441,14 @@ export class PlayController {
       if (damage) this.damage(damage.id);
     }
     else if (code === "KeyG") {
-      // held: the taunt picker opens (with none to pick it is a tap after all, on letting go)
-      clearTimeout(this.gHold);
-      this.gHold = window.setTimeout(() => {
-        if (!this.running || !this.gHold) return;
-        if (!this.host.tauntPicker?.open()) return;
-        this.gHold = 0;
+      // the taunt key, as the game's: a taunt playing stops; else the taunt menu opens (G again in it: the weapon's own taunt; with no menu
+      // to open, the weapon's taunt at once)
+      if (this.taunting) this.stopTaunt();
+      else if (this.host.tauntPicker?.open()) {
         this.picking = true;
         this.keys.clear();
         this.resetWeaponInput();
-      }, TAUNT_PICKER_HOLD_MS);
+      } else void this.startTaunt(false, 0, false, true);
     }
     else if (code.startsWith("Digit")) {
       const damage=PLAY_DAMAGE_ACTIONS.find(a=>a.key===code.slice(5));if(damage){this.damage(damage.id);return;}
@@ -683,11 +676,12 @@ export class PlayController {
    * Plays the taunt (G takes its slot out first). `from`: a moment to start at (seconds); `continuing`: the taunt is already showing (play mode
    * started in it), so it goes on as it is instead of blending in.
    */
-  async startTaunt(fromKey: boolean, from = 0, continuing = false) {
+  /** Plays the taunt on (`weapon`: the held weapon's own taunt instead, the weapon staying in the hands). */
+  async startTaunt(fromKey: boolean, from = 0, continuing = false, weapon = false) {
     if (this.taunting || this.meal || this.host.isDamaged?.() || !grounded(this.motion)) return;
-    if (fromKey && this.host.heldSlot() !== "taunt" && this.host.slots().includes("taunt")) { this.slotBeforeTaunt = this.host.heldSlot(); this.resetWeaponInput(); this.host.switchSlot("taunt"); }
+    if (fromKey && !weapon && this.host.heldSlot() !== "taunt" && this.host.slots().includes("taunt")) { this.slotBeforeTaunt = this.host.heldSlot(); this.resetWeaponInput(); this.host.switchSlot("taunt"); }
     const token = ++this.tauntToken;
-    const plan = (await this.host.tauntPlan?.()) ?? null;
+    const plan = (await (weapon ? this.host.weaponTauntPlan?.() : this.host.tauntPlan?.())) ?? null;
     const clip = plan?.main.clip;
     if (!plan || !clip || clip.fps <= 0 || clip.frames < 2 || token !== this.tauntToken || !this.running || this.taunting) return;
     this.fight = this.signal = null;

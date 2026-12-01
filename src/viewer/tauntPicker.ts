@@ -19,7 +19,7 @@ export function rememberTaunt(id: number) {
 }
 
 /**
- * Play mode's taunt picker (G held): a grid of the class's taunts over the view. The mouse is play mode's (captured), so the picker has a
+ * Play mode's taunt picker (G): a grid of the class's taunts over the view. The mouse is play mode's (captured), so the picker has a
  * cursor of its own that the mouse moves; the wheel scrolls, typing narrows the list by name. The taunt under the cursor is the pick.
  */
 export class TauntPicker {
@@ -53,7 +53,7 @@ export class TauntPicker {
     this.filter.className = "tauntPickerFilter";
     const keys = document.createElement("span");
     keys.className = "tauntPickerKeys";
-    keys.textContent = "Release G or click to play · type to search · Esc to cancel";
+    keys.textContent = "Click to play · G for your weapon's taunt · type to search · Esc to cancel";
     head.append(title, this.filter, keys);
     this.grid = document.createElement("div");
     this.grid.className = "tauntPickerGrid";
