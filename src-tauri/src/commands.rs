@@ -285,7 +285,10 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     for dir in source_formats::steam::sfm_workshop_dirs(&PathBuf::from(&tf_dir)) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
     // and Garry's Mod's addons and workshop downloads (.gma archives, read in place)
     let gmod_cache = gmod_cache_dir(&app);
-    for dir in source_formats::steam::gmod_dirs(&PathBuf::from(&tf_dir)) { vpk.mount_gmod(&dir, GMOD_LABEL, &gmod_cache); }
+    let gmod_dirs = source_formats::steam::gmod_dirs(&PathBuf::from(&tf_dir));
+    for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }
+    // (the cache keeps only the copies this run uses)
+    source_formats::VpkSet::prune_gmod_cache(&gmod_dirs, &gmod_cache);
     // and the other Source games installed (Team Fortress 2 Classified, Left 4 Dead 2, Garry's Mod's own content, source mods)
     mount_source_games(&vpk, &PathBuf::from(&tf_dir));
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
@@ -462,7 +465,9 @@ pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppS
         if let Some(tf) = vpk.game_root().map(|p| p.to_path_buf()) {
             let _ = vpk.mount_custom(&tf.join("custom"), true);
             for dir in source_formats::steam::sfm_workshop_dirs(&tf) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
-            for dir in source_formats::steam::gmod_dirs(&tf) { vpk.mount_gmod(&dir, GMOD_LABEL, &gmod_cache); }
+            let gmod_dirs = source_formats::steam::gmod_dirs(&tf);
+            for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }
+            source_formats::VpkSet::prune_gmod_cache(&gmod_dirs, &gmod_cache);
             mount_source_games(&vpk, &tf);
         }
         for dir in saved { let _ = vpk.mount_custom(&dir, false); }
