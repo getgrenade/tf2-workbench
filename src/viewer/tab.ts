@@ -1,4 +1,5 @@
 import { ERROR_MODEL } from "./missingAssets";
+import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
@@ -6160,7 +6161,11 @@ export function createViewTab(els: Els) {
       void applyLoadout(e, e.applied).then(async()=> {
         if (generation!==weaponGeneration || !play?.active) return;
         const profile=profiles.get(w.id);
+        clearNativeParticleProblem();
         if (profile) await v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor);
+        // (the weapon fires and its projectiles fly without the particle helper: only its particles are missing, and it says why)
+        const problem = nativeParticleProblem();
+        if (problem && generation === weaponGeneration) els.info.textContent = `Weapon particles are off: ${problem}`;
         if (generation===weaponGeneration && play?.active) weaponReady=true;
       }).catch(error=> {
         if (generation!==weaponGeneration || !play?.active) return;

@@ -55,8 +55,8 @@ export class WeaponEffects {
       for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
-        const sim = await NativeSimulation.create(definitions,()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
-        if (!sim) throw new Error("Native particle helper is required for firing effects");
+        const sim = await NativeSimulation.tryCreate(definitions,()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
+        if (!sim) continue;
         effect.sims.push(sim); effect.muzzleSims.push(sim); sim.emission(2);
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
       }
@@ -72,8 +72,8 @@ export class WeaponEffects {
         for(const [system,anchor] of [["loose_cannon_sparks","cannon_fuse"],["loose_cannon_buildup_smoke3","muzzle"]]) {
           if(!effect.attachment(anchor)) continue;
           const file=await particleSystemFile(system);
-          const sim=await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system);
-          if(!sim) throw new Error("Native helper is required for cannon charge effects");
+          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system);
+          if(!sim) continue;
           effect.sims.push(sim);effect.chargeSims.push(sim);sim.emission(2);
           for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
         }
@@ -81,7 +81,7 @@ export class WeaponEffects {
       if(profile.consumable?.splash && effect.attachment("drink_spray")) {
         const system=profile.consumable.splash,file=await particleSystemFile(system).catch(()=>null);
         if(file) {
-          const sim=await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment("drink_spray") ?? new THREE.Matrix4(),console.error,file,system);
+          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment("drink_spray") ?? new THREE.Matrix4(),console.error,file,system);
           if(sim) {
             effect.splashSim=sim;effect.sims.push(sim);sim.emission(2);
             for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -95,7 +95,7 @@ export class WeaponEffects {
           const definitions=await loadDefinitions(file);
           for(let i=0;i<4;i++) {
             const tracer={sim:null as unknown as NativeSimulation,start:new THREE.Matrix4(),end:null as THREE.Vector3|null};
-            const sim=await NativeSimulation.create(definitions,()=>tracer.start,console.error,file,system,()=>[],0,[],[],1,()=>[],()=>tracer.end?.toArray() ?? []);
+            const sim=await NativeSimulation.tryCreate(definitions,()=>tracer.start,console.error,file,system,()=>[],0,[],[],1,()=>[],()=>tracer.end?.toArray() ?? []);
             if(!sim) break;
             tracer.sim=sim;effect.tracers.push(tracer);effect.sims.push(sim);sim.emission(2);
             for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -104,9 +104,11 @@ export class WeaponEffects {
       }
       if(profile.healing) {
         const system=profile.healing.system,file=await particleSystemFile(system);
-        const sim=await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,[],[],1,()=>[],()=>effect.healingTarget?.toArray() ?? []);
-        if(!sim) throw new Error("Native helper is required for healing beams");effect.healingSim=sim;effect.sims.push(sim);sim.emission(2);
-        for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
+        const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,[],[],1,()=>[],()=>effect.healingTarget?.toArray() ?? []);
+        if(sim) {
+          effect.healingSim=sim;effect.sims.push(sim);sim.emission(2);
+          for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
+        }
       }
       actor.attachWorldParticles(effect.group); return effect;
     } catch(error) { effect.dispose(); throw error; }
