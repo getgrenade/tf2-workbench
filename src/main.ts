@@ -193,7 +193,7 @@ app.innerHTML = `
         <button id="modeDiffuse" title="Diffuse: just the base texture colour, unlit" aria-label="Diffuse"></button>
         <button id="modeGray" title="Grayscale: the lit picture without colour, to read the values" aria-label="Grayscale"></button>
         <span class="sep"></span>
-        <button id="hudMute" title="Sound: mutes and unmutes the voice lines" aria-label="Mute sound"></button>
+        <button id="hudMute" title="Sound: click to mute; the slider under it sets the volume" aria-label="Mute sound"></button>
       </div>
       </div>
       <div id="viewActions" hidden></div>

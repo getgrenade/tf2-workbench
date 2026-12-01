@@ -1,4 +1,5 @@
 import { Precipitation, type WeatherState } from "./weather";
+import { BloodDecals, IMPACT_CONCRETE_DECALS, loadDecalAssets } from "./particles/decals";
 import {HitReactions} from "./hitReactions";
 import { SOURCE_TO_VIEWER } from "./animator";
 
@@ -1730,13 +1731,16 @@ void main() {
     if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction);
     if(effect?.profile?.hitscan && direction){
       const start=effect.muzzlePosition;if(!start)return;
-      const range=effect.profile.range ?? 8192,far=start.clone().addScaledVector(direction,range);
+      // the map stops the bullet first (and keeps its hole)
+      const wall=this.worldHit(start,direction,effect.profile.range ?? 8192);
+      const range=wall ? wall.distance : effect.profile.range ?? 8192,far=start.clone().addScaledVector(direction,range);
       const hit=this.hitReactionsEnabled ? this.reactionSystem().trace(actor,start,far) : null;
       // a prop in the way takes the bullet when it is nearer than a character
       const prop=this.propHit(start,far);
       if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,700);effect.tracer(direction,prop.source,range);return;}
       if(hit && this.hitReactionsEnabled)this.reactionSystem().ragdoll(hit.actor,direction,0,hit.point);
-      effect.tracer(direction,hit?.point ?? null,range);
+      else if(wall) this.bulletHole(wall.point,wall.normal);
+      effect.tracer(direction,hit?.point ?? wall?.point ?? null,range);
     }
   }
   /**
@@ -1756,17 +1760,50 @@ void main() {
   }
   /** A melee weapon's swing at its hit time: what it struck ("flesh" a character, "world" a prop; null nothing), for the sound of it. */
   meleeWeapon(actor:Actor,direction:THREE.Vector3,profile:WeaponProfile):"flesh"|"world"|null{
-    if(!profile.melee || (!this.hitReactionsEnabled && !this.propSim))return null;
+    if(!profile.melee)return null;
     const root=SOURCE_TO_VIEWER.clone().invert().multiply(actor.particleRootFrame());
     const eye=actor.eyeFrame() ?? new THREE.Matrix4().makeTranslation(0,0,68);
     const start=new THREE.Vector3().setFromMatrixPosition(root.clone().multiply(eye));
     const scale=Math.max(1,new THREE.Vector3().setFromMatrixScale(root).length()/Math.sqrt(3));
-    const end=start.clone().addScaledVector(direction,profile.melee.range*scale),reactions=this.reactionSystem();
-    const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,profile.melee.hull*scale) : null;
-    const prop=this.propHit(start,end);
+    const range=profile.melee.range*scale,hull=profile.melee.hull*scale;
+    // the map in the way first (CTFWeaponBaseMelee::DoSwingTrace: a line, then the swing's hull: here a line and four at its edges)
+    const wall=this.meleeWall(start,direction,range,hull);
+    const end=start.clone().addScaledVector(direction,wall ? wall.distance : range),reactions=this.reactionSystem();
+    const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,hull) : null;
+    const prop=this.hitReactionsEnabled || this.propSim ? this.propHit(start,end) : null;
     if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
     if(hit){reactions.ragdoll(hit.actor,direction,0,hit.point);return "flesh";}
-    return null;
+    return wall ? "world" : null;
+  }
+  /** Where a melee swing (Source space) meets the map: the nearest of a line and four along the edges of its hull; null with no map. */
+  private meleeWall(start:THREE.Vector3,direction:THREE.Vector3,range:number,hull:number) {
+    const dir=direction.clone().normalize(),right=new THREE.Vector3(dir.y,-dir.x,0);
+    if(right.lengthSq()<1e-6) right.set(1,0,0); else right.normalize();
+    const up=right.clone().cross(dir).normalize();
+    let best:{point:THREE.Vector3;normal:THREE.Vector3;distance:number}|null=null;
+    for(const [r,u] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) {
+      const from=start.clone().addScaledVector(right,r*hull*0.5).addScaledVector(up,u*hull*0.5);
+      const w=this.worldHit(from,dir,range);
+      if(w && (!best || w.distance<best.distance)) best=w;
+    }
+    return best;
+  }
+  /** Where a line from a point (Source space) first meets the map, with the surface's normal (null: no map, or nothing within `range`). */
+  private worldHit(start:THREE.Vector3,direction:THREE.Vector3,range:number):{point:THREE.Vector3;normal:THREE.Vector3;distance:number}|null {
+    if(!this.world?.visible || !this.worldRaycast) return null;
+    const toSource=SOURCE_TO_VIEWER.clone().invert();
+    const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range);
+    return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance} : null;
+  }
+  /** The bullet holes in the map (the game's Impact.Concrete decals), cleared with it. */
+  private bulletHoles:BloodDecals|null=null;
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3) {
+    if(!this.bulletHoles) {
+      this.bulletHoles=new BloodDecals(()=>loadDecalAssets(IMPACT_CONCRETE_DECALS));
+      this.bulletHoles.group.name="Bullet holes";
+      this.scene.add(this.bulletHoles.group);
+    }
+    this.bulletHoles.add(point,normal);
   }
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
   onWeaponExplosion: (actor: Actor, position: THREE.Vector3) => void = () => {};
@@ -1805,6 +1842,8 @@ void main() {
     const bounds=new THREE.Box3();for(const a of this.actorList) bounds.union(a.computeBounds(new THREE.Box3()));
     bounds.applyMatrix4(SOURCE_TO_VIEWER.clone().invert()).expandByScalar(2048);bounds.min.z=floor;return bounds;
   }
+  /** The flamethrower's compression blast of a character: its puff at the muzzle. */
+  airblastWeapon(actor: Actor) {this.weaponEffects.get(actor)?.effect?.airblast();}
   setWeaponFiring(actor: Actor, firing: boolean) {this.weaponEffects.get(actor)?.effect?.setFiring(firing);}
 
   /** Distance between neighbouring characters; repositions all of them. */
@@ -3766,6 +3805,9 @@ void main() {
   /** What a ray meets in the map (see MapScene.raycast); null: no map. */
   worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null) | null = null;
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
+    // (the bullet holes were in the map that goes)
+    this.bulletHoles?.dispose();
+    this.bulletHoles = null;
     if (this.world && this.world !== world) this.scene.remove(this.world);
     this.world = world;
     this.worldFar = far;

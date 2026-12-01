@@ -38,7 +38,7 @@ import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
 import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
-import { loadVoice, setVoiceMuted, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
+import { loadVoice, setSoundVolume, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds } from "./mapSounds";
 import { loadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
@@ -2980,11 +2980,40 @@ export function createViewTab(els: Els) {
       hudMute.innerHTML = svgIcon(muted ? "volumeX" : "volume2");
       hudMute.classList.toggle("on", muted);
       hudMute.setAttribute("aria-pressed", String(muted));
-      hudMute.title = muted ? "Sound is off: click to hear the voice lines" : "Sound is on: click to mute the voice lines";
+      hudMute.title = muted ? "Sound is off: click to turn it on" : "Sound: click to mute; the slider under it sets the volume";
     }
   };
   syncMuteButton();
   if (hudMute) hudMute.onclick = () => { setVoiceMuted(!voiceMuted()); syncMuteButton(); renderFaceUi(); };
+  // its volume: a slider that opens under it while the pointer is on it (the wheel on the button turns it too)
+  if (hudMute) {
+    const pop = document.createElement("div");
+    pop.className = "volumePop";
+    pop.hidden = true;
+    pop.innerHTML = `<input type="range" min="0" max="100" step="1" aria-label="Volume" /><output></output>`;
+    document.body.append(pop);
+    const range = pop.querySelector("input")!, out = pop.querySelector("output")!;
+    const sync = () => { const v = Math.round(soundVolume() * 100); range.value = String(v); out.textContent = `${v}%`; };
+    const set = (v: number) => {
+      setSoundVolume(v / 100);
+      // (turning it up unmutes)
+      if (v > 0 && voiceMuted()) { setVoiceMuted(false); syncMuteButton(); renderFaceUi(); }
+      sync();
+    };
+    range.oninput = () => set(Number(range.value));
+    let hide: number | undefined;
+    const open = () => {
+      clearTimeout(hide);
+      sync();
+      const r = hudMute.getBoundingClientRect();
+      pop.hidden = false;
+      pop.style.left = `${Math.round(r.left + r.width / 2 - pop.offsetWidth / 2)}px`;
+      pop.style.top = `${Math.round(r.bottom + 6)}px`;
+    };
+    const close = () => { clearTimeout(hide); hide = window.setTimeout(() => { pop.hidden = true; }, 250); };
+    for (const el of [hudMute, pop]) { el.addEventListener("pointerenter", open); el.addEventListener("pointerleave", close); }
+    hudMute.addEventListener("wheel", (ev) => { ev.preventDefault(); open(); set(Math.round(soundVolume() * 100) + (ev.deltaY < 0 ? 5 : -5)); }, { passive: false });
+  }
 
   // The floor grid button in the corner of the 3D view; the choice is remembered.
   const hudGrid = document.getElementById("hudGrid") as HTMLButtonElement;
@@ -6106,7 +6135,11 @@ export function createViewTab(els: Els) {
       // its sounds (the one put away is silenced)
       weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
       const soundsOf=w.slot!=="taunt" ? profiles.get(w.id)?.sounds : undefined;
-      if(soundsOf) {weaponSounds=new WeaponSounds(soundsOf);void weaponSounds.load();}
+      if(soundsOf) {
+        const sounds=weaponSounds=new WeaponSounds(soundsOf);
+        // (a flamethrower's pilot light hisses while it is held)
+        void sounds.load().then(()=>{if(weaponSounds===sounds && profiles.get(w.id)?.weaponClass==="tf_weapon_flamethrower") void sounds.loop("special2",true);});
+      }
       ammoLabel.textContent="";
       e.held = w;
       weapons.load(w);
@@ -6262,11 +6295,14 @@ export function createViewTab(els: Els) {
         const profile=e.held ? profiles.get(e.held.id) : undefined;
         if(profile?.continuous && firing!==wasFiring) {
           wasFiring=firing;
-          const loop=weaponSounds?.has("double_shot") ? "double_shot" : "special1";
-          if(firing && loop==="special1") void weaponSounds?.play("single_shot");
-          void weaponSounds?.loop(loop,firing);
+          if(profile.weaponClass==="tf_weapon_flamethrower") {
+            // the flamethrower: its burst as the flame starts, the flame's loop while it burns, its wind down as it stops
+            if(firing) void weaponSounds?.play("single_shot"); else void weaponSounds?.play("special3");
+            void weaponSounds?.loop("special1",firing);
+          } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
         }
       },
+      onAirblast: () => v.airblastWeapon(e.actor),
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces
       onFrame: (x, z, yaw) => {

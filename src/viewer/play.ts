@@ -87,7 +87,9 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
+  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
+  /** The flamethrower's compression blast (mouse 2): its puff at the muzzle. */
+  onAirblast?: (direction: THREE.Vector3) => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
   setHeldHidden?: (hidden: boolean) => void;
   /** Eating and drinking (a lunchbox is a taunt): the moments the app has to show something for. */
@@ -538,7 +540,7 @@ export class PlayController {
     if (flags & 2) { this.primaryDown = false; this.host.onFiring?.(false); }
     if (flags & 4) {
       if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.fight = null; }
-      if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
+      if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.airblast();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
       this.secondaryDown = true;
     }
     if (flags & 8) this.secondaryDown = false;
@@ -603,6 +605,26 @@ export class PlayController {
     this.host.onFiring?.((profile.charge ? this.weapon.chargeTime!==null : attack) && !this.weapon.phase && (this.weapon.hasAmmo || events.some(event=>event.type==="shot")));
     this.host.onAmmo?.(this.weapon.chargeTime!==null ? `Charge ${Math.min(100,Math.round(this.weapon.chargeTime/(profile.charge?.seconds ?? 1)*100))}%` : this.weapon.statusText);
     if (profile.continuous && (!attack || !this.weapon.hasAmmo) && this.fight?.looping) this.fight=null;
+  }
+
+  /** When the flamethrower can blast again (tf_weapon_flamethrower: one compression blast every 0.75 s). */
+  private airblastReady = 0;
+  /**
+   * The flamethrower's compression blast (CTFFlameThrower::SecondaryAttack): its sound, its puff at the muzzle, the body's secondary fire
+   * gesture and the arms' alternate fire; again only after 0.75 s. (Pushing what is in front of it away is not done.)
+   */
+  private airblast() {
+    const profile = this.weapon?.profile;
+    if (profile?.weaponClass !== "tf_weapon_flamethrower" || this.taunting) return;
+    const now = performance.now() / 1000;
+    if (now < this.airblastReady) return;
+    this.airblastReady = now + 0.75;
+    const crouched = this.motion.crouching;
+    const seq = this.seqNames.get(crouched ? "secondaryattackcrouch_primary" : "secondaryattackstand_primary");
+    if (seq !== undefined) this.fight = { seqs: [seq], at: 0, cycle: 0 };
+    this.host.onViewmodel?.("fire2");
+    this.host.onWeaponSound?.("double_shot");
+    this.host.onAirblast?.(this.aimDirection());
   }
 
   private weaponEvent(event: WeaponEvent) {

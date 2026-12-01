@@ -5,7 +5,7 @@
  * the voices.
  */
 import { soundEntries, type SoundEntry } from "../api";
-import { audioContext, loadVoice, voiceMuted } from "./voicePlayer";
+import { audioContext, loadVoice, soundOutput, voiceMuted } from "./voicePlayer";
 
 /** How loud the weapon's sounds are against the voices (the game's weapon channel is near full volume). */
 const GAIN = 0.7;
@@ -20,7 +20,7 @@ export class WeaponSounds {
   constructor(private readonly sounds: Record<string, string>) {
     this.out = audioContext().createGain();
     this.out.gain.value = GAIN;
-    this.out.connect(audioContext().destination);
+    this.out.connect(soundOutput());
   }
 
   /** Reads its sound script entries and their waves (before the first shot, so it is not late). */

@@ -1939,3 +1939,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .vmRow .vmFov { flex: 1 1 140px; display: flex; align-items: center; gap: var(--ui-2); }
 .vmRow .vmFov input { flex: 1; }
 .vmRow .vmArms select { max-width: 190px; }
+
+/* the sound button's volume slider */
+.volumePop { position: fixed; z-index: 50; display: flex; align-items: center; gap: var(--ui-2, 6px); padding: 6px 10px; background: var(--ui-float); border-radius: var(--ui-radius-l, 6px); box-shadow: 0 4px 14px rgba(0,0,0,.35); backdrop-filter: blur(4px); }
+.volumePop[hidden] { display: none; }
+.volumePop input { width: 110px; accent-color: var(--accent); }
+.volumePop output { min-width: 3.2em; text-align: right; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
