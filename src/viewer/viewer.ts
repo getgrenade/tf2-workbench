@@ -1245,6 +1245,8 @@ void main() {
     if (!this.vmActor) {
       this.vmActor = new Actor(-1, this.context);
       this.vmActor.rootOverride = new THREE.Matrix4();
+      // (its sequences blend into each other, as the game's viewmodel's do: idle into reload, reload into idle)
+      this.vmActor.crossfade = 0.2;
     }
     return this.vmActor;
   }
