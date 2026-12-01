@@ -143,11 +143,15 @@ export interface PlayHost {
    * play mode poses again).
    */
   showTaunt?: (clip: ClipData | null, time: number, propTime?: number) => void;
+  /** A part of a taunt starts (its sequence) or the taunt ends (null): its sounds, particles, props and face go with it as out of Play mode. */
+  onTauntPart?: (sequence: string | null) => void;
 }
 
 /** One scene of a taunt: its sequence's clip, and the loop its scene makes (seconds of the clip: at `at` it goes back to `to`). */
 export interface TauntPart {
   clip: ClipData;
+  /** The sequence its scene plays (for its sounds, particles, props and face: see onTauntPart). */
+  sequence?: string;
   loop: { to: number; at: number } | null;
 }
 
@@ -701,6 +705,7 @@ export class PlayController {
     const t = Math.min(Math.max(0, from), (clip.frames - 1) / clip.fps);
     this.taunting = { plan, kind: "main", part: plan.main, t, propT: t, speed: 0, turn: 0 };
     this.host.onTauntCamera?.(true);
+    this.host.onTauntPart?.(plan.main.sequence ?? null);
     const snap = continuing ? null : this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.showTauntFrame();
@@ -716,6 +721,7 @@ export class PlayController {
     tg.kind = kind;
     tg.part = part;
     tg.t = 0;
+    this.host.onTauntPart?.(part.sequence ?? null);
     this.showTauntFrame();
   }
 
@@ -742,6 +748,7 @@ export class PlayController {
       const snap = this.host.actor.snapshotPose();
       this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
       tg.kind = "main"; tg.part = main; tg.t = tg.propT = main.loop.to;
+      this.host.onTauntPart?.(main.sequence ?? null);
     } else this.endTaunt(true);
   }
 
@@ -789,6 +796,7 @@ export class PlayController {
     const snap = this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.taunting = null;
+    this.host.onTauntPart?.(null);
     if (!this.meal) this.host.onTauntCamera?.(false);
     this.motion.vx = this.motion.vz = 0;
     this.cur = this.prev = null; // (play mode poses from the stand again, not from before the taunt)
