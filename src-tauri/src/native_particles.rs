@@ -250,9 +250,16 @@ fn unpack_effect(cache: &Path, zip: &source_formats::zipfs::ZipFile) -> Result<P
 }
 
 fn executable() -> Option<PathBuf> {
-    // Development build stays ignored. Release packaging must explicitly supply the helper.
-    let development = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/particle-probe/particle-probe.exe");
-    if cfg!(debug_assertions) && development.is_file() { return Some(development); }
+    // A development build: the helper built here (target/, not committed) or the copy kept in the repository (native/particle-probe/bin),
+    // whichever is newer. A release has its own beside the viewer (build.bat copies it there).
+    if cfg!(debug_assertions) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let newest = [root.join("target/particle-probe/particle-probe.exe"), root.join("native/particle-probe/bin/particle-probe.exe")]
+            .into_iter()
+            .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+            .max_by_key(|(t, _)| *t);
+        if let Some((_, p)) = newest { return Some(p); }
+    }
     let packaged = std::env::current_exe().ok()?.parent()?.join("native/particle-probe.exe");
     packaged.is_file().then_some(packaged)
 }

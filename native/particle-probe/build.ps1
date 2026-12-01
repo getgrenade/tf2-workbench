@@ -1,8 +1,36 @@
-param([string]$SdkRoot = 'C:\Projects\Source SDK 2013\source-sdk-2013\src', [string]$ExecutableName = 'particle-probe')
+# -SdkRoot: the Source SDK 2013's src folder (else $env:SOURCE_SDK_2013, else a checkout found below, else the pinned commit is downloaded)
+# -Publish: also copies the built helper to native/particle-probe/bin, the copy kept in the repository (commit it with the source change)
+param([string]$SdkRoot = '', [string]$ExecutableName = 'particle-probe', [switch]$Publish)
 $ErrorActionPreference = 'Stop'
 $taskRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $taskOutput = Join-Path $taskRoot 'target\particle-probe'
 New-Item -ItemType Directory -Force -Path $taskOutput | Out-Null
+
+# The SDK the helper is built against: Valve's public repository at this commit (the May 2025 update, with the x64 libraries)
+$sdkRepo = 'https://github.com/ValveSoftware/source-sdk-2013'
+$sdkCommit = 'b8cfb12c0e083a2ef5b2f9f9b50f3902fa034474'
+$downloaded = Join-Path $taskRoot 'target\source-sdk-2013'
+if (!$SdkRoot) { $SdkRoot = $env:SOURCE_SDK_2013 }
+if (!$SdkRoot) {
+    foreach ($candidate in @((Join-Path $downloaded 'src'), 'C:\Projects\Source SDK 2013\source-sdk-2013\src')) {
+        if (Test-Path (Join-Path $candidate 'lib\public\x64\particles.lib')) { $SdkRoot = $candidate; break }
+    }
+}
+if (!$SdkRoot) {
+    if (!(Get-Command git -ErrorAction SilentlyContinue)) { throw 'Git is needed to download the Source SDK 2013 (or pass -SdkRoot).' }
+    Write-Output "Downloading the Source SDK 2013 ($($sdkCommit.Substring(0, 8))) to $downloaded ..."
+    if (Test-Path $downloaded) { Remove-Item -Recurse -Force $downloaded }
+    git init -q $downloaded
+    git -C $downloaded remote add origin $sdkRepo
+    git -C $downloaded sparse-checkout set src
+    git -C $downloaded fetch -q --depth 1 origin $sdkCommit
+    if ($LASTEXITCODE) { throw 'Could not download the Source SDK 2013.' }
+    git -C $downloaded checkout -q FETCH_HEAD
+    if ($LASTEXITCODE) { throw 'Could not check out the Source SDK 2013.' }
+    $SdkRoot = Join-Path $downloaded 'src'
+}
+if (!(Test-Path (Join-Path $SdkRoot 'lib\public\x64\particles.lib'))) { throw "No Source SDK 2013 at $SdkRoot (its lib\public\x64\particles.lib is missing)." }
+Write-Output "Source SDK 2013: $SdkRoot"
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$installation) { throw 'MSVC C++ build tools are required.' }
@@ -42,3 +70,9 @@ $linkLog = Join-Path $taskOutput 'link.log'
 & cl.exe @compileArgs *> $linkLog
 if ($LASTEXITCODE) { Get-Content $linkLog -Tail 35; throw 'Native particle probe build failed.' }
 Write-Output "Built $taskOutput\$ExecutableName.exe"
+if ($Publish) {
+    $kept = Join-Path $PSScriptRoot 'bin'
+    New-Item -ItemType Directory -Force -Path $kept | Out-Null
+    Copy-Item -Force "$taskOutput\$ExecutableName.exe" (Join-Path $kept 'particle-probe.exe')
+    Write-Output "Copied to $kept\particle-probe.exe (commit it with the change to main.cpp)"
+}

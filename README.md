@@ -41,7 +41,7 @@ On first launch it finds TF2 through Steam.
 | `src-tauri/` | the desktop shell (Tauri 2) |
 | `crates/source-formats` | readers for the Source formats: VPK, MDL/VVD/VTX, VTF/VMT, PCF, KeyValues, animations |
 | `crates/workbench-core` | the app's backend without Tauri: reads the game's files and answers the viewer |
-| `native/particle-probe` | optional native particle helper built from the Source SDK |
+| `native/particle-probe` | the particle helper every effect runs on (Valve's particle library from the Source SDK 2013); a built copy is in its `bin` |
 | `docs/` | notes on how individual features work |
 
 ```
