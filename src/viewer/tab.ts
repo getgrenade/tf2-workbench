@@ -6191,8 +6191,6 @@ export function createViewTab(els: Els) {
     if (selected!==e || play?.active) return;
     let weaponReady=false, weaponGeneration=0;
     let wasFiring=false;
-    /** The view a taunt took the camera out of (the player's eyes), to go back to when it ends. */
-    let tauntCameraFrom: "first" | null = null;
     // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
     v.onWeaponExplosion=(actor,position)=>{
       if(actor!==e.actor) return;
@@ -6393,15 +6391,9 @@ export function createViewTab(els: Els) {
         }
       },
       onAirblast: () => v.airblastWeapon(e.actor),
-      // a taunt from the player's eyes: the camera behind him while it plays, back in his eyes after (the game's taunt camera)
-      onTauntCamera: (on) => {
-        const f = v.following;
-        if (on && f?.actor === e.actor && f.mode === "first") { tauntCameraFrom = "first"; v.setFollowMode("behind"); }
-        else if (!on && tauntCameraFrom) {
-          tauntCameraFrom = null;
-          if (v.following?.actor === e.actor && v.following.mode === "behind") v.setFollowMode("first");
-        }
-      },
+      // a taunt from the player's eyes: the game's taunt camera, out behind him while it plays and back into his eyes after
+      onTauntCamera: (on) => { if (v.following?.actor === e.actor) v.setTauntCamera(on); },
+      turnTauntCamera: (yaw, pitch) => v.turnTauntCamera(yaw, pitch),
       switchClass: (index) => { const c = CLASSES[index]; if (c && selected === e && e.cls !== c[1]) pick(c[1]); },
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the

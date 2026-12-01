@@ -41,6 +41,10 @@ function drawnMaterial(o: THREE.Object3D): THREE.Material | THREE.Material[] | n
   return x.isMesh || x.isPoints || x.isLine || x.isSprite ? (x.material ?? null) : null;
 }
 
+/** The taunt camera's distance back from the eyes and how fast it goes out and in (tf_tauntcam_dist, tf_tauntcam_speed: units, units / s). */
+const TAUNTCAM_DIST = 150;
+const TAUNTCAM_SPEED = 300;
+
 export interface TransformHint { keys: string[]; label: string; on?: boolean; before?: string; widths?: string[] }
 
 const _vmTurn = new THREE.Matrix4(), _bobM = new THREE.Matrix4(), _bobE = new THREE.Euler(), _bobUp = new THREE.Vector3(), _bobQ = new THREE.Quaternion();
@@ -929,7 +933,6 @@ void main() {
       this.tauntParticles.step(dt, this.camera);
       for (const screens of this.dispenserScreens.values()) screens.step(dt);
       if (this.conditionTimers.size && !this.conditionsPaused) this.stepConditions(dt);
-      for (const effect of this.weaponEffectList()) effect.step(dt,this.camera);
       this.reactions?.step(dt,this.camera);
       if (this.selectionTouched) {
         this.selectionTouched = false;
@@ -950,6 +953,9 @@ void main() {
       else if (!this.cameras.active) this.controls.update();
       this.fitNearPlane();
       this.updateViewmodel(dt);
+      // (the weapons' effects after the camera and the viewmodel have moved: a muzzle flash is drawn on the muzzle as it is this frame, not
+      // the last, which while walking left it behind)
+      for (const effect of this.weaponEffectList()) effect.step(dt,this.camera);
       this.aimEyesAt(this.camera);
       this.updateLight();
       this.updatePointLight();
@@ -1287,13 +1293,15 @@ void main() {
   private inViewmodelDepth(mesh: THREE.Object3D) {
     if (mesh.userData.vmDepth) return;
     mesh.userData.vmDepth = true;
-    const gl = this.renderer.getContext();
-    mesh.onBeforeRender = (_r, _s, camera) => { if (camera === this.camera) gl.depthRange(0, 0.1); };
-    mesh.onAfterRender = (_r, _s, camera) => { if (camera === this.camera) gl.depthRange(0, 1); };
+    const gl = this.renderer.getContext(), viewer = this;
+    // (along with the hooks it has: the map's light on it sets one too, and either may come first)
+    const before = mesh.onBeforeRender, after = mesh.onAfterRender;
+    mesh.onBeforeRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onBeforeRender"]>) { before.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 0.1); };
+    mesh.onAfterRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onAfterRender"]>) { after.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 1); };
   }
   private updateViewmodel(dt: number) {
     const a = this.vmActor;
-    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active;
+    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
     a.setFirstPersonHidden(!shown);
@@ -3825,7 +3833,10 @@ void main() {
         if (!mesh.userData.worldLightHooked) {
           mesh.userData.worldLightHooked = true;
           const viewer = this;
-          mesh.onBeforeRender = function (this: THREE.Mesh, _r, _s, _c, _g, material) {
+          // (keeping a hook it had: the viewmodel's depth range)
+          const before = mesh.onBeforeRender;
+          mesh.onBeforeRender = function (this: THREE.Mesh, r, s, c, g, material, group) {
+            before.call(this, r, s, c, g, material, group);
             if (viewer.useLight((this.userData.worldLight as WorldLight | null) ?? null) && (material as THREE.ShaderMaterial).isShaderMaterial) {
               (material as THREE.ShaderMaterial).uniformsNeedUpdate = true;
             }
@@ -4252,10 +4263,32 @@ void main() {
    * height of its spine over its feet (what the camera behind it looks at).
    */
   private followState: FollowState | null = null;
+  /** The taunt camera of the followed player in first person: the view angles of the taunt's start, its distance now and where it goes. */
+  private tauntCam: { yaw: number; pitch: number; dist: number; target: number } | null = null;
+  /**
+   * A taunt starts (`on`) or ends for the player followed in first person: the camera goes out behind him (C_TFPlayer::TurnOnTauntCam), and
+   * back into his eyes after (TurnOffTauntCam).
+   */
+  setTauntCamera(on: boolean) {
+    const f = this.followState;
+    if (!f || f.mode !== "first") { this.tauntCam = null; return; }
+    if (on) {
+      const aim = f.actor.aimView;
+      this.tauntCam = { yaw: aim?.yaw ?? f.actor.yaw, pitch: ((aim?.pitch ?? 0) * Math.PI) / 180, dist: this.tauntCam?.dist ?? 0, target: TAUNTCAM_DIST };
+    } else if (this.tauntCam) this.tauntCam.target = 0;
+  }
+  /** Turns the taunt camera about the player (degrees, as the mouse turns the view). */
+  turnTauntCamera(yawDegrees: number, pitchDegrees: number) {
+    const tc = this.tauntCam;
+    if (!tc) return;
+    tc.yaw -= (yawDegrees * Math.PI) / 180;
+    tc.pitch = Math.min(Math.max(tc.pitch - (pitchDegrees * Math.PI) / 180, (-89 * Math.PI) / 180), (89 * Math.PI) / 180);
+  }
   private get followed() { return this.followState; }
   private set followed(f: FollowState | null) {
     const was = this.followState;
     this.followState = f;
+    if (f !== was) this.tauntCam = null;
     // (seen from its eyes, a character is not drawn: from any other view it is again)
     if (was && (was.actor !== f?.actor || f?.mode !== "first")) was.actor.setFirstPersonHidden(false);
     if (was?.mode === "behind" || f?.mode === "behind" || was?.mode === "first" || f?.mode === "first") this.resize(); // (the field of view: behind it and from its eyes, the game's own)
@@ -4383,6 +4416,26 @@ void main() {
       const yaw = aim?.yaw ?? f.actor.yaw;
       const pitch = ((aim?.pitch ?? 0) * Math.PI) / 180;
       const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+      // a taunt: the game's taunt camera (C_TFPlayer::TauntCamInterpolation), back from the eyes along the view of the taunt's start, out to
+      // tf_tauntcam_dist and in again at tf_tauntcam_speed, held short of a wall (its 9 unit hull: here a line, 9 short of what it meets)
+      const tc = this.tauntCam;
+      if (tc) {
+        const step = TAUNTCAM_SPEED * dt;
+        tc.dist = tc.target > tc.dist ? Math.min(tc.target, tc.dist + step) : Math.max(tc.target, tc.dist - step);
+        const forward = new THREE.Vector3(Math.sin(tc.yaw) * Math.cos(tc.pitch), Math.sin(tc.pitch), Math.cos(tc.yaw) * Math.cos(tc.pitch));
+        const scale = f.actor.scale.y;
+        if (this.world?.visible && this.worldRaycast && tc.dist > 0) {
+          const hit = this.worldRaycast(eye, forward.clone().negate(), tc.dist * scale + 9);
+          if (hit) tc.dist = Math.min(tc.dist, Math.max(0, hit.distance - 9) / scale);
+        }
+        if (tc.target === 0 && tc.dist <= 0) this.tauntCam = null;
+        else {
+          f.actor.setFirstPersonHidden(false);
+          this.camera.position.copy(eye).addScaledVector(forward, -tc.dist * scale);
+          this.controls.target.copy(eye);
+          return;
+        }
+      }
       f.actor.setFirstPersonHidden(true);
       this.camera.position.copy(eye);
       this.controls.target.copy(eye).addScaledVector(dir, 64);
