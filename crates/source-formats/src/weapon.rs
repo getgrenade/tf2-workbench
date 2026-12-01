@@ -64,6 +64,15 @@ pub fn translated_class<'a>(weapon: &'a str, class: &str) -> &'a str {
         ("tf_weapon_shotgun","pyro") => "tf_weapon_shotgun_pyro",
         ("tf_weapon_shotgun","engineer") => "tf_weapon_shotgun_primary",
         ("tf_weapon_pistol","scout") => "tf_weapon_pistol_scout",
+        // the all-class melee (the Frying Pan, the Saxxy...) is each class's own melee weapon (TranslateWeaponEntForClass)
+        ("saxxy","scout") => "tf_weapon_bat",
+        ("saxxy","soldier") => "tf_weapon_shovel",
+        ("saxxy","pyro" | "heavy") => "tf_weapon_fireaxe",
+        ("saxxy","demoman") => "tf_weapon_bottle",
+        ("saxxy","engineer") => "tf_weapon_wrench",
+        ("saxxy","medic") => "tf_weapon_bonesaw",
+        ("saxxy","sniper") => "tf_weapon_club",
+        ("saxxy","spy") => "tf_weapon_knife",
         _ => weapon,
     }
 }
