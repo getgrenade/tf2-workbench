@@ -97,6 +97,8 @@ export interface PlayHost {
   onDamage?:(action:PlayDamageAction,direction:THREE.Vector3)=>void;
   onMelee?: (direction:THREE.Vector3,profile:WeaponProfile) => void;
   onShot?: (direction: THREE.Vector3, charge?:number) => void;
+  /** A sound of the weapon held (by the kinds of its profile's sounds: single_shot, reload, melee_miss, special1...): once, or (with `on`) a loop on or off. */
+  onWeaponSound?: (kind: string, on?: boolean) => void;
   onSecondary?: (direction:THREE.Vector3) => void;
   onHealing?: (direction:THREE.Vector3,attack:boolean) => boolean;
   onFiring?: (firing: boolean) => void;
@@ -549,11 +551,13 @@ export class PlayController {
       const seq = findMinigunTransition(this.seqNames, starting, this.motion.crouching);
       this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0 };
     };
-    if (held && this.spin === "idle") { this.spin = "starting"; this.spinTime = 0; transition(true); }
-    if (!held && this.spin !== "idle") { this.spin = "idle"; transition(false); }
+    // (its sounds: winding up, spinning, winding down; firing is the firing loop, see the host's onFiring)
+    const sound = this.host.onWeaponSound;
+    if (held && this.spin === "idle") { this.spin = "starting"; this.spinTime = 0; transition(true); sound?.("special1"); }
+    if (!held && this.spin !== "idle") { this.spin = "idle"; transition(false); sound?.("special3", false); sound?.("special2"); }
     if (this.spin === "starting") {
       this.spinTime += dt;
-      if (this.spinTime >= 0.75) { this.spin = "ready"; this.fight = null; }
+      if (this.spinTime >= 0.75) { this.spin = "ready"; this.fight = null; sound?.("special3", true); }
     }
     if (this.spin === "ready") {
       const attackSeq = findAction(this.seqNames, "attack", this.host.weaponSets(), this.motion.crouching, !grounded(this.motion))[0];
@@ -611,10 +615,17 @@ export class PlayController {
         if (this.weapon?.profile.continuous && this.fight) this.fight.looping=true;
       }
       const profile=this.weapon?.profile;
-      if(profile?.melee)this.meleeHits.push({at:this.meleeClock+profile.melee.delay,profile});
-      else this.host.onShot?.(this.aimDirection(),event.charge);
+      // (the swing's whoosh; what it hits sounds when it does)
+      if(profile?.melee) {this.meleeHits.push({at:this.meleeClock+profile.melee.delay,profile});this.host.onWeaponSound?.("melee_miss");}
+      else {
+        // (a weapon that fires on and on sounds as a loop while it fires: see the host's onFiring)
+        if(!profile?.continuous) this.host.onWeaponSound?.("single_shot");
+        this.host.onShot?.(this.aimDirection(),event.charge);
+      }
       return;
     }
+    // a reload (each shell of one that loads them one at a time) sounds as the game's world reload
+    if (event.phase !== "end") this.host.onWeaponSound?.("reload");
     const seqs = findAction(this.seqNames,"reload",this.host.weaponSets(),this.motion.crouching,!grounded(this.motion));
     const index = event.phase === "insert" ? Math.min(1,seqs.length-1) : event.phase === "end" ? seqs.length-1 : 0;
     // Source reload events replace the current third-person gesture at its authored
@@ -849,7 +860,9 @@ export class PlayController {
     const m = this.motion;
     // an item that rewrites the player's attack activity (a banner's bugle call, a jar's throw) plays the sequence that stands for the new one
     const replaced = action === "attack" && !this.scoped ? findReplacedAttack(this.seqActs, this.seqNames, this.host.weaponProfile?.()?.animReplacement, this.host.weaponSets(), m.crouching, !grounded(m), this.host.team?.() ?? 0) : null;
-    const seqs = replaced !== null ? [replaced] : action === "attack" && this.scoped ? findScopedAttack(this.seqNames, m.crouching)
+    // (the Grappling Hook shoots with its own gesture: the body's grapple shot, not the all-class melee swing of its anim slot)
+    const grapple = action === "attack" && this.host.weaponProfile?.()?.weaponClass === "tf_weapon_grapplinghook" ? this.seqNames.get("layer_grapple_shoot") ?? this.seqNames.get("a_grapple_shoot") : undefined;
+    const seqs = grapple !== undefined ? [grapple] : replaced !== null ? [replaced] : action === "attack" && this.scoped ? findScopedAttack(this.seqNames, m.crouching)
       : findAction(this.seqNames, action, this.host.weaponSets(), m.crouching, !grounded(m));
     if (seqs.length === 0) return;
     const gesture: Gesture = { seqs, at: 0, cycle: 0 };
