@@ -152,6 +152,23 @@ import { WEBSITE_LINEUP } from "./websiteLineupData";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
 
+/** A line shown over the view for a few seconds (Play mode's reports: why a weapon does not fire, what its projectiles did). */
+let playNoticeTimer = 0;
+function playNotice(text: string) {
+  let el = document.getElementById("playNotice");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "playNotice";
+    el.style.cssText = "position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:9999;max-width:80vw;padding:6px 12px;border-radius:6px;background:rgba(0,0,0,.8);color:#fff;font:13px/1.4 Consolas,monospace;pointer-events:none;white-space:pre-wrap";
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(playNoticeTimer);
+  playNoticeTimer = window.setTimeout(() => { if (el) el.hidden = true; }, 6000);
+}
+
+
 /** The models (and their materials) and maps the view is waiting for: the TF logo turns over the view while any is loading. */
 const viewLoads = loadCounter(() => document.getElementById("canvasWrap"));
 const loadModel = (path: string, lod?: number) => viewLoads.track(apiLoadModel(path, lod));
@@ -6242,7 +6259,7 @@ export function createViewTab(els: Els) {
     let wasFiring=false;
     // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
     // (what happens to the projectiles, in the status line while playing: to find out why they do not show)
-    const onProjectile=(ev:Event)=>{ if(play?.active) els.info.textContent=`Projectile: ${(ev as CustomEvent<string>).detail}`; };
+    const onProjectile=(ev:Event)=>{ if(play?.active) { const m=`Projectile: ${(ev as CustomEvent<string>).detail}`; els.info.textContent=m; playNotice(m); } };
     window.removeEventListener("tf2wb-projectile",(window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile ?? (()=>{}));
     (window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile=onProjectile;
     window.addEventListener("tf2wb-projectile",onProjectile);
@@ -6418,12 +6435,12 @@ export function createViewTab(els: Els) {
       switchSlot: takeWeapon,
       onViewmodel: (action) => { if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action); },
       weaponReady: () => {
-        if (!weaponReady && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); els.info.textContent=`Weapon not ready to fire: ${weaponStage}`; }
+        if (!weaponReady && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon not ready to fire: ${weaponStage}`; els.info.textContent=m; playNotice(m); } }
         return weaponReady;
       },
       weaponProfile: () => {
         const p = e.held ? profiles.get(e.held.id) ?? null : null;
-        if (!p && e.held && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); els.info.textContent=`Weapon can't fire: no weapon script for ${e.held.name ?? e.held.id} (${profileErrors.get(e.held.id) ?? "not read"})`; }
+        if (!p && e.held && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon can't fire: no weapon script for ${e.held.name ?? e.held.id} (${profileErrors.get(e.held.id) ?? "not read"})`; els.info.textContent=m; playNotice(m); } }
         return p;
       },
       isDamaged:()=>v.isDamaged(e.actor),
