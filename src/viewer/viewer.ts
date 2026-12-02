@@ -1261,6 +1261,7 @@ void main() {
     if (!this.vmActor) {
       this.vmActor = new Actor(-1, this.context);
       this.vmActor.rootOverride = new THREE.Matrix4();
+      this.vmActor.hideUnmergedRoots = true;
     }
     return this.vmActor;
   }

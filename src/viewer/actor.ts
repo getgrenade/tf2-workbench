@@ -2382,6 +2382,12 @@ export class Actor {
     this.changed = true;
   }
 
+  /**
+   * The viewmodel: what its weapon has that does not hang from the arms (a bone chain none of whose bones the arms have, the Thermal
+   * Thruster's tank and thrusters, which ride the player's back) is not drawn there; only what is merged onto the hands shows.
+   */
+  hideUnmergedRoots = false;
+
   updateCosmetics() {
     if (!this.rig) return;
     const classWorld = this.rig.boneWorld;
@@ -2450,6 +2456,12 @@ export class Actor {
           }
         } else {
           world[i].copy(c.rig.bindWorld[i]);
+        }
+        // (on the viewmodel: a chain from an unmerged root with no merged bone above it is folded away)
+        if (this.hideUnmergedRoots && j < 0) {
+          let k = i, loose = true;
+          while (k >= 0) { if (c.map[k] >= 0) { loose = false; break; } k = c.rig.parents[k]; }
+          if (loose && c.map.some((m) => m >= 0)) world[i].makeScale(0, 0, 0).setPosition(new THREE.Vector3().setFromMatrixPosition(world[i]));
         }
         c.bones[i].matrixWorld.copy(world[i]);
       }
