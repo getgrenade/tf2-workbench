@@ -1930,6 +1930,14 @@ export function createViewTab(els: Els) {
       await learnVmSlots(cls).catch(() => undefined);
       await anim.attach(actor, vmAnim, hands);
       if (token !== vm.token) return;
+      // the hand's grip as the weapon has it, as on the character: the arms' all-class melee sequences layer r_handposes by r_hand_grip
+      // (0 the Saxxy's grip, the all-class weapons'; the others the breads'), so left at its middle the hand held a loaf's grip and
+      // the weapon hung off it on every class whose arms have that layer
+      const grip: Record<string, number> = { r_arm: 0, r_hand_grip: 0, ...(held?.poseParams ?? {}) };
+      vmAnim.info?.poseParams.forEach((p, i) => {
+        const val = grip[p.name.toLowerCase()];
+        if (val !== undefined) vmAnim.encoded[i] = encodeParam(val, p.start, p.end);
+      });
       // (a sequence picked in the panel that brought this weapon goes on playing; else the weapon is drawn)
       const pending = vm.pending;
       vm.pending = "";
@@ -1965,7 +1973,7 @@ export function createViewTab(els: Els) {
       if (held && weaponPath) {
         const skin = itemSkinFor(held, e.team, 0) ?? e.team;
         list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
-        for (const extra of held.extraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
+        for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
         if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
       }
     } catch (err) {

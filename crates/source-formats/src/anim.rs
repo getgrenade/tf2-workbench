@@ -1368,6 +1368,88 @@ impl AnimSet {
             }
             p = rel(p, next as i32);
         }
+        self.calc_local_hierarchy(pose, &anim, cycle, i_frame, s);
+    }
+
+    /// `CalcLocalHierarchyAnimation`: an animation done with a bone under another parent than its own (`$localhierarchy`, kept in the
+    /// animation as the bone's transform under the new parent): the bone is placed under that parent as the animation has it and its
+    /// own local transform solved back from there, eased in and out over the influence's ramp. TF2's all-class melee viewmodel
+    /// animations hold the weapon in the hand this way, so it stays in the hand on every class's arms.
+    fn calc_local_hierarchy(&self, pose: &mut Pose, anim: &AnimDesc, cycle: f32, i_frame: i32, s: f32) {
+        let d = anim.d();
+        // (mstudioanimdesc_t: numlocalhierarchy at 72, localhierarchyindex at 76; mstudiolocalhierarchy_t is 48 bytes)
+        let count = i32at(d, anim.base + 72);
+        let index = i32at(d, anim.base + 76);
+        if count <= 0 || index == 0 {
+            return;
+        }
+        let anim_group = &self.groups[anim.group];
+        let parents = self.bone_parents();
+        let world_of = |pose: &Pose, bone: usize| -> Mat {
+            // (BuildBoneChain from an identity root: the bone's chain of parents)
+            let mut chain = vec![bone];
+            let mut b = parents.get(bone).copied().unwrap_or(-1);
+            while b >= 0 { chain.push(b as usize); b = parents[b as usize]; }
+            let mut m = IDENTITY;
+            for &k in chain.iter().rev() { m = mat_mul(&m, &quat_pos_matrix(pose.quat[k], pose.pos[k])); }
+            m
+        };
+        for h in 0..count as usize {
+            let hb = rel(anim.base, index) + h * 48;
+            if hb + 48 > d.len() { break; }
+            let master = |i: i32| if i < 0 { -1 } else { anim_group.master_bone.get(i as usize).copied().unwrap_or(-1) };
+            let bone = master(i32at(d, hb));
+            let new_parent_raw = i32at(d, hb + 4);
+            let new_parent = master(new_parent_raw);
+            if bone < 0 || (new_parent_raw != -1 && new_parent < 0) { continue; }
+            let (start, peak, tail, end) = (f32at(d, hb + 8), f32at(d, hb + 12), f32at(d, hb + 16), f32at(d, hb + 20));
+            let i_start = i32at(d, hb + 24);
+            let local_anim = i32at(d, hb + 28);
+            // the ramp of its influence
+            let mut weight = 1.0f32;
+            if tail - peak < 1.0 {
+                let mut index = cycle;
+                if end > 1.0 && index < start { index += 1.0; }
+                if index < start || index >= end { continue; }
+                if index < peak && start != peak { weight = (index - start) / (peak - start); }
+                else if index > tail && end != tail { weight = (end - index) / (end - tail); }
+                // (SimpleSpline)
+                let w2 = weight * weight;
+                weight = 3.0 * w2 - 2.0 * w2 * weight;
+            }
+            // CalcDecompressedAnimation: mstudiocompressedikerror_t, six scales then six value offsets
+            let c = rel(hb, local_anim);
+            if c + 36 > d.len() { continue; }
+            let frame = i_frame - i_start;
+            let channel = |i: usize| -> (f32, f32) {
+                let scale = f32at(d, c + i * 4);
+                let off = i16at(d, c + 24 + i * 2);
+                extract_anim_value(d, (off > 0).then(|| c + off as usize), frame, scale)
+            };
+            let v: Vec<(f32, f32)> = (0..6).map(channel).collect();
+            let lerp = |a: f32, b: f32| if s > 0.0001 { a * (1.0 - s) + b * s } else { a };
+            let local_pos = [lerp(v[0].0, v[0].1), lerp(v[1].0, v[1].1), lerp(v[2].0, v[2].1)];
+            let q1 = angle_quaternion([v[3].0, v[4].0, v[5].0]);
+            let local_q = if s > 0.0001 && (v[3].0 != v[3].1 || v[4].0 != v[4].1 || v[5].0 != v[5].1) {
+                q_blend(q1, angle_quaternion([v[3].1, v[4].1, v[5].1]), s)
+            } else {
+                q1
+            };
+            let local = quat_pos_matrix(local_q, local_pos);
+            let target = if new_parent >= 0 { mat_mul(&world_of(pose, new_parent as usize), &local) } else { local };
+            // back solve: the bone's own transform under its real parent
+            let bone = bone as usize;
+            let n = parents.get(bone).copied().unwrap_or(-1);
+            let solved = if n < 0 { target } else { mat_mul(&mat_invert(&world_of(pose, n as usize)), &target) };
+            let (q, p) = (matrix_quat(&solved), [solved[3], solved[7], solved[11]]);
+            if weight >= 1.0 {
+                pose.quat[bone] = q;
+                pose.pos[bone] = p;
+            } else {
+                pose.quat[bone] = q_slerp(pose.quat[bone], q, weight);
+                for k in 0..3 { pose.pos[bone][k] = pose.pos[bone][k] * (1.0 - weight) + p[k] * weight; }
+            }
+        }
     }
 
     fn blend_bones(&self, q1: &mut Pose, q2: &Pose, sg: usize, sv: &Seq, s: f32) {
@@ -2113,7 +2195,7 @@ impl AnimSet {
             let row: Vec<String> = (0..sv.groupsize(0).max(1))
                 .map(|x| {
                     self.anim_for_seq(g, sv.anim(x, y))
-                        .map(|a| format!("{}({}f{})", cstr(&a.grp.data, rel(a.base, i32at(&a.grp.data, a.base + 4))), a.numframes(), if a.flags() & STUDIO_DELTA != 0 { " delta" } else { "" }))
+                        .map(|a| format!("{}({}f{} ik{} lh{} flags{:#x})", cstr(&a.grp.data, rel(a.base, i32at(&a.grp.data, a.base + 4))), a.numframes(), if a.flags() & STUDIO_DELTA != 0 { " delta" } else { "" }, i32at(&a.grp.data, a.base + 60), i32at(&a.grp.data, a.base + 72), a.flags()))
                         .unwrap_or_else(|| "?".into())
                 })
                 .collect();

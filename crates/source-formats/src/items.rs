@@ -110,6 +110,10 @@ pub struct Item {
     /// Extra models shown with the item: its `extra_wearable` (a backpack, e.g. the Buff Banner's) and the
     /// `visuals/attached_models` (e.g. the Degreaser's pilot light). Festivizer models are not included.
     pub extra_models: Vec<String>,
+    /// What goes with the weapon on the first-person arms: its `extra_wearable_vm` and its `visuals/attached_models` (an attached
+    /// model shows in both views, kAttachedModelDisplayFlag_MaskAll, unless its model_display_flags say otherwise), but not its
+    /// `extra_wearable`, which the player wears (the Quick-Fix's and the Vaccinator's backpacks, the Thermal Thruster's tank).
+    pub vm_extra_models: Vec<String>,
     /// `visuals/attached_models_festive`: what a Festivizer adds to the weapon (its string of lights), for the weapons that can be festivized.
     pub festive_models: Vec<String>,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
@@ -324,6 +328,24 @@ pub fn definition_in(nodes: &[Node], id: u32) -> Result<Vec<Node>> {
 
 fn string_keys(block: Option<&[Node]>) -> Vec<String> {
     block.map(|b| b.iter().map(|n| n.key.to_ascii_lowercase()).collect()).unwrap_or_default()
+}
+
+/// The models that go with an item on the viewmodel: `extra_wearable_vm`, and the attached models shown there (model_display_flags
+/// bit 2, the view model; all when not given).
+fn vm_extra_models(nodes: &[Node]) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(m) = get_str(nodes, "extra_wearable_vm").filter(|m| !m.is_empty()) {
+        out.push(m.replace('\\', "/"));
+    }
+    if let Some(block) = get_block(nodes, "visuals").and_then(|v| get_block(v, "attached_models")) {
+        for n in block {
+            let Some(b) = n.block() else { continue };
+            let flags = get_str(b, "model_display_flags").and_then(|f| f.trim().parse::<i32>().ok()).unwrap_or(3);
+            if flags & 2 == 0 { continue; }
+            if let Some(m) = get_str(b, "model").filter(|m| !m.is_empty()) { out.push(m.replace('\\', "/")); }
+        }
+    }
+    out
 }
 
 /// Models that accompany an item: `extra_wearable` and the entries of `visuals/attached_models`.
@@ -617,6 +639,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         workshop: false,
         added: 0,
         extra_models: extra_models(nodes),
+        vm_extra_models: vm_extra_models(nodes),
         festive_models: festive_models(nodes),
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
@@ -972,7 +995,7 @@ fn overlay_item(item: &mut Item, own: &[Node], prefabs: &HashMap<String, Vec<Nod
     if visuals.is_some_and(|v| get_block(v, "styles").is_some()) { item.styles = o.styles; }
     if !o.particles.is_empty() { item.particles = o.particles; }
     if has("attributes") || has("static_attrs") { item.skin_override = o.skin_override; }
-    if !o.extra_models.is_empty() { item.extra_models = o.extra_models; }
+    if !o.extra_models.is_empty() { item.extra_models = o.extra_models; item.vm_extra_models = o.vm_extra_models; }
     if !o.pose_params.is_empty() { item.pose_params = o.pose_params; }
 }
 

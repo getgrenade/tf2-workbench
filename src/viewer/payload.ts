@@ -306,6 +306,8 @@ export interface ItemInfo {
   poseParams: Record<string, number>;
   /** Models shown with the item: its backpack (`extra_wearable`) and attached parts. */
   extraModels: string[];
+  /** What goes with the weapon on the first-person arms (its extra_wearable_vm and attached models; not the backpack it puts on the player). */
+  vmExtraModels?: string[];
   /** What a Festivizer adds to the weapon (its lights); absent when it can't be festivized. */
   festiveModels?: string[];
   /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
