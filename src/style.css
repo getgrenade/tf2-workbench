@@ -1973,6 +1973,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .contentSources button.csGroup { background: none; border: none; padding: 2px 4px; text-align: left; cursor: pointer; width: 100%; font: inherit; font-weight: 600; font-size: var(--ui-fs-small, 12px); text-transform: uppercase; letter-spacing: .04em; color: var(--ui-text-dim, var(--dim)); border-radius: var(--ui-radius, 3px); }
 .contentSources button.csGroup:hover { background: var(--ui-hover, rgba(255, 255, 255, .05)); color: var(--ui-text, var(--fg)); }
 .contentSources .csArrow { width: 10px; display: inline-block; }
+.contentSources button.csGroup { justify-content: flex-start; }
+.contentSources .csText, .contentSources .csName, .contentSources .csPath { text-align: left; }
+.contentSources .csText { flex: 1; min-width: 0; }
 .contentSources .csGroup .csCount { margin-left: auto; text-transform: none; font-weight: 400; letter-spacing: 0; }
 .contentSources .csHead { display: flex; align-items: baseline; gap: 10px; }
 .contentSources .csHead .csClose { margin-left: auto; }
