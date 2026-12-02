@@ -894,6 +894,21 @@ pub async fn lip_sync(state: State<'_, AppState>, wave: String) -> Result<serde_
 
 /// A sequence's animation events (the sounds and particle effects of a taunt) and the sound script entries its sound events play.
 #[tauri::command]
+pub async fn speak_concept(state: State<'_, AppState>, concept: String, criteria: Vec<(String, String)>) -> Result<serde_json::Value, String> {
+    workbench_core::voice::speak_concept(&state, &concept, &criteria)
+}
+
+#[tauri::command]
+pub async fn voice_menus(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    workbench_core::voice::voice_menus(&state)
+}
+
+#[tauri::command]
+pub async fn class_death_sounds(state: State<'_, AppState>, class: String) -> Result<serde_json::Value, String> {
+    workbench_core::voice::class_death_sounds(&state, &class)
+}
+
+#[tauri::command]
 pub async fn sequence_events(state: State<'_, AppState>, path: String, sequence: usize) -> Result<serde_json::Value, String> {
     workbench_core::voice::sequence_events(&state, &path, sequence)
 }

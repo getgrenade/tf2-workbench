@@ -572,12 +572,24 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
                 }));
             }
             Some("env_soundscape" | "env_soundscape_triggerable" | "env_soundscape_proxy") => {
-                let Some(scape) = e.get("soundscape").or_else(|| e.get("mainsoundscapename")) else { continue };
+                // (a proxy plays its main env_soundscape's soundscape and positions from its own place and radius: CEnvSoundscapeProxy::
+                // Activate, MainSoundscapeName naming the main entity, not a soundscape)
+                let main = if e.get("classname").map(|c| c.as_str()) == Some("env_soundscape_proxy") {
+                    let Some(target) = e.get("mainsoundscapename").map(|t| t.trim().to_ascii_lowercase()) else { continue };
+                    let Some(m) = ents.iter().find(|m| {
+                        matches!(m.get("classname").map(|c| c.as_str()), Some("env_soundscape" | "env_soundscape_triggerable"))
+                            && m.get("targetname").is_some_and(|t| t.trim().eq_ignore_ascii_case(&target))
+                    }) else { continue };
+                    m
+                } else {
+                    e
+                };
+                let Some(scape) = main.get("soundscape") else { continue };
                 if e.get("startdisabled").is_some_and(|d| d.trim() == "1") {
                     continue;
                 }
                 // (its positions: the places its positional sounds play from, position0..7 naming entities)
-                let positions: Vec<Option<[f32; 3]>> = (0..8).map(|i| e.get(&format!("position{i}")).and_then(|t| named.get(&t.trim().to_ascii_lowercase()).copied())).collect();
+                let positions: Vec<Option<[f32; 3]>> = (0..8).map(|i| main.get(&format!("position{i}")).and_then(|t| named.get(&t.trim().to_ascii_lowercase()).copied())).collect();
                 zones.push(json!({ "origin": origin(e), "radius": num(e, "radius", -1.0), "soundscape": scape.to_ascii_lowercase(), "positions": positions }));
             }
             _ => {}

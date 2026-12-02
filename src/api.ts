@@ -356,6 +356,13 @@ export interface MapSoundsJson {
     random: { waves: string[]; time: [number, number]; volume: [number, number]; pitch: [number, number]; position?: number; soundlevel?: number }[];
   }>;
 }
+/** What a character says for a concept (the talker rules' best response to it and the criteria): a scene and its length; null: nothing. */
+export interface SpokenResponse { kind: string; value: string; duration: number; contexts: string[] }
+export const speakConcept = (concept: string, criteria: [string, string][]) => invoke<SpokenResponse | null>("speak_concept", { concept, criteria });
+/** A class's death sound script entries, by how it died. */
+export const classDeathSounds = (cls: string) => invoke<{ generic: string; crit: string; melee: string; explosion: string }>("class_death_sounds", { class: cls });
+/** The voice command menus (Z, X, C): their items' concepts, labels and gestures. */
+export const voiceMenus = () => invoke<{ concept: string; label: string; activity: string }[][]>("voice_menus");
 export const mapSounds = (name: string) => invoke<MapSoundsJson>("map_sounds", { name });
 export const loadMapPropLight = (map: string, path: string, indices: number[], skins: number[]) => invoke<ArrayBuffer>("load_map_prop_light", { map, path, indices, skins });
 /** A map material's shader, parameters and base textures no bigger than `maxSize` (binary; see mapScene.ts). */

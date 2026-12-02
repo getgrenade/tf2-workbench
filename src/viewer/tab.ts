@@ -35,7 +35,7 @@ import { createWarPaintUi } from "./warPaintUi";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
-import { sequenceEvents, soundEntries, type AnimEvent, type SoundEntry } from "../api";
+import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
 import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
@@ -2011,13 +2011,14 @@ export function createViewTab(els: Els) {
    * The sounds a viewmodel sequence's animation events play as it does (C_BaseAnimating::FireEvent on the viewmodel: AE_CL_PLAYSOUND, a
    * sound script entry; AE_WPN_PLAYWPNSOUND, one of the weapon's script sounds): the reload's clicks and clatter heard in first person.
    */
-  async function viewmodelSounds(path: string, seq: number, token: number) {
-    if (!path || seq < 0) return;
+  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token): Promise<number> {
+    if (!path || seq < 0) return 0;
     const key = `${path}|${seq}`;
     let lookup = eventCache.get(key);
     if (!lookup) eventCache.set(key, (lookup = sequenceEvents(path, seq).catch(() => null)));
     const own = await lookup;
-    if (!own || token !== vm.token) return;
+    if (!own || !live()) return 0;
+    let count = 0;
     const kinds: Record<string, string> = { SINGLE: "single_shot", DOUBLE: "double_shot", BURST: "burst", RELOAD: "reload", EMPTY: "empty", MELEE_MISS: "melee_miss", MELEE_HIT: "melee_hit", MELEE_HIT_WORLD: "melee_hit_world", SPECIAL1: "special1", SPECIAL2: "special2", SPECIAL3: "special3" };
     for (const ev of own.events) {
       const name = ev.options.trim();
@@ -2025,8 +2026,32 @@ export function createViewTab(els: Els) {
       const fire = ev.name === "AE_CL_PLAYSOUND" ? () => void playSoundEntry(name)
         : ev.name === "AE_WPN_PLAYWPNSOUND" && kinds[name.toUpperCase()] ? () => void weaponSounds?.play(kinds[name.toUpperCase()])
         : null;
-      if (fire) vmSoundTimers.push(window.setTimeout(() => { if (token === vm.token) fire(); }, Math.max(0, ev.time) * 1000));
+      if (fire) { count++; vmSoundTimers.push(window.setTimeout(() => { if (live()) fire(); }, Math.max(0, ev.time) * 1000)); }
     }
+    return count;
+  }
+  /** A reload whose viewmodel sequence sounds nothing: its world reload instead, so it is never silent. */
+  function reloadFallback(action: string, played: number) {
+    if (played === 0 && (action === "reload" || action === "reloadStart")) void weaponSounds?.play("reload");
+  }
+  /** The hands' sequence names to their numbers, by model. */
+  const vmSequenceIndex = new Map<string, Promise<Map<string, number>>>();
+  let thirdPersonVm = 0;
+  /**
+   * In third person the player's viewmodel goes on animating unseen, and its sound events still play (C_BaseViewModel fires them
+   * whether it is drawn or not): the reload heard from behind as from the eyes. `held`: the weapon's viewmodel and the class's arms.
+   */
+  async function thirdPersonViewmodelSounds(cls: string, info: ViewmodelInfo | undefined, action: string) {
+    const name = info?.sequences[action as keyof ViewmodelInfo["sequences"]];
+    if (!info || !name) return;
+    const hands = vm.arms[cls] ?? info.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
+    let lookup = vmSequenceIndex.get(hands);
+    if (!lookup) vmSequenceIndex.set(hands, (lookup = listSequences(hands).then((l) => new Map(parseAnimInfo(l).sequences.map((q) => [q.name.toLowerCase(), q.index] as [string, number]))).catch(() => new Map<string, number>())));
+    const index = (await lookup).get(name.toLowerCase());
+    if (index === undefined) { reloadFallback(action, 0); return; }
+    for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
+    const token = ++thirdPersonVm;
+    reloadFallback(action, await viewmodelSounds(hands, index, token, () => token === thirdPersonVm));
   }
 
   async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect") {
@@ -2049,7 +2074,7 @@ export function createViewTab(els: Els) {
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
     const q = action === "idle" ? null : play(action === "inspect" ? seqs.inspectStart : seqs[action], false);
     if (!q) { play(seqs.idle, true); return; }
-    void viewmodelSounds(vmAnim.modelPath, q.index, token);
+    void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
     const next = action === "inspect" ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
@@ -6263,13 +6288,73 @@ export function createViewTab(els: Els) {
     window.removeEventListener("tf2wb-projectile",(window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile ?? (()=>{}));
     (window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile=onProjectile;
     window.addEventListener("tf2wb-projectile",onProjectile);
-    v.onWeaponExplosion=(actor,position)=>{
+    // (each weapon's burst sound, kept apart from the held weapon's sounds: a rocket fired before switching still bursts with its own)
+    const burstSounds=new Map<number,WeaponSounds>();
+    v.onWeaponExplosion=(actor,position,prof)=>{
       if(actor!==e.actor) return;
-      // its own blast pushes the player (a rocket or sticky jump)
-      const prof=e.held ? profiles.get(e.held.id) : undefined, pr=prof?.projectile;
+      // its own blast pushes the player (a rocket or sticky jump), as the weapon that fired it has it
+      const pr=prof.projectile;
       if(pr && play?.active && (pr.damageRadius ?? 0)>0) play.blast(position,{damage:pr.damage ?? 90,radius:pr.damageRadius ?? 146,rocket:pr.kind==="rocket" || pr.kind==="energy",demo:pr.kind==="grenade" || pr.kind==="sticky" || pr.kind==="cannon"});
       const d=position.distanceTo(v.camera.position);
-      void weaponSounds?.play("explode",Math.max(0,Math.min(1,1-(d-1500)/4500)));
+      const volume=Math.max(0,Math.min(1,1-(d-1500)/4500));
+      let burst=burstSounds.get(prof.itemId);
+      if(!burst && prof.sounds?.explode) { burst=new WeaponSounds({ explode: prof.sounds.explode }); burstSounds.set(prof.itemId,burst); }
+      if(burst) void burst.load().then(()=>burst!.play("explode",volume));
+      // (caught in his own blast: hurt, CTFPlayer::PainSound; a blast's damage reaches him while he is inside its radius)
+      if(pr && play?.active && (pr.damageRadius ?? 0)>0) {
+        const centre=e.actor.offset.clone().add(new THREE.Vector3(0,41,0));
+        if(position.distanceTo(centre)<=(pr.damageRadius ?? 0)) painSound();
+      }
+    };
+    // what the player says, as CTFPlayer::SpeakConceptIfAllowed has it: the talker rules' response to a concept and his criteria (his
+    // class, the held weapon's slot, his team, the contexts his recent lines applied), its scene on his face
+    const speech={ contexts:new Map<string,{value:string;until:number}>(), sceneUntil:0, fireNext:0, painNext:0 };
+    const speechCriteria=(extra:[string,string][]=[]):[string,string][]=>{
+      const now=performance.now();
+      const label=CLASSES.find(([, , g])=>g===gameClassOf(e.cls))?.[0] ?? "";
+      const slot=e.held?.slot ?? "";
+      const mode=slot==="pda" || slot==="pda2" ? "pda" : slot==="building" ? "building" : ["primary","secondary","melee"].includes(slot) ? slot : "";
+      // (the extras first: the first value of a key is the one matched)
+      const out:[string,string][]=[...extra,["playerclass",label],["OnRedTeam",e.team===0 ? "1" : "0"],["disguised","0"],["cloaked","0"],["invulnerable","0"],["playerhealthfrac","1.000"],["healthfrac","1.000"]];
+      if(mode) out.push(["weaponmode",mode]);
+      for(const [k,c] of speech.contexts) if(c.until>now) out.push([k,c.value]);
+      return out;
+    };
+    const speak=async(concept:string,extra:[string,string][]=[]):Promise<number>=>{
+      if(!label()) return 0;
+      const r=await speakConcept(concept,speechCriteria(extra)).catch(()=>null);
+      if(!r || r.kind!=="scene" || !play?.active) return 0;
+      // (ApplyContext "Name:value:seconds")
+      for(const c of r.contexts) { const [k,val,secs]=c.split(":"); if(k) speech.contexts.set(k,{value:val ?? "1",until:performance.now()+(Number(secs) || 0)*1000}); }
+      await playSceneOn(e,r.value,r.duration);
+      return r.duration;
+    };
+    const label=()=>CLASSES.some(([, , g])=>g===gameClassOf(e.cls));
+    /** CTFPlayer::SpeakWeaponFire: the attack expression at most every 5 s (then for as long as it lasts), not over a line being said. */
+    const speakWeaponFire=()=>{
+      const now=performance.now();
+      if(now<speech.fireNext || now<speech.sceneUntil) return;
+      speech.fireNext=now+5000;
+      void speak("TLK_FIREWEAPON").then(d=>{ if(d>0) speech.fireNext=performance.now()+d*1000; });
+    };
+    /** CTFPlayer::PainSound: TLK_PLAYER_PAIN (damagecritical:1, as it is asked), not again until it has been said. */
+    const painSound=()=>{
+      const now=performance.now();
+      if(now<speech.painNext) return;
+      speech.painNext=now+1000;
+      void speak("TLK_PLAYER_PAIN",[["damagecritical","1"]]).then(d=>{ speech.painNext=performance.now()+d*1000; speech.sceneUntil=Math.max(speech.sceneUntil,speech.painNext); });
+    };
+    /** CTFPlayer::DeathSound: the class's death sound for how he died (a blast: its explosion death). */
+    const deathSound=(how:"generic"|"melee"|"explosion")=>{
+      void deathSoundsOf(gameClassOf(e.cls)).then(s=>{ if(s && play?.active) void playSoundEntry(s[how]); });
+    };
+    // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
+    v.onCharacterDown=(actor,how)=>{
+      if(actor===e.actor) return;
+      const other=entities.find(x=>x.actor===actor);
+      if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
+      const at=actor.offset.clone();
+      void deathSoundsOf(gameClassOf(other.cls)).then(s=>{ if(s) void startSoundEntry(s[how],(lvl)=>soundGain(lvl,v.camera.position.distanceTo(at))); });
     };
     let floor=e.actor.offset.y;
     const takeWeapon = (slot: PlaySlot) => {
@@ -6433,7 +6518,10 @@ export function createViewTab(els: Els) {
       slots: () => available,
       heldSlot: () => heldSlotOf(e),
       switchSlot: takeWeapon,
-      onViewmodel: (action) => { if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action); },
+      onViewmodel: (action) => {
+        if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
+        else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }
+      },
       weaponReady: () => {
         if (!weaponReady && settings().playWeaponReports && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon not ready to fire: ${weaponStage}`; els.info.textContent=m; playNotice(m); } }
         return weaponReady;
@@ -6445,8 +6533,8 @@ export function createViewTab(els: Els) {
       },
       isDamaged:()=>v.isDamaged(e.actor),
       onDamage:(action,direction)=>{
-        if(action==="ragdoll")v.selfRagdoll(e.actor,direction,floor);
-        else if(action==="explode")v.selfExplode(e.actor,direction,floor,loadWeaponShell);
+        if(action==="ragdoll") { deathSound("generic"); v.selfRagdoll(e.actor,direction,floor); }
+        else if(action==="explode") { deathSound("explosion"); v.selfExplode(e.actor,direction,floor,loadWeaponShell); }
         else if(action==="resetDamage")v.resetHitReactions();
         else {
           const enabled=!v.damageEnabled,generation=++damageGeneration;pendingDamage=enabled;v.setHitReactions(enabled);
@@ -6455,6 +6543,7 @@ export function createViewTab(els: Els) {
         syncHud();
       },
       onMelee: (direction,profile) => {
+        speakWeaponFire();
         const struck=v.meleeWeapon(e.actor,direction,profile);
         if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
@@ -6473,13 +6562,22 @@ export function createViewTab(els: Els) {
       onWeaponSound: (kind,on) => {
         // (a reload in first person: the viewmodel's own sound events, as the game's client leaves the world reload to the others, but for
         // the weapons that play it themselves: ShouldPlayClientReloadSound, the pistols, the flare guns and the ray guns)
-        if(kind==="reload" && viewer?.firstPersonActor===e.actor && vm.hands) {
+        if(kind==="reload" && (viewer?.firstPersonActor===e.actor ? !!vm.hands : !!(e.held && profiles.get(e.held.id)?.viewmodel?.sequences.reload))) {
           const cls=e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
           if(!/^tf_weapon_(pistol|handgun_scout|flaregun|particle_cannon|raygun|drg_pomson|flaregun_revenge)/.test(cls)) return;
         }
         if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
       },
-      onShot: (direction,charge) => v.fireWeapon(e.actor,direction,charge),
+      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge); speakWeaponFire(); },
+      voiceMenu: (menu) => { void showVoiceMenu(menu); },
+      onVoiceCommand: (menu,item) => {
+        void (voiceMenuList ??= voiceMenus().catch(()=>[])).then(menus=>{
+          const cmd=menus[menu]?.[item];
+          if(!cmd?.concept || !play?.active) return;
+          play.voiceGesture(cmd.activity);
+          void speak(cmd.concept).then(d=>{ speech.sceneUntil=performance.now()+d*1000; });
+        });
+      },
       onHealing: (direction,attack)=>v.healWeapon(e.actor,direction,attack),
       onSecondary: direction => {if(cls==="demoman") v.detonateWeapon(e.actor,direction);},
       onFiring: firing => {
@@ -6566,6 +6664,7 @@ export function createViewTab(els: Els) {
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   function stopPlay(keepView = false) {
+    void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
     const p = play;
@@ -6670,7 +6769,7 @@ export function createViewTab(els: Els) {
     hudGame.classList.toggle("on", gaming);
     hudGame.title = gaming
       ? "Leave play mode (Esc)"
-      : "Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, C follow camera static / behind, 1 ragdoll, 2 explode, 3-6 gestures, 8 reset damage, 9 damage on/off, mouse wheel or Q / E switch weapons";
+      : "Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, C follow camera static / behind, 1 ragdoll, 2 explode, 3-6 gestures, 8 reset damage, 9 damage on/off, mouse wheel or Q switch weapons, E calls for a medic, Z / X (and C once the follow camera has another key) open the voice menus";
     hudGame.disabled = !actor || posing || !actor.playback.clip;
   }
   hudFly.onclick = () => {
@@ -7665,6 +7764,50 @@ export function createViewTab(els: Els) {
 
   /** Counts the lines put on: a line still loading when another is picked is dropped. */
   let voicePick = 0;
+
+  /** Counts the scenes Play mode puts on a face (a later one replaces one still playing). */
+  let playScene = 0;
+  /**
+   * A response's scene on a character in Play mode, as the game's InstancedScriptedScene plays it: its lines spoken and its face moving
+   * from the start, the face let go when it ends.
+   */
+  async function playSceneOn(e: Entity, path: string, duration: number) {
+    if (selected !== e) return;
+    const token = ++playScene;
+    await playVoiceLine({ group: "", scene: path, sound: { name: "", waves: [] }, duration });
+    if (token !== playScene || voiceEntity !== e) return;
+    voiceClock = { time: 0, playing: true, since: performance.now() };
+    e.face?.invalidate();
+    window.setTimeout(() => { if (token === playScene && voiceEntity === e) void playVoiceLine(null); }, (duration + 0.3) * 1000);
+  }
+  /** The voice command menus, read once. */
+  let voiceMenuList: Promise<{ concept: string; label: string; activity: string }[][]> | null = null;
+  /** The voice command menu over the view (as the game's: its items numbered), or none. */
+  async function showVoiceMenu(menu: number | null) {
+    let el = document.getElementById("voiceMenu");
+    if (menu === null) { if (el) el.hidden = true; return; }
+    const menus = await (voiceMenuList ??= voiceMenus().catch(() => []));
+    const items = menus[menu] ?? [];
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "voiceMenu";
+      el.style.cssText = "position:fixed;left:24px;top:50%;transform:translateY(-50%);z-index:9999;padding:10px 14px;border-radius:6px;background:rgba(0,0,0,.75);color:#fff;font:14px/1.6 'TF2 Build',sans-serif;pointer-events:none;min-width:180px";
+      document.body.appendChild(el);
+    }
+    el.replaceChildren(...items.map((it, i) => { const row = document.createElement("div"); row.textContent = `${i + 1}. ${it.label}`; return row; }));
+    const close = document.createElement("div");
+    close.textContent = "0. Cancel";
+    close.style.opacity = "0.7";
+    el.append(close);
+    el.hidden = false;
+  }
+  /** A class's death sounds, by class. */
+  const deathSounds = new Map<string, Promise<{ generic: string; crit: string; melee: string; explosion: string } | null>>();
+  const deathSoundsOf = (cls: string) => {
+    let p = deathSounds.get(cls);
+    if (!p) deathSounds.set(cls, (p = classDeathSounds(cls).catch(() => null)));
+    return p;
+  };
 
   async function playVoiceLine(line: VoiceLine | null): Promise<number> {
     const token = ++voicePick;

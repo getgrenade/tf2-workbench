@@ -275,7 +275,9 @@ export class Viewer {
   freezeHitReactions(){this.reactions?.freeze();}
   /** What bullets, blasts and flames treat as a character: not the props (they have a physics of their own). */
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}
-  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);}return this.reactions;}
+  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);}return this.reactions;}
+  /** A character is killed by a hit reaction: how (a shot, a swing, a blast), for its death sound. */
+  onCharacterDown:(actor:Actor,how:"generic"|"melee"|"explosion")=>void=()=>{};
   private weaponEffectList(){return [...this.weaponEffects.values()].flatMap(e=>e.effect?[e.effect]:[]).concat([...this.storedWeaponEffects.values()].flat());}
   private readonly weaponEffects = new Map<Actor, { effect: WeaponEffects | null }>();
   readonly renderer: THREE.WebGLRenderer;
@@ -1718,7 +1720,7 @@ void main() {
         return hit?.point ?? null;
       },
       arrow:(start,end,direction,model)=>this.reactionSystem().arrowStrike(actor,start,end,direction,model,floor,()=>this.projectileBounds(floor)),
-      explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER));this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
+      explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
       world:()=>this.projectileWorld(),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     },stage);
@@ -1852,7 +1854,7 @@ void main() {
     const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,hull) : null;
     const prop=this.hitReactionsEnabled || this.propSim ? this.propHit(start,end) : null;
     if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
-    if(hit){reactions.ragdoll(hit.actor,direction,0,hit.point);return "flesh";}
+    if(hit){reactions.ragdoll(hit.actor,direction,0,hit.point,"melee");return "flesh";}
     // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound
     if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
     return wall ? "world" : null;
@@ -1925,7 +1927,8 @@ void main() {
     });
   }
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
-  onWeaponExplosion: (actor: Actor, position: THREE.Vector3) => void = () => {};
+  /** A projectile bursts: the character that fired it, where, and the weapon it came from (still in the air after it was put away). */
+  onWeaponExplosion: (actor: Actor, position: THREE.Vector3, profile: WeaponProfile) => void = () => {};
   private readonly healingTargets=new Map<Actor,Actor>();
   healWeapon(actor:Actor,direction:THREE.Vector3,attack:boolean) {
     const effect=this.weaponEffects.get(actor)?.effect,profile=effect?.profile?.healing;

@@ -173,8 +173,10 @@ export class MapSounds {
     let pick = this.current;
     let inRange = false, distance = 0;
     if (pick >= 0 && zones[pick]) {
-      distance = this.toView(zones[pick].origin).distanceTo(p);
-      inRange = reaches(zones[pick], distance);
+      const at = this.toView(zones[pick].origin);
+      distance = at.distanceTo(p);
+      // (still in range only while it sees the listener too: UpdateForPlayer traces from it for the one playing as well)
+      inRange = reaches(zones[pick], distance) && !this.blocked(at, p);
     }
     zones.forEach((z, i) => {
       if (i === pick) return;

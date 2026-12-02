@@ -243,8 +243,11 @@ export class HitReactions {
     if(!this.bloodSink){this.bloodSink=this.createPool();this.scene.add(this.bloodSink.group);if(this.frozen)this.bloodSink.freeze();}
     this.bloodSink.emit(position,direction,this.camera);
   }
-  ragdoll(actor:Actor,direction:THREE.Vector3,floor:number,hitPosition?:THREE.Vector3){
+  /** A character goes down (CTFPlayer::DeathSound picks its sound by how): ragdolled by a shot or a swing, or burst by a blast. */
+  onDown:((actor:Actor,how:"generic"|"melee"|"explosion")=>void)|null=null;
+  ragdoll(actor:Actor,direction:THREE.Vector3,floor:number,hitPosition?:THREE.Vector3,how:"generic"|"melee"="generic"){
     if(!this.enabled || this.has(actor) || !actor.particleModel)return;
+    this.onDown?.(actor,how);
     const {entry,root}=this.begin(actor,floor),bones=actor.particleModel.bones;
     const frames=bones.map((_,i)=>root.clone().multiply(actor.particleBoneFrame(i)!)),velocity=direction.clone().normalize().multiplyScalar(180).add(new THREE.Vector3(0,0,70));
     if(hitPosition)this.blood(hitPosition.clone(),direction);
@@ -295,6 +298,7 @@ export class HitReactions {
   }
   private async gib(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader,blood=true){
     const path=actor.particleModel?.path;if(!path)return;
+    this.onDown?.(actor,"explosion");
     const {entry,root}=this.begin(actor,floor);
     if(blood)this.blood(this.blastHull(actor).getCenter(new THREE.Vector3()),direction);
     const model=actor.particleModel!,boneFrames=model.bones.map((_,i)=>root.clone().multiply(actor.particleBoneFrame(i)!));
@@ -332,7 +336,7 @@ export class HitReactions {
       entry.hidden=true;actor.setReactionHidden(true);this.stuck?.clearActor(actor);
       for(const piece of pieces){const wrapper=new THREE.Group();wrapper.matrixAutoUpdate=false;wrapper.matrix.copy(SOURCE_TO_VIEWER);wrapper.add(piece.group);this.scene.add(wrapper);piece.group.userData.wrapper=wrapper;}
       this.trimGibs();
-    }catch(error){if(this.entries.get(actor)===entry){this.remove(actor);this.ragdoll(actor,direction,floor);}throw error;}
+    }catch(error){if(this.entries.get(actor)===entry){this.remove(actor);const down=this.onDown;this.onDown=null;this.ragdoll(actor,direction,floor);this.onDown=down;}throw error;}
   }
   step(dt:number,camera?:THREE.Camera){
     if(camera)this.camera=camera;

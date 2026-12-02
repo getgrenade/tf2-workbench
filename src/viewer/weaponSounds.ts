@@ -24,7 +24,11 @@ export class WeaponSounds {
   }
 
   /** Reads its sound script entries and their waves (before the first shot, so it is not late). */
-  async load() {
+  private loading: Promise<void> | null = null;
+  load(): Promise<void> {
+    return (this.loading ??= this.read());
+  }
+  private async read() {
     const names = [...new Set(Object.values(this.sounds))];
     if (!names.length) return;
     this.entries = await soundEntries(names).catch(() => ({}));
@@ -60,6 +64,8 @@ export class WeaponSounds {
       try { this.weaponChannel?.stop(); } catch { /* ended */ }
       this.weaponChannel = source;
     }
+    this.oneShots.add(source);
+    source.onended = () => { this.oneShots.delete(source); };
     source.start();
   }
 
@@ -128,10 +134,18 @@ export class WeaponSounds {
     for (const key of [...this.loops.keys()]) void this.loop("", false, { key });
   }
 
+  /** The one-shot sounds still playing (a rocket's flight or burst, a reload's last clatter). */
+  private readonly oneShots = new Set<AudioBufferSourceNode>();
+
+  /**
+   * The weapon put away: its loops stop (the engine stops a weapon's looping sounds with it), but what it already set off plays on: a
+   * rocket in the air still bursts where it lands, as the sound is the projectile's or the world's, not the weapon's.
+   */
   dispose() {
     this.stopLoops();
     this.disposed = true;
-    this.out.disconnect();
+    if (!this.oneShots.size) { this.out.disconnect(); return; }
+    for (const s of this.oneShots) s.addEventListener("ended", () => { if (!this.oneShots.size) this.out.disconnect(); });
   }
 }
 
