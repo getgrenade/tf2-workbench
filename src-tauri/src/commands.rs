@@ -409,6 +409,24 @@ fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
     canon(a) == canon(b)
 }
 
+/// What a content source is (see ContentSourceDto::kind): `custom`, `sfm`, `gmod`, `game`, `added`, or `tf2` (anything else the game's
+/// folder brings by itself: read like the game's own files).
+fn source_kind(m: &source_formats::vpk::CustomInfo, tf: Option<&std::path::Path>) -> &'static str {
+    if m.name.starts_with(GMOD_LABEL) { return "gmod"; }
+    if m.game { return "game"; }
+    if m.name.starts_with("Source Filmmaker") { return "sfm"; }
+    let lower = |p: &std::path::Path| plain_path(p).to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    if let Some(custom) = tf.map(|t| lower(&t.join("custom"))) {
+        let root = lower(&std::fs::canonicalize(&m.root).unwrap_or_else(|_| m.root.clone()));
+        let custom_canon = tf.and_then(|t| std::fs::canonicalize(t.join("custom")).ok()).map(|p| lower(&p)).unwrap_or_else(|| custom.clone());
+        if root.starts_with(&custom) || root.starts_with(&custom_canon) { return "custom"; }
+    }
+    if !m.auto { return "added"; }
+    "tf2"
+}
+/// Whether a source starts off: everything found besides Team Fortress 2's own (the custom folder's addons, the other games' content).
+fn off_by_default(kind: &str) -> bool { matches!(kind, "custom" | "sfm" | "gmod" | "game") }
+
 /// Every content source found the last time the content was mounted, on or off (the list shows the ones switched off too).
 static FOUND_CONTENT: std::sync::Mutex<Vec<source_formats::vpk::CustomInfo>> = std::sync::Mutex::new(Vec::new());
 
@@ -417,8 +435,9 @@ static FOUND_CONTENT: std::sync::Mutex<Vec<source_formats::vpk::CustomInfo>> = s
 fn apply_disabled_content(app: &tauri::AppHandle, vpk: &source_formats::VpkSet) {
     let found = vpk.custom_mounts();
     let (on, off) = (enabled_content(app), disabled_content(app));
+    let tf = vpk.game_root().map(|p| p.to_path_buf());
     for m in &found {
-        let enabled = if m.auto { on.iter().any(|p| same_path(p, &m.root)) } else { !off.iter().any(|p| same_path(p, &m.root)) };
+        let enabled = if off_by_default(source_kind(m, tf.as_deref())) { on.iter().any(|p| same_path(p, &m.root)) } else { !off.iter().any(|p| same_path(p, &m.root)) };
         if !enabled { vpk.forget_custom(&m.root); }
     }
     if let Ok(mut list) = FOUND_CONTENT.lock() {
@@ -540,7 +559,7 @@ pub async fn add_custom_content(app: tauri::AppHandle, state: State<'_, AppState
 pub struct ContentSourceDto {
     name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool,
     /// What it is: `custom` (TF2's tf/custom folder), `sfm` (Source Filmmaker's workshop), `gmod` (Garry's Mod), `game` (another Source
-    /// game), `added` (a folder you added), `found` (anything else found by itself).
+    /// game), `added` (a folder you added), `tf2` (anything else of Team Fortress 2's own folder: on like the game's files).
     kind: String,
     /// The Steam app it comes from, for its icon (TF2 for tf/custom, Garry's Mod, Source Filmmaker, the game).
     #[serde(rename = "appId")]
@@ -553,19 +572,18 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
     let vpk = state.vpk()?;
     let tf = vpk.game_root().map(|p| p.to_path_buf());
     let games = tf.as_deref().map(source_formats::steam::source_games).unwrap_or_default();
-    let custom_dir = tf.as_ref().map(|t| t.join("custom"));
     // (what a source is and the app it comes from)
     let kind_of = |c: &CustomDto| -> (String, Option<u32>) {
         let root = PathBuf::from(&c.root);
-        if c.game {
-            let app = games.iter().find(|g| same_path(&g.dir, &root)).and_then(|g| tf.as_deref().and_then(|t| source_formats::steam::app_id_of_install(t, &g.install)));
-            return if c.name.starts_with(GMOD_LABEL) { ("gmod".into(), app.or(Some(4000))) } else { ("game".into(), app) };
-        }
-        if c.name.starts_with(GMOD_LABEL) { return ("gmod".into(), Some(4000)); }
-        if c.name.starts_with("Source Filmmaker") { return ("sfm".into(), Some(1840)); }
-        if custom_dir.as_ref().is_some_and(|d| root.starts_with(plain_path(d)) || root.starts_with(d)) { return ("custom".into(), Some(440)); }
-        if !c.auto { return ("added".into(), None); }
-        ("found".into(), None)
+        let info = source_formats::vpk::CustomInfo { name: c.name.clone(), root: root.clone(), auto: c.auto, files: c.files, models: c.models, game: c.game };
+        let kind = source_kind(&info, tf.as_deref());
+        let app = match kind {
+            "game" | "gmod" => games.iter().find(|g| same_path(&g.dir, &root)).and_then(|g| tf.as_deref().and_then(|t| source_formats::steam::app_id_of_install(t, &g.install))).or(if kind == "gmod" { Some(4000) } else { None }),
+            "sfm" => Some(1840),
+            "custom" | "tf2" => Some(440),
+            _ => None,
+        };
+        (kind.to_string(), app)
     };
     let dto = |c: CustomDto, enabled: bool| { let (kind, app_id) = kind_of(&c); ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled, kind, app_id } };
     let mut out: Vec<ContentSourceDto> = vpk.custom_mounts().into_iter().map(custom_dto).map(|c| dto(c, true)).collect();
@@ -579,7 +597,7 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
         let text = plain_path(&root).to_string_lossy().into_owned();
         if out.iter().any(|c| c.root == text) { continue; }
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| text.clone());
-        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false, kind: "found".into(), app_id: None });
+        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false, kind: "tf2".into(), app_id: Some(440) });
     }
     Ok(out)
 }
@@ -589,8 +607,9 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
 pub async fn set_content_enabled(app: tauri::AppHandle, state: State<'_, AppState>, root: String, enabled: bool) -> Result<(), String> {
     let path = PathBuf::from(&root);
     // (one found by itself is on while listed as switched on; a folder the user added is on unless listed as switched off)
-    let auto = FOUND_CONTENT.lock().map(|l| l.iter().find(|m| same_path(&m.root, &path)).map(|m| m.auto)).ok().flatten()
-        .or_else(|| state.vpk().ok().and_then(|v| v.custom_mounts().into_iter().find(|m| same_path(&m.root, &path)).map(|m| m.auto)))
+    let tf = state.vpk().ok().and_then(|v| v.game_root().map(|p| p.to_path_buf()));
+    let auto = FOUND_CONTENT.lock().map(|l| l.iter().find(|m| same_path(&m.root, &path)).map(|m| off_by_default(source_kind(m, tf.as_deref())))).ok().flatten()
+        .or_else(|| state.vpk().ok().and_then(|v| v.custom_mounts().into_iter().find(|m| same_path(&m.root, &path)).map(|m| off_by_default(source_kind(&m, tf.as_deref())))))
         .unwrap_or(true);
     if auto {
         let mut list = enabled_content(&app);

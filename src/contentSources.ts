@@ -8,9 +8,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { addCustomContent, clearContentCache, contentCacheInfo, listContentSources, removeCustomContent, revealFile, setContentEnabled, steamAppIcon, type ContentSource } from "./api";
 
 const KIND_LABELS: Record<ContentSource["kind"], string> = {
-  custom: "TF2 custom folder", sfm: "Source Filmmaker workshop", gmod: "Garry's Mod", game: "Source games", added: "Added by you", found: "Found by itself",
+  tf2: "Team Fortress 2", custom: "TF2 custom folder", sfm: "Source Filmmaker workshop", gmod: "Garry's Mod", game: "Source games", added: "Added by you",
 };
-const kindOf = (s: ContentSource) => KIND_LABELS[s.kind] ?? (s.auto ? "Found by itself" : "Added by you");
+const kindOf = (s: ContentSource) => KIND_LABELS[s.kind] ?? (s.auto ? "Team Fortress 2" : "Added by you");
 
 /** The groups folded away (by their label), kept for the next time (a filter shows them all unfolded). */
 const COLLAPSED_KEY = "tf2workbench.contentSourcesCollapsed";
@@ -45,7 +45,7 @@ const announce = () => window.dispatchEvent(new Event(CONTENT_CHANGED));
 export function buildContentSources(changed: () => void = () => {}): HTMLElement {
   const overlay = document.createElement("div");
   overlay.className = "contentSources contentSourcesEmbedded";
-  overlay.innerHTML = `<div class="csHead"><span class="dim">What the program reads besides Team Fortress 2's own files. Everything here is off until you switch it on: tf/custom's addons, Source Filmmaker's and Garry's Mod's downloads, the other Source games installed. A folder you add is on.</span></div>
+  overlay.innerHTML = `<div class="csHead"><span class="dim">What the program reads besides Team Fortress 2's own files. TF2's own is on; everything else is off until you switch it on: tf/custom's addons, Source Filmmaker's and Garry's Mod's downloads, the other Source games installed. A folder you add is on.</span></div>
   <div class="csBar"><input class="text csSearch" placeholder="Filter…" spellcheck="false" /><button class="csAdd" title="Add a folder of loose files with models and materials in it">+ Folder</button></div>
   <div class="csList"></div>
   <div class="csCache"></div>`;

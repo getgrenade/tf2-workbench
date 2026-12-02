@@ -288,8 +288,8 @@ export const removeCustomContent = (root: string) => invoke<void>("remove_custom
 /** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
 export interface ContentSource {
   name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean;
-  /** custom (TF2's tf/custom), sfm, gmod, game (another Source game), added (by you), found (anything else found by itself). */
-  kind: "custom" | "sfm" | "gmod" | "game" | "added" | "found";
+  /** custom (TF2's tf/custom), sfm, gmod, game (another Source game), added (by you), tf2 (the rest of TF2's own folder: on like the game). */
+  kind: "custom" | "sfm" | "gmod" | "game" | "added" | "tf2";
   /** The Steam app it comes from (its icon). */
   appId?: number | null;
 }
