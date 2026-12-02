@@ -625,7 +625,7 @@ export function createViewTab(els: Els) {
   let pyrolandOn = false;
   /** The maps the game makes Pyroland of (cfg/mtp.cfg), once read. */
   let pyrolandMapList: Set<string> | null = null;
-  void pyrolandMaps().then((list) => { pyrolandMapList = new Set(list); applyMapSettings(); }).catch(() => { pyrolandMapList = new Set(); });
+  void pyrolandMaps().then((list) => { pyrolandMapList = new Set(list); applyMapSettings(); mapPanel.refresh(); }).catch((err) => { console.warn("Pyroland maps", err); pyrolandMapList = new Set(); });
   const pyrolandSupported = (name: string) => !!pyrolandMapList?.has(name.toLowerCase().replace(/\.bsp$/, "").split("/").pop() ?? "");
   let skyToken = 0;
   // the cubemap the shiny materials reflect (null: their own)

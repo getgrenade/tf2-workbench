@@ -252,7 +252,9 @@ pub async fn load_pyroland_material(state: State<'_, AppState>, path: String) ->
 #[tauri::command]
 pub fn pyroland_maps(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let vpk = state.vpk()?;
-    let Ok(bytes) = vpk.read("cfg/mtp.cfg") else { return Ok(Vec::new()) };
+    // (a loose file of the game's own folder, tf/cfg: the archives' search does not index cfg/)
+    let on_disk = vpk.game_root().and_then(|root| std::fs::read(root.join("cfg").join("mtp.cfg")).ok());
+    let Some(bytes) = on_disk.or_else(|| vpk.read("cfg/mtp.cfg").ok()) else { return Err("cfg/mtp.cfg not found in the game folder".into()) };
     let nodes = source_formats::kv::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())?;
     let list = nodes.first().and_then(source_formats::kv::Node::block).unwrap_or(&[]);
     Ok(list.iter().filter(|n| n.as_str().is_some_and(|v| v.trim() != "0")).map(|n| n.key.to_ascii_lowercase().trim_end_matches(".bsp").to_string()).collect())
