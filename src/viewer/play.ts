@@ -255,6 +255,20 @@ export class PlayController {
   get primaryHeld(): boolean { return this.primaryDown; }
   private secondaryDown = false;
   private scoped = false;
+  /** When the scope went up, or the last scoped shot was fired (performance.now() ms): the sniper rifle's charge counts from then. */
+  private scopedAt = 0;
+  /**
+   * A sniper rifle's shot (CTFSniperRifle): its charge, TF_WEAPON_SNIPERRIFLE_CHARGE_PER_SEC (50) a second while zoomed, up to 150, the
+   * shot doing at least 50; a headshot crits once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME (0.2 s). The charge starts again.
+   */
+  /** The held weapon's profile (null: none, or not loaded). */
+  heldProfile() { return this.weapon?.profile ?? null; }
+  sniperShot(): { damage: number; headshots: boolean } {
+    if (!this.scoped) return { damage: 50, headshots: false };
+    const seconds = (performance.now() - this.scopedAt) / 1000;
+    this.scopedAt = performance.now();
+    return { damage: Math.min(150, 50 * seconds), headshots: seconds >= 0.2 };
+  }
   private spin: "idle" | "starting" | "ready" = "idle";
   private spinTime = 0;
   private barrelVelocity = 0;
@@ -589,7 +603,7 @@ export class PlayController {
     } }
     if (flags & 2) { this.primaryDown = false; this.host.onFiring?.(false); }
     if (flags & 4) {
-      if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.fight = null; }
+      if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.scopedAt = performance.now(); this.fight = null; }
       if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.airblast();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
       this.secondaryDown = true;
     }

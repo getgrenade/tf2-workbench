@@ -38,6 +38,7 @@ export class ArticulatedRagdoll {
   /** A body held where an arrow nailed it to a wall (StickRagdollNowTF freezes the bone it hit); the rest hangs from it. */
   private pinned:{body:Body;at:T.Vector3;q:T.Quaternion}|null=null;
   /** Called with the point where the body lands on the floor, at most every 0.1 s (the game throttles a prop's touches the same way); gibs use it to splash blood. */
+  private readonly riseBefore:number[]=[];private readonly floorPush:number[]=[];
   onImpact:((point:T.Vector3)=>void)|null=null;
   private touching=false;private bodyTouch:boolean[]=[];private impactAt=-Infinity;
   constructor(private model:ModelData,initial:T.Matrix4[],physics:ModelPhysics,velocity:T.Vector3,private floor:number,angular=new T.Vector3()) {
@@ -181,6 +182,19 @@ export class ArticulatedRagdoll {
     this.pinned={body,at:position.clone().add(body.center.clone().applyQuaternion(body.q)),q:body.q.clone()};
     this.sleeping=false;this.quiet=0;this.age=Math.min(this.age,8);return true;
   }
+  /**
+   * The damage force on the ragdoll (C_TFRagdoll: the player's m_vecTotalBulletForce, ragdollparams_t's forceVector on the force bone): an
+   * impulse (kg·in/s, as VPhysics takes it) on the body of `bone` (or the nearest above it). The whole body takes its momentum and the struck
+   * part leads, the joints passing it on as they would.
+   */
+  push(bone:number,force:T.Vector3){
+    let at=bone;while(at>=0 && !this.bodies.some(b=>b.bone===at))at=this.model.bones[at]?.parent ?? -1;
+    const body=this.bodies.find(b=>b.bone===at) ?? this.bodies[0];if(!body)return;
+    const total=this.bodies.reduce((m,b)=>m+b.mass,0);
+    for(const b of this.bodies)b.v.addScaledVector(force,1/total);
+    body.v.addScaledVector(force,Math.min(1/body.mass,2/total));
+    this.sleeping=false;this.quiet=0;
+  }
   private hold(){const pin=this.pinned;if(pin){pin.body.p.copy(pin.at);pin.body.q.copy(pin.q);pin.body.v.set(0,0,0);pin.body.w.set(0,0,0);}}
   step(dt:number,passes=SOLVER_PASSES){if(this.sleeping)return false;this.remainder+=Math.min(MAX_STEPS_PER_FRAME*H+1e-6,Math.max(0,dt));while(this.remainder>=H-1e-9){this.remainder-=H;this.age+=H;
     if(this.bodies.length===1 && !this.joints.length){
@@ -188,18 +202,20 @@ export class ArticulatedRagdoll {
       this.quiet=b.v.length()<3 && b.w.length()*b.half.length()<3?this.quiet+H:0;
       if(this.quiet>.75 || this.age>=20){this.sleeping=true;this.remainder=0;break;}continue;
     }
-    for(let i=0;i<this.bodies.length;i++){this.previousP[i].copy(this.bodies[i].p);this.previousQ[i].copy(this.bodies[i].q);}
+    for(let i=0;i<this.bodies.length;i++){this.previousP[i].copy(this.bodies[i].p);this.previousQ[i].copy(this.bodies[i].q);this.riseBefore[i]=Math.max(0,this.bodies[i].v.z);this.floorPush[i]=0;}
     for(const b of this.bodies){b.v.z-=800*H;b.p.addScaledVector(b.v,H);turn(b,va.copy(b.w).multiplyScalar(H));}
     this.hold();
     for(let pass=0;pass<passes;pass++){
       for(const j of this.joints){this.limit(j);this.anchor(j);}
       for(const [a,b] of this.pairs)this.contact(a,b);
       for(const b of this.bodies){let lowestZ=Infinity;for(const corner of b.corners){const r=va.copy(corner).applyQuaternion(b.q);if(r.z<lowestZ){lowestZ=r.z;vb.copy(r);}}
-        const penetration=this.floor-b.p.z-lowestZ;if(penetration>0){b.p.z+=penetration;turn(b,vc.copy(vb).cross(vd.set(0,0,penetration)).multiplyScalar(.2/Math.max(4,b.half.lengthSq())));}
+        const penetration=this.floor-b.p.z-lowestZ;if(penetration>0){b.p.z+=penetration;this.floorPush[this.bodies.indexOf(b)]+=penetration;turn(b,vc.copy(vb).cross(vd.set(0,0,penetration)).multiplyScalar(.2/Math.max(4,b.half.lengthSq())));}
       }
       this.hold();
     }
-    let speed=0;this.bodies.forEach((b,i)=>{b.v.copy(b.p).sub(this.previousP[i]).divideScalar(H).multiplyScalar(.985);const dq=qa.copy(b.q).multiply(qb.copy(this.previousQ[i]).invert());if(dq.w<0)dq.set(-dq.x,-dq.y,-dq.z,-dq.w);const angle=2*Math.acos(T.MathUtils.clamp(dq.w,-1,1)),axis=va.set(dq.x,dq.y,dq.z);b.w.copy(axis.lengthSq()>1e-10?axis.normalize().multiplyScalar(Math.min(12,angle/H)*.92):vb.set(0,0,0));
+    let speed=0;this.bodies.forEach((b,i)=>{b.v.copy(b.p).sub(this.previousP[i]).divideScalar(H).multiplyScalar(.985);
+      // (the floor stops a body: it does not throw it up; being lifted out of it is not speed it keeps, VPhysics' contacts are not springs)
+      if(this.floorPush[i]>0)b.v.z=Math.min(b.v.z,this.riseBefore[i]);const dq=qa.copy(b.q).multiply(qb.copy(this.previousQ[i]).invert());if(dq.w<0)dq.set(-dq.x,-dq.y,-dq.z,-dq.w);const angle=2*Math.acos(T.MathUtils.clamp(dq.w,-1,1)),axis=va.set(dq.x,dq.y,dq.z);b.w.copy(axis.lengthSq()>1e-10?axis.normalize().multiplyScalar(Math.min(12,angle/H)*.92):vb.set(0,0,0));
       let lowest=Infinity;for(const c of b.corners){const z=va.copy(c).applyQuaternion(b.q).z;if(z<lowest){lowest=z;vc.copy(va);}}
       const ground=b.p.z+lowest<this.floor+.2;
       if(ground!==!!this.bodyTouch[i]){this.bodyTouch[i]=ground;if(ground)this.impact(vd.copy(b.p).add(vc));}

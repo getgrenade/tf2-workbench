@@ -41,6 +41,7 @@ fn main() {
             commands::list_custom_effects,
             commands::import_effect_zip,
             commands::remove_custom_effect,
+            commands::max_health,
             commands::get_weapon_profile,
             commands::particle_system_file,
             native_particles::native_particle_start,

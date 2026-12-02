@@ -141,8 +141,12 @@ export interface ViewmodelInfo {
   ball?: { model: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "throw" | "grab", string>>; recharge: number } | null;
 }
 
+/** What a hit of a weapon does (see the Rust side's `hurt`): its damage per bullet and how the distance changes it. */
+export interface HurtInfo { kind: "bullet" | "melee" | "blast" | "flame" | "sniper" | "arrow" | "none"; damage: number; bullets: number; distanceMod: boolean; noClose: boolean; variance: "" | "rocket" | "pipe" | "scatter"; sniper: boolean }
+
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
+  hurt?: HurtInfo;
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
   sounds?: Record<string, string>;
   itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
@@ -168,6 +172,8 @@ export interface WeaponProfile {
   projectile?: ProjectileProfile | null;
   muzzle: string; brass: string; ejectTimes: number[]; continuous: boolean;
 }
+/** A character's most health in the game (its class's, with what its items add or take away). */
+export const maxHealth = (className: string, items: number[]) => invoke<number>("max_health", { class: className, items });
 export const getWeaponProfile = (itemId: number, className: string, team: number) =>
   invoke<WeaponProfile>("get_weapon_profile", { itemId, class: className, team });
 export const particleSystemFile = (system: string) => invoke<string>("particle_system_file", { system });

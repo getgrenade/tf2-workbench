@@ -12,6 +12,7 @@ import {BloodPool,prepareBlood,type BloodSink} from "./particles/blood";
 import {BloodDecals,type DecalSink} from "./particles/decals";
 import {ArticulatedRagdoll,SOLVER_PASSES} from "./ragdollPhysics";
 import {StuckArrows,arrowSpot,boltPlacement,pinPosition,transformedBox,wallAlong} from "./stuckArrows";
+import {BULLET_FORCE,FORCE_CLAMP} from "./damage";
 const TO_SOURCE=SOURCE_TO_VIEWER.clone().invert();
 export function segmentHit(start:THREE.Vector3,end:THREE.Vector3,boxes:THREE.Box3[]):{point:THREE.Vector3;index:number}|null {
   const delta=end.clone().sub(start),length=delta.length();if(length<1e-8)return null;
@@ -143,8 +144,11 @@ export class HitReactions {
   freeze(){this.frozen=true;this.bloodSink?.freeze();}
   reset(){for(const actor of [...this.entries.keys()])this.remove(actor);this.bloodSink?.dispose();this.bloodSink=null;this.decalSink?.dispose();this.decalSink=null;this.stuck?.dispose();this.stuck=null;this.frozen=false;}
   remove(actor:Actor){const e=this.entries.get(actor);if(!e)return;this.entries.delete(actor);this.stuck?.clearActor(actor);actor.setReactionHidden(false);actor.endLive();actor.setClip(e.clip);actor.playback.time=e.time;actor.playback.playing=e.playing;actor.poseBones();for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}}
+  /** The floor under a character where it stands (Source z), for its ragdoll and gibs to land on; null: the floor the caller gave. */
+  groundOf:((actor:Actor)=>number|null)|null=null;
   private begin(actor:Actor,floor:number){
     const root=TO_SOURCE.clone().multiply(actor.particleRootFrame());
+    floor=this.groundOf?.(actor) ?? floor;
     const entry:Reaction={actor,clip:actor.playback.clip,time:actor.playback.time,playing:actor.playback.playing,hidden:false,rootInverse:root.clone().invert(),pieces:[],savedPose:actor.snapshotCustomPose(),floor};
     this.entries.set(actor,entry);actor.playback.playing=false;return {entry,root};
   }
@@ -207,6 +211,8 @@ export class HitReactions {
     }
     return out;
   }
+  /** The group of a character's hitbox (1: the head, HITGROUP_HEAD), for a headshot. */
+  hitGroup(actor:Actor,box:number){return box>=0?this.collisionModels.get(actor.particleModel?.path ?? "")?.hitboxes[box]?.group ?? 0:0;}
   private arrows(){
     if(!this.stuck){this.stuck=new StuckArrows();this.scene.add(this.stuck.group);}
     return this.stuck;
@@ -217,7 +223,8 @@ export class HitReactions {
    * pins the ragdoll there with the bolt left in the wall. `model` is the flying arrow (copied); `world` gives the scene bounds.
    * Returns the point of impact, or null when the segment hits nobody.
    */
-  arrowStrike(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D,floor:number,world:()=>THREE.Box3){
+  arrowStrike(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D,floor:number,world:()=>THREE.Box3,
+    kills:(hit:{actor:Actor;point:THREE.Vector3;bone:number;box:number})=>boolean=()=>true){
     const hit=this.trace(owner,start,end);if(!hit)return null;
     if(!this.enabled)return hit.point;
     const {actor,bone}=hit,box=bone>=0?this.collisionModels.get(actor.particleModel?.path ?? "")?.hitboxes[hit.box]:undefined;
@@ -225,7 +232,9 @@ export class HitReactions {
     const dir=direction.clone().normalize();
     let spot=hit.point;
     if(box&&boneMatrix){const aabb=transformedBox(boneMatrix,box.min,box.max);spot=arrowSpot(aabb.min,aabb.max);}
-    this.ragdoll(actor,dir,floor,hit.point);
+    // (one it does not kill keeps the arrow in him: CTFProjectile_Arrow sticks it to the bone it struck)
+    if(!kills(hit)){this.bleed(hit.point,dir);if(box)this.arrows().attach(model.clone(),actor,box.bone,new THREE.Matrix4().compose(spot,model.quaternion,new THREE.Vector3(1,1,1)));return hit.point;}
+    if(!this.has(actor))this.ragdoll(actor,dir,floor,hit.point,"generic",undefined,hit.bone);
     if(!this.has(actor))return hit.point;
     const arrow=model.clone();
     const placed=new THREE.Matrix4().compose(spot,model.quaternion,new THREE.Vector3(1,1,1));
@@ -245,15 +254,26 @@ export class HitReactions {
   }
   /** A character goes down (CTFPlayer::DeathSound picks its sound by how): ragdolled by a shot or a swing, or burst by a blast. */
   onDown:((actor:Actor,how:"generic"|"melee"|"explosion")=>void)|null=null;
-  ragdoll(actor:Actor,direction:THREE.Vector3,floor:number,hitPosition?:THREE.Vector3,how:"generic"|"melee"="generic"){
+  /**
+   * A character dies and goes limp (C_TFRagdoll::CreateTFRagdoll): its ragdoll starts from the pose it was in, still (it stood; the game gives
+   * it the player's own velocity), under the damage force of what killed it, `force` (kg·in/s; a bullet's 2400 along `direction` when not
+   * given) on the body of the bone it struck (`bone`, the force bone; -1: the pelvis), each axis clamped to ±15000 as the player keeps it.
+   */
+  ragdoll(actor:Actor,direction:THREE.Vector3,floor:number,hitPosition?:THREE.Vector3,how:"generic"|"melee"="generic",force?:THREE.Vector3,bone=-1){
     if(!this.enabled || this.has(actor) || !actor.particleModel)return;
     this.onDown?.(actor,how);
     const {entry,root}=this.begin(actor,floor),bones=actor.particleModel.bones;
-    const frames=bones.map((_,i)=>root.clone().multiply(actor.particleBoneFrame(i)!)),velocity=direction.clone().normalize().multiplyScalar(180).add(new THREE.Vector3(0,0,70));
+    floor=entry.floor;
+    const frames=bones.map((_,i)=>root.clone().multiply(actor.particleBoneFrame(i)!));
+    const push=(force ?? direction.clone().normalize().multiplyScalar(BULLET_FORCE)).clone().clampScalar(-FORCE_CLAMP,FORCE_CLAMP);
     if(hitPosition)this.blood(hitPosition.clone(),direction);
     const physics=this.physics.get(actor.particleModel.path);
-    entry.ragdoll=physics?.solids.length?new ArticulatedRagdoll(actor.particleModel,frames,physics,velocity,floor):new SkeletonRagdoll(frames,bones.map(b=>b.parent),velocity,floor,bones.map(b=>b.name));
+    if(physics?.solids.length){const ragdoll=new ArticulatedRagdoll(actor.particleModel,frames,physics,new THREE.Vector3(),floor);ragdoll.push(bone>=0?bone:0,push);entry.ragdoll=ragdoll;}
+    // (no physics: the whole body takes the push, as a character of about 100 kg)
+    else entry.ragdoll=new SkeletonRagdoll(frames,bones.map(b=>b.parent),push.divideScalar(100),floor,bones.map(b=>b.name));
   }
+  /** A hit that does not kill: the blood where it struck (the game's blood impact, TraceBleed). */
+  bleed(point:THREE.Vector3,direction:THREE.Vector3){if(this.enabled && !this.frozen)this.blood(point.clone(),direction);}
   explodeActor(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader){
     if(!this.enabled || this.has(actor))return;
     void this.gib(actor,direction,floor,load).catch(error=>console.error("Could not explode character",error));
@@ -285,21 +305,30 @@ export class HitReactions {
   }
   /** Blood bursts of one explosion: the nearest victims only, so a crowd does not flood the particle systems. */
   static readonly BLOOD_PER_EXPLOSION=8;
-  explosion(owner:Actor,position:THREE.Vector3,radius:number,floor:number,load:ShellLoader){
-    if(!this.enabled || radius<=0)return;
-    const victims:{actor:Actor;direction:THREE.Vector3;distance:number}[]=[];
+  /**
+   * Who a blast reaches (RadiusDamage: the characters whose hull is within its radius), the nearest first, each with how far it is for the
+   * damage (CTFRadiusDamageInfo::ApplyToEntity: the nearer of its feet and its middle) and the way from the blast to its middle.
+   */
+  blastVictims(owner:Actor,position:THREE.Vector3,radius:number){
+    const victims:{actor:Actor;direction:THREE.Vector3;distance:number;centre:THREE.Vector3}[]=[];
+    if(!this.enabled || radius<=0)return victims;
     for(const actor of this.actors())if(actor!==owner && !this.has(actor)) {
-      const box=this.blastHull(actor),distance=box.distanceToPoint(position);
-      if(distance>radius)continue;
-      victims.push({actor,direction:box.getCenter(new THREE.Vector3()).sub(position).normalize(),distance});
+      const box=this.blastHull(actor);
+      if(box.distanceToPoint(position)>radius)continue;
+      const centre=box.getCenter(new THREE.Vector3()),feet=new THREE.Vector3(centre.x,centre.y,box.min.z);
+      victims.push({actor,direction:centre.clone().sub(position).normalize(),distance:Math.min(position.distanceTo(centre),position.distanceTo(feet)),centre});
     }
-    victims.sort((x,y)=>x.distance-y.distance);
-    victims.forEach(({actor,direction},i)=>void this.gib(actor,direction,floor,load,i<HitReactions.BLOOD_PER_EXPLOSION).catch(error=>console.error("Could not load player gibs",error)));
+    return victims.sort((x,y)=>x.distance-y.distance);
+  }
+  /** A character burst by a blast that killed it (CTFPlayer::ShouldGib); `blood` false past the first few of one explosion. */
+  burst(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader,blood=true){
+    if(!this.enabled || this.has(actor))return;
+    void this.gib(actor,direction,floor,load,blood).catch(error=>console.error("Could not load player gibs",error));
   }
   private async gib(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader,blood=true){
     const path=actor.particleModel?.path;if(!path)return;
     this.onDown?.(actor,"explosion");
-    const {entry,root}=this.begin(actor,floor);
+    const {entry,root}=this.begin(actor,floor);floor=entry.floor;
     if(blood)this.blood(this.blastHull(actor).getCenter(new THREE.Vector3()),direction);
     const model=actor.particleModel!,boneFrames=model.bones.map((_,i)=>root.clone().multiply(actor.particleBoneFrame(i)!));
     try {
