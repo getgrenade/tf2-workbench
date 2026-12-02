@@ -78,6 +78,9 @@ pub struct Item {
     pub class_slots: BTreeMap<String, String>,
     /// Model used by every class unless `per_class` has an entry.
     pub model: Option<String>,
+    /// The first-person model when it is not the third-person one: model_player for a weapon that has a model_world (the Hot Hand's
+    /// c_slapping_glove on the arms, w_slapping_glove on the character).
+    pub vm_model: Option<String>,
     pub per_class: BTreeMap<String, String>,
     pub image: Option<String>,
     /// `visuals/player_bodygroups` and `additional_hidden_bodygroups`: class bodygroup -> model index
@@ -599,6 +602,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .map(|m| m.replace('\\', "/")),
+        vm_model: get_str(nodes, "model_world").filter(|w| !w.trim().is_empty()).and_then(|_| get_str(nodes, "model_player")).map(str::trim).filter(|m| !m.is_empty()).map(|m| m.replace('\\', "/")),
         per_class,
         image: get_str(nodes, "image_inventory").map(str::to_string),
         bodygroups,
@@ -986,7 +990,7 @@ fn overlay_item(item: &mut Item, own: &[Node], prefabs: &HashMap<String, Vec<Nod
     }
     if has("item_slot") { item.slot = o.slot; }
     if has("used_by_classes") { item.classes = o.classes; item.class_slots = o.class_slots; }
-    if has("model_player") || has("model_world") { item.model = o.model; }
+    if has("model_player") || has("model_world") { item.model = o.model; item.vm_model = o.vm_model; }
     if has("model_player_per_class") { item.per_class = o.per_class; }
     if has("equip_region") || has("equip_regions") { item.equip_regions = o.equip_regions; }
     if has("image_inventory") { item.image = o.image; }

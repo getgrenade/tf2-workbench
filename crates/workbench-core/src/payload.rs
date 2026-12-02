@@ -500,6 +500,8 @@ struct ItemJson<'a> {
     pose_params: &'a std::collections::BTreeMap<String, f32>,
     extra_models: &'a [String],
     vm_extra_models: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vm_model: Option<&'a str>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     festive_models: &'a [String],
     class_slots: &'a std::collections::BTreeMap<String, String>,
@@ -636,6 +638,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         pose_params: &i.pose_params,
         extra_models: &i.extra_models,
         vm_extra_models: &i.vm_extra_models,
+        vm_model: i.vm_model.as_deref(),
         festive_models: &i.festive_models,
         class_slots: &i.class_slots,
         classes: &i.classes,

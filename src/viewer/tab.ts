@@ -1969,7 +1969,7 @@ export function createViewTab(els: Els) {
     };
     const list: CosmeticSpec[] = [];
     try {
-      const weaponPath = held && vm.attached ? itemModelFor(held, cls, 0) : null;
+      const weaponPath = held && vm.attached ? held.vmModel ?? itemModelFor(held, cls, 0) : null;
       if (held && weaponPath) {
         const skin = itemSkinFor(held, e.team, 0) ?? e.team;
         list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
