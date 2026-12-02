@@ -286,18 +286,18 @@ export class Viewer {
    * Damage to a character (CTFPlayer::OnTakeDamage): its health goes down; at 0 it dies (Event_Killed): burst by a blast that leaves it at
    * -10 or less (CTFPlayer::ShouldGib), else ragdolled under the hit's force on the bone it struck. Ubercharged: nothing.
    */
-  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean}):boolean{
+  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean;group?:number;burn?:boolean}):boolean{
     if(!this.hitReactionsEnabled || victim.conditions.uber || amount<=0)return false;
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
-    if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount);return false;}
+    if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
     if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
     else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1);
     return true;
   }
   /** A character is hurt and lives (its pain). */
-  onCharacterHurt:(actor:Actor,amount:number)=>void=()=>{};
+  onCharacterHurt:(actor:Actor,amount:number,hit:{group?:number;burn?:boolean})=>void=()=>{};
   /** Where a character's middle is (WorldSpaceCenter, Source space): what the game measures a hit's distance from. */
   private centreOf(actor:Actor){return this.reactionSystem().blastHull(actor).getCenter(new THREE.Vector3());}
   freezeHitReactions(){this.reactions?.freeze();}
@@ -305,6 +305,7 @@ export class Viewer {
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}
   private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
     // (a body falls to the map's floor under it, not the scene's: one standing below it was thrown up out of the ground)
+    this.reactions.worldOf=()=>this.projectileWorld();
     this.reactions.groundOf=(a)=>{const feet=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());const y=this.groundAt(feet.x,feet.y+44,feet.z);return y===null?null:Math.min(y,feet.y+1);};}return this.reactions;}
   /** A character is killed by a hit reaction: how (a shot, a swing, a blast), for its death sound. */
   onCharacterDown:(actor:Actor,how:"generic"|"melee"|"explosion")=>void=()=>{};
@@ -1509,7 +1510,7 @@ void main() {
     for (const [actor, timers] of [...this.conditionTimers]) {
       if (timers.has("burning") && this.hitReactionsEnabled) {
         let clock = (this.burnClock.get(actor) ?? 0) + dt;
-        while (clock >= 0.5) { clock -= 0.5; this.hurtActor(actor, 4, { kind: "generic", direction: new THREE.Vector3(0, 0, -1), force: new THREE.Vector3(), floor: this.floorLevel(), blood: false }); }
+        while (clock >= 0.5) { clock -= 0.5; this.hurtActor(actor, 4, { kind: "generic", direction: new THREE.Vector3(0, 0, -1), force: new THREE.Vector3(), floor: this.floorLevel(), blood: false, burn: true }); }
         this.burnClock.set(actor, clock);
       } else this.burnClock.delete(actor);
       let ended = false;
@@ -1765,9 +1766,11 @@ void main() {
         if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,end.clone().sub(start).normalize(),400);return prop.source;}
         // a projectile hurts what it hits (jars do no damage, only wet): its damage at the distance it was fired from
         const hurt=profile.hurt;
-        if(hit && hurt && hurt.kind!=="none" && profile.projectile?.kind!=="jar" && this.hitReactionsEnabled){
+        // (a rocket or a grenade that hits someone bursts on him: its blast does the damage, all of it to him, see blast)
+        if(hit && hurt?.kind==="blast")this.directHits.set(actor,{victim:hit.actor,at:performance.now()});
+        else if(hit && hurt && hurt.kind!=="none" && profile.projectile?.kind!=="jar" && this.hitReactionsEnabled){
           const dir=end.clone().sub(start).normalize(),from=this.centreOf(actor).distanceTo(this.centreOf(hit.actor));
-          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt),{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor});
+          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt),{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,group:this.reactionSystem().hitGroup(hit.actor,hit.box)});
         }
         return hit?.point ?? null;
       },
@@ -1778,7 +1781,7 @@ void main() {
         const charge=this.lastCharge.get(actor) ?? 0,base=hurt.kind==="arrow"?(hurt.damage/50)*(50+70*Math.min(1,charge)):hurt.damage;
         const head=this.reactionSystem().hitGroup(hit.actor,hit.box)===1 && hurt.kind==="arrow";
         const dir=direction.clone().normalize();
-        return this.hurtActor(hit.actor,head?base*3:base,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,blood:false});
+        return this.hurtActor(hit.actor,head?base*3:base,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,blood:false,group:this.reactionSystem().hitGroup(hit.actor,hit.box)});
       }),
       explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.blast(actor,position,radius,profile,floor,loadShell);},
       world:()=>this.projectileWorld(),
@@ -1883,6 +1886,9 @@ void main() {
       // a prop in the way takes the bullet when it is nearer than a character
       const prop=this.propHit(start,far);
       if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,700);effect.tracer(direction,prop.source,range);return;}
+      // a body lying nearer takes it (it jerks, and bleeds)
+      const corpse=this.hitReactionsEnabled ? this.reactionSystem().traceCorpse(start,far) : null;
+      if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point)) && (!prop || corpse.distance<prop.distance)){this.reactionSystem().shoveCorpse(corpse.actor,corpse.bone,direction,corpse.point);effect.tracer(direction,corpse.point,range);return;}
       if(hit && this.hitReactionsEnabled){
         // every bullet of the shot (the pellets of a scattergun) at its damage for the distance; a sniper rifle its charge, three times on a
         // scoped headshot (CTFSniperRifle: crits from the head once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME)
@@ -1892,7 +1898,7 @@ void main() {
           let amount:number;
           if(hurt.kind==="sniper"){const s=sniper ?? {damage:50,headshots:false};amount=Math.max(50,s.damage)*(hurt.damage/50);if(s.headshots && this.reactionSystem().hitGroup(hit.actor,hit.box)===1)amount*=3;}
           else amount=rangeDamage(hurt.damage,from,hurt)*hurt.bullets;
-          this.hurtActor(hit.actor,amount,{kind:"generic",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(BULLET_FORCE*(hurt.kind==="sniper"?1:hurt.bullets)),bone:hit.bone,floor:this.floorLevel()});
+          this.hurtActor(hit.actor,amount,{kind:"generic",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(BULLET_FORCE*(hurt.kind==="sniper"?1:hurt.bullets)),bone:hit.bone,floor:this.floorLevel(),group:this.reactionSystem().hitGroup(hit.actor,hit.box)});
         }
       }
       else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
@@ -1908,11 +1914,17 @@ void main() {
    * A blast's damage to who it reaches (CTFGameRules::RadiusDamage): the weapon's damage, half of it at the radius' edge, then the
    * attacker's distance as any hit (rockets and grenades); its push from the blast (CalculateExplosiveDamageForce). The first few bleed.
    */
+  /** The character each one's last rocket or grenade struck (and when), for its blast to give him all of its damage. */
+  private readonly directHits=new Map<Actor,{victim:Actor;at:number}>();
   private blast(owner:Actor,position:THREE.Vector3,radius:number,profile:WeaponProfile,floor:number,load:ShellLoader){
     const hurt=profile.hurt,damage=profile.projectile?.damage ?? hurt?.damage ?? 90;
     const reactions=this.reactionSystem(),from=this.centreOf(owner);
+    // (the one it hit takes the full damage: CTFRadiusDamageInfo::ApplyToEntity, the inflictor's enemy is at distance 0)
+    const direct=this.directHits.get(owner);this.directHits.delete(owner);
+    const enemy=direct && performance.now()-direct.at<250 ? direct.victim : null;
+    reactions.blastCorpses(position,radius,damage);
     reactions.blastVictims(owner,position,radius).forEach(({actor,direction,distance,centre},i)=>{
-      const amount=blastDamage(damage,Math.min(distance,radius),radius,from.distanceTo(centre),hurt ?? {distanceMod:true,noClose:false,variance:"rocket",sniper:false});
+      const amount=blastDamage(damage,actor===enemy?0:Math.min(distance,radius),radius,from.distanceTo(centre),hurt ?? {distanceMod:true,noClose:false,variance:"rocket",sniper:false});
       this.hurtActor(actor,amount,{kind:"blast",direction,point:centre,force:direction.clone().multiplyScalar(blastForce(amount)),floor,load,blood:i<HitReactions.BLOOD_PER_EXPLOSION});
     });
   }
@@ -1942,8 +1954,11 @@ void main() {
     const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,hull) : null;
     const prop=this.hitReactionsEnabled || this.propSim ? this.propHit(start,end) : null;
     if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
+    // a body lying there: the blow moves it
+    const corpse=this.hitReactionsEnabled ? reactions.traceCorpse(start,end,hull) : null;
+    if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point))){reactions.shoveCorpse(corpse.actor,corpse.bone,direction,corpse.point);return "flesh";}
     // (a swing's damage is the weapon's, whatever the distance: DMG_CLUB has no distance modifier; its push tf_meleeattackforcescale's)
-    if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel()});return "flesh";}
+    if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel(),group:reactions.hitGroup(hit.actor,hit.box)});return "flesh";}
     // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound
     if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
     return wall ? "world" : null;

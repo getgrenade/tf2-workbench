@@ -27,3 +27,13 @@ test("stickies take no distance change; blasts are half at the edge", () => {
 test("crits are three times, with no distance change", () => {
   assert.equal(rangeDamage(90, 2000, rocket, true), 270);
 });
+
+import { deltaClip } from "../src/viewer/animator";
+test("a gesture as a delta: nothing at its first frame, its turn and move from there after", () => {
+  const q = [0, 0, Math.sin(0.25), Math.cos(0.25)];
+  const clip = { fps: 30, looping: false, frames: 2, numBones: 1, pos: new Float32Array([1, 2, 3, 1, 2, 5]), quat: new Float32Array([0, 0, 0, 1, ...q]) };
+  const d = deltaClip(clip);
+  assert.deepEqual([...d.pos], [0, 0, 0, 0, 0, 2]);
+  close(d.quat[3], 1, 1e-6);
+  close(d.quat[6], q[2], 1e-6);
+});
