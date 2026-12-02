@@ -1,7 +1,7 @@
 import { projectileReport } from "./particles/projectiles";
 import { Precipitation, type WeatherState } from "./weather";
 import type { MapParticles } from "./particles/mapParticles";
-import { OVERLAY_GLSL, PYRO_POST_GLSL, ScreenOverlay, overlayUniforms, pyroPostUniforms, setPyroPost } from "./screenOverlay";
+import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
 import { impactDecalsOf, playSoundEntry, surfaceOf } from "./surfaces";
@@ -858,7 +858,6 @@ void main() {
         uLookRes: { value: this.lookRes },
         tBloom: { value: null },
         ...overlayUniforms,
-        ...pyroPostUniforms,
       },
       vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
       // While a character is flashing, a ring around its silhouette (taken from the mask target) is mixed over the picture.
@@ -879,7 +878,6 @@ ${AO_APPLY_GLSL}
 ${FOG_GLSL}
 ${LOOK_GLSL}
 ${OVERLAY_GLSL}
-${PYRO_POST_GLSL}
 varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
@@ -909,7 +907,6 @@ void main() {
     }
     c = mix(c, uOutlineColor, clamp(n * (1.0 - m) * uSelOutline, 0.0, 1.0));
   }
-  c = pyroPost(c, vUv);
   c = overlayColor(c, vUv);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
@@ -1365,13 +1362,8 @@ void main() {
     }
     this.screenOverlay.update(fp ? fp.conditions : null, fp?.particleTeam ?? 0, burn, this.overlayClock);
   }
-  /** Whether the view is Pyroland's (the map's setting): its paper grain and frame over the picture. */
-  private pyrolandView = false;
-  setPyroland(on: boolean) { this.pyrolandView = on; }
-  private readonly pyroSize = new THREE.Vector2();
   private updateViewmodel(dt: number) {
     this.updateScreenOverlay(dt);
-    setPyroPost(this.pyrolandView, this.pyroSize.set(this.sceneTarget.width, this.sceneTarget.height));
     const a = this.vmActor;
     const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }

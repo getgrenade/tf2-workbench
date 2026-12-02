@@ -4836,7 +4836,6 @@ export function createViewTab(els: Els) {
     // Pyroland: on a map the game supports, or forced on another
     const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
     map?.setPyroland(pyro);
-    v?.setPyroland(pyro);
     if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
     syncMapRow();
   }
