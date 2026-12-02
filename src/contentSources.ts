@@ -5,9 +5,29 @@
  * it away; and the cache of unpacked older Garry's Mod downloads, its size and a button to empty it.
  */
 import { open } from "@tauri-apps/plugin-dialog";
-import { addCustomContent, clearContentCache, contentCacheInfo, listContentSources, removeCustomContent, revealFile, setContentEnabled, type ContentSource } from "./api";
+import { addCustomContent, clearContentCache, contentCacheInfo, listContentSources, removeCustomContent, revealFile, setContentEnabled, steamAppIcon, type ContentSource } from "./api";
 
-const kindOf = (s: ContentSource) => (s.game ? "Source game" : s.name.startsWith("Garry's Mod") ? "Garry's Mod" : s.name.startsWith("Source Filmmaker") ? "Source Filmmaker" : s.auto ? "Found by itself" : "Added by you");
+const KIND_LABELS: Record<ContentSource["kind"], string> = {
+  custom: "TF2 custom folder", sfm: "Source Filmmaker workshop", gmod: "Garry's Mod", game: "Source games", added: "Added by you", found: "Found by itself",
+};
+const kindOf = (s: ContentSource) => KIND_LABELS[s.kind] ?? (s.auto ? "Found by itself" : "Added by you");
+
+/** The games' icons (Steam's library cache), by app id: an object URL, or null when Steam has none. */
+const icons = new Map<number, Promise<string | null>>();
+function iconOf(appId: number | null | undefined): Promise<string | null> {
+  if (!appId) return Promise.resolve(null);
+  let p = icons.get(appId);
+  if (!p) icons.set(appId, (p = steamAppIcon(appId).then((b) => URL.createObjectURL(new Blob([b]))).catch(() => null)));
+  return p;
+}
+/** A small icon of a game, filled in when it has loaded (an empty square until then, so the rows line up). */
+function iconImg(appId: number | null | undefined): HTMLElement {
+  const img = document.createElement("img");
+  img.className = "csIcon";
+  img.alt = "";
+  void iconOf(appId).then((url) => { if (url) img.src = url; else img.style.visibility = "hidden"; });
+  return img;
+}
 const sizeText = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(0)} MB` : `${Math.round(bytes / 1024)} KB`);
 
 /** Says that the content read changed (a source switched, added or taken away): what lists models reads them again. */
@@ -41,7 +61,10 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
     for (const [kind, items] of groups) {
       const head = document.createElement("div");
       head.className = "csGroup";
-      head.textContent = `${kind} (${items.length})`;
+      // (a group from one app has its icon: TF2's custom folder, Garry's Mod, Source Filmmaker)
+      const apps = new Set(items.map((s) => s.appId ?? 0));
+      if (items[0]?.kind !== "game" && apps.size === 1 && items[0]?.appId) head.append(iconImg(items[0].appId));
+      head.append(`${kind} (${items.length})`);
       list.append(head);
       for (const s of items.sort((a, b) => a.name.localeCompare(b.name))) {
         const row = document.createElement("div");
@@ -73,7 +96,9 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
         reveal.textContent = "Open";
         reveal.title = "Show the folder (or file) in the file explorer";
         reveal.onclick = () => void revealFile(s.root).catch((err) => window.alert(String(err)));
-        row.append(toggle, text, count, reveal);
+        // (each game with its own icon)
+        if (s.kind === "game") row.append(toggle, iconImg(s.appId), text, count, reveal);
+        else row.append(toggle, text, count, reveal);
         if (!s.auto) {
           const remove = document.createElement("button");
           remove.textContent = "Remove";

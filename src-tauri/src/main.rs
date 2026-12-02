@@ -68,6 +68,7 @@ fn main() {
             commands::speak_concept,
             commands::class_death_sounds,
             commands::voice_menus,
+            commands::steam_app_icon,
             commands::sound_entries,
             commands::impact_data,
             commands::model_surfaceprop,

@@ -1967,6 +1967,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .contentSources.contentSourcesEmbedded { width: auto; max-height: none; box-shadow: none; border: none; padding: 4px 0; background: transparent; }
 .contentSources.contentSourcesEmbedded .csList { max-height: 60vh; }
 .contentSources.contentSourcesEmbedded .csRow.off .csName { text-decoration: none; }
+.contentSources .csIcon { width: 20px; height: 20px; border-radius: 3px; flex: none; object-fit: cover; }
+.contentSources .csGroup { display: flex; align-items: center; gap: 6px; }
+.contentSources .csGroup .csIcon { width: 16px; height: 16px; }
 .contentSources .csHead { display: flex; align-items: baseline; gap: 10px; }
 .contentSources .csHead .csClose { margin-left: auto; }
 .contentSources .csBar { display: flex; gap: 6px; }

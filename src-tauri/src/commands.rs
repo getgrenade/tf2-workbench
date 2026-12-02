@@ -537,23 +537,49 @@ pub async fn add_custom_content(app: tauri::AppHandle, state: State<'_, AppState
 
 /// A content source as the Content sources window lists it: what is mounted (as list_custom_content gives it) and what was switched off.
 #[derive(Serialize)]
-pub struct ContentSourceDto { name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool }
+pub struct ContentSourceDto {
+    name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool,
+    /// What it is: `custom` (TF2's tf/custom folder), `sfm` (Source Filmmaker's workshop), `gmod` (Garry's Mod), `game` (another Source
+    /// game), `added` (a folder you added), `found` (anything else found by itself).
+    kind: String,
+    /// The Steam app it comes from, for its icon (TF2 for tf/custom, Garry's Mod, Source Filmmaker, the game).
+    #[serde(rename = "appId")]
+    app_id: Option<u32>,
+}
 
 /// Everything the program reads besides the game's own files: each mounted folder, addon and Source game, and the ones switched off.
 #[tauri::command]
 pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Vec<ContentSourceDto>, String> {
-    let mut out: Vec<ContentSourceDto> = state.vpk()?.custom_mounts().into_iter().map(custom_dto).map(|c| ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled: true }).collect();
+    let vpk = state.vpk()?;
+    let tf = vpk.game_root().map(|p| p.to_path_buf());
+    let games = tf.as_deref().map(source_formats::steam::source_games).unwrap_or_default();
+    let custom_dir = tf.as_ref().map(|t| t.join("custom"));
+    // (what a source is and the app it comes from)
+    let kind_of = |c: &CustomDto| -> (String, Option<u32>) {
+        let root = PathBuf::from(&c.root);
+        if c.game {
+            let app = games.iter().find(|g| same_path(&g.dir, &root)).and_then(|g| tf.as_deref().and_then(|t| source_formats::steam::app_id_of_install(t, &g.install)));
+            return if c.name.starts_with(GMOD_LABEL) { ("gmod".into(), app.or(Some(4000))) } else { ("game".into(), app) };
+        }
+        if c.name.starts_with(GMOD_LABEL) { return ("gmod".into(), Some(4000)); }
+        if c.name.starts_with("Source Filmmaker") { return ("sfm".into(), Some(1840)); }
+        if custom_dir.as_ref().is_some_and(|d| root.starts_with(plain_path(d)) || root.starts_with(d)) { return ("custom".into(), Some(440)); }
+        if !c.auto { return ("added".into(), None); }
+        ("found".into(), None)
+    };
+    let dto = |c: CustomDto, enabled: bool| { let (kind, app_id) = kind_of(&c); ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled, kind, app_id } };
+    let mut out: Vec<ContentSourceDto> = vpk.custom_mounts().into_iter().map(custom_dto).map(|c| dto(c, true)).collect();
     // (the ones found but switched off: as they were found, with what they would bring)
     for m in FOUND_CONTENT.lock().map(|l| l.clone()).unwrap_or_default() {
         let c = custom_dto(m);
         if out.iter().any(|o| o.root.eq_ignore_ascii_case(&c.root)) { continue; }
-        out.push(ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled: false });
+        out.push(dto(c, false));
     }
     for root in disabled_content(&app) {
         let text = plain_path(&root).to_string_lossy().into_owned();
         if out.iter().any(|c| c.root == text) { continue; }
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| text.clone());
-        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false });
+        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false, kind: "found".into(), app_id: None });
     }
     Ok(out)
 }
@@ -943,6 +969,14 @@ pub async fn lip_sync(state: State<'_, AppState>, wave: String) -> Result<serde_
 #[tauri::command]
 pub async fn speak_concept(state: State<'_, AppState>, concept: String, criteria: Vec<(String, String)>) -> Result<serde_json::Value, String> {
     workbench_core::voice::speak_concept(&state, &concept, &criteria)
+}
+
+/// A Steam game's icon (its library cache's), for the content sources list.
+#[tauri::command]
+pub async fn steam_app_icon(state: State<'_, AppState>, app_id: u32) -> Result<tauri::ipc::Response, String> {
+    let tf = state.vpk()?.game_root().map(|p| p.to_path_buf()).ok_or("no game folder")?;
+    let root = source_formats::steam::steam_root(&tf).ok_or("no Steam folder")?;
+    source_formats::steam::app_icon(&root, app_id).map(tauri::ipc::Response::new).ok_or_else(|| format!("no icon for app {app_id}"))
 }
 
 #[tauri::command]

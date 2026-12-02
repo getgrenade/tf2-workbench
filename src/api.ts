@@ -286,7 +286,15 @@ export const gameIcon = (game: string) => invoke<ArrayBuffer>("game_icon", { gam
 export const addCustomContent = (path: string) => invoke<CustomContent[]>("add_custom_content", { path });
 export const removeCustomContent = (root: string) => invoke<void>("remove_custom_content", { root });
 /** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
-export interface ContentSource { name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean }
+export interface ContentSource {
+  name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean;
+  /** custom (TF2's tf/custom), sfm, gmod, game (another Source game), added (by you), found (anything else found by itself). */
+  kind: "custom" | "sfm" | "gmod" | "game" | "added" | "found";
+  /** The Steam app it comes from (its icon). */
+  appId?: number | null;
+}
+/** A Steam game's icon (the library's), as image bytes. */
+export const steamAppIcon = (appId: number) => invoke<ArrayBuffer>("steam_app_icon", { appId });
 export const listContentSources = () => invoke<ContentSource[]>("list_content_sources");
 /** Switches a content source off (now and at the next start) or on again. */
 export const setContentEnabled = (root: string, enabled: boolean) => invoke<void>("set_content_enabled", { root, enabled });
