@@ -12,6 +12,10 @@ const KIND_LABELS: Record<ContentSource["kind"], string> = {
 };
 const kindOf = (s: ContentSource) => KIND_LABELS[s.kind] ?? (s.auto ? "Found by itself" : "Added by you");
 
+/** The groups folded away (by their label), kept for the next time (a filter shows them all unfolded). */
+const COLLAPSED_KEY = "tf2workbench.contentSourcesCollapsed";
+const collapsed = new Set<string>((() => { try { return JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as string[]; } catch { return []; } })());
+
 /** The games' icons (Steam's library cache), by app id: an object URL, or null when Steam has none. */
 const icons = new Map<number, Promise<string | null>>();
 function iconOf(appId: number | null | undefined): Promise<string | null> {
@@ -59,13 +63,30 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
     const groups = new Map<string, ContentSource[]>();
     for (const s of shown) groups.set(kindOf(s), [...(groups.get(kindOf(s)) ?? []), s]);
     for (const [kind, items] of groups) {
-      const head = document.createElement("div");
-      head.className = "csGroup";
+      const head = document.createElement("button");
+      head.type = "button";
+      const folded = collapsed.has(kind) && !q;
+      head.className = `csGroup${folded ? " folded" : ""}`;
+      head.title = folded ? "Show this group's sources" : "Hide this group's sources";
+      head.setAttribute("aria-expanded", String(!folded));
+      head.onclick = () => {
+        if (collapsed.has(kind)) collapsed.delete(kind); else collapsed.add(kind);
+        try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch { /* not kept */ }
+        draw();
+      };
+      const arrow = document.createElement("span");
+      arrow.className = "csArrow";
+      arrow.textContent = folded ? "▸" : "▾";
+      head.append(arrow);
       // (a group from one app has its icon: TF2's custom folder, Garry's Mod, Source Filmmaker)
       const apps = new Set(items.map((s) => s.appId ?? 0));
       if (items[0]?.kind !== "game" && apps.size === 1 && items[0]?.appId) head.append(iconImg(items[0].appId));
       head.append(`${kind} (${items.length})`);
+      // (a folded group says how many of its sources are on)
+      const on = items.filter((s) => s.enabled).length;
+      if (folded) { const n = document.createElement("span"); n.className = "csCount dim"; n.textContent = `${on} on`; head.append(n); }
       list.append(head);
+      if (folded) continue;
       for (const s of items.sort((a, b) => a.name.localeCompare(b.name))) {
         const row = document.createElement("div");
         row.className = `csRow${s.enabled ? "" : " off"}`;
