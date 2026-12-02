@@ -37,3 +37,18 @@ test("a gesture as a delta: nothing at its first frame, its turn and move from t
   close(d.quat[3], 1, 1e-6);
   close(d.quat[6], q[2], 1e-6);
 });
+
+import { selectiveColor, defaultLook } from "../src/viewer/look";
+test("Selective colour as Photoshop's: the reds of (180, 100, 50) move by up to 80 (max - mid); +70 cyan takes red as low as it goes", () => {
+  const base = { ...defaultLook("selective"), method: "absolute" as const };
+  const px: [number, number, number] = [180 / 255, 100 / 255, 50 / 255];
+  // (no change: the same colour)
+  assert.deepEqual(selectiveColor(px, base).map((v) => Math.round(v * 255)), [180, 100, 50]);
+  const at = (cyan: number) => Math.round(selectiveColor(px, { ...base, reds_c: cyan })[0] * 255);
+  close(at(70), 180 - 80 * (180 / 255) * 0.99, 1.5);
+  assert.equal(at(100), at(71), "past +70 the red cannot go lower: it is at its limit");
+  close(at(-30), 180 + 80 * 0.3, 1.5);
+  assert.equal(at(-100), at(-30), "past -30 it is at its upper limit");
+  // the blues do not touch a pixel whose highest channel is red
+  assert.deepEqual(selectiveColor(px, { ...base, blues_c: 100 }).map((v) => Math.round(v * 255)), [180, 100, 50]);
+});

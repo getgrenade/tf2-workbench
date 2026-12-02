@@ -1178,6 +1178,10 @@ header > button#pick { height: var(--ui-h-bar); }
 .sortToggle svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .lookSeed { display: flex; align-items: center; gap: var(--ui-4); margin: var(--ui-2) 0; color: var(--dim); }
 .lookSeed span { flex: 1; font-size: var(--ui-fs-label); }
+.lookSelect { display: flex; align-items: center; gap: var(--ui-4); margin: var(--ui-2) 0; color: var(--dim); font-size: var(--ui-fs-label); }
+.lookSelect select { flex: 1; }
+.lookChoice { display: flex; gap: var(--ui-6); }
+section.lightCol > [hidden] { display: none !important; }
 .lookSeed input { width: 72px; height: var(--ui-h); text-align: right; }
 
 /* the Settings tab: a list of sections, and the rows of the chosen one */

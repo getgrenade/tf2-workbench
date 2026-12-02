@@ -17,7 +17,12 @@ export interface DistortionState { enabled: boolean; amount: number }
 export interface PixelateState { enabled: boolean; size: number }
 export interface ScanlinesState { enabled: boolean; strength: number; lines: number }
 export interface PosteriseState { enabled: boolean; levels: number }
-export interface SelectiveState { enabled: boolean; color: string; range: number; softness: number; amount: number; boost: number; invert: boolean }
+/** Photoshop's Selective Color: the colour picked to edit, Relative or Absolute, and each colour's Cyan / Magenta / Yellow / Black (-100..100 %, `<colour>_<ink>`). */
+export interface SelectiveState { enabled: boolean; target: SelectiveColour; method: "relative" | "absolute"; [adjust: `${string}_${string}`]: number }
+/** Photoshop's colours, in its list's order. */
+export const SELECTIVE_COLOURS = [["reds", "Reds"], ["yellows", "Yellows"], ["greens", "Greens"], ["cyans", "Cyans"], ["blues", "Blues"], ["magentas", "Magentas"], ["whites", "Whites"], ["neutrals", "Neutrals"], ["blacks", "Blacks"]] as const;
+export type SelectiveColour = (typeof SELECTIVE_COLOURS)[number][0];
+const SELECTIVE_INKS = [["c", "Cyan"], ["m", "Magenta"], ["y", "Yellow"], ["k", "Black"]] as const;
 export interface DuotoneState { enabled: boolean; shadows: string; highlights: string; amount: number }
 export interface LeaksState { enabled: boolean; strength: number; size: number; position: number; color: string }
 export interface DustState { enabled: boolean; amount: number; size: number; opacity: number; color: string; seed: number }
@@ -53,7 +58,12 @@ export type LookControl = { key: string; label: string; title: string } & (
   | { type: "check" }
   /** A whole number that decides the random pattern of an effect, with a button that picks another one. */
   | { type: "seed" }
-);
+  /** One of a list (a drop-down, or a pair of radio buttons when `radio`). */
+  | { type: "choice"; options: readonly (readonly [string, string])[]; radio?: boolean }
+) & {
+  /** Shown only while another control of the effect has this value (Selective colour's sliders of the colour picked). */
+  when?: { key: string; value: string };
+};
 
 interface LookDef { title: string; defaults: { enabled: boolean; [key: string]: unknown }; controls: LookControl[] }
 
@@ -138,15 +148,14 @@ export const LOOK_DEFS: Record<LookKind, LookDef> = {
     ],
   },
   selective: {
-    title: "Keeps one colour and greys out the rest (a colour splash), or greys out that colour alone",
-    defaults: { enabled: true, color: "#d22b2b", range: 0.12, softness: 0.08, amount: 1, boost: 0, invert: false } satisfies SelectiveState,
+    title: "Photoshop's Selective Color: the cyan, magenta, yellow and black of each colour range (Reds ... Blues, Whites, Neutrals, Blacks), Relative or Absolute",
+    defaults: { enabled: true, target: "reds", method: "relative", ...Object.fromEntries(SELECTIVE_COLOURS.flatMap(([c]) => SELECTIVE_INKS.map(([i]) => [`${c}_${i}`, 0]))) },
     controls: [
-      { key: "color", label: "Colour", title: "The colour kept (its hue: a light or a dark red are both red)", type: "color" },
-      { key: "range", label: "Range", title: "How far round the colour wheel from it a colour still counts as it (0.5: every colour)", type: "range", min: 0, max: 0.5, step: 0.005, digits: 3 },
-      { key: "softness", label: "Softness", title: "How gradually the colours just outside the range turn grey", type: "range", min: 0, max: 0.25, step: 0.005, digits: 3 },
-      { key: "amount", label: "Amount", title: "How grey the other colours become (1: all grey)", type: "range", min: 0, max: 1, step: 0.01, digits: 2 },
-      { key: "boost", label: "Boost", title: "Makes the kept colour stronger (negative: weaker)", type: "range", min: -1, max: 1, step: 0.01, digits: 2 },
-      { key: "invert", label: "Invert", title: "Greys out the chosen colour and keeps the rest", type: "check" },
+      { key: "target", label: "Colors", title: "The colour range whose inks the sliders below change (as Photoshop's Colors list)", type: "choice", options: SELECTIVE_COLOURS },
+      ...SELECTIVE_COLOURS.flatMap(([c, name]) => SELECTIVE_INKS.map(([i, ink]): LookControl => ({
+        key: `${c}_${i}`, label: ink, title: `${ink} in the ${name.toLowerCase()}: more of it (positive) or less (negative), as a percentage`, type: "range", min: -100, max: 100, step: 1, digits: 0, unit: "%", when: { key: "target", value: c },
+      }))),
+      { key: "method", label: "Method", title: "Relative: each change is a share of the ink already there (subtler); Absolute: of all the ink there could be", type: "choice", radio: true, options: [["relative", "Relative"], ["absolute", "Absolute"]] },
     ],
   },
   duotone: {
@@ -237,6 +246,7 @@ export function parseLook<K extends LookKind>(kind: K, raw: unknown): NonNullabl
     if (c.type === "range") out[c.key] = typeof v === "number" && Number.isFinite(v) ? Math.min(c.max, Math.max(c.min, v)) : fallback;
     else if (c.type === "color") out[c.key] = typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : fallback;
     else if (c.type === "seed") out[c.key] = typeof v === "number" && Number.isFinite(v) ? Math.min(9999, Math.max(0, Math.round(v))) : fallback;
+    else if (c.type === "choice") out[c.key] = c.options.some(([o]) => o === v) ? v : fallback;
     else out[c.key] = v === true;
   }
   return out as unknown as NonNullable<LookStates[K]>;
@@ -264,9 +274,9 @@ export function createLookUniforms() {
     uPixel: { value: 0 },
     uScan: { value: new THREE.Vector2() },
     uPoster: { value: 0 },
-    uSel: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uSelHue: { value: 0 },
-    uSelBoost: { value: 0 },
+    /** Selective colour: on, relative; each colour's cyan, magenta, yellow, black (-1..1) in Photoshop's order. */
+    uSel: { value: new THREE.Vector2(0, 1) },
+    uSelAdj: { value: Array.from({ length: 9 }, () => new THREE.Vector4()) },
     uDuo: { value: new THREE.Vector4(0, 0, 0, 0) },
     uDuoShadow: { value: new THREE.Color(0x000000) },
     uDuoLight: { value: new THREE.Color(0xffffff) },
@@ -306,13 +316,9 @@ export function applyLookUniforms(u: LookUniforms, s: LookStates) {
   if (s.scanlines?.enabled && s.scanlines.strength > 0) u.uScan.value.set(s.scanlines.strength, s.scanlines.lines); else u.uScan.value.set(0, 1);
   u.uPoster.value = s.posterise?.enabled ? Math.round(s.posterise.levels) : 0;
   const sel = s.selective;
-  if (sel?.enabled) {
-    const hsl = { h: 0, s: 0, l: 0 };
-    new THREE.Color(sel.color).getHSL(hsl);
-    u.uSel.value.set(sel.amount, sel.range, sel.softness, sel.invert ? 1 : 0);
-    u.uSelHue.value = hsl.h;
-    u.uSelBoost.value = sel.boost;
-  } else { u.uSel.value.set(0, 0, 0, 0); u.uSelBoost.value = 0; }
+  const any = !!sel?.enabled && SELECTIVE_COLOURS.some(([c]) => SELECTIVE_INKS.some(([i]) => (sel[`${c}_${i}`] ?? 0) !== 0));
+  u.uSel.value.set(any ? 1 : 0, sel?.method === "absolute" ? 0 : 1);
+  if (any) SELECTIVE_COLOURS.forEach(([c], n) => u.uSelAdj.value[n].set(...(SELECTIVE_INKS.map(([i]) => (sel![`${c}_${i}`] ?? 0) / 100) as [number, number, number, number])));
   const d = s.duotone;
   if (d?.enabled && d.amount > 0) {
     u.uDuo.value.set(1, d.amount, 0, 0);
@@ -349,9 +355,8 @@ uniform float uDist;     // lens distortion (positive: barrel)
 uniform float uPixel;    // pixel size (0: off)
 uniform vec2 uScan;      // strength, lines
 uniform float uPoster;   // levels (0: off)
-uniform vec4 uSel;       // amount (how grey the rest), hue range, softness, invert
-uniform float uSelHue;   // the hue kept (0..1)
-uniform float uSelBoost; // more (or less) saturation of what is kept
+uniform vec2 uSel;        // selective colour on, relative
+uniform vec4 uSelAdj[9];  // each colour's cyan, magenta, yellow, black (-1..1): reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks
 uniform vec4 uDuo;       // on, amount
 uniform vec3 uDuoShadow;
 uniform vec3 uDuoLight;
@@ -428,25 +433,33 @@ vec3 lookTone(vec3 c, float cover) {
     s = mix(vec3(l), s, 1.0 + uGrade.z);
     c = mix(c, pow(max(s, 0.0), vec3(2.2)), cover);
   }
-  // selective colour: how near each pixel's hue is to the one kept (round the wheel), weighed by how coloured it is (a grey has no hue)
-  if (uSel.x > 0.0 || uSelBoost != 0.0) {
-    vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));
-    float mx = max(s.r, max(s.g, s.b)), mn = min(s.r, min(s.g, s.b)), chroma = mx - mn;
-    float h = 0.0;
-    if (chroma > 1e-5) {
-      if (mx == s.r) h = mod((s.g - s.b) / chroma, 6.0);
-      else if (mx == s.g) h = (s.b - s.r) / chroma + 2.0;
-      else h = (s.r - s.g) / chroma + 4.0;
-      h /= 6.0;
+  // Selective colour (Photoshop's, as its maths is known): a pixel belongs to a colour range as much as its channels allow (the reds by
+  // max - mid when red is the highest, the yellows by mid - min when blue is the lowest, ..., the whites by how far its lowest channel is over
+  // half, the blacks by how far its highest is under it, the neutrals by how near both are to half); each ink moves its channel (cyan red,
+  // magenta green, yellow blue; black all three) by (-1 - ink) * black - ink, of the ink there is (Relative) or of all of it (Absolute),
+  // no further than the channel can go, times how much the pixel belongs to the range
+  if (uSel.x > 0.5) {
+    vec3 s = clamp(pow(max(c, 0.0), vec3(1.0 / 2.2)), 0.0, 1.0);
+    float mx = max(s.r, max(s.g, s.b)), mn = min(s.r, min(s.g, s.b)), md = s.r + s.g + s.b - mx - mn;
+    float lim[9];
+    lim[0] = s.r == mx ? mx - md : 0.0;
+    lim[1] = s.b == mn ? md - mn : 0.0;
+    lim[2] = s.g == mx ? mx - md : 0.0;
+    lim[3] = s.r == mn ? md - mn : 0.0;
+    lim[4] = s.b == mx ? mx - md : 0.0;
+    lim[5] = s.g == mn ? md - mn : 0.0;
+    lim[6] = mn > 0.5 ? (mn - 0.5) * 2.0 : 0.0;
+    lim[7] = max(0.0, 1.0 - (abs(mx - 0.5) + abs(mn - 0.5)));
+    lim[8] = mx < 0.5 ? (0.5 - mx) * 2.0 : 0.0;
+    vec3 d = vec3(0.0);
+    for (int i = 0; i < 9; i++) {
+      if (lim[i] <= 0.0) continue;
+      vec4 a = uSelAdj[i];
+      vec3 f = uSel.y > 0.5 ? 1.0 - s : vec3(1.0);
+      vec3 t = clamp(((-1.0 - a.xyz) * a.w - a.xyz) * f, -s, 1.0 - s);
+      d += t * lim[i];
     }
-    float dh = abs(h - uSelHue);
-    dh = min(dh, 1.0 - dh);
-    float keep = (1.0 - smoothstep(uSel.y, uSel.y + uSel.z + 1e-4, dh)) * smoothstep(0.02, 0.12, chroma);
-    if (uSel.w > 0.5) keep = 1.0 - keep;
-    float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
-    vec3 grey = mix(s, vec3(l), uSel.x * (1.0 - keep));
-    vec3 kept = mix(vec3(l), grey, 1.0 + uSelBoost * keep);
-    c = mix(c, pow(max(kept, 0.0), vec3(2.2)), cover);
+    c = mix(c, pow(clamp(s + d, 0.0, 1.0), vec3(2.2)), cover);
   }
   if (uDuo.x > 0.5) {
     vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));
@@ -602,4 +615,21 @@ void main() {
     this.up.dispose();
     this.quad.geometry.dispose();
   }
+}
+
+/** Selective colour on one sRGB colour (0..1), as the shader does it (see lookTone): for tests and for checking against Photoshop. */
+export function selectiveColor(rgb: [number, number, number], s: SelectiveState): [number, number, number] {
+  const [r, g, b] = rgb, mx = Math.max(r, g, b), mn = Math.min(r, g, b), md = r + g + b - mx - mn;
+  const lim = [r === mx ? mx - md : 0, b === mn ? md - mn : 0, g === mx ? mx - md : 0, r === mn ? md - mn : 0, b === mx ? mx - md : 0, g === mn ? md - mn : 0,
+    mn > 0.5 ? (mn - 0.5) * 2 : 0, Math.max(0, 1 - (Math.abs(mx - 0.5) + Math.abs(mn - 0.5))), mx < 0.5 ? (0.5 - mx) * 2 : 0];
+  const out = [...rgb] as [number, number, number];
+  SELECTIVE_COLOURS.forEach(([c], i) => {
+    if (lim[i] <= 0) return;
+    const [ink0, ink1, ink2, k] = SELECTIVE_INKS.map(([n]) => (s[`${c}_${n}`] ?? 0) / 100);
+    [ink0, ink1, ink2].forEach((a, ch) => {
+      const v = rgb[ch], f = s.method === "absolute" ? 1 : 1 - v;
+      out[ch] += Math.min(1 - v, Math.max(-v, ((-1 - a) * k - a) * f)) * lim[i];
+    });
+  });
+  return out.map((v) => Math.min(1, Math.max(0, v))) as [number, number, number];
 }
