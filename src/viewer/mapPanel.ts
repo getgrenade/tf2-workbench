@@ -29,8 +29,7 @@ export interface MapSettings {
   /** The doors: opened by the triggers the characters stand in, or held open or closed. */
   doors: "auto" | "open" | "closed";
   /**
-   * Pyroland: the map as Pyrovision shows it (its materials' replacements: the pastel colour bars, its sky; the screen's paper grain
-   * and vignette). The game does it on the maps its cfg/mtp.cfg lists; `pyrolandForce` does it on any other map too.
+   * Pyroland: the map as Pyrovision shows it (its materials' replacements: the pastel colour bars, its sky). The game does it on the maps its cfg/mtp.cfg lists; `pyrolandForce` does it on any other map too.
    */
   pyroland: boolean;
   pyrolandForce: boolean;
@@ -244,7 +243,7 @@ export function createMapPanel(host: {
   const doorsRow = chips("Doors", "The map's doors: opened by the triggers the characters stand in (as the game), or held open or closed", [["auto", "Auto", "A door opens while a character stands in its trigger, as in the game"], ["open", "Open", "Every door held open"], ["closed", "Closed", "Every door held closed"]], (s) => s.doors, (s, v) => (s.doors = v));
 
   // --- Pyroland ---------------------------------------------------------------------------------------------------------------
-  const pyroRow = chips("Pyroland", "The map as Pyrovision shows it (the Pyro's view: pastel colours, its own sky, paper grain), as the game draws it with the Pyrovision Goggles", [["off", "Off", "The map as everyone sees it"], ["on", "On", "The map as Pyrovision shows it"]], (s) => (s.pyroland ? "on" : "off"), (s, v) => (s.pyroland = v === "on"));
+  const pyroRow = chips("Pyroland", "The map as Pyrovision shows it (the Pyro's view: pastel colours, its own sky), as the game draws it with the Pyrovision Goggles", [["off", "Off", "The map as everyone sees it"], ["on", "On", "The map as Pyrovision shows it"]], (s) => (s.pyroland ? "on" : "off"), (s, v) => (s.pyroland = v === "on"));
   const forceBox = make("input");
   forceBox.type = "checkbox";
   forceBox.onchange = () => change((s) => (s.pyrolandForce = forceBox.checked), true);
