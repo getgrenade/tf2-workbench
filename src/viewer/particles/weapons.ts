@@ -49,14 +49,16 @@ export class WeaponEffects {
   private constructor(private actor: Actor, readonly profile: WeaponProfile | null, private modelPath: string,
     private attachments: ParticleModelInfo, private floor: number) { this.group.matrixAutoUpdate = false; this.group.name = "Weapon firing effects"; }
 
-  static async create(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, materials: SourceMaterials, floor: number,bounds?:THREE.Box3,interactions?:ProjectileInteractions): Promise<WeaponEffects> {
+  static async create(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, materials: SourceMaterials, floor: number,bounds?:THREE.Box3,interactions?:ProjectileInteractions,stage:(what:string)=>void=()=>{}): Promise<WeaponEffects> {
     const weapon = actor.particleCosmetic(profile.itemId);
     if (!weapon) throw new Error("Weapon model is not equipped yet");
+    stage(`reading the weapon model's attachments (${weapon.path})`);
     const attachments = await loadParticleModel(weapon.path);
     const effect = new WeaponEffects(actor,profile,weapon.path,attachments,floor);
     try {
       for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
+        stage(`starting its ${anchor} particles (${system})`);
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
         const sim = await NativeSimulation.tryCreate(definitions,()=>effect.fxAttachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
         if (!sim) continue;
@@ -64,8 +66,10 @@ export class WeaponEffects {
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
       }
       if (profile.brass && !profile.continuous && effect.attachment("eject_brass")) {
+        stage(`loading its shell (${profile.brass})`);
         await effect.loadShellTemplate(profile.brass,loadShell,materials);
       }
+      if(profile.projectile) stage(`making its projectiles (${profile.projectile.kind})`);
       effect.projectiles = await WeaponProjectiles.create(profile,loadShell,materials,floor,async (sim,file) => {
         effect.sims.push(sim);
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}

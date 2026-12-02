@@ -6230,12 +6230,15 @@ export function createViewTab(els: Els) {
     const held = heldSlotOf(e);
     if (held && e.held) playPicks.set(held, e.held);
     const profiles = new Map<number,WeaponProfile>();
+    const profileErrors = new Map<number,string>();
     // (a taunt has no weapon script: its item class is no_entity)
     await Promise.all([...new Map([...defaults.values(),...playPicks.values()].filter(w=>w.slot!=="taunt").map(w=>[w.id,w])).values()].map(async w=> {
-      try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);}
+      try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
     }));
     if (selected!==e || play?.active) return;
     let weaponReady=false, weaponGeneration=0;
+    // (how far the held weapon got in being made ready to fire: told in the status line when it is fired before it is)
+    let weaponStage="not started", notReadyShown=0;
     let wasFiring=false;
     // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
     // (what happens to the projectiles, in the status line while playing: to find out why they do not show)
@@ -6256,7 +6259,7 @@ export function createViewTab(els: Els) {
       const w = playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
       playPicks.set(slot, w);
-      const generation=++weaponGeneration; weaponReady=false; v.retireWeaponEffects(e.actor);
+      const generation=++weaponGeneration; weaponReady=false; weaponStage="putting on the loadout"; v.retireWeaponEffects(e.actor);
       // its sounds (the one put away is silenced)
       weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
       const soundsOf=w.slot!=="taunt" ? profiles.get(w.id)?.sounds : undefined;
@@ -6279,14 +6282,15 @@ export function createViewTab(els: Els) {
         if (generation!==weaponGeneration || !play?.active) return;
         const profile=profiles.get(w.id);
         clearNativeParticleProblem();
-        if (profile) await v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor);
+        weaponStage=profile ? "making its effects" : `no weapon script (${profileErrors.get(w.id) ?? "not read"})`;
+        if (profile) await v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor,(stage)=>{ if(generation===weaponGeneration) weaponStage=stage; });
         // (the weapon fires and its projectiles fly without the particle helper: only its particles are missing, and it says why)
         const problem = nativeParticleProblem();
         if (problem && generation === weaponGeneration) els.info.textContent = `Weapon particles are off: ${problem}`;
         if (generation===weaponGeneration && play?.active) weaponReady=true;
       }).catch(error=> {
         if (generation!==weaponGeneration || !play?.active) return;
-        weaponReady=true; els.info.textContent=`Weapon effects: ${String(error)}`; console.error(error);
+        weaponReady=true; weaponStage=`failed: ${String(error)}`; els.info.textContent=`Weapon effects: ${String(error)}`; console.error(error);
       });
     };
     // starting again from a pose left in mid-air: the floor is where the jump began, not where the character hangs
@@ -6412,9 +6416,16 @@ export function createViewTab(els: Els) {
       slots: () => available,
       heldSlot: () => heldSlotOf(e),
       switchSlot: takeWeapon,
-      weaponProfile: () => e.held ? profiles.get(e.held.id) ?? null : null,
       onViewmodel: (action) => { if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action); },
-      weaponReady: () => weaponReady,
+      weaponReady: () => {
+        if (!weaponReady && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); els.info.textContent=`Weapon not ready to fire: ${weaponStage}`; }
+        return weaponReady;
+      },
+      weaponProfile: () => {
+        const p = e.held ? profiles.get(e.held.id) ?? null : null;
+        if (!p && e.held && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); els.info.textContent=`Weapon can't fire: no weapon script for ${e.held.name ?? e.held.id} (${profileErrors.get(e.held.id) ?? "not read"})`; }
+        return p;
+      },
       isDamaged:()=>v.isDamaged(e.actor),
       onDamage:(action,direction)=>{
         if(action==="ragdoll")v.selfRagdoll(e.actor,direction,floor);

@@ -1,3 +1,4 @@
+import { projectileReport } from "./particles/projectiles";
 import { Precipitation, type WeatherState } from "./weather";
 import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
@@ -1694,14 +1695,18 @@ void main() {
       if(this.weaponEffects.get(actor)!==entry) effect.dispose();else {entry.effect=effect;this.bindViewmodel(actor,effect);}
     } catch(error) {if(this.weaponEffects.get(actor)===entry) this.clearWeaponEffects(actor);throw error;}
   }
-  async prepareWeaponEffects(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, floor: number) {
+  async prepareWeaponEffects(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, floor: number, report: (what: string) => void = () => {}) {
+    const stage=(what:string)=>{this.weaponStages.set(actor,what);report(what);};
     this.retireWeaponEffects(actor);
     const stored=this.storedWeaponEffects.get(actor),index=stored?.findIndex(e=>e.profile?.itemId===profile.itemId) ?? -1;
     if(stored && index>=0) {this.weaponEffects.set(actor,{effect:stored.splice(index,1)[0]});return;}
     const entry = {effect:null as WeaponEffects|null}; this.weaponEffects.set(actor,entry);
+    stage("loading the hit reactions' hitboxes and physics");
     await this.reactionSystem().prepare(loadShell);
     this.warmConditionParticles(profile);
-    if(this.weaponEffects.get(actor)!==entry || !actor.particleCosmetic(profile.itemId))return;
+    if(this.weaponEffects.get(actor)!==entry) return;
+    if(!actor.particleCosmetic(profile.itemId)) { stage(`the weapon's model (item ${profile.itemId}) is not on the character`); return; }
+    stage("loading the weapon's model, particles and projectiles");
     const effect = await WeaponEffects.create(actor,profile,loadShell,this.mats,floor,this.projectileBounds(floor),{
       hit:(start,end)=>{
         const hit=this.reactionSystem().trace(actor,start,end);
@@ -1716,8 +1721,8 @@ void main() {
       explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER));this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
       world:()=>this.projectileWorld(),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
-    });
-    if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else {entry.effect=effect;this.bindViewmodel(actor,effect);}
+    },stage);
+    if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else {entry.effect=effect;this.bindViewmodel(actor,effect);stage("ready");}
   }
   /** The weapon's drawn effects come from the first-person hands' weapon while they show it (see WeaponEffects.viewmodel). */
   private bindViewmodel(actor:Actor,effect:WeaponEffects) {
@@ -1794,8 +1799,11 @@ void main() {
 
   /** The splash of a drink at the can (the lunchbox's `drink_spray` attachment). */
   drinkSplash(actor: Actor) { this.weaponEffects.get(actor)?.effect?.splash(); }
+  /** How far each character's weapon effects got in being made (for the status line when a shot does nothing). */
+  private readonly weaponStages = new Map<Actor,string>();
   fireWeapon(actor: Actor,direction?:THREE.Vector3,charge=0) {
     const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge);
+    if(!effect) projectileReport(`no weapon effects to fire (${this.weaponEffects.has(actor) ? this.weaponStages.get(actor) ?? "being made" : "none made"})`);
     if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction);
     if(effect?.profile?.hitscan && direction){
       const muzzle=effect.muzzlePosition;if(!muzzle)return;

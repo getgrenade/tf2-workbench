@@ -232,6 +232,8 @@ export class PlayController {
   /** The middle mouse button is held: the mouse pans the camera (following statically) instead of aiming. */
   private middleHeld = false;
   private primaryDown = false;
+  /** Whether the fire button is held. */
+  get primaryHeld(): boolean { return this.primaryDown; }
   private secondaryDown = false;
   private scoped = false;
   private spin: "idle" | "starting" | "ready" = "idle";
