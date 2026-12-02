@@ -716,6 +716,7 @@ onSettingsChange(refreshHotkeyTitles);
 $("tabView").onclick = () => showTab("view");
 $("tabCompiler").onclick = () => showTab("compiler");
 $("tabSettings").onclick = () => showTab("settings");
+window.addEventListener("tf2wb-open-settings", () => showTab("settings"));
 installSliderWheel();
 installColorWheel();
 installNoNativeMenu();

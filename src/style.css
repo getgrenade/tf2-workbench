@@ -1964,6 +1964,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the Content sources window (contentSources.ts) */
 .contentSourcesOverlay { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; }
 .contentSources { width: min(820px, 92vw); max-height: 84vh; display: flex; flex-direction: column; gap: var(--ui-2, 6px); padding: 12px; background: var(--ui-panel, var(--bg)); color: var(--ui-text, var(--fg)); border: 1px solid var(--line); border-radius: var(--ui-radius-xl, 6px); box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+.contentSources.contentSourcesEmbedded { width: auto; max-height: none; box-shadow: none; border: none; padding: 4px 0; background: transparent; }
+.contentSources.contentSourcesEmbedded .csList { max-height: 60vh; }
+.contentSources.contentSourcesEmbedded .csRow.off .csName { text-decoration: none; }
 .contentSources .csHead { display: flex; align-items: baseline; gap: 10px; }
 .contentSources .csHead .csClose { margin-left: auto; }
 .contentSources .csBar { display: flex; gap: 6px; }

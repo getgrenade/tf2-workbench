@@ -390,9 +390,42 @@ fn disabled_content_file(app: &tauri::AppHandle) -> Option<PathBuf> {
 fn disabled_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
     disabled_content_file(app).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default().into_iter().map(PathBuf::from).collect()
 }
-/// Takes the switched-off sources away again (after the content is mounted: at the start, and when it is read again).
+/// The sources found by themselves (tf/custom's addons, Source Filmmaker's and Garry's Mod's downloads, the other Source games) that the
+/// user switched on: only Team Fortress 2's own files are read until one is.
+fn enabled_content_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    config_dir(app).ok().map(|d| d.join("enabled_content.json"))
+}
+fn enabled_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    enabled_content_file(app).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default().into_iter().map(PathBuf::from).collect()
+}
+fn write_paths(file: Option<PathBuf>, list: &[PathBuf]) -> Result<(), String> {
+    let file = file.ok_or("no config folder")?;
+    if let Some(dir) = file.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    let text: Vec<String> = list.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    std::fs::write(file, serde_json::to_vec_pretty(&text).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let canon = |p: &std::path::Path| plain_path(&std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())).to_string_lossy().to_ascii_lowercase();
+    canon(a) == canon(b)
+}
+
+/// Every content source found the last time the content was mounted, on or off (the list shows the ones switched off too).
+static FOUND_CONTENT: std::sync::Mutex<Vec<source_formats::vpk::CustomInfo>> = std::sync::Mutex::new(Vec::new());
+
+/// After the content is mounted (at the start, and when it is read again): what was found is kept for the list, then what is off is taken
+/// away: a source found by itself unless switched on, a folder the user added when switched off.
 fn apply_disabled_content(app: &tauri::AppHandle, vpk: &source_formats::VpkSet) {
-    for root in disabled_content(app) { vpk.forget_custom(&root); }
+    let found = vpk.custom_mounts();
+    let (on, off) = (enabled_content(app), disabled_content(app));
+    for m in &found {
+        let enabled = if m.auto { on.iter().any(|p| same_path(p, &m.root)) } else { !off.iter().any(|p| same_path(p, &m.root)) };
+        if !enabled { vpk.forget_custom(&m.root); }
+    }
+    if let Ok(mut list) = FOUND_CONTENT.lock() {
+        for m in found {
+            if !list.iter().any(|x| same_path(&x.root, &m.root)) { list.push(m); }
+        }
+    }
 }
 
 fn saved_custom_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
@@ -510,6 +543,12 @@ pub struct ContentSourceDto { name: String, root: String, auto: bool, files: usi
 #[tauri::command]
 pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Vec<ContentSourceDto>, String> {
     let mut out: Vec<ContentSourceDto> = state.vpk()?.custom_mounts().into_iter().map(custom_dto).map(|c| ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled: true }).collect();
+    // (the ones found but switched off: as they were found, with what they would bring)
+    for m in FOUND_CONTENT.lock().map(|l| l.clone()).unwrap_or_default() {
+        let c = custom_dto(m);
+        if out.iter().any(|o| o.root.eq_ignore_ascii_case(&c.root)) { continue; }
+        out.push(ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled: false });
+    }
     for root in disabled_content(&app) {
         let text = plain_path(&root).to_string_lossy().into_owned();
         if out.iter().any(|c| c.root == text) { continue; }
@@ -523,13 +562,21 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
 #[tauri::command]
 pub async fn set_content_enabled(app: tauri::AppHandle, state: State<'_, AppState>, root: String, enabled: bool) -> Result<(), String> {
     let path = PathBuf::from(&root);
-    let mut list = disabled_content(&app);
-    list.retain(|p| *p != path);
-    if !enabled { list.push(path.clone()); }
-    let file = disabled_content_file(&app).ok_or("no config folder")?;
-    if let Some(dir) = file.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
-    let text: Vec<String> = list.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-    std::fs::write(file, serde_json::to_vec_pretty(&text).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // (one found by itself is on while listed as switched on; a folder the user added is on unless listed as switched off)
+    let auto = FOUND_CONTENT.lock().map(|l| l.iter().find(|m| same_path(&m.root, &path)).map(|m| m.auto)).ok().flatten()
+        .or_else(|| state.vpk().ok().and_then(|v| v.custom_mounts().into_iter().find(|m| same_path(&m.root, &path)).map(|m| m.auto)))
+        .unwrap_or(true);
+    if auto {
+        let mut list = enabled_content(&app);
+        list.retain(|p| !same_path(p, &path));
+        if enabled { list.push(path.clone()); }
+        write_paths(enabled_content_file(&app), &list)?;
+    } else {
+        let mut list = disabled_content(&app);
+        list.retain(|p| !same_path(p, &path));
+        if !enabled { list.push(path.clone()); }
+        write_paths(disabled_content_file(&app), &list)?;
+    }
     if !enabled {
         state.vpk()?.forget_custom(&path);
         state.forget_read_files();

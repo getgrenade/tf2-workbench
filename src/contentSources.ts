@@ -10,23 +10,23 @@ import { addCustomContent, clearContentCache, contentCacheInfo, listContentSourc
 const kindOf = (s: ContentSource) => (s.game ? "Source game" : s.name.startsWith("Garry's Mod") ? "Garry's Mod" : s.name.startsWith("Source Filmmaker") ? "Source Filmmaker" : s.auto ? "Found by itself" : "Added by you");
 const sizeText = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(0)} MB` : `${Math.round(bytes / 1024)} KB`);
 
-/** Opens the window; `changed` is called after something was switched, added or taken away (the lists of models are read again). */
-export function openContentSources(changed: () => void) {
-  document.querySelector(".contentSourcesOverlay")?.remove();
+/** Says that the content read changed (a source switched, added or taken away): what lists models reads them again. */
+export const CONTENT_CHANGED = "tf2wb-content-changed";
+const announce = () => window.dispatchEvent(new Event(CONTENT_CHANGED));
+
+/**
+ * The Content sources list as a part of a page (the Settings tab's Game content): the sources by kind with their switches, the folders
+ * you added, and the Garry's Mod cache. Only Team Fortress 2's own files are read until a source is switched on.
+ */
+export function buildContentSources(changed: () => void = () => {}): HTMLElement {
   const overlay = document.createElement("div");
-  overlay.className = "contentSourcesOverlay";
-  overlay.innerHTML = `<div class="contentSources" role="dialog" aria-label="Content sources">
-  <div class="csHead"><b>Content sources</b><span class="dim">What the program reads besides Team Fortress 2's own files</span><button class="csClose" title="Close">✕</button></div>
+  overlay.className = "contentSources contentSourcesEmbedded";
+  overlay.innerHTML = `<div class="csHead"><span class="dim">What the program reads besides Team Fortress 2's own files. Everything here is off until you switch it on: tf/custom's addons, Source Filmmaker's and Garry's Mod's downloads, the other Source games installed. A folder you add is on.</span></div>
   <div class="csBar"><input class="text csSearch" placeholder="Filter…" spellcheck="false" /><button class="csAdd" title="Add a folder of loose files with models and materials in it">+ Folder</button></div>
   <div class="csList"></div>
-  <div class="csCache"></div>
-</div>`;
-  document.body.append(overlay);
-  const close = () => { overlay.remove(); window.removeEventListener("keydown", onKey, true); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
-  window.addEventListener("keydown", onKey, true);
-  overlay.onclick = (e) => { if (e.target === overlay) close(); };
-  overlay.querySelector<HTMLButtonElement>(".csClose")!.onclick = close;
+  <div class="csCache"></div>`;
+  const inner = changed;
+  changed = () => { inner(); announce(); };
   const list = overlay.querySelector<HTMLElement>(".csList")!;
   const cache = overlay.querySelector<HTMLElement>(".csCache")!;
   const search = overlay.querySelector<HTMLInputElement>(".csSearch")!;
@@ -137,5 +137,10 @@ export function openContentSources(changed: () => void) {
   };
   void reload();
   void drawCache();
-  search.focus();
+  return overlay;
+}
+
+/** Opens the Settings tab at its Game content section (where the content sources are switched). */
+export function openContentSources() {
+  window.dispatchEvent(new CustomEvent("tf2wb-open-settings", { detail: "content" }));
 }

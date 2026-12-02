@@ -11,7 +11,7 @@ import { acceptedPath } from "../filePaths";
 import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, parsePropPaths, propGames, SFM_LABEL, subfolders, type GameFamily, type PropEntry } from "./propList";
 import { propThumbnail } from "./propThumbs";
 import { spinWhile } from "../loadingSpinner";
-import { openContentSources } from "../contentSources";
+import { CONTENT_CHANGED, openContentSources } from "../contentSources";
 
 /** What a dragged tile carries: the model's path, for the view to read on drop. */
 export const PROP_DRAG_TYPE = "application/x-workbench-prop";
@@ -36,7 +36,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   <button class="propRefresh" title="Look for newly downloaded or built props (Source Filmmaker's workshop, Garry's Mod's addons, tf/custom, your folders). This is also done when you come back to the window">↻</button>
   <button class="propFolderAdd" title="Add a folder of loose files with models and materials in it (an addon, a folder of props you made); its models are listed under its name. You can also drop the folder here">+ Folder</button>
   <button class="propFolderRemove" title="Take this folder away (the files stay where they are)" hidden>Remove</button>
-  <button class="propSources" title="Content sources: every folder, addon and game read besides TF2's own files, the folder each reads, a switch to turn it off, and the Garry's Mod cache">Sources…</button>
+  <button class="propSources" title="Content sources (Settings › Game content): every folder, addon and game that can be read besides TF2's own files, a switch for each, and the Garry's Mod cache">Sources…</button>
   <button class="propAdd" title="Put the selected prop in front of the camera (or double-click it)" disabled>Add</button>
 </div>
 <div class="propBody">
@@ -57,7 +57,8 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
       .finally(() => { refreshButton.disabled = false; });
   };
   const removeFolder = root.querySelector<HTMLButtonElement>(".propFolderRemove")!;
-  root.querySelector<HTMLButtonElement>(".propSources")!.onclick = () => openContentSources(() => reload());
+  root.querySelector<HTMLButtonElement>(".propSources")!.onclick = () => openContentSources();
+  window.addEventListener(CONTENT_CHANGED, () => reload());
   /** Every model listed, or only the prop folders'. */
   const scope = root.querySelector<HTMLSelectElement>(".propScope")!;
   let everything = false;

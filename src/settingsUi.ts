@@ -9,6 +9,7 @@ import { addSystemFonts } from "./systemFonts";
 import { templateSettings, UI_TEMPLATES } from "./uiTemplate";
 import { createHotkeysSection } from "./hotkeysUi";
 import { createRigSettings } from "./rig/rigSettings";
+import { buildContentSources } from "./contentSources";
 
 /** Colours to start from in the interface colour rows (any colour can still be picked). */
 const ACCENT_PRESETS = ["#e08a3c", "#e0b03c", "#58b368", "#38b6c4", "#4f8fe8", "#9b6be0", "#e06a9c", "#e0584c"];
@@ -19,6 +20,7 @@ type BoolKey = { [K in keyof Settings]: Settings[K] extends boolean ? K : never 
 /** The sections of the tab, in the order of its list. */
 const SECTIONS = [
   { id: "general", label: "General" },
+  { id: "content", label: "Game content" },
   { id: "interface", label: "Interface" },
   { id: "viewport", label: "Viewport" },
   { id: "hotkeys", label: "Hotkeys" },
@@ -294,6 +296,7 @@ export async function createSettingsUi(root: HTMLElement) {
     interface: () => [group("Size", scaleRow()), group("Style", templateRow(), fontRow()), createThemeSection(), group("Display", ...toggles("interface"))],
     viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 3), scrollRow()), group("Third-person camera", ...behindRows()), group("Maps", ...toggles("viewport").slice(3, 4)), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(4))],
     hotkeys: () => [createHotkeysSection()],
+    content: () => [group("Content sources", buildContentSources())],
     rigs: () => [createRigSettings()],
     storage: () => [cacheGroup()],
   };
@@ -307,6 +310,8 @@ export async function createSettingsUi(root: HTMLElement) {
     active = id;
     try { localStorage.setItem(SECTION_KEY, id); } catch { /* not kept */ }
     for (const [key, b] of buttons) { b.classList.toggle("on", key === id); b.setAttribute("aria-current", key === id ? "page" : "false"); }
+    // (the content sources are read again each time they are shown: mounts change outside the page)
+    if (id === "content") built.delete(id);
     if (!built.has(id)) built.set(id, builders[id]());
     pane.replaceChildren(...built.get(id)!);
   }
@@ -320,6 +325,8 @@ export async function createSettingsUi(root: HTMLElement) {
   }
   show(active);
   refreshNote();
+  // (another part of the app asks for a section: the props panel's Sources… button opens Game content)
+  window.addEventListener("tf2wb-open-settings", (ev) => { const id = (ev as CustomEvent<SectionId>).detail; if (SECTIONS.some((x) => x.id === id)) show(id); });
 }
 
 /** The interface colours: the highlight and the base tone, each a row of presets and a colour picker. They apply as they change. */
