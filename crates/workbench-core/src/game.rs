@@ -262,7 +262,14 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         // (and an anim slot the arms have no sequences of falls back to the item's loadout slot's: the Cow Mangler's PRIMARY2 on the
         // Soldier's arms is their PRIMARY)
         let slot_role = value(&item,"item_slot").to_uppercase();
-        let names = [mapped, Some(format!("ACT_{vm_role}_{action}")), (!slot_role.is_empty()).then(|| format!("ACT_{slot_role}_{action}")), Some(raw.clone())];
+        // (CTFDecapitationMeleeWeaponBase::TranslateViewmodelHandActivityInternal: a Demoman's sword or katana, unless its anim slot is
+        // the all-class melee's (the Persian Persuader), plays the arms' sword sequences, ACT_VM_DRAW_SPECIAL and the like)
+        let special = class == "demoman" && matches!(weapon_class, "tf_weapon_sword" | "tf_weapon_katana") && role != "MELEE_ALLCLASS";
+        let special_name = special.then(|| format!("{raw}_SPECIAL"));
+        // (an item's animation_replacement may name the activity as its weapon type has it: the swords' ACT_MELEE_VM_INSPECT_START)
+        let replaced_typed = [team_visuals,visuals].iter().find_map(|v|kv::find(v,"animation_replacement").and_then(kv::Node::block)
+            .and_then(|b|kv::find(b,&format!("ACT_{slot_role}_{action}"))).and_then(kv::Node::as_str)).map(str::to_owned).filter(|_| !slot_role.is_empty());
+        let names = [mapped, replaced_typed, special_name, Some(format!("ACT_{vm_role}_{action}")), (!slot_role.is_empty()).then(|| format!("ACT_{slot_role}_{action}")), Some(raw.clone())];
         names.iter().flatten().find_map(|want| set.sequences().into_iter().find(|s| set.activity_name(s.index).eq_ignore_ascii_case(want)).map(|s| s.name))
     };
     let reload_variant = match weapon_class { "tf_weapon_particle_cannon" => "_3", _ => "" };
