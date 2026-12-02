@@ -193,6 +193,20 @@ fn drop_unflexed(model: &mut Model, vtx: &vtx::Vtx) {
     }
 }
 
+/// A path with its `.` and `..` folders taken out, as the engine's file system opens it: a skin family's material may name one in a
+/// sibling folder (train_gate002's `../props_forest/train_gate002_forest`, from models/props_trainyard).
+fn collapse_dots(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => { out.pop(); }
+            p => out.push(p),
+        }
+    }
+    out.join("/")
+}
+
 fn resolve_material(vpk: &VpkSet, name: &str, cd_textures: &[String]) -> String {
     for cd in cd_textures {
         // cdmaterials entries can start with a separator ("\models\..." on some team skins); the engine skips it.
@@ -200,7 +214,7 @@ fn resolve_material(vpk: &VpkSet, name: &str, cd_textures: &[String]) -> String 
         if !dir.is_empty() && !dir.ends_with('/') {
             dir.push('/');
         }
-        let path = format!("materials/{dir}{name}.vmt").to_ascii_lowercase();
+        let path = collapse_dots(&format!("materials/{dir}{name}.vmt").replace('\\', "/").to_ascii_lowercase());
         if vpk.contains(&path) {
             return path;
         }
@@ -411,5 +425,14 @@ fn eyeball_state(e: &crate::mdl::MdlEyeball, bone: &Bone, material: String) -> E
         bone_up: e.up,
         iris_scale: e.iris_scale,
         zoffset: e.zoffset,
+    }
+}
+
+#[cfg(test)]
+mod collapse_tests {
+    #[test]
+    fn parent_folders_are_taken_out() {
+        assert_eq!(super::collapse_dots("materials/models/props_trainyard/../props_forest/train_gate002_forest.vmt"), "materials/models/props_forest/train_gate002_forest.vmt");
+        assert_eq!(super::collapse_dots("materials/./models//a.vmt"), "materials/models/a.vmt");
     }
 }

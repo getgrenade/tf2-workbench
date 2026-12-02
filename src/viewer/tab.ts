@@ -6259,7 +6259,7 @@ export function createViewTab(els: Els) {
     let wasFiring=false;
     // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
     // (what happens to the projectiles, in the status line while playing: to find out why they do not show)
-    const onProjectile=(ev:Event)=>{ if(play?.active) { const m=`Projectile: ${(ev as CustomEvent<string>).detail}`; els.info.textContent=m; playNotice(m); } };
+    const onProjectile=(ev:Event)=>{ if(play?.active && settings().playWeaponReports) { const m=`Projectile: ${(ev as CustomEvent<string>).detail}`; els.info.textContent=m; playNotice(m); } };
     window.removeEventListener("tf2wb-projectile",(window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile ?? (()=>{}));
     (window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile=onProjectile;
     window.addEventListener("tf2wb-projectile",onProjectile);
@@ -6435,12 +6435,12 @@ export function createViewTab(els: Els) {
       switchSlot: takeWeapon,
       onViewmodel: (action) => { if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action); },
       weaponReady: () => {
-        if (!weaponReady && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon not ready to fire: ${weaponStage}`; els.info.textContent=m; playNotice(m); } }
+        if (!weaponReady && settings().playWeaponReports && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon not ready to fire: ${weaponStage}`; els.info.textContent=m; playNotice(m); } }
         return weaponReady;
       },
       weaponProfile: () => {
         const p = e.held ? profiles.get(e.held.id) ?? null : null;
-        if (!p && e.held && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon can't fire: no weapon script for ${e.held.name ?? e.held.id} (${profileErrors.get(e.held.id) ?? "not read"})`; els.info.textContent=m; playNotice(m); } }
+        if (!p && e.held && settings().playWeaponReports && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon can't fire: no weapon script for ${e.held.name ?? e.held.id} (${profileErrors.get(e.held.id) ?? "not read"})`; els.info.textContent=m; playNotice(m); } }
         return p;
       },
       isDamaged:()=>v.isDamaged(e.actor),

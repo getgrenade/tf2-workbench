@@ -26,6 +26,8 @@ export interface Settings {
   /** Leaving a camera's view puts the viewport back where it was before entering it. */
   restoreViewportOnCameraExit: boolean;
   playHitReactions:boolean;
+  /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
+  playWeaponReports:boolean;
   /** Mouse-wheel zoom multiplier, 0.1–10; 1 retains the original strength. */
   scrollStrength: number;
   /** The camera behind a followed character: distance (character heights), vertical offset (units), horizontal field of view (degrees). */

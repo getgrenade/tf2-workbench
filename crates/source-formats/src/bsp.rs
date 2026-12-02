@@ -183,6 +183,9 @@ pub struct MapDoor {
     /// (loopmovesound), and where it is (its middle).
     pub sounds: Option<DoorSounds>,
     pub center: [f32; 3],
+    /// A func_movelinear whose own outputs send it back the other way at each end (OnFullyOpen → Close, OnFullyClosed → Open), set
+    /// going by another entity's Open (a logic_auto's OnMapSpawn): it moves back and forth for ever (koth_sawmill's saws).
+    pub cycle: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1243,6 +1246,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
     // the prop entities attached to something (by its name): the ones on a door move with it
     let mut prop_parents: Vec<(usize, String)> = Vec::new();
+    #[allow(clippy::type_complexity)]
+    let mut movers: Vec<(usize, String, [f32; 3], f32, f32, f32, bool, Option<DoorSounds>, [f32; 3])> = Vec::new();
     // the rotating brushes (with their model), the sprites and beams (with what they are attached to, by name)
     let mut spins: Vec<MapSpin> = Vec::new();
     let mut spin_models: Vec<(usize, usize)> = Vec::new();
@@ -1388,6 +1393,30 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     looping: num("loopmovesound").is_some_and(|v| v != 0.0),
                 });
                 door_ents.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), num("lip").unwrap_or(0.0), start_open, anims, sounds, origin));
+            }
+            // a func_movelinear (CFuncMoveLinear): along movedir by movedistance at speed, from its start position (startposition, 0..1);
+            // its Open moves it to the far end, Close back; its StartSound / StopSound as a door's moving / arrived sounds
+            ("func_movelinear", Some(n)) => {
+                let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
+                let name = e.get("targetname").map(|n| n.to_ascii_lowercase()).unwrap_or_default();
+                let movedir = e.get("movedir").map(|s| parse3(s)).unwrap_or([0.0; 3]);
+                let distance = num("movedistance").unwrap_or(100.0).max(0.0);
+                let start = num("startposition").unwrap_or(0.0).clamp(0.0, 1.0);
+                // (its outputs naming itself: back at the end it reached)
+                let selfish = |key: &str, input: &str| e.iter().filter(|(k, _)| k.as_str() == key).flat_map(|(_, v)| v.lines()).any(|o| {
+                    let parts: Vec<&str> = o.split([',', '\u{1b}']).collect();
+                    parts.len() >= 2 && !name.is_empty() && name_matches(&name, &parts[0].trim().to_ascii_lowercase()) && parts[1].trim().eq_ignore_ascii_case(input)
+                });
+                let cycle = selfish("onfullyopen", "close") && selfish("onfullyclosed", "open");
+                let snd = |k: &str| e.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let sounds = (snd("startsound").is_some() || snd("stopsound").is_some()).then(|| DoorSounds {
+                    moving: snd("startsound").unwrap_or_default(),
+                    arrived: snd("stopsound").unwrap_or_default(),
+                    moving_closed: None,
+                    arrived_closed: None,
+                    looping: false,
+                });
+                movers.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), distance, start, cycle, sounds, origin));
             }
             ("trigger_multiple" | "trigger_once", Some(n)) => {
                 let open = targets(&["onstarttouch", "ontrigger"], "open");
@@ -1653,7 +1682,20 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             && !opened_by_trigger.iter().any(|t| name_matches(name, t));
         door_of.insert(*n, doors.len());
         let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
-        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center });
+        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false });
+    }
+    for (n, name, movedir, speed, distance, start, cycle, sounds, origin) in &movers {
+        let Some((lo, hi)) = model_box(*n) else { continue };
+        let (p, y) = (movedir[0].to_radians(), movedir[1].to_radians());
+        let dir = [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()];
+        // (set going by another's Open: it starts moving out at once; else it stays where it starts)
+        let opened = !name.is_empty() && opened_elsewhere.iter().any(|t| name_matches(name, t));
+        let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
+        door_of.insert(*n, doors.len());
+        doors.push(MapDoor {
+            name: name.clone(), dir, distance: *distance, speed: *speed, start_open: *start >= 1.0, anims: Vec::new(), sounds: sounds.clone(), center,
+            cycle: *cycle && opened,
+        });
     }
     for (n, parent) in prop_parents {
         props[n].door = doors.iter().position(|d: &MapDoor| d.name == parent);
@@ -2575,3 +2617,19 @@ mod shadow_control_tests {
     }
 }
 
+
+#[cfg(test)]
+mod sawmill_probe {
+    #[test]
+    #[ignore]
+    fn sawmill_saws_cycle() {
+        let Ok(path) = std::env::var("SAWMILL_BSP") else { return };
+        let map = super::read(&std::fs::read(path).unwrap()).unwrap();
+        for d in &map.doors { eprintln!("{} dir {:?} dist {} speed {} cycle {} open {}", d.name, d.dir, d.distance, d.speed, d.cycle, d.start_open); }
+        let saws: Vec<_> = map.doors.iter().filter(|d| d.name.starts_with("sawmovelinear")).collect();
+        assert_eq!(saws.len(), 2);
+        assert!(saws.iter().all(|d| d.cycle && (d.distance - 390.0).abs() < 1e-3));
+        let blades = map.props.iter().filter(|p| p.model.contains("sawblade_moving") && p.door.is_some()).count();
+        assert_eq!(blades, 2);
+    }
+}
