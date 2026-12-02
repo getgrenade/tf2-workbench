@@ -295,6 +295,17 @@ const fragmentShader = /* glsl */ `
   uniform bool uRimMask;
   uniform bool uHalfLambert;
   uniform bool uSelfIllum;
+  // Pyroland (TF2's pyro_vision shader, $EFFECT 1, as its replacements.vmt sets it): the grey of the base texture, made brighter
+  // ($GRAY_POWER) and stretched ($GRAY_STEP), times the light, picked out of its colour bar ($COLORBAR); $DIFFUSE_WHITE the light at
+  // which the bar's end is reached, $DIFFUSE_BASE the light it has without any, $LIGHTMAP_GRADIENTS the steps of the light. (The game's
+  // shader is not in the SDK: this follows its parameters.)
+  uniform bool uPyro;
+  uniform sampler2D tColorbar;
+  uniform float uPyroGrayPower;
+  uniform vec2 uPyroGrayStep;
+  uniform float uPyroWhite;
+  uniform float uPyroBase;
+  uniform float uPyroGradients;
   varying vec4 vUvs;
   #define vUv (vUvs.xy)
   #define vUv2 (vUvs.zw)
@@ -447,6 +458,16 @@ const fragmentShader = /* glsl */ `
 
     // (as the game's shader: lit and self-lit mixed by the mask, per channel)
     if (uSelfIllum) light = mix(light, uSelfIllumTint / max(uExposure, 1e-4), uHasIllum ? texture2D(tIllum, vUv).rgb : vec3(albedo.a));
+    if (uPyro) {
+      float grey = pow(clamp(dot(albedo.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0), uPyroGrayPower);
+      grey = clamp((grey - uPyroGrayStep.x) / max(uPyroGrayStep.y - uPyroGrayStep.x, 1e-4), 0.0, 1.0);
+      float lit = clamp(dot(light * uExposure, vec3(0.299, 0.587, 0.114)), 0.0, 4.0);
+      if (uPyroGradients > 1.0 && uPyroGradients < 255.0) lit = floor(lit * uPyroGradients + 0.5) / uPyroGradients;
+      lit = uPyroBase + (1.0 - uPyroBase) * lit;
+      float at = clamp(grey * lit * 0.5 / max(uPyroWhite, 0.05), 0.002, 0.998);
+      albedo.rgb = texture2D(tColorbar, vec2(at, 0.5)).rgb;
+      light = vec3(1.0 / max(uExposure, 1e-4));
+    }
     vec3 color = albedo.rgb * light;
 
     #ifdef PROP
@@ -592,6 +613,14 @@ export class MapScene {
    * decoded to RGBA (a quarter to an eighth of the bytes to send and to hold, and no levels to make). Set by the view from its renderer.
    */
   static compressedTextures = false;
+  /** Whether the map is drawn as Pyroland (its materials' replacements, see `setPyroland`). */
+  private pyroland = false;
+  /** Draws the map as Pyroland shows it, or as it is: every material it has made is read again (its textures change). */
+  setPyroland(on: boolean) {
+    if (on === this.pyroland) return;
+    this.pyroland = on;
+    for (const key of this.materials.keys()) void this.fill(key).catch(() => undefined);
+  }
   /** In the viewer's axes, moved so the spawn point is at the origin. */
   readonly group = new THREE.Group();
   readonly name: string;
@@ -1115,6 +1144,13 @@ export class MapScene {
         uRimMask: { value: false },
         uHalfLambert: { value: false },
         uSelfIllum: { value: false },
+        uPyro: { value: false },
+        tColorbar: { value: null },
+        uPyroGrayPower: { value: 1 },
+        uPyroGrayStep: { value: new THREE.Vector2(0, 1) },
+        uPyroWhite: { value: 0.5 },
+        uPyroBase: { value: 0 },
+        uPyroGradients: { value: 255 },
       },
     });
     // (the map is no character: it casts no ground shadow and no light shadow)
@@ -1164,7 +1200,7 @@ export class MapScene {
     const levelCubemap = at ? `maps/${this.name.toLowerCase()}/c${at.map((v) => Math.round(v)).join("_")}` : undefined;
     let buf: ArrayBuffer;
     try {
-      buf = await loadMapMaterial(name, TEXTURE_SIZE, levelCubemap, MapScene.compressedTextures);
+      buf = await loadMapMaterial(name, TEXTURE_SIZE, levelCubemap, MapScene.compressedTextures, this.pyroland);
     } catch {
       // a material the game files do not have: the engine's pink and black checkerboard
       if (this.disposed) return;
@@ -1195,7 +1231,7 @@ export class MapScene {
         faces[Number(env[1])] = tex;
         continue;
       }
-      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2";
+      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2" || t.slot === "colorbar";
       const tex = t.format && t.levels ? this.compressedTexture(buf, blob, t.format, t.width, t.height, t.levels, srgb) : this.dataTexture(buf, blob + t.offset, t.width, t.height, srgb);
       if (t.slot === "texture2") { u.tBase2.value = tex; u.uTexture2.value = true; }
       if (t.slot === "base") { u.tBase.value = tex; u.uHasBase.value = true; }
@@ -1205,6 +1241,7 @@ export class MapScene {
       if (t.slot === "envmask") { u.tEnvMask.value = tex; u.uEnvMask.value = 1; }
       if (t.slot === "exponent") { u.tExponent.value = tex; u.uHasExponent.value = true; }
       if (t.slot === "illum") { u.tIllum.value = tex; u.uHasIllum.value = true; }
+      if (t.slot === "colorbar") { tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; u.tColorbar.value = tex; }
       if (t.slot === "detail") {
         const mode = Number(p["$detailblendmode"] ?? 0);
         if (mode === 0 || mode === 1) {
@@ -1238,7 +1275,16 @@ export class MapScene {
       u.uHasBase.value = true;
     }
     u.uSsbump.value = flag("$ssbump");
-    // a model's phong, rim light and self-illumination
+    // Pyroland's look (pyro_vision), or none
+    u.uPyro.value = json.shader.toLowerCase() === "pyro_vision" && !!u.tColorbar.value;
+    if (u.uPyro.value) {
+      u.uPyroGrayPower.value = Number(p["$gray_power"] ?? 1) || 1;
+      const step = (p["$gray_step"] ?? "").replace(/[[\]]/g, " ").trim().split(/\s+/).map(Number);
+      (u.uPyroGrayStep.value as THREE.Vector2).set(Number.isFinite(step[0]) ? step[0] : 0, Number.isFinite(step[1]) ? step[1] : 1);
+      u.uPyroWhite.value = Number(p["$diffuse_white"] ?? 0.5) || 0.5;
+      u.uPyroBase.value = Number(p["$diffuse_base"] ?? 0) || 0;
+      u.uPyroGradients.value = Number(p["$lightmap_gradients"] ?? 255) || 255;
+    }
     u.uPhong.value = flag("$phong");
     u.uPhongExponent.value = Number(p["$phongexponent"] ?? 5) || 5;
     u.uPhongBoost.value = Number(p["$phongboost"] ?? 1);

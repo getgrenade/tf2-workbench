@@ -7,7 +7,7 @@ import { itemIcon, trimmedItemIcon } from "./itemIcons";
 import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
 import { loadItemDb } from "./itemCatalog";
 import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
-import { itemImageFor, itemUsableBy, newestFirst, slotForClass, weaponCategory, type ItemDb, type ItemInfo } from "./payload";
+import { itemImageFor, itemUsableBy, newestFirst, slotForClass, loadoutCategory, type ItemDb, type ItemInfo } from "./payload";
 
 import { UNUSUAL_ICON } from "./unusualIcon";
 
@@ -124,8 +124,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const matches = (category === "taunt"
       ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(order)
       : db.weapons
-      .filter((w) => itemUsableBy(w, cls) && weaponCategory(slotForClass(w, cls)) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
-            .sort((a, b) => (SLOT_ORDER[weaponCategory(slotForClass(a, cls))] ?? 9) - (SLOT_ORDER[weaponCategory(slotForClass(b, cls))] ?? 9) || order(a, b)));
+      .filter((w) => itemUsableBy(w, cls) && loadoutCategory(w, cls) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
+            .sort((a, b) => (SLOT_ORDER[loadoutCategory(a, cls)] ?? 9) - (SLOT_ORDER[loadoutCategory(b, cls)] ?? 9) || order(a, b)));
 
     iconObserver = new IntersectionObserver(
       (entries) => {

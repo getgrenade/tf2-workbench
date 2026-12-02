@@ -162,3 +162,63 @@ fn from_text(vpk: &VpkSet, text: &str, depth: u32) -> Result<Vmt> {
     }
     Ok(vmt)
 }
+
+/// The `replacements.vmt` of a folder (Pyrovision): its templates (name -> the source shader's block of the replacement) and its patterns
+/// (the start of a material's name -> a template), in file order.
+struct Replacements { templates: Vec<(String, Vec<Node>)>, patterns: Vec<(String, String)> }
+
+static REPLACEMENTS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Option<std::sync::Arc<Replacements>>>>> = std::sync::OnceLock::new();
+
+fn replacements_in(vpk: &VpkSet, folder: &str) -> Option<std::sync::Arc<Replacements>> {
+    let cache = REPLACEMENTS.get_or_init(Default::default);
+    // (by the game files it was read from too: another set of them has its own)
+    let key = format!("{:p}|{folder}", vpk);
+    if let Some(r) = cache.lock().unwrap().get(&key) { return r.clone(); }
+    let found = vpk.read(&format!("{folder}/replacements.vmt")).ok().and_then(|b| {
+        let nodes = kv::parse(&String::from_utf8_lossy(&b)).ok()?;
+        let root = nodes.iter().find(|n| n.key.eq_ignore_ascii_case("replacements")).and_then(Node::block)?;
+        let templates = root.iter().find(|n| n.key.eq_ignore_ascii_case("templates")).and_then(Node::block).unwrap_or(&[])
+            .iter().filter_map(|t| Some((t.key.to_ascii_lowercase(), t.block()?.to_vec()))).collect();
+        let patterns = root.iter().find(|n| n.key.eq_ignore_ascii_case("patterns")).and_then(Node::block).unwrap_or(&[])
+            .iter().filter_map(|p| Some((p.key.to_ascii_lowercase(), p.block()?.iter().find(|n| n.key.eq_ignore_ascii_case("template")).and_then(Node::as_str)?.to_ascii_lowercase()))).collect();
+        Some(std::sync::Arc::new(Replacements { templates, patterns }))
+    });
+    cache.lock().unwrap().insert(key, found.clone());
+    found
+}
+
+/// What a material is in Pyroland (the material system's replacements, as TF2's Pyrovision swaps them): the `replacements.vmt` of its
+/// folder, or of the nearest folder above it up to `materials/`; its first pattern that starts the material's name names a template, whose
+/// block for the material's shader (`LightmappedGeneric`, `VertexLitGeneric`, `sky`...) holds the shader it becomes and its parameters
+/// (a value that is a `$parameter` takes the material's own; `$copyall` takes all of them first). None: it stays as it is.
+pub fn pyroland(vpk: &VpkSet, path: &str, vmt: &Vmt) -> Option<Vmt> {
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    let path = path.trim_end_matches(".vmt");
+    let mut folder = path.rsplit_once('/').map(|(f, _)| f.to_string())?;
+    loop {
+        if let Some(r) = replacements_in(vpk, &folder) {
+            let rel = path.strip_prefix(&format!("{folder}/")).unwrap_or(path);
+            let file = rel.rsplit('/').next().unwrap_or(rel);
+            if let Some((_, template)) = r.patterns.iter().find(|(p, _)| rel.starts_with(p.as_str()) || file.starts_with(p.as_str())) {
+                let blocks = &r.templates.iter().find(|(name, _)| name == template)?.1;
+                let source = blocks.iter().find(|b| b.key.eq_ignore_ascii_case(&vmt.shader))?.block()?;
+                let replaced = source.iter().find(|n| n.block().is_some())?;
+                let params_in = replaced.block()?;
+                let copy_all = params_in.iter().any(|n| n.key.eq_ignore_ascii_case("$copyall") && n.as_str().is_some_and(|v| v.trim() != "0"));
+                let mut params = if copy_all { vmt.params.clone() } else { HashMap::new() };
+                for n in params_in {
+                    let Some(v) = n.as_str() else { continue };
+                    let key = n.key.to_ascii_lowercase();
+                    if key == "$copyall" { continue; }
+                    let v = v.trim();
+                    if v.starts_with('$') { if let Some(own) = vmt.get(v) { params.insert(key, own.to_string()); } } else { params.insert(key, v.to_string()); }
+                }
+                return Some(Vmt { shader: replaced.key.to_ascii_lowercase(), params, proxies: if copy_all { vmt.proxies.clone() } else { Vec::new() } });
+            }
+            // (a folder with replacements of its own is where the material's are looked for: no pattern, no replacement)
+            return None;
+        }
+        if folder == "materials" { return None; }
+        folder = folder.rsplit_once('/')?.0.to_string();
+    }
+}

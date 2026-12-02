@@ -28,9 +28,15 @@ export interface MapSettings {
   customFog: { color: string; start: number; end: number; max: number } | null;
   /** The doors: opened by the triggers the characters stand in, or held open or closed. */
   doors: "auto" | "open" | "closed";
+  /**
+   * Pyroland: the map as Pyrovision shows it (its materials' replacements: the pastel colour bars, its sky; the screen's paper grain
+   * and vignette). The game does it on the maps its cfg/mtp.cfg lists; `pyrolandForce` does it on any other map too.
+   */
+  pyroland: boolean;
+  pyrolandForce: boolean;
 }
 
-export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", customFog: null, doors: "auto" };
+export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", customFog: null, doors: "auto", pyroland: false, pyrolandForce: false };
 
 /** What the panel shows of the map in the scene (null: none). */
 export interface MapPanelInfo {
@@ -39,6 +45,8 @@ export interface MapPanelInfo {
   fog: MapFog | null;
   hasDoors: boolean;
   spawns: MapSpawn[];
+  /** Whether the game makes Pyroland of this map (cfg/mtp.cfg). */
+  pyrolandSupported: boolean;
 }
 
 const hex = (c: number[]) => "#" + c.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0")).join("");
@@ -193,7 +201,7 @@ export function createMapPanel(host: {
   const title = make("span", "accTitle", "Map");
   const reset = make("button", "", "Reset");
   reset.type = "button";
-  reset.title = "The map as the game shows it: its baked light, auto exposure, fog and doors";
+  reset.title = "The map as the game shows it: its baked light, auto exposure, fog and doors, not Pyroland";
   reset.onclick = () => { host.set(structuredClone(DEFAULT_MAP_SETTINGS), true); refresh(); };
   const tools = make("span");
   tools.append(reset);
@@ -235,6 +243,19 @@ export function createMapPanel(host: {
   // --- doors ------------------------------------------------------------------------------------------------------------------
   const doorsRow = chips("Doors", "The map's doors: opened by the triggers the characters stand in (as the game), or held open or closed", [["auto", "Auto", "A door opens while a character stands in its trigger, as in the game"], ["open", "Open", "Every door held open"], ["closed", "Closed", "Every door held closed"]], (s) => s.doors, (s, v) => (s.doors = v));
 
+  // --- Pyroland ---------------------------------------------------------------------------------------------------------------
+  const pyroRow = chips("Pyroland", "The map as Pyrovision shows it (the Pyro's view: pastel colours, its own sky, paper grain), as the game draws it with the Pyrovision Goggles", [["off", "Off", "The map as everyone sees it"], ["on", "On", "The map as Pyrovision shows it"]], (s) => (s.pyroland ? "on" : "off"), (s, v) => (s.pyroland = v === "on"));
+  const forceBox = make("input");
+  forceBox.type = "checkbox";
+  forceBox.onchange = () => change((s) => (s.pyrolandForce = forceBox.checked), true);
+  const forceLabel = make("label", "mapForce");
+  forceLabel.append(forceBox, document.createTextNode(" Force on unsupported maps"));
+  forceLabel.title = "The game only makes Pyroland of the maps it lists (2Fort, Badlands, Dustbowl, Gravel Pit, Viaduct, Hightower, Badwater, Gold Rush, Doomsday). Forced, this map's materials that have a Pyroland look (the game's shared textures) get it too; its own custom textures stay as they are";
+  const forceRow = row("", "", forceLabel);
+  const pyroNote = make("div", "mapNote", "TF2 doesn't make Pyroland of this map.");
+  const pyroNoteRow = row("", "", pyroNote);
+  updaters.push(() => { forceBox.checked = host.get().pyrolandForce; });
+
   // --- spawn points -----------------------------------------------------------------------------------------------------------
   const spawnSelect = make("select");
   spawnSelect.title = "The map's spawn points (where the game puts the players of a team)";
@@ -259,6 +280,8 @@ export function createMapPanel(host: {
     ...lightRows, exposureRow, brightnessRow,
     make("div", "mapGap"),
     fogMode, ...fogRows, doorsRow,
+    make("div", "mapGap"),
+    pyroRow, pyroNoteRow, forceRow,
     spawnGap, spawnRow, spawnButtonsRow,
   );
 
@@ -277,6 +300,8 @@ export function createMapPanel(host: {
     brightnessRow.hidden = s.world !== "unlit";
     for (const r of fogRows) r.hidden = s.fog !== "custom";
     doorsRow.hidden = !info.hasDoors;
+    // (an unsupported map: a note, and the choice to force it)
+    pyroNoteRow.hidden = forceRow.hidden = info.pyrolandSupported || !s.pyroland;
     const key = info.name + info.spawns.length;
     if (key !== spawnKey) {
       spawnKey = key;
@@ -321,5 +346,7 @@ export function parseMapSettings(raw: unknown): Partial<MapSettings> | undefined
   }
   const doors = one(r.doors, ["auto", "open", "closed"] as const);
   if (doors) out.doors = doors;
+  if (typeof r.pyroland === "boolean") out.pyroland = r.pyroland;
+  if (typeof r.pyrolandForce === "boolean") out.pyrolandForce = r.pyrolandForce;
   return Object.keys(out).length ? out : undefined;
 }

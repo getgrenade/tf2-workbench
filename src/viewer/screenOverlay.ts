@@ -156,3 +156,43 @@ export class ScreenOverlay {
     }
   }
 }
+
+/**
+ * Pyroland's screen (materials/dev/pyro_post.vmt, pyro_vision $EFFECT 3): its paper grain ($VIGNETTE_TILE rj/papergrain_pink: a pink
+ * whose alpha is the grain, tiled at its own size) over the picture, and the frame of its vignette (rj/rj_warp_vignette: white brush
+ * strokes at the screen's edges, black inside). The heat haze and noise of the game's pass are left out.
+ */
+export const pyroPostUniforms = {
+  uPyroPost: { value: 0 },
+  tPyroTile: { value: null as THREE.Texture | null },
+  tPyroVignette: { value: null as THREE.Texture | null },
+  uPyroTileScale: { value: new THREE.Vector2(1, 1) },
+};
+export const PYRO_POST_GLSL = /* glsl */ `
+uniform float uPyroPost;
+uniform sampler2D tPyroTile;
+uniform sampler2D tPyroVignette;
+uniform vec2 uPyroTileScale;
+vec3 pyroPost(vec3 c, vec2 uv) {
+  if (uPyroPost < 0.5) return c;
+  vec4 grain = texture2D(tPyroTile, uv * uPyroTileScale);
+  c = mix(c, pow(grain.rgb, vec3(2.2)), grain.a);
+  float frame = texture2D(tPyroVignette, uv).r;
+  return mix(c, pow(vec3(244.0 / 255.0), vec3(2.2)), frame);
+}`;
+
+let pyroTextures: Promise<void> | null = null;
+/** Shows Pyroland's screen or not; `size` is the picture's in pixels (the grain is tiled at its own size). */
+export function setPyroPost(on: boolean, size: THREE.Vector2) {
+  const u = pyroPostUniforms;
+  if (on && !pyroTextures) {
+    pyroTextures = Promise.all([frames("rj/papergrain_pink", 1), frames("rj/rj_warp_vignette", 1)]).then(([tile, vignette]) => {
+      u.tPyroTile.value = tile[0] ?? null;
+      if (vignette[0]) { vignette[0].wrapS = vignette[0].wrapT = THREE.ClampToEdgeWrapping; vignette[0].needsUpdate = true; }
+      u.tPyroVignette.value = vignette[0] ?? null;
+    });
+  }
+  const tile = u.tPyroTile.value?.image as { width?: number; height?: number } | undefined;
+  u.uPyroTileScale.value.set(size.x / (tile?.width || 256), size.y / (tile?.height || 256));
+  u.uPyroPost.value = on && u.tPyroTile.value && u.tPyroVignette.value ? 1 : 0;
+}

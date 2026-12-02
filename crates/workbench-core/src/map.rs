@@ -297,9 +297,9 @@ pub fn map_materials_reflect(state: &AppState, names: &[String]) -> Result<Vec<b
 /// A map material for the renderer: a JSON header (shader, parameters, proxies, textures) and the textures' bytes after it. A texture is
 /// RGBA (`offset`), or with `compressed` a DXT one as the file keeps it (`format` dxt1 / dxt3 / dxt5, and `levels`: each level's
 /// `offset` and `size`, the largest first, down to 1 x 1).
-pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool) -> Result<Vec<u8>, String> {
+pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool, pyroland: bool) -> Result<Vec<u8>, String> {
     let vpk = state.vpk()?;
-    let m = source_formats::bsp::map_material_compressed(&vpk, name, max_size.clamp(16, 4096), level_cubemap, compressed)?;
+    let m = source_formats::bsp::map_material_compressed(&vpk, name, max_size.clamp(16, 4096), level_cubemap, compressed, pyroland)?;
     let mut blob = Vec::new();
     let mut put = |bytes: &[u8]| {
         let offset = blob.len();
