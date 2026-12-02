@@ -186,6 +186,11 @@ pub struct MapDoor {
     /// A func_movelinear whose own outputs send it back the other way at each end (OnFullyOpen → Close, OnFullyClosed → Open), set
     /// going by another entity's Open (a logic_auto's OnMapSpawn): it moves back and forth for ever (koth_sawmill's saws).
     pub cycle: bool,
+    /// Where its closed end is from where it stands (map units along `dir`): 0 for a door; a func_movelinear's m_vecPosition1 is its
+    /// origin less movedistance × startposition (CFuncMoveLinear::Spawn), so it starts between its ends.
+    pub closed_at: f32,
+    /// It stays where it is until something opens or closes it (a func_movelinear no input has moved yet); a door goes to its place.
+    pub idle: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1682,7 +1687,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             && !opened_by_trigger.iter().any(|t| name_matches(name, t));
         door_of.insert(*n, doors.len());
         let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
-        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false });
+        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false, closed_at: 0.0, idle: false });
     }
     for (n, name, movedir, speed, distance, start, cycle, sounds, origin) in &movers {
         let Some((lo, hi)) = model_box(*n) else { continue };
@@ -1695,6 +1700,9 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         doors.push(MapDoor {
             name: name.clone(), dir, distance: *distance, speed: *speed, start_open: *start >= 1.0, anims: Vec::new(), sounds: sounds.clone(), center,
             cycle: *cycle && opened,
+            closed_at: -distance * start,
+            // (another's Open sends it to its far end at once: InputOpen's MoveTo(m_vecPosition2))
+            idle: !opened,
         });
     }
     for (n, parent) in prop_parents {
@@ -2628,7 +2636,7 @@ mod sawmill_probe {
         for d in &map.doors { eprintln!("{} dir {:?} dist {} speed {} cycle {} open {}", d.name, d.dir, d.distance, d.speed, d.cycle, d.start_open); }
         let saws: Vec<_> = map.doors.iter().filter(|d| d.name.starts_with("sawmovelinear")).collect();
         assert_eq!(saws.len(), 2);
-        assert!(saws.iter().all(|d| d.cycle && (d.distance - 390.0).abs() < 1e-3));
+        assert!(saws.iter().all(|d| d.cycle && !d.idle && d.closed_at == 0.0 && (d.distance - 390.0).abs() < 1e-3));
         let blades = map.props.iter().filter(|p| p.model.contains("sawblade_moving") && p.door.is_some()).count();
         assert_eq!(blades, 2);
     }

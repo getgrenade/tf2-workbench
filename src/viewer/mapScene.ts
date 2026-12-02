@@ -75,7 +75,7 @@ interface MapJson {
   /** Its fog (env_fog_controller). */
   fog?: MapFog | null;
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
-  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean }[];
+  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean }[];
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
   /** Where its cubemaps were taken (their pictures: `maps/<map>/c<x>_<y>_<z>`). */
   cubemaps?: V3[];
@@ -494,7 +494,7 @@ const fragmentShader = /* glsl */ `
 export interface DoorSoundsJson { moving: string; arrived: string; movingClosed?: string | null; arrivedClosed?: string | null; loop: boolean }
 /** A sliding door of the map (see MapScene.updateDoors): its triangles (map units, where it is closed) move with its group. */
 interface MapDoor {
-  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null; cycle: boolean;
+  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null; cycle: boolean; closedAt: number; idle: boolean;
   anims: { on: string; target: string; sequence: string }[];
 }
 
@@ -907,8 +907,10 @@ export class MapScene {
       const group = new THREE.Group();
       group.matrixAutoUpdate = false;
       this.world.add(group);
-      const pos = d.startOpen ? d.distance : 0;
-      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null, cycle: !!d.cycle };
+      // (from where it stands: a door's closed place; a func_movelinear's start position, between its ends)
+      const closedAt = d.closedAt ?? 0;
+      const pos = d.startOpen ? closedAt + d.distance : 0;
+      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null, cycle: !!d.cycle, closedAt, idle: !!d.idle };
       // (one that goes back and forth sets off from where it starts at once)
       if (door.cycle) door.open = !d.startOpen;
       group.matrix.makeTranslation(door.dir.x * pos, door.dir.y * pos, door.dir.z * pos);
@@ -1582,7 +1584,9 @@ export class MapScene {
         mesh.matrix.copy(MapScene.propMatrix(p));
         mesh.name = path;
         mesh.userData.props = [n];
-        (p.sky && this.skyScale ? this.skybox : this.world).add(mesh);
+        // (one parented to a door or a func_movelinear moves with it: the sawmill's spinning blades on their sliding saws)
+        const mover = p.door != null ? this.doors[p.door] : undefined;
+        (p.sky && this.skyScale ? this.skybox : mover ? mover.group : this.world).add(mesh);
         this.meshesOf.set(key, [...(this.meshesOf.get(key) ?? []), mesh]);
         meshes.push(mesh);
       }
@@ -1841,7 +1845,8 @@ export class MapScene {
 
   /** A door starts opening or closing: the animations it starts on props (its OnOpen/OnClose outputs). */
   private setDoor(d: MapDoor, open: boolean) {
-    if (d.open === open) return;
+    if (d.open === open && !d.idle) return;
+    d.idle = false;
     d.open = open;
     // (turned back on its way: its moving sound again, the other way's)
     if (d.moving) this.doorSound(d, "start");
@@ -1893,7 +1898,7 @@ export class MapScene {
     // (back to the triggers: each is asked again, the doors closed until one is stood in)
     if (mode === "auto") {
       for (const t of this.triggers) t.inside = false;
-      for (const d of this.doors) if (!d.cycle) this.setDoor(d, d.startOpen);
+      for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, d.startOpen);
     }
   }
   /** Where a spawn point of the map is in the view, and the turn a character standing on it has (as the game faces it). */
@@ -1927,7 +1932,7 @@ export class MapScene {
   updateDoors(dt: number, points: THREE.Vector3[]): boolean {
     if (!this.doors.length) return false;
     const local = points.map((p) => p.clone().applyMatrix4(this.inverse));
-    if (this.doorMode !== "auto") for (const d of this.doors) if (!d.cycle) this.setDoor(d, this.doorMode === "open");
+    if (this.doorMode !== "auto") for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, this.doorMode === "open");
     else for (const t of this.triggers) {
       // (a character's middle, not its feet: the trigger's box may start just above the floor)
       const inside = local.some((p) => p.x >= t.min.x && p.x <= t.max.x && p.y >= t.min.y && p.y <= t.max.y && p.z + 36 >= t.min.z && p.z + 36 <= t.max.z);
@@ -1937,7 +1942,8 @@ export class MapScene {
     }
     let moved = false;
     for (const d of this.doors) {
-      const target = d.open ? d.distance : 0;
+      if (d.idle) continue;
+      const target = d.open ? d.closedAt + d.distance : d.closedAt;
       if (d.pos === target) continue;
       const step = d.speed * dt;
       if (!d.moving) this.doorSound(d, "start");
