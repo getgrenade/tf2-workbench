@@ -1988,6 +1988,8 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .contentSources .csRow:hover { background: var(--ui-hover, rgba(255, 255, 255, .05)); }
 .contentSources .csRow.off .csName { opacity: .55; text-decoration: line-through; }
 .contentSources .csText { flex: 1; min-width: 0; }
-.contentSources .csPath { font-size: var(--ui-fs-small, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contentSources .csPath { font-size: var(--ui-fs-small, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .55; }
+.contentSources .csName { font-weight: 600; }
+.contentSources .csName .csTag { font-weight: 400; }
 .contentSources .csCount { white-space: nowrap; font-size: var(--ui-fs-small, 11px); }
 .contentSources .csCache { border-top: 1px solid var(--line); padding-top: 8px; }
