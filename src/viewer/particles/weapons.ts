@@ -73,7 +73,7 @@ export class WeaponEffects {
       effect.projectiles = await WeaponProjectiles.create(profile,loadShell,materials,floor,async (sim,file) => {
         effect.sims.push(sim);
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
-      },bounds,interactions);
+      },bounds,interactions,stage);
       if(effect.projectiles) effect.group.add(effect.projectiles.group);
       if(profile.weaponClass==="tf_weapon_cannon") {
         for(const [system,anchor] of [["loose_cannon_sparks","cannon_fuse"],["loose_cannon_buildup_smoke3","muzzle"]]) {

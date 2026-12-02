@@ -107,12 +107,21 @@ export class WeaponProjectiles {
     else m.active=false;
     return true;
   }
-  static async create(profile: WeaponProfile, load: ShellLoader, materials: SourceMaterials, floor: number, register: (sim: NativeSimulation, file: string) => Promise<void>,bounds?:THREE.Box3,interactions?:ProjectileInteractions) {
+  static async create(profile: WeaponProfile, load: ShellLoader, materials: SourceMaterials, floor: number, register: (sim: NativeSimulation, file: string) => Promise<void>,bounds?:THREE.Box3,interactions?:ProjectileInteractions,stage:(what:string)=>void=()=>{}) {
     if (!profile.projectile) return null;
     const result = new WeaponProjectiles(profile.projectile, floor,bounds,interactions);
+    // (each step says what it is doing; a particle system that takes too long is left out, so the projectile still flies)
+    const kind = profile.projectile.kind;
+    const particles = async (label: string, make: () => Promise<void>) => {
+      stage(`making its projectiles (${kind}): ${label}`);
+      const timedOut = await Promise.race([make().then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), 10000))]);
+      if (timedOut) projectileReport(`${kind}: ${label} took over 10 s, left out`);
+    };
     try {
+      stage(`making its projectiles (${kind}): loading its model ${profile.projectile.model || "(none)"}`);
       const template = profile.projectile.model ? await result.model(profile.projectile.model, profile.projectile.team, load, materials) : new THREE.Group();
       if (profile.projectile.kind === "rocket") {
+        stage(`making its projectiles (${kind}): reading its model's attachments`);
         const info = await loadParticleModel(profile.projectile.model), rig = template.userData.rig as Rig;
         const attachment = info.attachments.find(a => a.name.toLowerCase() === "trail");
         if (attachment && rig.boneWorld[attachment.bone]) result.trailAttachment.copy(rig.boneWorld[attachment.bone]).multiply(attachment.local);
@@ -124,29 +133,29 @@ export class WeaponProjectiles {
         result.group.add(group);
         result.slots.push({ group, matrix: new THREE.Matrix4(), motion: null, action: 0, stopped: -Infinity, model: profile.projectile.model, team: profile.projectile.team });
       }
-      if(profile.projectile.spriteTrail) for(const slot of result.slots) await result.addSpriteTrail(slot,profile.projectile.spriteTrail);
+      if(profile.projectile.spriteTrail) { stage(`making its projectiles (${kind}): its sprite trail`); for(const slot of result.slots) await result.addSpriteTrail(slot,profile.projectile.spriteTrail); }
       const system = profile.projectile.trail;
-      if (system) {
+      if (system) await particles(`its trail particles (${system})`, async () => {
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
         const sim = await NativeSimulation.tryCreate(definitions, () => new THREE.Matrix4(), console.error, file, system, () => [], 0, [], profile.weaponClass === "tf_weapon_raygun" ? [...(profile.colors ?? []).slice(3), ...(profile.colors ?? []).slice(0,3)] : profile.colors, count, () => result.slots.map(slot => {
           const row = [...nativeControlPoint(slot.matrix), slot.action]; slot.action = 0; return row;
         }));
         // (without the particle helper the projectile flies without its trail)
         if (sim) await register(sim, file);
-      }
-      for(const name of new Set([profile.projectile.impact,profile.projectile.impactAir].filter((s):s is string=>!!s))) {
+      });
+      for(const name of new Set([profile.projectile.impact,profile.projectile.impactAir].filter((s):s is string=>!!s))) await particles(`its burst particles (${name})`, async () => {
         const file=await particleSystemFile(name), definitions=await loadDefinitions(file);
         const slots=Array.from({length:8},()=>({matrix:new THREE.Matrix4(),action:0}));result.impacts.set(name,slots);
         const sim=await NativeSimulation.tryCreate(definitions,()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],profile.colors,slots.length,
           ()=>slots.map(slot=>{const row=[...nativeControlPoint(slot.matrix),slot.action];slot.action=0;return row;}));
         if(sim) await register(sim,file);
-      }
-      if(profile.projectile.kind==="sticky") {
-        const name=profile.projectile.team ? "stickybomb_pulse_blue" : "stickybomb_pulse_red",file=await particleSystemFile(name);
+      });
+      if(profile.projectile.kind==="sticky") await particles("its pulse particles", async () => {
+        const name=profile.projectile!.team ? "stickybomb_pulse_blue" : "stickybomb_pulse_red",file=await particleSystemFile(name);
         const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],[],count,
           ()=>result.slots.map(slot=>{const row=[...nativeControlPoint(slot.matrix),slot.pulseAction ?? 0];slot.pulseAction=0;return row;}));
         if(sim) await register(sim,file);
-      }
+      });
       return result;
     } catch (error) { result.dispose(); throw error; }
   }
