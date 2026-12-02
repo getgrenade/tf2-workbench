@@ -1,6 +1,6 @@
 import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
-import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
+import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
 import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
@@ -844,8 +844,18 @@ export class MapScene {
     }
     this.effects.tick(t, dt, this.shared.uSrcEye.value);
     for (const a of this.animated) {
+      const clip = a.playback.clip ?? a.clip;
+      const before = a.playback.frame() / Math.max(1, clip.fps);
       a.playback.advance(dt);
-      a.rig.poseFromClip(a.playback.clip ?? a.clip, a.playback.frame());
+      // (its sequence's sound events as the animation passes them, where the prop is: C_BaseAnimating::FireEvent's AE_CL_PLAYSOUND)
+      if (a.sounds?.length && this.onDoorSound && clip === a.clip) {
+        const after = a.playback.frame() / Math.max(1, clip.fps);
+        for (const ev of a.sounds) {
+          const passed = after >= before ? ev.time > before && ev.time <= after : ev.time > before || ev.time <= after;
+          if (passed && dt > 0) { const at = a.at(); if (at) void this.onDoorSound(ev.name, at, false); }
+        }
+      }
+      a.rig.poseFromClip(clip, a.playback.frame());
       a.rig.boneWorld.forEach((m, i) => a.bones[i].matrixWorld.copy(m));
     }
   }
@@ -853,7 +863,7 @@ export class MapScene {
   /** The materials that change with the clock: their frames, their proxies. */
   private readonly dynamicMaterials: { material: THREE.ShaderMaterial; frames: THREE.Texture[]; anim: FrameAnimation | null; bumpFrames: THREE.Texture[]; bumpAnim: FrameAnimation | null; timed: boolean; params: Record<string, string>; proxies: ProxyDef[] }[] = [];
   /** The props that play an animation (prop entities whose sequence moves): their bones and clip. */
-  private readonly animated: { rig: Rig; bones: THREE.Bone[]; clip: ClipData; playback: Playback }[] = [];
+  private readonly animated: { rig: Rig; bones: THREE.Bone[]; clip: ClipData; playback: Playback; sounds?: { time: number; name: string }[]; at: () => THREE.Vector3 | null }[] = [];
 
   /** Loads the map: its geometry first (shown at once, grey), then its textures and props (`progress` says how far). */
   async load(progress: (text: string) => void = () => undefined) {
@@ -1505,10 +1515,12 @@ export class MapScene {
     }
     const defaults = info.poseParams.map((p) => p.default);
     const clips = new Map<number, ClipData | null>();
+    const seqOf = new Map<number, number>();
     const clipOf = async (n: number) => {
       const want = this.props[n].animation?.toLowerCase();
       const seq = want ? info.sequences.find((q) => q.name.toLowerCase() === want) : info.sequences[0];
       if (!seq) return null;
+      seqOf.set(n, seq.index);
       if (!clips.has(seq.index)) clips.set(seq.index, await bakeClip(path, seq.index, defaults).then((c) => (clipMoves(c) ? c : null)).catch(() => null));
       return clips.get(seq.index) ?? null;
     };
@@ -1598,7 +1610,13 @@ export class MapScene {
         playback.playing = false;
         this.scripted.push({ name: p.name!, playback, clips: scripted });
       }
-      this.animated.push({ rig, bones, clip, playback });
+      // (the sounds its looping sequence plays: its AE_CL_PLAYSOUND events)
+      const seqIndex = scripted ? undefined : seqOf.get(n);
+      const events = seqIndex !== undefined ? await sequenceEvents(path, seqIndex).catch(() => null) : null;
+      const sounds = (events?.events ?? []).filter((ev) => ev.name === "AE_CL_PLAYSOUND" && ev.options.trim()).map((ev) => ({ time: ev.time, name: ev.options.trim() }));
+      const on = p.door != null ? this.doors[p.door] : undefined;
+      const at = () => { const v = new THREE.Vector3(...p.origin); if (on) v.addScaledVector(on.dir, on.pos); return v.applyMatrix4(this.group.matrix); };
+      this.animated.push({ rig, bones, clip, playback, sounds, at });
       rig.poseFromClip(clip, 0);
       rig.boneWorld.forEach((m, i) => bones[i].matrixWorld.copy(m));
       this.propParts.set(n, meshes.map((mesh) => ({ mesh, inst: null, i: 0, collider: null })));
@@ -1917,6 +1935,21 @@ export class MapScene {
    * it names, and closes them once it is left (the team a trigger lets through is not asked). Returns whether a door moved.
    */
   /** How far a door has moved from where it is closed (the view's space: the map's placement applied). */
+  /**
+   * Where a named entity of the map is now, in the view: a door or func_movelinear (its middle, where it has moved to), or a prop entity
+   * (its origin, moved with what it is parented to). Null when no entity has the name.
+   */
+  entityAt(name: string): THREE.Vector3 | null {
+    const want = name.toLowerCase();
+    const door = this.doors.find((d) => d.name === want);
+    if (door) return door.center.clone().addScaledVector(door.dir, door.pos).applyMatrix4(this.group.matrix);
+    const prop = this.props.find((p) => p.name?.toLowerCase() === want);
+    if (!prop) return null;
+    const at = new THREE.Vector3(...prop.origin);
+    const on = prop.door != null ? this.doors[prop.door] : undefined;
+    if (on) at.addScaledVector(on.dir, on.pos);
+    return at.applyMatrix4(this.group.matrix);
+  }
   doorOffset(index: number): THREE.Vector3 {
     const d = this.doors[index];
     if (!d) return new THREE.Vector3();

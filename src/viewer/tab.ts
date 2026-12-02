@@ -11523,7 +11523,7 @@ export function createViewTab(els: Els) {
       if (len < 1) return false;
       const hit = map.raycast(from, d.normalize(), len);
       return !!hit && hit.distance < len - 16;
-    });
+    }, (entity) => map.entityAt(entity));
     worldSounds = sounds;
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
@@ -11533,7 +11533,7 @@ export function createViewTab(els: Els) {
     map.onDoorSound = (name, at, loop) => {
       const cam = v.camera.position;
       const distance = cam ? cam.distanceTo(at) : 0;
-      return startSoundEntry(name, soundGain(75, distance), loop);
+      return startSoundEntry(name, (soundlevel) => soundGain(soundlevel, distance), loop);
     };
     // every frame: the eye for its reflections, the characters' shadow on its floors, and (now and then) its light where each stands
     let lightAsked = 0;

@@ -210,7 +210,7 @@ export const npcVoiceLines = (voice: { sounds?: string[]; skip?: string[]; folde
 /** The lip sync of a wave (the game's phoneme data for its voice lines), or null. */
 export const lipSync = (wave: string) => invoke<import("./viewer/faceScene").LipSync | null>("lip_sync", { wave });
 /** A sound script entry: what it plays (paths from `sound/`). */
-export interface SoundEntry { name: string; waves: string[]; /** 0..1 */ volume?: number; /** CHAN_WEAPON, CHAN_STATIC... ("" unknown) */ channel?: string; /** playback rates, low and high */ pitch?: [number, number] }
+export interface SoundEntry { name: string; waves: string[]; /** 0..1 */ volume?: number; /** CHAN_WEAPON, CHAN_STATIC... ("" unknown) */ channel?: string; /** playback rates, low and high */ pitch?: [number, number]; /** dB (SNDLVL_NORM 75 when not given) */ soundlevel?: number }
 /** An animation event of a sequence: seconds after its start, its name (`AE_CL_PLAYSOUND`) and options (the sound, or the particle system and where). */
 export interface AnimEvent { time: number; name: string; options: string }
 /** A sequence's animation events and the sound script entries its sound events play (by lower case name). */
@@ -347,7 +347,7 @@ export const loadMapModel = (path: string) => invoke<ArrayBuffer>("load_map_mode
 /** A map's sounds: its ambient_generics, its soundscape zones and the soundscapes they play (see `workbench_core::map::map_sounds`). */
 export interface MapSoundsJson {
   /** `soundlevel`: dB (0: heard everywhere), from the radius as CAmbientGeneric computes it. */
-  ambients: { origin: [number, number, number]; waves: string[]; radius: number; soundlevel: number; volume: number; pitch: number; everywhere: boolean; silent: boolean; looped: boolean }[];
+  ambients: { origin: [number, number, number]; waves: string[]; radius: number; soundlevel: number; volume: number; pitch: number; everywhere: boolean; silent: boolean; looped: boolean; /** The entity it plays from (SourceEntityName, lower case): it moves with it. */ source?: string | null }[];
   /** `positions`: where its position0..7 name (null: not named or not found). */
   zones: { origin: [number, number, number]; radius: number; soundscape: string; positions?: ([number, number, number] | null)[] }[];
   /** `position`: which of the zone's positions a sound plays at (-1: around the listener); `soundlevel` in dB. */

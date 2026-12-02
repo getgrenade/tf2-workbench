@@ -537,11 +537,38 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
                 let flags = num(e, "spawnflags", 0.0) as i32;
                 let radius = num(e, "radius", 1250.0);
                 let everywhere = flags & 1 != 0;
-                // (CAmbientGeneric::Spawn: its sound level from its radius, ComputeSoundlevel: 40 dB at the radius; none when heard everywhere)
-                let soundlevel = if radius > 0.0 && !everywhere { (40.0 + 20.0 * (radius / 36.0).log10()).trunc() } else { 0.0 };
+                // (CAmbientGeneric::Spawn: its sound level from its radius, ComputeSoundlevel: 40 dB at the radius; none when heard everywhere.
+                // A sound script's own sound level is what plays, though: UTIL_EmitAmbientSound hands a script name to the sound emitter, which
+                // takes the script's, Activate's SND_CHANGE_VOL | SND_CHANGE_PITCH keeping the entity's volume and pitch)
+                let script = voice.as_ref().and_then(|v| v.sound(message.trim()));
+                let soundlevel = match script {
+                    Some(s) => s.soundlevel,
+                    None if radius > 0.0 && !everywhere => (40.0 + 20.0 * (radius / 36.0).log10()).trunc(),
+                    None => 0.0,
+                };
+                // (SourceEntityName: it plays where that entity is, moving with it: koth_sawmill's blades)
+                let source = e.get("sourceentityname").map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
                 ambients.push(json!({
                     "origin": origin(e), "waves": waves, "radius": radius, "soundlevel": soundlevel, "volume": (num(e, "health", 10.0) / 10.0).clamp(0.0, 1.0),
-                    "pitch": num(e, "pitch", 100.0) / 100.0, "everywhere": everywhere || soundlevel <= 0.0, "silent": flags & 16 != 0, "looped": flags & 32 == 0,
+                    "pitch": num(e, "pitch", 100.0) / 100.0, "everywhere": soundlevel <= 0.0, "silent": flags & 16 != 0, "looped": flags & 32 == 0,
+                    "source": source,
+                }));
+            }
+            // a func_rotating that starts on: its running sound (message) where it turns, as CFuncRotating::RampPitchVol plays it at full
+            // speed: its Volume / 10 (1 when not set), pitch FANPITCHMAX (100, sent as 99), the sound level of its radius flag
+            // (ATTN_TO_SNDLVL: small 60 dB, medium 66, large or none 75)
+            Some("func_rotating") if num(e, "spawnflags", 0.0) as i32 & 1 != 0 => {
+                let Some(message) = e.get("message").filter(|m| !m.trim().is_empty()) else { continue };
+                let waves = waves_of(message);
+                if waves.is_empty() {
+                    continue;
+                }
+                let flags = num(e, "spawnflags", 0.0) as i32;
+                let soundlevel = if flags & 128 != 0 { 60.0 } else if flags & 256 != 0 { 66.0 } else { 75.0 };
+                let volume = { let v = (num(e, "volume", 0.0) / 10.0).clamp(0.0, 1.0); if v == 0.0 { 1.0 } else { v } };
+                ambients.push(json!({
+                    "origin": origin(e), "waves": waves, "radius": 0.0, "soundlevel": soundlevel, "volume": volume, "pitch": 0.99,
+                    "everywhere": false, "silent": false, "looped": true, "source": null,
                 }));
             }
             Some("env_soundscape" | "env_soundscape_triggerable" | "env_soundscape_proxy") => {
