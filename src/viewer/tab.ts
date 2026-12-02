@@ -123,6 +123,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
+import { deltaClip } from "./animator";
 import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
@@ -6311,6 +6312,43 @@ export function createViewTab(els: Els) {
     if (n === undefined) void learnMaxHealth(e);
     return n ?? null;
   }
+  /**
+   * A character's flinch for a hit (CTFPlayer::PlayFlinch): the gesture of where it was struck (ACT_MP_GESTURE_FLINCH_HEAD, _LEFTARM,
+   * _RIGHTARM, _LEFTLEG, _RIGHTLEG; the chest's for the rest), played over what it is doing; a model without that gesture does not flinch,
+   * as in the game.
+   */
+  const flinchClips = new Map<string, Promise<ClipData | null>>();
+  async function playFlinch(x: Entity, group = 0) {
+    const info = x.anim.info, path = x.anim.modelPath;
+    if (!info || !path || x.actor.isLive) return;
+    const region = ({ 1: "HEAD", 4: "LEFTARM", 5: "RIGHTARM", 6: "LEFTLEG", 7: "RIGHTLEG" } as Record<number, string>)[group] ?? "CHEST";
+    const seq = info.sequences.find((s) => s.activity?.toUpperCase() === `ACT_MP_GESTURE_FLINCH_${region}`);
+    if (!seq) return;
+    const key = `${path}|${seq.index}`;
+    let clip = flinchClips.get(key);
+    if (!clip) { clip = bakeClip(path, seq.index, info.poseParams.map((p) => p.default)).then(deltaClip).catch(() => null); flinchClips.set(key, clip); }
+    const delta = await clip;
+    if (delta && delta.numBones === x.actor.boneCount) x.actor.playFlinch(delta);
+  }
+  /**
+   * A character's pain where it stands (CTFPlayer::PainSound): what its class says for TLK_PLAYER_ATTACKER_PAIN (the louder line the game
+   * plays to the one who hurt it, which the view is), its sound as loud as its sound level carries it to the camera. Its length (s).
+   */
+  async function hurtLine(x: Entity): Promise<number> {
+    const label = CLASSES.find(([, , g]) => g === gameClassOf(x.cls))?.[0] ?? "";
+    const criteria: [string, string][] = [["damagecritical", "1"], ["playerclass", label], ["OnRedTeam", x.team === 0 ? "1" : "0"], ["disguised", "0"], ["cloaked", "0"], ["invulnerable", "0"]];
+    const r = (await speakConcept("TLK_PLAYER_ATTACKER_PAIN", criteria).catch(() => null)) ?? (await speakConcept("TLK_PLAYER_PAIN", criteria).catch(() => null));
+    if (!r || r.kind !== "scene") return 0;
+    const scene = await loadSceneCached(r.value).catch(() => null);
+    const v = viewer;
+    if (!scene || !v) return r.duration;
+    const at = x.actor.offset.clone();
+    for (const ev of scene.events.filter((ev) => ev.kind === "speak")) {
+      const sound = scene.sounds[ev.params.toLowerCase()];
+      if (sound) window.setTimeout(() => void startSoundEntry(sound.name, (lvl) => soundGain(lvl, v.camera.position.distanceTo(at))), Math.max(0, ev.start) * 1000);
+    }
+    return r.duration;
+  }
   async function startPlay() {
     const v = viewer;
     v?.setConditionsPaused(false);
@@ -6412,6 +6450,20 @@ export function createViewTab(els: Els) {
     /** CTFPlayer::DeathSound: the class's death sound for how he died (a blast: its explosion death). */
     const deathSound=(how:"generic"|"melee"|"explosion")=>{
       void deathSoundsOf(gameClassOf(e.cls)).then(s=>{ if(s && play?.active) void playSoundEntry(s[how]); });
+    };
+    // other characters hurt (CTFPlayer::OnTakeDamage_Alive): the flinch of where they were hit and their pain (PainSound), where they are
+    const painNext=new Map<Actor,number>();
+    v.onCharacterHurt=(actor,_amount,hit)=>{
+      if(actor===e.actor) return;
+      const other=entities.find(x=>x.actor===actor);
+      if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
+      void playFlinch(other,hit.group);
+      // (the burning's pain is the fire's own loop, not a line: none for afterburn; and not again until the last one has been said)
+      if(hit.burn) return;
+      const now=performance.now();
+      if(now<(painNext.get(actor) ?? 0)) return;
+      painNext.set(actor,now+1000);
+      void hurtLine(other).then(d=>painNext.set(actor,performance.now()+d*1000));
     };
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{

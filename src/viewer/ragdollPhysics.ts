@@ -39,6 +39,12 @@ export class ArticulatedRagdoll {
   private pinned:{body:Body;at:T.Vector3;q:T.Quaternion}|null=null;
   /** Called with the point where the body lands on the floor, at most every 0.1 s (the game throttles a prop's touches the same way); gibs use it to splash blood. */
   private readonly riseBefore:number[]=[];private readonly floorPush:number[]=[];
+  /**
+   * The map the body falls on and against (as VPhysics collides a ragdoll with the world): a box of half size `radius` swept from `start`
+   * to `end`, returning where it stops (its centre) and the surface's normal, or null. Without it, only the floor stops it.
+   */
+  world:((start:T.Vector3,end:T.Vector3,radius:number)=>{point:T.Vector3;normal:T.Vector3}|null)|null=null;
+  private readonly frameStart:T.Vector3[]=[];
   onImpact:((point:T.Vector3)=>void)|null=null;
   private touching=false;private bodyTouch:boolean[]=[];private impactAt=-Infinity;
   constructor(private model:ModelData,initial:T.Matrix4[],physics:ModelPhysics,velocity:T.Vector3,private floor:number,angular=new T.Vector3()) {
@@ -196,7 +202,30 @@ export class ArticulatedRagdoll {
     this.sleeping=false;this.quiet=0;
   }
   private hold(){const pin=this.pinned;if(pin){pin.body.p.copy(pin.at);pin.body.q.copy(pin.q);pin.body.v.set(0,0,0);pin.body.w.set(0,0,0);}}
-  step(dt:number,passes=SOLVER_PASSES){if(this.sleeping)return false;this.remainder+=Math.min(MAX_STEPS_PER_FRAME*H+1e-6,Math.max(0,dt));while(this.remainder>=H-1e-9){this.remainder-=H;this.age+=H;
+  step(dt:number,passes=SOLVER_PASSES){if(this.sleeping)return false;
+    if(this.world)this.bodies.forEach((b,i)=>(this.frameStart[i]??=new T.Vector3()).copy(b.p));
+    const moved=this.substeps(dt,passes);
+    if(this.world && moved)this.collideWorld();
+    return moved;}
+  /**
+   * The bodies against the map, once a frame: each body's box (its smallest half size) swept from where it was to where it went; one
+   * that went into the map is put back where it met it, its speed into the surface taken away and some of its sliding along it.
+   */
+  private collideWorld(){
+    this.bodies.forEach((b,i)=>{
+      const from=this.frameStart[i];if(!from || from.distanceToSquared(b.p)<1e-6)return;
+      const radius=Math.max(1.5,Math.min(b.half.x,b.half.y,b.half.z));
+      const hit=this.world!(from,b.p,radius);if(!hit)return;
+      b.p.copy(hit.point).addScaledVector(hit.normal,0.05);
+      const into=b.v.dot(hit.normal);
+      if(into<0)b.v.addScaledVector(hit.normal,-into);
+      // (the floor's friction: what slides along it slows, as the floor plane's contact does)
+      const along=vf.copy(b.v).addScaledVector(hit.normal,-b.v.dot(hit.normal));
+      b.v.addScaledVector(along,-0.2);b.w.multiplyScalar(0.8);
+      if(!this.bodyTouch[i] && into<-30)this.impact(hit.point);
+    });
+  }
+  private substeps(dt:number,passes:number){this.remainder+=Math.min(MAX_STEPS_PER_FRAME*H+1e-6,Math.max(0,dt));while(this.remainder>=H-1e-9){this.remainder-=H;this.age+=H;
     if(this.bodies.length===1 && !this.joints.length){
       const b=this.bodies[0];this.debrisStep(b);this.hold();
       this.quiet=b.v.length()<3 && b.w.length()*b.half.length()<3?this.quiet+H:0;

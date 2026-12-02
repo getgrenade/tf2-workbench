@@ -146,6 +146,13 @@ export class HitReactions {
   remove(actor:Actor){const e=this.entries.get(actor);if(!e)return;this.entries.delete(actor);this.stuck?.clearActor(actor);actor.setReactionHidden(false);actor.endLive();actor.setClip(e.clip);actor.playback.time=e.time;actor.playback.playing=e.playing;actor.poseBones();for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}}
   /** The floor under a character where it stands (Source z), for its ragdoll and gibs to land on; null: the floor the caller gave. */
   groundOf:((actor:Actor)=>number|null)|null=null;
+  /**
+   * The map's solid geometry for bodies to fall on and against (a box swept through it, Source space; see ArticulatedRagdoll.world), or
+   * null while there is none: then they stop on the floor alone.
+   */
+  worldOf:(()=>ArticulatedRagdoll["world"])|null=null;
+  /** A body in the map: it collides with it, and the floor plane is only a net far below (it can fall off a ledge, down stairs). */
+  private inWorld(sim:ArticulatedRagdoll){const world=this.worldOf?.() ?? null;if(world)sim.world=world;return sim;}
   private begin(actor:Actor,floor:number){
     const root=TO_SOURCE.clone().multiply(actor.particleRootFrame());
     floor=this.groundOf?.(actor) ?? floor;
@@ -211,6 +218,34 @@ export class HitReactions {
     }
     return out;
   }
+  /** The first ragdoll (a corpse still lying there, not one burst into gibs) along a segment, by its hitboxes as it lies. */
+  traceCorpse(start:THREE.Vector3,end:THREE.Vector3,hull=0){
+    let nearest=start.distanceTo(end)+1e-6,found:{actor:Actor;point:THREE.Vector3;bone:number;distance:number}|null=null;
+    for(const [actor,e] of this.entries){
+      if(!(e.ragdoll instanceof ArticulatedRagdoll) || e.hidden)continue;
+      if(this.hitActor(actor,start,end,hull,nearest,this.traceResult)){nearest=this.traceResult.distance;found={actor,point:traceHit.clone(),bone:this.traceResult.bone,distance:nearest};}
+    }
+    return found;
+  }
+  /**
+   * A shot or a blow on a ragdoll (C_TFRagdoll::ImpactTrace): a push of 4000 along it on the body it struck (a blast's, on the whole
+   * body), and its blood; the ragdoll wakes.
+   */
+  shoveCorpse(actor:Actor,bone:number,direction:THREE.Vector3,point?:THREE.Vector3,scale=1){
+    const r=this.entries.get(actor)?.ragdoll;if(!(r instanceof ArticulatedRagdoll))return;
+    r.push(bone>=0?bone:0,direction.clone().normalize().multiplyScalar(4000*scale));
+    if(point && !this.frozen)this.blood(point.clone(),direction);
+  }
+  /** A blast reaching the ragdolls about it: each pushed away from it, as hard as its damage there (CalculateExplosiveDamageForce). */
+  blastCorpses(position:THREE.Vector3,radius:number,damage:number){
+    for(const [,e] of this.entries){
+      const r=e.ragdoll;if(!(r instanceof ArticulatedRagdoll) || e.hidden)continue;
+      const centre=r.bodies[0]?.p;if(!centre)continue;
+      const distance=centre.distanceTo(position);if(distance>radius)continue;
+      const force=Math.min(FORCE_CLAMP,damage*(1-0.5*distance/radius)*75*4);
+      r.push(r.bodies[0].bone,centre.clone().sub(position).normalize().multiplyScalar(force));
+    }
+  }
   /** The group of a character's hitbox (1: the head, HITGROUP_HEAD), for a headshot. */
   hitGroup(actor:Actor,box:number){return box>=0?this.collisionModels.get(actor.particleModel?.path ?? "")?.hitboxes[box]?.group ?? 0:0;}
   private arrows(){
@@ -268,7 +303,7 @@ export class HitReactions {
     const push=(force ?? direction.clone().normalize().multiplyScalar(BULLET_FORCE)).clone().clampScalar(-FORCE_CLAMP,FORCE_CLAMP);
     if(hitPosition)this.blood(hitPosition.clone(),direction);
     const physics=this.physics.get(actor.particleModel.path);
-    if(physics?.solids.length){const ragdoll=new ArticulatedRagdoll(actor.particleModel,frames,physics,new THREE.Vector3(),floor);ragdoll.push(bone>=0?bone:0,push);entry.ragdoll=ragdoll;}
+    if(physics?.solids.length){const ragdoll=this.inWorld(new ArticulatedRagdoll(actor.particleModel,frames,physics,new THREE.Vector3(),this.worldOf?.()?floor-4096:floor));ragdoll.push(bone>=0?bone:0,push);entry.ragdoll=ragdoll;}
     // (no physics: the whole body takes the push, as a character of about 100 kg)
     else entry.ragdoll=new SkeletonRagdoll(frames,bones.map(b=>b.parent),push.divideScalar(100),floor,bones.map(b=>b.name));
   }
@@ -348,7 +383,7 @@ export class HitReactions {
         const burst=new THREE.Vector3().setFromMatrixPosition(matrix).sub(new THREE.Vector3().setFromMatrixPosition(root));velocity.addScaledVector(burst.normalize(),definition.burst);
         const angular=new THREE.Vector3(Math.random()*120,Math.random()*120,0).multiplyScalar(Math.PI/180);
         const frames=rig.bindWorld.map(m=>matrix.clone().multiply(m));
-        const simulation=gib.bones.length?new ArticulatedRagdoll(gib,frames,physics,velocity,floor,angular):null;
+        const simulation=gib.bones.length?this.inWorld(new ArticulatedRagdoll(gib,frames,physics,velocity,this.worldOf?.()?floor-4096:floor,angular)):null;
         if(simulation && metadata.bloodSplat)simulation.onImpact=point=>{if(this.enabled && !this.frozen)this.decals().add(point,new THREE.Vector3(0,0,1));};
         const renderBones=gib.bones.map(()=>{const b=new THREE.Bone();b.matrixAutoUpdate=false;b.matrixWorldAutoUpdate=false;return b;});
         const skeleton=renderBones.length?new THREE.Skeleton(renderBones,rig.poseToBone):null;

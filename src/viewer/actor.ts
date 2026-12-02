@@ -2064,6 +2064,8 @@ export class Actor {
   setListHidden(hidden: boolean) { this.listHidden = hidden; this.syncHidden(); }
   get hiddenInList(): boolean { return this.listHidden; }
 
+  /** How many bones its skeleton has (0 before its model). */
+  get boneCount(): number { return this.rig?.boneWorld.length ?? 0; }
   /** True while a controller (play mode) feeds the character a new pose every frame. */
   get isLive(): boolean {
     return this.liveClip !== null && this.playback.clip === this.liveClip;
@@ -2528,9 +2530,28 @@ export class Actor {
    * Advances the clip and poses the skeleton. Returns whether the picture changed: a paused character is not re-posed (unless
    * a jiggle bone is still settling or the time was moved).
    */
+  /** The flinch of a hit playing over the character's animation (a delta clip, see animator's deltaClip) and how far in it is (s). */
+  private flinch: { clip: ClipData; time: number } | null = null;
+  /** Plays a hit's flinch over whatever the character plays (the game's gesture slot, GESTURE_SLOT_FLINCH: it starts again on each hit). */
+  playFlinch(delta: ClipData) { this.flinch = { clip: delta, time: 0 }; }
+  private flinchOverlay() {
+    const f = this.flinch;
+    if (!f) return null;
+    const frame = f.time * f.clip.fps;
+    // (eased in and out at the ends, as a gesture's layer is)
+    const end = (f.clip.frames - 1) / Math.max(1, f.clip.fps);
+    const weight = Math.min(1, f.time / 0.05, Math.max(0, end - f.time) / 0.1);
+    return { clip: f.clip, frame, weight };
+  }
+
   step(dt: number): boolean {
     if (!this.rig || !this.modelGroup) return false;
     const pb = this.playback;
+    if (this.flinch) {
+      this.flinch.time += dt;
+      if (this.flinch.time * this.flinch.clip.fps >= this.flinch.clip.frames - 1) this.flinch = null;
+      if (pb.clip && !this.isLive) { pb.advance(dt); this.fxDriver?.(pb); this.stepFace(); this.poseBones(); return true; }
+    }
     // (an item's own animation runs on its own clock: the class standing still does not stop it)
     for (const c of this.cosmetics) if (c.loop) c.clock += dt;
     if (!pb.clip) {
@@ -2555,7 +2576,7 @@ export class Actor {
     if (!this.rig || !this.modelGroup) return;
     const clip = this.playback.clip;
     if (clip) {
-      this.rig.poseFromClip(clip, this.playback.frame());
+      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay());
       this.rootMatrix(this.modelGroup.matrix, true);
     } else {
       this.rig.setBindPose();
