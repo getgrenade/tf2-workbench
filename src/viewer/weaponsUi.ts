@@ -75,6 +75,9 @@ const SLOT_ORDER: Record<string, number> = { primary: 0, secondary: 1, melee: 2,
 /** Where the "Hide multi-class" switch is kept between sessions. */
 const ONE_CLASS_KEY = "tf2workbench.weaponsOneClass";
 
+/** Where the "Hide reskins" switch is kept between sessions. */
+const NO_RESKINS_KEY = "tf2workbench.weaponsNoReskins";
+
 /** An item more than one class has: an all-class taunt or weapon (no classes listed) or one listed for several (the Shotgun, the Frying Pan). */
 export const isMultiClass = (item: ItemInfo) => item.classes.length !== 1;
 
@@ -94,8 +97,11 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
   let category = "primary";
   /** Only the items of the displayed class alone: the multi-class taunts and weapons are hidden. */
   let oneClass = false;
+  /** Only the weapons themselves: the reskins (another weapon in a different look) are hidden. */
+  let noReskins = false;
   try {
     oneClass = localStorage.getItem(ONE_CLASS_KEY) === "1";
+    noReskins = localStorage.getItem(NO_RESKINS_KEY) === "1";
   } catch {
     // storage unavailable: everything shows
   }
@@ -114,7 +120,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const slot = category;
     // newest first (a workshop taunt by its zip's date, the game's by item id), or by name
     const order = sorter.order() === "newest" ? newestFirst : (a: ItemInfo, b: ItemInfo) => a.displayName.localeCompare(b.displayName);
-    const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w)) && (!q || w.displayName.toLowerCase().includes(q) || w.name.toLowerCase().includes(q));
+    const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w)) && (!noReskins || !w.reskin) && (!q || w.displayName.toLowerCase().includes(q) || w.name.toLowerCase().includes(q));
     const matches = (category === "taunt"
       ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(order)
       : db.weapons
@@ -165,7 +171,9 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       }
       els.list.appendChild(tile);
     }
-    els.count.textContent = `${matches.length} ${category === "taunt" ? "taunt" : "weapon"}${matches.length === 1 ? "" : "s"}${oneClass ? " (multi-class hidden)" : ""}`;
+    const hidden = [oneClass && "multi-class", noReskins && category !== "taunt" && "reskins"].filter(Boolean);
+    const hiddenNote = () => (hidden.length ? ` (${hidden.join(", ")} hidden)` : "");
+    els.count.textContent = `${matches.length} ${category === "taunt" ? "taunt" : "weapon"}${matches.length === 1 ? "" : "s"}${hiddenNote()}`;
     renderEquipped();
   }
 
@@ -279,6 +287,27 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     render();
   };
   els.clear.before(oneClassBtn);
+  // Hide reskins: the weapons that are another one in a different look (the Festive, Botkiller and Australium weapons, the pans) leave the list
+  const noReskinsBtn = document.createElement("button");
+  noReskinsBtn.className = "weaponsOneClass";
+  noReskinsBtn.textContent = "Hide reskins";
+  noReskinsBtn.title = "Hide the weapons that are another weapon in a different look (Festive, Botkiller and Australium weapons, the Frying Pan…)";
+  const markNoReskins = () => {
+    noReskinsBtn.classList.toggle("on", noReskins);
+    noReskinsBtn.setAttribute("aria-pressed", String(noReskins));
+  };
+  markNoReskins();
+  noReskinsBtn.onclick = () => {
+    noReskins = !noReskins;
+    try {
+      localStorage.setItem(NO_RESKINS_KEY, noReskins ? "1" : "0");
+    } catch {
+      // storage unavailable: it lasts this session
+    }
+    markNoReskins();
+    render();
+  };
+  oneClassBtn.after(noReskinsBtn);
   const buttons = [...els.slots.querySelectorAll<HTMLButtonElement>("button")];
   for (const b of buttons) {
     b.onclick = () => {

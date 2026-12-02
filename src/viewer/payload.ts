@@ -308,6 +308,8 @@ export interface ItemInfo {
   extraModels: string[];
   /** What goes with the weapon on the first-person arms (its extra_wearable_vm and attached models; not the backpack it puts on the player). */
   vmExtraModels?: string[];
+  /** Another weapon in a different look: the Festive, Botkiller and Australium weapons, the all-class pans (same class and stats). */
+  reskin?: boolean;
   /** The first-person model when it is not the character's (model_player of a weapon with a model_world: the Hot Hand's c_slapping_glove). */
   vmModel?: string;
   /** What a Festivizer adds to the weapon (its lights); absent when it can't be festivized. */
