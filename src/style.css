@@ -1976,6 +1976,7 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .contentSources button.csGroup { justify-content: flex-start; }
 .contentSources .csText, .contentSources .csName, .contentSources .csPath { text-align: left; }
 .contentSources .csText { flex: 1; min-width: 0; }
+.contentSources .csTag { font-size: var(--ui-fs-small, 11px); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-left: 4px; }
 .contentSources .csGroup .csCount { margin-left: auto; text-transform: none; font-weight: 400; letter-spacing: 0; }
 .contentSources .csHead { display: flex; align-items: baseline; gap: 10px; }
 .contentSources .csHead .csClose { margin-left: auto; }

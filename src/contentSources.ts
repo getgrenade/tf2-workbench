@@ -7,10 +7,22 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { addCustomContent, clearContentCache, contentCacheInfo, listContentSources, removeCustomContent, revealFile, setContentEnabled, steamAppIcon, type ContentSource } from "./api";
 
-const KIND_LABELS: Record<ContentSource["kind"], string> = {
-  tf2: "Team Fortress 2", custom: "TF2 custom folder", sfm: "Source Filmmaker workshop", gmod: "Garry's Mod", game: "Source games", added: "Added by you",
+/**
+ * The game a source belongs to, its group: Team Fortress 2 (its own folder and its custom folder's addons), Garry's Mod (the game and its
+ * addons), Source Filmmaker, each other Source game by its name (the part before "·" when one install holds several), and your folders.
+ */
+const kindOf = (s: ContentSource) => {
+  switch (s.kind) {
+    case "tf2": case "custom": return "Team Fortress 2";
+    case "gmod": return "Garry's Mod";
+    case "sfm": return "Source Filmmaker";
+    case "game": return s.name.split(" · ")[0];
+    case "added": return "Added by you";
+    default: return s.auto ? "Team Fortress 2" : "Added by you";
+  }
 };
-const kindOf = (s: ContentSource) => KIND_LABELS[s.kind] ?? (s.auto ? "Team Fortress 2" : "Added by you");
+/** What a source is within its game, shown beside its name (a TF2 custom folder addon, a Garry's Mod addon, a workshop item). */
+const tagOf = (s: ContentSource) => (s.kind === "custom" ? "custom folder" : s.kind === "gmod" && !s.game ? "addon" : s.kind === "sfm" ? "workshop" : "");
 
 /** The groups folded away (by their label), kept for the next time (a filter shows them all unfolded). */
 const COLLAPSED_KEY = "tf2workbench.contentSourcesCollapsed";
@@ -62,7 +74,10 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
     list.replaceChildren();
     const groups = new Map<string, ContentSource[]>();
     for (const s of shown) groups.set(kindOf(s), [...(groups.get(kindOf(s)) ?? []), s]);
-    for (const [kind, items] of groups) {
+    // (Team Fortress 2 first, then Garry's Mod and Source Filmmaker, the other games by name, your folders last)
+    const rank = (k: string) => (k === "Team Fortress 2" ? 0 : k === "Garry's Mod" ? 1 : k === "Source Filmmaker" ? 2 : k === "Added by you" ? 4 : 3);
+    const ordered = [...groups].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+    for (const [kind, items] of ordered) {
       const head = document.createElement("button");
       head.type = "button";
       const folded = collapsed.has(kind) && !q;
@@ -80,7 +95,9 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
       head.append(arrow);
       // (a group from one app has its icon: TF2's custom folder, Garry's Mod, Source Filmmaker)
       const apps = new Set(items.map((s) => s.appId ?? 0));
-      if (items[0]?.kind !== "game" && apps.size === 1 && items[0]?.appId) head.append(iconImg(items[0].appId));
+      // (each game's group with its icon)
+      const app = [...apps].find((a) => a);
+      if (app) head.append(iconImg(app));
       head.append(`${kind} (${items.length})`);
       // (a folded group says how many of its sources are on)
       const on = items.filter((s) => s.enabled).length;
@@ -104,7 +121,11 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
         text.className = "csText";
         const name = document.createElement("div");
         name.className = "csName";
-        name.textContent = s.name;
+        // (its name without the game's, which the group already says)
+        const parts = s.name.split(" · ");
+        name.textContent = parts.length > 1 && parts[0] === kind ? parts.slice(1).join(" · ") : s.name;
+        const tag = tagOf(s);
+        if (tag) { const t = document.createElement("span"); t.className = "csTag dim"; t.textContent = tag; name.append(" ", t); }
         const path = document.createElement("div");
         path.className = "csPath dim";
         path.textContent = s.root;
@@ -118,8 +139,7 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
         reveal.title = "Show the folder (or file) in the file explorer";
         reveal.onclick = () => void revealFile(s.root).catch((err) => window.alert(String(err)));
         // (each game with its own icon)
-        if (s.kind === "game") row.append(toggle, iconImg(s.appId), text, count, reveal);
-        else row.append(toggle, text, count, reveal);
+        row.append(toggle, text, count, reveal);
         if (!s.auto) {
           const remove = document.createElement("button");
           remove.textContent = "Remove";
