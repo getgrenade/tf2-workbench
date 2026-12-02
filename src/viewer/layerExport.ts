@@ -103,7 +103,7 @@ export function adaptAlpha(layer: Uint8ClampedArray, under: Uint8ClampedArray, o
 
 /** The effects that stay in the Scene layer: the ones that read the picture differently or change its colours. */
 export function sceneOnlyLook(look: LookStates): LookStates {
-  return { aberration: look.aberration, distortion: look.distortion, pixelate: look.pixelate, grade: look.grade, duotone: look.duotone, posterise: look.posterise };
+  return { aberration: look.aberration, distortion: look.distortion, pixelate: look.pixelate, grade: look.grade, selective: look.selective, duotone: look.duotone, posterise: look.posterise };
 }
 
 /**

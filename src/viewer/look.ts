@@ -17,6 +17,7 @@ export interface DistortionState { enabled: boolean; amount: number }
 export interface PixelateState { enabled: boolean; size: number }
 export interface ScanlinesState { enabled: boolean; strength: number; lines: number }
 export interface PosteriseState { enabled: boolean; levels: number }
+export interface SelectiveState { enabled: boolean; color: string; range: number; softness: number; amount: number; boost: number; invert: boolean }
 export interface DuotoneState { enabled: boolean; shadows: string; highlights: string; amount: number }
 export interface LeaksState { enabled: boolean; strength: number; size: number; position: number; color: string }
 export interface DustState { enabled: boolean; amount: number; size: number; opacity: number; color: string; seed: number }
@@ -35,6 +36,7 @@ export interface LookStates {
   pixelate?: PixelateState;
   scanlines?: ScanlinesState;
   posterise?: PosteriseState;
+  selective?: SelectiveState;
   duotone?: DuotoneState;
   leaks?: LeaksState;
   dust?: DustState;
@@ -133,6 +135,18 @@ export const LOOK_DEFS: Record<LookKind, LookDef> = {
     defaults: { enabled: true, levels: 5 } satisfies PosteriseState,
     controls: [
       { key: "levels", label: "Levels", title: "How many steps of brightness every colour has", type: "range", min: 2, max: 16, step: 1, digits: 0 },
+    ],
+  },
+  selective: {
+    title: "Keeps one colour and greys out the rest (a colour splash), or greys out that colour alone",
+    defaults: { enabled: true, color: "#d22b2b", range: 0.12, softness: 0.08, amount: 1, boost: 0, invert: false } satisfies SelectiveState,
+    controls: [
+      { key: "color", label: "Colour", title: "The colour kept (its hue: a light or a dark red are both red)", type: "color" },
+      { key: "range", label: "Range", title: "How far round the colour wheel from it a colour still counts as it (0.5: every colour)", type: "range", min: 0, max: 0.5, step: 0.005, digits: 3 },
+      { key: "softness", label: "Softness", title: "How gradually the colours just outside the range turn grey", type: "range", min: 0, max: 0.25, step: 0.005, digits: 3 },
+      { key: "amount", label: "Amount", title: "How grey the other colours become (1: all grey)", type: "range", min: 0, max: 1, step: 0.01, digits: 2 },
+      { key: "boost", label: "Boost", title: "Makes the kept colour stronger (negative: weaker)", type: "range", min: -1, max: 1, step: 0.01, digits: 2 },
+      { key: "invert", label: "Invert", title: "Greys out the chosen colour and keeps the rest", type: "check" },
     ],
   },
   duotone: {
@@ -250,6 +264,9 @@ export function createLookUniforms() {
     uPixel: { value: 0 },
     uScan: { value: new THREE.Vector2() },
     uPoster: { value: 0 },
+    uSel: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSelHue: { value: 0 },
+    uSelBoost: { value: 0 },
     uDuo: { value: new THREE.Vector4(0, 0, 0, 0) },
     uDuoShadow: { value: new THREE.Color(0x000000) },
     uDuoLight: { value: new THREE.Color(0xffffff) },
@@ -288,6 +305,14 @@ export function applyLookUniforms(u: LookUniforms, s: LookStates) {
   u.uPixel.value = s.pixelate?.enabled ? s.pixelate.size : 0;
   if (s.scanlines?.enabled && s.scanlines.strength > 0) u.uScan.value.set(s.scanlines.strength, s.scanlines.lines); else u.uScan.value.set(0, 1);
   u.uPoster.value = s.posterise?.enabled ? Math.round(s.posterise.levels) : 0;
+  const sel = s.selective;
+  if (sel?.enabled) {
+    const hsl = { h: 0, s: 0, l: 0 };
+    new THREE.Color(sel.color).getHSL(hsl);
+    u.uSel.value.set(sel.amount, sel.range, sel.softness, sel.invert ? 1 : 0);
+    u.uSelHue.value = hsl.h;
+    u.uSelBoost.value = sel.boost;
+  } else { u.uSel.value.set(0, 0, 0, 0); u.uSelBoost.value = 0; }
   const d = s.duotone;
   if (d?.enabled && d.amount > 0) {
     u.uDuo.value.set(1, d.amount, 0, 0);
@@ -324,6 +349,9 @@ uniform float uDist;     // lens distortion (positive: barrel)
 uniform float uPixel;    // pixel size (0: off)
 uniform vec2 uScan;      // strength, lines
 uniform float uPoster;   // levels (0: off)
+uniform vec4 uSel;       // amount (how grey the rest), hue range, softness, invert
+uniform float uSelHue;   // the hue kept (0..1)
+uniform float uSelBoost; // more (or less) saturation of what is kept
 uniform vec4 uDuo;       // on, amount
 uniform vec3 uDuoShadow;
 uniform vec3 uDuoLight;
@@ -399,6 +427,26 @@ vec3 lookTone(vec3 c, float cover) {
     float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
     s = mix(vec3(l), s, 1.0 + uGrade.z);
     c = mix(c, pow(max(s, 0.0), vec3(2.2)), cover);
+  }
+  // selective colour: how near each pixel's hue is to the one kept (round the wheel), weighed by how coloured it is (a grey has no hue)
+  if (uSel.x > 0.0 || uSelBoost != 0.0) {
+    vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));
+    float mx = max(s.r, max(s.g, s.b)), mn = min(s.r, min(s.g, s.b)), chroma = mx - mn;
+    float h = 0.0;
+    if (chroma > 1e-5) {
+      if (mx == s.r) h = mod((s.g - s.b) / chroma, 6.0);
+      else if (mx == s.g) h = (s.b - s.r) / chroma + 2.0;
+      else h = (s.r - s.g) / chroma + 4.0;
+      h /= 6.0;
+    }
+    float dh = abs(h - uSelHue);
+    dh = min(dh, 1.0 - dh);
+    float keep = (1.0 - smoothstep(uSel.y, uSel.y + uSel.z + 1e-4, dh)) * smoothstep(0.02, 0.12, chroma);
+    if (uSel.w > 0.5) keep = 1.0 - keep;
+    float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
+    vec3 grey = mix(s, vec3(l), uSel.x * (1.0 - keep));
+    vec3 kept = mix(vec3(l), grey, 1.0 + uSelBoost * keep);
+    c = mix(c, pow(max(kept, 0.0), vec3(2.2)), cover);
   }
   if (uDuo.x > 0.5) {
     vec3 s = pow(max(c, 0.0), vec3(1.0 / 2.2));
