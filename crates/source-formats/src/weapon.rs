@@ -49,10 +49,19 @@ fn decrypt(bytes: &mut [u8]) {
 
 pub fn script(vpk: &VpkSet, class: &str) -> Result<Vec<kv::Node>> {
     let path = format!("scripts/{class}");
-    let bytes = match vpk.read(&format!("{path}.txt")) { Ok(b) => b, Err(_) => {
-        let mut b = vpk.read(&format!("{path}.ctx")).map_err(|e| crate::binary::ParseError(e.to_string()))?;
-        decrypt(&mut b); b
-    }};
+    // TF2's own script first (its archives keep the encrypted .ctx, ReadEncryptedKVFile's second choice, and no .txt): a .txt of the same
+    // name in a mounted content source (another game, a Garry's Mod addon) is not the game's weapon and must not stand in for it.
+    let ctx = |b: Vec<u8>| { let mut b = b; decrypt(&mut b); b };
+    let bytes = match vpk.read_archived(&format!("{path}.txt")) {
+        Ok(b) => b,
+        Err(_) => match vpk.read_archived(&format!("{path}.ctx")) {
+            Ok(b) => ctx(b),
+            Err(_) => match vpk.read(&format!("{path}.txt")) {
+                Ok(b) => b,
+                Err(_) => ctx(vpk.read(&format!("{path}.ctx")).map_err(|e| crate::binary::ParseError(e.to_string()))?),
+            },
+        },
+    };
     let nodes = kv::parse(items::decode_text(&bytes).trim_end_matches('\0'))?;
     Ok(nodes.first().and_then(kv::Node::block).unwrap_or(&nodes).to_vec())
 }
