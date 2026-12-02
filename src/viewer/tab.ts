@@ -32,6 +32,7 @@ import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { createWarPaintUi } from "./warPaintUi";
+import { maxHealth } from "../api";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
@@ -6268,6 +6269,33 @@ export function createViewTab(els: Els) {
     }).catch(() => {});
     if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 3000 }); else setTimeout(run, 500);
   }
+  /**
+   * Each character's most health in the game, by class and what it has on (its held and worn weapons, its cosmetics): the class's
+   * health_max with the items' add_maxhealth. Asked of the game's scripts once for each such loadout.
+   */
+  const maxHealths = new Map<string, Promise<number>>();
+  const knownMaxHealth = new Map<string, number>();
+  function healthKey(e: Entity) {
+    const cls = gameClassOf(e.cls);
+    if (!CLASSES.some(([, , g]) => g === cls)) return null;
+    const ids = [e.held?.id, ...e.wornWeapons.map((w) => w.id), ...e.applied.map((x) => x.item.id)].filter((x): x is number => typeof x === "number").sort((a, b) => a - b);
+    return { cls, ids, key: `${cls}|${ids.join(",")}` };
+  }
+  function learnMaxHealth(e: Entity) {
+    const k = healthKey(e);
+    if (!k) return Promise.resolve(null);
+    let p = maxHealths.get(k.key);
+    if (!p) { p = maxHealth(k.cls, k.ids).then((n) => { knownMaxHealth.set(k.key, n); return n; }); maxHealths.set(k.key, p); p.catch(() => maxHealths.delete(k.key)); }
+    return p.catch(() => null);
+  }
+  function maxHealthOfActor(actor: Actor): number | null {
+    const e = entities.find((x) => x.actor === actor);
+    const k = e ? healthKey(e) : null;
+    if (!e || !k) return null;
+    const n = knownMaxHealth.get(k.key);
+    if (n === undefined) void learnMaxHealth(e);
+    return n ?? null;
+  }
   async function startPlay() {
     const v = viewer;
     v?.setConditionsPaused(false);
@@ -6276,6 +6304,9 @@ export function createViewTab(els: Els) {
     // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
     v.cameras.stopEditing();
     v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
+    // (everyone's health, known before the first hit)
+    v.maxHealthOf = maxHealthOfActor;
+    await Promise.all(entities.map((x) => learnMaxHealth(x)));
     if (e.actor.isPosing) exitPosing();
     const db = await loadItemDb();
     if (selected !== e || play?.active) return;
@@ -6587,7 +6618,7 @@ export function createViewTab(els: Els) {
         }
         if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
       },
-      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge); speakWeaponFire(); },
+      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined); speakWeaponFire(); },
       voiceMenu: (menu) => { void showVoiceMenu(menu); },
       onVoiceCommand: (menu,item) => {
         void (voiceMenuList ??= voiceMenus().catch(()=>[])).then(menus=>{

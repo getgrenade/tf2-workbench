@@ -171,7 +171,8 @@ export function loadParticleMaterial(path: string): Promise<ParticleMaterial> {
 
 export interface ParticleModelInfo {
   attachments: { name: string; bone: number; local: THREE.Matrix4 }[];
-  hitboxes: { bone: number; min: THREE.Vector3; max: THREE.Vector3 }[];
+  /** The hitboxes of the set the game uses, each with its group (mstudiobbox_t::group: 1 HITGROUP_HEAD). */
+  hitboxes: { bone: number; min: THREE.Vector3; max: THREE.Vector3; group?: number }[];
   /** The model's keyvalues ask for a blood decal where it touches the world (`world_interactions { onworldimpact bloodsplat }`). */
   bloodSplat?: boolean;
 }
@@ -201,7 +202,7 @@ export function parseParticleModel(buffer: ArrayBuffer): ParticleModelInfo {
   // The game uses the active hitbox set; normal character previews use set 0.
   if (count(i32(172)) > 0) {
     const set = i32(176), num = count(i32(set + 4)), start = set + i32(set + 8);
-    for (let i = 0; i < num; i++) { const at = start + i * 68; hitboxes.push({ bone: i32(at), min: vec(at + 8), max: vec(at + 20) }); }
+    for (let i = 0; i < num; i++) { const at = start + i * 68; hitboxes.push({ bone: i32(at), group: i32(at + 4), min: vec(at + 8), max: vec(at + 20) }); }
   }
   return { attachments, hitboxes, bloodSplat: containsAscii(bytes, "bloodsplat") };
 }

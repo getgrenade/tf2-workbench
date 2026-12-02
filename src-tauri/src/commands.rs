@@ -748,6 +748,13 @@ pub async fn get_weapon_profile(app: tauri::AppHandle, item_id: u32, class: Stri
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().weapon_profile(item_id,&class,team)).await.map_err(|e| e.to_string())?
 }
 
+/// A character's most health in the game: its class's and what its items add or take away.
+#[tauri::command]
+pub async fn max_health(app: tauri::AppHandle, class: String, items: Vec<u32>) -> Result<i32,String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().max_health(&class,&items)).await.map_err(|e| e.to_string())?
+}
+
 /// Read the game's own unusual categories and localized names, rather than maintaining a list.
 #[tauri::command]
 pub async fn list_unusual_effects(state: State<'_, AppState>) -> Result<Vec<UnusualEffectDto>, String> {

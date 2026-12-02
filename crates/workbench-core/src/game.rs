@@ -248,10 +248,15 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     let clip = num("clip_size",-1.);
     // The first-person view (the viewmodel): the class's arms (`model_hands`) with the weapon on them, or, for an old weapon not attached to
     // the hands (`attach_to_hands` 0), its own v_model with its arms in it; and the arms' sequences for each action, by the weapon's activities.
-    let attached = value(&item,"attach_to_hands") != "0";
+    // (only an item that says so is: the schema's attach_to_hands is off unless set; the Disguise Kit sets nothing)
+    let attached = value(&item,"attach_to_hands") == "1";
     let player_model = value(&item,"model_player");
-    let own_vm = !attached && player_model.to_ascii_lowercase().contains("v_models/");
-    let vm_hands = if own_vm { player_model.clone() } else { hands.clone() };
+    // (not attached: the weapon script's viewmodel, CTFWeaponBase::GetViewModel; the Disguise Kit's v_pda_spy, its arms with the case,
+    // not the Spy's c_arms, whose draw and idle are the sapper's)
+    let script_vm = value(&script,"viewmodel");
+    let own_model = if player_model.to_ascii_lowercase().contains("v_models/") { player_model.clone() } else { script_vm };
+    let own_vm = !attached && own_model.to_ascii_lowercase().contains("v_models/");
+    let vm_hands = if own_vm { own_model.clone() } else { hands.clone() };
     let vm_set = if own_vm { source_formats::anim::AnimSet::load(vpk,&vm_hands).ok() } else { None };
     let vm_seq = |action: &str| -> Option<String> {
         let set = if own_vm { vm_set.as_ref()? } else { animations.as_ref()? };
@@ -335,7 +340,35 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             if let (Some(k), Some(name)) = (key.strip_prefix("sound_"), n.as_str().filter(|v| !v.is_empty())) { sounds.insert(k.to_owned(), serde_json::Value::String(name.to_owned())); }
         }
     }
-    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
+    // What a hit of it does: the script's Damage (with the item's damage bonus or penalty, `mult_dmg`), per bullet, and how the game changes it with
+    // the distance (g_aWeaponDamageTypes: DMG_USEDISTANCEMOD, DMG_NOCLOSEDISTANCEMOD; CTFGameRules::ApplyOnDamageModifyRules' weapon cases:
+    // rockets half the close-range bonus, pipes a fifth of the variance, the scatterguns half again). The sniper rifles' is their charge
+    // (50 to TF_WEAPON_SNIPERRIFLE_DAMAGE_MAX 150, three times on a scoped headshot); a flame's is its Damage per second for each flame.
+    let wc = weapon_class;
+    let melee_weapon = value(&script,"WeaponType").eq_ignore_ascii_case("melee");
+    let (hurt_kind, distance_mod, no_close, variance): (&str, bool, bool, &str) =
+        if melee_weapon { ("melee", false, false, "") }
+        else if matches!(wc, "tf_weapon_scattergun" | "tf_weapon_soda_popper" | "tf_weapon_pep_brawler_blaster") { ("bullet", true, false, "scatter") }
+        else if wc.starts_with("tf_weapon_shotgun") || wc == "tf_weapon_sentry_revenge" || matches!(wc, "tf_weapon_minigun" | "tf_weapon_smg" | "tf_weapon_charged_smg" | "tf_weapon_pistol"
+            | "tf_weapon_pistol_scout" | "tf_weapon_revolver" | "tf_weapon_handgun_scout_primary" | "tf_weapon_handgun_scout_secondary" | "tf_weapon_mechanical_arm") { ("bullet", true, false, "") }
+        else if matches!(wc, "tf_weapon_syringegun_medic" | "tf_weapon_nailgun" | "tf_weapon_raygun" | "tf_weapon_drg_pomson") { ("bullet", true, true, "") }
+        else if wc.starts_with("tf_weapon_sniperrifle") { ("sniper", false, false, "") }
+        else if wc == "tf_weapon_compound_bow" { ("arrow", false, false, "") }
+        else if wc.starts_with("tf_weapon_rocketlauncher") || wc == "tf_weapon_particle_cannon" { ("blast", true, false, "rocket") }
+        else if wc == "tf_weapon_grenadelauncher" { ("blast", true, false, "pipe") }
+        else if wc == "tf_weapon_pipebomblauncher" { ("blast", false, true, "pipe") }
+        else if wc == "tf_weapon_cannon" { ("blast", false, false, "") }
+        else if wc.starts_with("tf_weapon_flamethrower") || wc == "tf_weapon_rocketlauncher_fireball" { ("flame", false, false, "") }
+        else if num("Damage",0.) > 0. { ("bullet", false, false, "") } else { ("none", false, false, "") };
+    let hurt_damage = match hurt_kind {
+        "sniper" => 50.,
+        "arrow" => 50.,
+        "flame" => num("Damage",0.) * num("TimeFireDelay",0.04),
+        _ => num("Damage",0.),
+    } * attribute("mult_dmg",1.);
+    let hurt = serde_json::json!({"kind":hurt_kind,"damage":hurt_damage,"bullets":(num("BulletsPerShot",1.).max(1.)*attribute("mult_bullets_per_shot",1.)).round().max(1.),
+        "distanceMod":distance_mod,"noClose":no_close,"variance":variance,"sniper":wc.starts_with("tf_weapon_sniperrifle")});
+    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"hurt":hurt,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
         "reserve":(reserve as f64*attribute(if ammo_type.eq_ignore_ascii_case("TF_AMMO_SECONDARY") {"mult_maxammo_secondary"} else {"mult_maxammo_primary"},1.)).round() as i32,
         "ammoPerShot":if flame {14.*0.02*attribute("mult_flame_ammopersec",1.)} else {num("AmmoPerShot",1.).max(1.)},
         "fireDelay":if flame {0.02} else {(num("TimeFireDelay",0.5)*attribute("mult_postfiredelay",1.)).max(1./60.)},
@@ -581,6 +614,29 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
     }
     result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     Ok(result)
+}
+
+/// A character's most health (CTFPlayer::GetMaxHealth): the class's `health_max` (scripts/playerclasses) with what the items it has add
+/// or take away (`add_maxhealth`, `add_maxhealth_nonbuffed`: the Eyelander's -25, the Buffalo Steak's...).
+pub fn max_health(vpk: &VpkSet, schema: &[source_formats::kv::Node], class: &str, items: &[u32]) -> Result<i32, String> {
+    use source_formats::{items as schema_items, kv, weapon};
+    let file = if class == "heavy" { "heavyweapons" } else { class };
+    let script = weapon::class_script(vpk, file).map_err(|e| e.to_string())?;
+    let mut health = kv::find(&script, "health_max").and_then(kv::Node::as_str).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(125.);
+    let attributes = kv::find(schema,"items_game").and_then(kv::Node::block).and_then(|b|kv::find(b,"attributes")).and_then(kv::Node::block).unwrap_or(&[]);
+    let class_of = |name: &str| attributes.iter().filter_map(kv::Node::block).find(|b| kv::find(b,"name").and_then(kv::Node::as_str).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        .and_then(|b| kv::find(b,"attribute_class")).and_then(kv::Node::as_str).unwrap_or("").to_owned();
+    for &id in items {
+        let Ok(item) = schema_items::definition_in(schema, schema_items::schema_id(id)) else { continue };
+        for section in ["attributes", "static_attrs"] {
+            for n in kv::find(&item, section).and_then(kv::Node::block).unwrap_or(&[]) {
+                if !matches!(class_of(&n.key).as_str(), "add_maxhealth" | "add_maxhealth_nonbuffed") { continue; }
+                let v = n.as_str().map(str::to_owned).or_else(|| n.block().and_then(|b| kv::find(b,"value")).and_then(kv::Node::as_str).map(str::to_owned)).unwrap_or_default();
+                health += v.trim().parse::<f64>().unwrap_or(0.);
+            }
+        }
+    }
+    Ok(health.round().max(1.) as i32)
 }
 
 /// TF2 BuildGibList reads repeated break blocks from the class .phy keyvalues.

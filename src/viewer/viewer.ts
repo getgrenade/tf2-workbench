@@ -6,6 +6,7 @@ import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
 import { impactDecalsOf, playSoundEntry, surfaceOf } from "./surfaces";
 import {HitReactions} from "./hitReactions";
+import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { SOURCE_TO_VIEWER } from "./animator";
 
 const VIEWER_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -271,11 +272,40 @@ export class Viewer {
   selfExplode(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader){this.reactionSystem().explodeActor(actor,direction,floor,load);}
   setHitReactions(enabled:boolean){this.hitReactionsEnabled=enabled;this.reactions?.setEnabled(enabled);}
   reactionSceneState(actor:Actor){return this.reactions?.original(actor);}
-  resetHitReactions(){this.reactions?.reset();}
+  resetHitReactions(){this.reactions?.reset();this.health.clear();}
+  /**
+   * Each character's health while Play mode hurts it (the game's: its class's most, with its items', `maxHealthOf`), from the first hit;
+   * Reset damage gives it back.
+   */
+  private readonly health=new Map<Actor,number>();
+  /** A character's most health (null: not known yet: 125, the least a class has). */
+  maxHealthOf:(actor:Actor)=>number|null=()=>null;
+  /** How much health a character has left (its most while it has not been hurt). */
+  healthOf(actor:Actor){return this.health.get(actor) ?? this.maxHealthOf(actor) ?? 125;}
+  /**
+   * Damage to a character (CTFPlayer::OnTakeDamage): its health goes down; at 0 it dies (Event_Killed): burst by a blast that leaves it at
+   * -10 or less (CTFPlayer::ShouldGib), else ragdolled under the hit's force on the bone it struck. Ubercharged: nothing.
+   */
+  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean}):boolean{
+    if(!this.hitReactionsEnabled || victim.conditions.uber || amount<=0)return false;
+    const reactions=this.reactionSystem();if(reactions.has(victim))return false;
+    const left=this.healthOf(victim)-amount;
+    this.health.set(victim,left);
+    if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount);return false;}
+    if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
+    else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1);
+    return true;
+  }
+  /** A character is hurt and lives (its pain). */
+  onCharacterHurt:(actor:Actor,amount:number)=>void=()=>{};
+  /** Where a character's middle is (WorldSpaceCenter, Source space): what the game measures a hit's distance from. */
+  private centreOf(actor:Actor){return this.reactionSystem().blastHull(actor).getCenter(new THREE.Vector3());}
   freezeHitReactions(){this.reactions?.freeze();}
   /** What bullets, blasts and flames treat as a character: not the props (they have a physics of their own). */
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}
-  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);}return this.reactions;}
+  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
+    // (a body falls to the map's floor under it, not the scene's: one standing below it was thrown up out of the ground)
+    this.reactions.groundOf=(a)=>{const feet=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());const y=this.groundAt(feet.x,feet.y+44,feet.z);return y===null?null:Math.min(y,feet.y+1);};}return this.reactions;}
   /** A character is killed by a hit reaction: how (a shot, a swing, a blast), for its death sound. */
   onCharacterDown:(actor:Actor,how:"generic"|"melee"|"explosion")=>void=()=>{};
   private weaponEffectList(){return [...this.weaponEffects.values()].flatMap(e=>e.effect?[e.effect]:[]).concat([...this.storedWeaponEffects.values()].flat());}
@@ -1465,8 +1495,15 @@ void main() {
     }
   }
 
+  /** The afterburn's clock of each burning character: TF_BURNING_DMG (4) every TF_BURNING_FREQUENCY (0.5 s) while it burns. */
+  private readonly burnClock = new Map<Actor, number>();
   private stepConditions(dt: number) {
     for (const [actor, timers] of [...this.conditionTimers]) {
+      if (timers.has("burning") && this.hitReactionsEnabled) {
+        let clock = (this.burnClock.get(actor) ?? 0) + dt;
+        while (clock >= 0.5) { clock -= 0.5; this.hurtActor(actor, 4, { kind: "generic", direction: new THREE.Vector3(0, 0, -1), force: new THREE.Vector3(), floor: this.floorLevel(), blood: false }); }
+        this.burnClock.set(actor, clock);
+      } else this.burnClock.delete(actor);
       let ended = false;
       for (const [key, left] of [...timers]) {
         if (left - dt > 0) { timers.set(key, left - dt); continue; }
@@ -1718,12 +1755,24 @@ void main() {
         // a prop in the way stops it first when it is nearer than what it hits
         const prop=this.propHit(start,end);
         if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,end.clone().sub(start).normalize(),400);return prop.source;}
-        // the cleaver hurts what it hits (jars do no damage, only wet)
-        if(hit && profile.projectile?.kind==="cleaver" && this.hitReactionsEnabled)this.reactionSystem().ragdoll(hit.actor,end.clone().sub(start).normalize(),floor,hit.point);
+        // a projectile hurts what it hits (jars do no damage, only wet): its damage at the distance it was fired from
+        const hurt=profile.hurt;
+        if(hit && hurt && hurt.kind!=="none" && profile.projectile?.kind!=="jar" && this.hitReactionsEnabled){
+          const dir=end.clone().sub(start).normalize(),from=this.centreOf(actor).distanceTo(this.centreOf(hit.actor));
+          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt),{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor});
+        }
         return hit?.point ?? null;
       },
-      arrow:(start,end,direction,model)=>this.reactionSystem().arrowStrike(actor,start,end,direction,model,floor,()=>this.projectileBounds(floor)),
-      explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.reactionSystem().explosion(actor,position,radius,floor,loadShell);},
+      // the Huntsman's arrow: 50 to 120 by how long it was drawn (CTFCompoundBow::GetProjectileDamage), three times on the head (a headshot
+      // crit); the Crusader's Crossbow's bolt its script's damage
+      arrow:(start,end,direction,model)=>this.reactionSystem().arrowStrike(actor,start,end,direction,model,floor,()=>this.projectileBounds(floor),(hit)=>{
+        const hurt=profile.hurt;if(!hurt)return true;
+        const charge=this.lastCharge.get(actor) ?? 0,base=hurt.kind==="arrow"?(hurt.damage/50)*(50+70*Math.min(1,charge)):hurt.damage;
+        const head=this.reactionSystem().hitGroup(hit.actor,hit.box)===1 && hurt.kind==="arrow";
+        const dir=direction.clone().normalize();
+        return this.hurtActor(hit.actor,head?base*3:base,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,blood:false});
+      }),
+      explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.blast(actor,position,radius,profile,floor,loadShell);},
       world:()=>this.projectileWorld(),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     },stage);
@@ -1806,10 +1855,13 @@ void main() {
   drinkSplash(actor: Actor) { this.weaponEffects.get(actor)?.effect?.splash(); }
   /** How far each character's weapon effects got in being made (for the status line when a shot does nothing). */
   private readonly weaponStages = new Map<Actor,string>();
-  fireWeapon(actor: Actor,direction?:THREE.Vector3,charge=0) {
-    const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge);
+  /** How far each character's last charged shot was drawn (0..1: the Huntsman's arrow), for its damage when it lands. */
+  private readonly lastCharge=new Map<Actor,number>();
+  /** `sniper`: a sniper rifle's charged damage (50..150) and whether it may headshot (scoped long enough). */
+  fireWeapon(actor: Actor,direction?:THREE.Vector3,charge=0,sniper?:{damage:number;headshots:boolean}) {
+    const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge);this.lastCharge.set(actor,charge);
     if(!effect) projectileReport(`no weapon effects to fire (${this.weaponEffects.has(actor) ? this.weaponStages.get(actor) ?? "being made" : "none made"})`);
-    if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction);
+    if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction,effect.profile.hurt?.damage ?? 0);
     if(effect?.profile?.hitscan && direction){
       const muzzle=effect.muzzlePosition;if(!muzzle)return;
       // (the bullets leave from the eyes, Weapon_ShootPosition, as FX_FireBullets fires them; the tracer from the muzzle)
@@ -1823,7 +1875,18 @@ void main() {
       // a prop in the way takes the bullet when it is nearer than a character
       const prop=this.propHit(start,far);
       if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,700);effect.tracer(direction,prop.source,range);return;}
-      if(hit && this.hitReactionsEnabled)this.reactionSystem().ragdoll(hit.actor,direction,0,hit.point);
+      if(hit && this.hitReactionsEnabled){
+        // every bullet of the shot (the pellets of a scattergun) at its damage for the distance; a sniper rifle its charge, three times on a
+        // scoped headshot (CTFSniperRifle: crits from the head once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME)
+        const hurt=effect.profile.hurt;
+        if(hurt && hurt.kind!=="none"){
+          const from=this.centreOf(actor).distanceTo(this.centreOf(hit.actor));
+          let amount:number;
+          if(hurt.kind==="sniper"){const s=sniper ?? {damage:50,headshots:false};amount=Math.max(50,s.damage)*(hurt.damage/50);if(s.headshots && this.reactionSystem().hitGroup(hit.actor,hit.box)===1)amount*=3;}
+          else amount=rangeDamage(hurt.damage,from,hurt)*hurt.bullets;
+          this.hurtActor(hit.actor,amount,{kind:"generic",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(BULLET_FORCE*(hurt.kind==="sniper"?1:hurt.bullets)),bone:hit.bone,floor:this.floorLevel()});
+        }
+      }
       else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
       effect.tracer(direction,hit?.point ?? wall?.point ?? null,range);
     }
@@ -1833,14 +1896,28 @@ void main() {
    * tf_flamethrower_maxdamagedist (350). Burning lasts the initial afterburn (3 s) after the last touch; a Pyro shows it for a
    * moment only, because Pyros do not burn persistently (CTFPlayerShared::Burn).
    */
+  /**
+   * A blast's damage to who it reaches (CTFGameRules::RadiusDamage): the weapon's damage, half of it at the radius' edge, then the
+   * attacker's distance as any hit (rockets and grenades); its push from the blast (CalculateExplosiveDamageForce). The first few bleed.
+   */
+  private blast(owner:Actor,position:THREE.Vector3,radius:number,profile:WeaponProfile,floor:number,load:ShellLoader){
+    const hurt=profile.hurt,damage=profile.projectile?.damage ?? hurt?.damage ?? 90;
+    const reactions=this.reactionSystem(),from=this.centreOf(owner);
+    reactions.blastVictims(owner,position,radius).forEach(({actor,direction,distance,centre},i)=>{
+      const amount=blastDamage(damage,Math.min(distance,radius),radius,from.distanceTo(centre),hurt ?? {distanceMod:true,noClose:false,variance:"rocket",sniper:false});
+      this.hurtActor(actor,amount,{kind:"blast",direction,point:centre,force:direction.clone().multiplyScalar(blastForce(amount)),floor,load,blood:i<HitReactions.BLOOD_PER_EXPLOSION});
+    });
+  }
   private readonly flameVictims:Actor[]=[];
-  private igniteAlong(owner:Actor,start:THREE.Vector3|null,direction:THREE.Vector3){
+  private igniteAlong(owner:Actor,start:THREE.Vector3|null,direction:THREE.Vector3,damage=0){
     // burning is damage: with Damage off nothing burns (like the bullets and the blades)
     if(!start || !this.hitReactionsEnabled)return;
     // the flame does not stop at the first character: everyone along the stream is set alight (the flame manager hits every player its box touches)
     for(const actor of this.reactionSystem().traceAll(owner,start,start.clone().addScaledVector(direction,350),12,this.flameVictims)){
       if(actor.conditions.uber)continue;
       this.addTimedCondition(actor,"burning",/pyro/i.test(actor.particleModel?.path ?? "") ? 0.25 : 3);
+      // (and the flame's own damage, each flame its share of the weapon's damage a second; it does not bleed)
+      if(damage>0)this.hurtActor(actor,damage,{kind:"generic",direction,force:direction.clone().normalize().multiplyScalar(200),floor:this.floorLevel(),blood:false});
     }
   }
   /** A melee weapon's swing at its hit time: what it struck ("flesh" a character, "world" a prop; null nothing), for the sound of it. */
@@ -1857,7 +1934,8 @@ void main() {
     const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,hull) : null;
     const prop=this.hitReactionsEnabled || this.propSim ? this.propHit(start,end) : null;
     if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
-    if(hit){reactions.ragdoll(hit.actor,direction,0,hit.point,"melee");return "flesh";}
+    // (a swing's damage is the weapon's, whatever the distance: DMG_CLUB has no distance modifier; its push tf_meleeattackforcescale's)
+    if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel()});return "flesh";}
     // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound
     if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
     return wall ? "world" : null;

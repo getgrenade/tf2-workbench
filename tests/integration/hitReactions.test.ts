@@ -111,8 +111,7 @@ test("an explosion reaches a character when the Source player hull is within its
   const make=(x:number)=>{const f=fixture();f.actor.particleRootFrame=()=>SOURCE_TO_VIEWER.clone().multiply(new THREE.Matrix4().makeTranslation(x,0,0));f.actor.computeBounds=()=>{throw Error("the blast must not skin the mesh");};return f.actor;};
   const near=make(100),far=make(250),owner=make(0);
   const scene=new THREE.Scene(),manager=new HitReactions(scene,()=>[owner,near,far],{} as any,()=>({group:new THREE.Group(),emit:()=>{},step:()=>{},freeze:()=>{},dispose:()=>{}}) as any);
-  const burst:THREE.Object3D[]=[];(manager as any).gib=(actor:unknown)=>{burst.push(actor as THREE.Object3D);return Promise.resolve();};
-  manager.explosion(owner,new THREE.Vector3(0,0,40),146,0,async()=>({model:{bones:[],bodyParts:[]},materials:new Map()} as any));
+  const burst=manager.blastVictims(owner,new THREE.Vector3(0,0,40),146).map(v=>v.actor);
   assert.deepEqual(burst,[near],"hull edge at 76 is inside 146; at 226 it is outside; the shooter is never hit");
   const hull=manager.blastHull(near);assert.deepEqual([hull.min.x,hull.max.x,hull.min.z,hull.max.z],[76,124,0,82]);
 });
