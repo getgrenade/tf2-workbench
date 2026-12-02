@@ -3,7 +3,7 @@
 use serde::Serialize;
 use source_formats::VpkSet;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct UnusualEffectDto { pub id: u32, pub name: String, pub system: String, pub kind: String, pub file: Option<String>, pub attachment: String, pub root_bone: bool, pub refire: f64,
     /// The update that brought it (`Scream Fortress 2018`, `Series 2 (August 2011)`) and the case, crate or Unusualifier it comes in.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,7 +84,8 @@ pub fn weapon_profile(vpk: &VpkSet, id: u32, class: &str, team: u32) -> Result<s
 pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: u32, class: &str, team: u32,
     hands_anims: &dyn Fn(&str) -> Option<std::sync::Arc<source_formats::anim::AnimSet>>) -> Result<serde_json::Value,String> {
     use source_formats::{items,kv,weapon};
-    let item = items::definition_in(schema,id).map_err(|e| e.to_string())?;
+    // (an Australium is its weapon's definition)
+    let item = items::definition_in(schema,items::schema_id(id)).map_err(|e| e.to_string())?;
     let attributes = kv::find(schema,"items_game").and_then(kv::Node::block).and_then(|b|kv::find(b,"attributes")).and_then(kv::Node::block).unwrap_or(&[]);
     let value = |nodes: &[kv::Node], key: &str| kv::find(nodes,key).and_then(kv::Node::as_str).unwrap_or("").to_owned();
     let weapon_class = value(&item,"item_class");
@@ -261,7 +262,21 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         let vm_role = if role == "PASSTIME_BALL" { "BALL" } else { role.as_str() };
         // (and an anim slot the arms have no sequences of falls back to the item's loadout slot's: the Cow Mangler's PRIMARY2 on the
         // Soldier's arms is their PRIMARY)
-        let slot_role = value(&item,"item_slot").to_uppercase();
+        // (the class's own slot for it when used_by_classes names one: the Engineer's shotgun is his primary)
+        let class_slot = kv::find(&item,"used_by_classes").and_then(kv::Node::block).and_then(|b| kv::find(b,class)).and_then(kv::Node::as_str)
+            .map(str::trim).filter(|v| !v.is_empty() && *v != "1").map(str::to_uppercase);
+        let slot_role = class_slot.unwrap_or_else(|| value(&item,"item_slot").to_uppercase());
+        // (an inspect: the weapon's role, but the Demoman's primary and secondary the other way round: his launchers keep the anim slots
+        // of when the sticky launcher was his primary, for the arms' sb_ and g_ sequences, while their inspects were made for the slots
+        // they are in now, the sticky launcher's secondary_inspect and the grenade launcher's primary_inspect)
+        if action.starts_with("VM_INSPECT") && class == "demoman" && matches!(vm_role, "PRIMARY" | "SECONDARY") {
+            let swapped = if vm_role == "PRIMARY" { "SECONDARY" } else { "PRIMARY" };
+            let typed = [team_visuals,visuals].iter().find_map(|v|kv::find(v,"animation_replacement").and_then(kv::Node::block)
+                .and_then(|b|kv::find(b,&format!("ACT_{swapped}_{action}"))).and_then(kv::Node::as_str)).map(str::to_owned);
+            for name in [mapped.clone(), typed, Some(format!("ACT_{swapped}_{action}"))].into_iter().flatten() {
+                if let Some(q) = set.sequences().into_iter().find(|q| set.activity_name(q.index).eq_ignore_ascii_case(&name)) { return Some(q.name); }
+            }
+        }
         // (CTFDecapitationMeleeWeaponBase::TranslateViewmodelHandActivityInternal: a Demoman's sword or katana, unless its anim slot is
         // the all-class melee's (the Persian Persuader), plays the arms' sword sequences, ACT_VM_DRAW_SPECIAL and the like)
         let special = class == "demoman" && matches!(weapon_class, "tf_weapon_sword" | "tf_weapon_katana") && role != "MELEE_ALLCLASS";
@@ -292,7 +307,20 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             }
         }
     }
-    let viewmodel = serde_json::json!({"hands":vm_hands,"attached":!own_vm,"sequences":vm_seqs});
+    // the Sandman's and the Wrap Assassin's ball (CTFBat_Wood::AddBallChild): while it has one, its model (v_baseball, the ornament)
+    // bonemerged on the arms, and the arms' sequences with the ball in the other hand (CTFBat_Wood::SendWeaponAnim: ACT_VM_*_SPECIAL),
+    // the throw ACT_VM_PRIMARYATTACK_SPECIAL, the grab of a new one ACT_VM_PULLBACK_SPECIAL; a new ball every 10 s
+    // (InternalGetEffectBarRechargeTime)
+    let ball = matches!(weapon_class, "tf_weapon_bat_wood" | "tf_weapon_bat_giftwrap").then(|| {
+        let mut seqs = serde_json::Map::new();
+        for (key, acts) in [("idle", &["VM_IDLE_SPECIAL"][..]), ("draw", &["VM_DRAW_SPECIAL"]), ("fire", &["VM_HITCENTER_SPECIAL", "VM_SWINGHARD_SPECIAL"]),
+            ("throw", &["VM_PRIMARYATTACK_SPECIAL"]), ("grab", &["VM_PULLBACK_SPECIAL"])] {
+            if let Some(name) = acts.iter().find_map(|a| vm_seq(a)) { seqs.insert(key.into(), serde_json::Value::String(name)); }
+        }
+        let model = if weapon_class == "tf_weapon_bat_giftwrap" { "models/weapons/c_models/c_xms_festive_ornament.mdl" } else { "models/weapons/v_models/v_baseball.mdl" };
+        serde_json::json!({ "model": model, "sequences": seqs, "recharge": 10.0 })
+    });
+    let viewmodel = serde_json::json!({"hands":vm_hands,"attached":!own_vm,"sequences":vm_seqs,"ball":ball});
     // its sounds (the script's SoundData: single_shot, burst (crit), reload, empty, melee_miss / melee_hit / melee_hit_world, the minigun's and
     // flamethrower's special1..3), what its projectiles burst with (ExplosionSound), and the item's own (visuals' sound_<name>) over them
     let mut sounds = serde_json::Map::new();
@@ -510,6 +538,12 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
                 attachment: value("attachment").to_owned(), root_bone: value("attach_to_rootbone") == "1", refire: value("refire_time").parse().unwrap_or(0.0),
                 update: origins.get(&id).map(|o| o.0.clone()), case: origins.get(&id).map(|o| o.1.clone()) });
         }
+    }
+    // the Community Sparkle (4, the community and self-made items' own sparkle) offered as an unusual effect of each kind: on a hat, a taunt,
+    // a weapon (a weapon has no version of its own made for it: the system itself, at the weapon)
+    if let Some(k) = result.iter().position(|e| e.system == "community_sparkle" && e.kind == "other") {
+        result[k].kind = "hat".to_owned();
+        for kind in ["taunt", "weapon"] { let mut e = result[k].clone(); e.kind = kind.to_owned(); result.push(e); }
     }
     // an effect no case drops (a retired or event one, the BLU of a team-coloured one) came with the effects numbered around it (they are
     // numbered as they were added): from the case-era ones on (the Invasion's, 91, and every taunt's), the update of the one listed

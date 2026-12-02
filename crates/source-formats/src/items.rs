@@ -876,6 +876,52 @@ fn add_pyroland_looks(items: &mut Vec<Item>) {
     items.extend(looks);
 }
 
+/// The number added to a weapon's own for its Australium listed besides it (see `split_australiums`).
+pub const AUSTRALIUM: u32 = 0x2000_0000;
+
+/// The definition an item listed here stands for in the schema: an Australium's or a Pyroland look's weapon or cosmetic.
+pub fn schema_id(id: u32) -> u32 {
+    if id >= PYROLAND_LOOK { id - PYROLAND_LOOK } else if id >= AUSTRALIUM { id - AUSTRALIUM } else { id }
+}
+
+/// An Australium weapon is its weapon with the style the `make_australium` recipe gives it (`item style override` 1: the gold skins,
+/// `backpack/weapons/w_models/w_stickybomb_launcher_gold`), not a look of it to pick (its style is `selectable 0`): it is listed as an
+/// item of its own ("Australium Stickybomb Launcher") and the style is taken off the weapon.
+fn split_australiums(weapons: &mut Vec<Item>) {
+    // (the gold picture of the weapon's own model: the Headtaker, the Nine Iron and the Festive weapons have the Eyelander's, the
+    // SMG's from the prefab they share, and have no Australium in the game)
+    let stem = |p: &str| { let p = p.to_ascii_lowercase(); let n = p.rsplit('/').next().unwrap_or("").trim_end_matches(".mdl").to_string(); n.strip_prefix("c_").or(n.strip_prefix("w_")).unwrap_or(&n).to_string() };
+    let mut extra = Vec::new();
+    for w in weapons.iter_mut() {
+        if w.name.to_ascii_lowercase().contains("festive") { continue; }
+        let Some(own) = w.model.as_deref().map(stem) else { continue };
+        let gold = |s: &ItemStyle| s.image.as_deref().is_some_and(|i| i.to_ascii_lowercase().contains("/weapons/") && stem(i) == format!("{own}_gold"));
+        let Some(k) = w.styles.iter().position(gold) else { continue };
+        let style = w.styles.remove(k);
+        // (the weapon's other styles stay its own; one left alone is no choice)
+        if w.styles.len() == 1 { w.styles.clear(); }
+        let mut bodygroups = w.bodygroups.clone();
+        bodygroups.extend(style.bodygroups.clone());
+        extra.push(Item {
+            id: w.id + AUSTRALIUM,
+            base_item: false,
+            name: format!("Australium {}", w.name),
+            // ("Australium Blutsauger", as the game names it: without the definition's "The")
+            display_name: format!("Australium {}", w.display_name.strip_prefix("The ").unwrap_or(&w.display_name)),
+            model: style.model.clone().or_else(|| w.model.clone()),
+            per_class: if style.per_class.is_empty() { w.per_class.clone() } else { style.per_class.clone() },
+            skin_red: style.skin_red.or(w.skin_red),
+            skin_blu: style.skin_blu.or(w.skin_blu),
+            image: style.image.clone(),
+            bodygroups,
+            styles: Vec::new(),
+            quality: "strange".to_string(),
+            ..w.clone()
+        });
+    }
+    weapons.extend(extra);
+}
+
 /// Removes the duplicate entries from the weapon list. The schema carries a stock "template" entry for every basic weapon
 /// (`TF_WEAPON_BAT`, quality `normal`) next to the real one (`Upgradeable TF_WEAPON_BAT`), and the weapon-skin entries
 /// (`pyroland_knife_bluemew`, quality `normal`) reuse the base model. A `normal` entry is dropped when a non-`normal`
@@ -1114,6 +1160,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     }
 
     drop_duplicate_weapons(&mut weapons);
+    split_australiums(&mut weapons);
     // (the Engineer's toolbox, the builder he carries a building in, is named "PDA" by the game: it is listed by what it is)
     for w in weapons.iter_mut().filter(|w| w.item_class == "tf_weapon_builder" && w.model.as_deref().is_some_and(|m| m.contains("c_toolbox"))) {
         w.display_name = "Toolbox".to_string();

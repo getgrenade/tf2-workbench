@@ -1814,7 +1814,9 @@ export function createViewTab(els: Els) {
   const vm = (() => {
     const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
     return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
-      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true };
+      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true,
+      /** When the ball is back (performance.now() ms): it has one from then (CTFBat_Wood's TF_AMMO_GRENADES1). */
+      ballReadyAt: 0, ballTimer: 0 };
   })();
   let armsModels: string[] = [];
   let vmRowSync = () => {};
@@ -1958,7 +1960,10 @@ export function createViewTab(els: Els) {
     const k = held ? e.killstreaks?.get(held.id) : undefined;
     const effect = held ? e.weaponUnusuals?.get(held.id) : undefined;
     const festive = !!held && !!e.festive?.has(held.id);
-    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown]);
+    // (the ball, while the bat has one: CTFBat_Wood::AddBallChild, bonemerged on the arms, BLU's skin 1)
+    const ballInfo = held ? (await getWeaponProfile(held.id, cls, e.team).catch(() => null))?.viewmodel?.ball ?? null : null;
+    const ballShown = !!ballInfo && performance.now() >= vm.ballReadyAt;
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
     if (key === vm.extrasKey) return;
     vm.extrasKey = key;
     const load = async (path: string, skin: number) => {
@@ -1975,6 +1980,7 @@ export function createViewTab(els: Els) {
         list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
         for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
         if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
+        if (ballInfo && ballShown) { const ballSkin = e.team === 1 ? 1 : 0; list.push({ data: await load(ballInfo.model, ballSkin), paint: null, skin: ballSkin, clip: null, itemId: held.id }); }
       }
     } catch (err) {
       console.error("viewmodel weapon", err);
@@ -2062,10 +2068,13 @@ export function createViewTab(els: Els) {
     reloadFallback(action, await viewmodelSounds(hands, index, token, () => token === thirdPersonVm));
   }
 
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect") {
+  /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
+  const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "throw" | "grab") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
-    const seqs = vm.info?.sequences ?? {};
+    // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
+    const seqs: Partial<Record<string, string>> = { ...(vm.info?.sequences ?? {}), ...(hasBall() || action === "throw" ? vm.info?.ball?.sequences ?? {} : {}) };
     const a = v.viewmodelActor();
     const token = vm.token;
     const seqOf = (name?: string) => (name ? vmAnim.info?.sequences.find((q) => q.name.toLowerCase() === name.toLowerCase()) : undefined);
@@ -2081,6 +2090,8 @@ export function createViewTab(els: Els) {
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
     const q = action === "idle" ? null : play(action === "inspect" ? seqs.inspectStart : seqs[action], false);
+    // (after a throw the ball is gone: the bat's own idle)
+    if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
     void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
     const next = action === "inspect" ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
@@ -6587,7 +6598,22 @@ export function createViewTab(els: Els) {
         });
       },
       onHealing: (direction,attack)=>v.healWeapon(e.actor,direction,attack),
-      onSecondary: direction => {if(cls==="demoman") v.detonateWeapon(e.actor,direction);},
+      onSecondary: direction => {
+        if(cls==="demoman") v.detonateWeapon(e.actor,direction);
+        // the Sandman's / Wrap Assassin's ball thrown (CTFBat_Wood::SecondaryAttack): the throw, the ball let go 0.1 s on
+        // (tf_scout_bat_launch_delay) with its sound (SPECIAL2), gone from the hand until a new one comes (10 s) and is grabbed
+        const ball=vm.info?.ball;
+        if(ball && hasBall() && e.held && viewer?.firstPersonActor===e.actor) {
+          void viewmodelPlay("throw");
+          window.setTimeout(()=>{
+            vm.ballReadyAt=performance.now()+ball.recharge*1000;
+            void weaponSounds?.play("special2");
+            void vmExtras(e,e.held,vm.token);
+            clearTimeout(vm.ballTimer);
+            vm.ballTimer=window.setTimeout(()=>{ if(!play?.active) return; void vmExtras(e,e.held,vm.token).then(()=>viewmodelPlay("grab")); },ball.recharge*1000+20);
+          },100);
+        }
+      },
       onFiring: firing => {
         v.setWeaponFiring(e.actor,firing);
         // a weapon that fires on and on sounds as a loop while it does: the minigun's fire, the flamethrower's flame (started by its burst)

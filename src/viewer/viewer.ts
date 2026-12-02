@@ -1352,6 +1352,8 @@ void main() {
     const bob = this.viewmodelBob(dt, this.firstPersonActor!.liveSpeed);
     // (the model's forward is the view's -z, its left the view's -x: half a turn about the vertical)
     a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k, k, -1));
+    // (its jiggle bones swing in the world, the Holy Mackerel's fish with the player's running and turning: the same place, unsqueezed)
+    (a.jiggleWorld ??= new THREE.Matrix4()).copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-1, 1, -1));
     a.step(dt);
     a.poseBones();
     const pb = a.playback;

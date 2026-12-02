@@ -454,7 +454,9 @@ export function newestFirst(a: ItemInfo, b: ItemInfo): number {
 /** The number added to a cosmetic's for its Pyroland look listed besides it (the Rust side's `PYROLAND_LOOK`). */
 export const PYROLAND_LOOK = 0x4000_0000;
 /** The number an item sorts by: a Pyroland look just after the item it is the look of. */
-const sortId = (i: ItemInfo) => (i.id >= PYROLAND_LOOK ? i.id - PYROLAND_LOOK - 0.5 : i.id);
+/** The number added to a weapon's for its Australium listed besides it (the Rust side's `AUSTRALIUM`). */
+export const AUSTRALIUM = 0x2000_0000;
+const sortId = (i: ItemInfo) => (i.id >= PYROLAND_LOOK ? i.id - PYROLAND_LOOK - 0.5 : i.id >= AUSTRALIUM ? i.id - AUSTRALIUM - 0.25 : i.id);
 
 /** The one material an item is drawn with whatever its model says (`materialOverride`, the Golden Wrench's gold), as a material path; null for most items. */
 export function itemMaterialOverride(item: ItemInfo): string | null {

@@ -114,6 +114,8 @@ export interface ActorContext {
   jiggle: () => boolean;
 }
 
+const _jigFrame = new THREE.Matrix4();
+const _jigGoal = new THREE.Matrix4();
 const _lp = new THREE.Vector3();
 const _lq = new THREE.Quaternion();
 const _lq2 = new THREE.Quaternion();
@@ -2387,6 +2389,23 @@ export class Actor {
    * Thruster's tank and thrusters, which ride the player's back) is not drawn there; only what is merged onto the hands shows.
    */
   hideUnmergedRoots = false;
+  /**
+   * Where the character's jiggle bones swing in the world (the rigid part of its placement, without the viewmodel's squeeze): their
+   * simulation runs there, as the game's does (CJiggleBones::BuildJiggleTransformations works on world-space bone matrices), so the
+   * player's moving and turning sets them swinging; null: in the character's own space.
+   */
+  jiggleWorld: THREE.Matrix4 | null = null;
+  private readonly jiggleDown = new THREE.Vector3(0, -1, 0);
+
+  /** A jiggle bone's step: in the world when the character has its place there (jiggleWorld), else in its own space. */
+  private jiggleStep(j: JiggleBone, now: number, goal: THREE.Matrix4): THREE.Matrix4 {
+    const gravity = this.playback.clip ? this.gravitySource : this.gravityBind;
+    if (!this.jiggleWorld) return j.update(now, goal, gravity);
+    _jigFrame.copy(this.jiggleWorld);
+    if (this.playback.clip) _jigFrame.multiply(SOURCE_TO_VIEWER);
+    const out = j.update(now, _jigGoal.multiplyMatrices(_jigFrame, goal), this.jiggleDown);
+    return out.premultiply(_jigFrame.invert());
+  }
 
   updateCosmetics() {
     if (!this.rig) return;
@@ -2441,7 +2460,7 @@ export class Actor {
             if (this.boneOverride.has(lower)) {
               const aim = this.boneAims.get(lower);
               if (aim && !isIdentityTurn(aim)) turnedWorld(world[i], aim, world[i]);
-            } else if (jiggleOn) world[i].copy(c.jiggles[i]!.update(now, world[i], this.playback.clip ? this.gravitySource : this.gravityBind));
+            } else if (jiggleOn) world[i].copy(this.jiggleStep(c.jiggles[i]!, now, world[i]));
           }
         } else if (c.rig.parents[i] >= 0) {
           world[i].multiplyMatrices(world[c.rig.parents[i]], c.bindLocal[i]); // extra bone: follow the parent (the goal)
@@ -2452,7 +2471,7 @@ export class Actor {
             if (aim && !isIdentityTurn(aim)) turnedWorld(world[i], aim, world[i]);
           } else {
             const jiggle = jiggleOn ? c.jiggles[i] : null;
-            if (jiggle) world[i].copy(jiggle.update(now, world[i], this.playback.clip ? this.gravitySource : this.gravityBind));
+            if (jiggle) world[i].copy(this.jiggleStep(jiggle, now, world[i]));
           }
         } else {
           world[i].copy(c.rig.bindWorld[i]);
