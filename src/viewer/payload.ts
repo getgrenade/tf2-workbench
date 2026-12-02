@@ -480,6 +480,19 @@ export function weaponCategory(slot: string): WeaponCategory {
   return slot === "pda" || slot === "pda2" || slot === "building" ? "pda" : (slot as WeaponCategory);
 }
 
+/**
+ * The loadout category an item is listed in for a class, as the game's loadout shows it: the Spy's revolvers (the `secondary` slot) are his
+ * Primary and his sappers (`building`) his Secondary; everyone else's by their slot (see `weaponCategory`).
+ */
+export function loadoutCategory(item: ItemInfo, gameClass: string): WeaponCategory {
+  const slot = slotForClass(item, gameClass);
+  if (gameClass === "spy") {
+    if (slot === "secondary") return "primary" as WeaponCategory;
+    if (slot === "building") return "secondary" as WeaponCategory;
+  }
+  return weaponCategory(slot);
+}
+
 /** The loadout slot of an item for a class (`primary`, `secondary`, `melee`, ...): the per-class override, else its own. */
 export function slotForClass(item: ItemInfo, gameClass: string): string {
   return item.classSlots?.[gameClass] ?? item.slot;

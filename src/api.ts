@@ -384,7 +384,11 @@ export const loadMapPropLight = (map: string, path: string, indices: number[], s
 /** A map material's shader, parameters and base textures no bigger than `maxSize` (binary; see mapScene.ts). */
 /** `levelCubemap`: the cubemap its `$envmap env_cubemap` reflects (`maps/<map>/c<x>_<y>_<z>`: a prop's nearest). */
 /** A map material and its textures (`compressed`: its DXT ones as the files keep them, for a GPU that takes them). */
-export const loadMapMaterial = (name: string, maxSize: number, levelCubemap?: string, compressed = false) => invoke<ArrayBuffer>("load_map_material", { name, maxSize, levelCubemap: levelCubemap ?? null, compressed });
+export const loadMapMaterial = (name: string, maxSize: number, levelCubemap?: string, compressed = false, pyroland = false) => invoke<ArrayBuffer>("load_map_material", { name, maxSize, levelCubemap: levelCubemap ?? null, compressed, pyroland });
+/** A material as Pyroland shows it (its replacement; itself when it has none): the sky's faces. */
+export const loadPyrolandMaterial = (path: string) => invoke<ArrayBuffer>("load_pyroland_material", { path });
+/** The maps the game makes Pyroland of (cfg/mtp.cfg), lower case without ".bsp". */
+export const pyrolandMaps = () => invoke<string[]>("pyroland_maps");
 /** Which of these map materials reflect "the cubemap of the level" (env_cubemap). */
 export const mapMaterialsReflect = (names: string[]) => invoke<boolean[]>("map_materials_reflect", { names });
 /** Mounts the files a map packs (`tf/maps/<map>.bsp`), for the models only a map has. */

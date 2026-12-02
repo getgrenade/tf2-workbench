@@ -1,6 +1,6 @@
 /** The skyboxes of the installed game: their names, and the cube texture of one (see skyboxMath.ts for how the faces fit together). */
 import * as THREE from "three";
-import { loadMaterial, searchPaths } from "../api";
+import { loadMaterial, loadPyrolandMaterial, searchPaths } from "../api";
 import { parseMaterial } from "./payload";
 import { buildCubeFace, parseTextureTransform, SKY_FACES, type SkyFace, type SkyPicture } from "./skyboxMath";
 
@@ -31,8 +31,10 @@ export function listSkies(): Promise<string[]> {
 /** The size of the faces of the cube texture: as sharp as the sky's own pictures, up to this. */
 const MAX_FACE = 1024;
 
-async function loadPicture(name: string, face: SkyFace): Promise<SkyPicture> {
-  const material = parseMaterial(await loadMaterial(`materials/skybox/${name}${face}.vmt`));
+/** `pyroland`: the face as Pyroland shows it (materials/skybox/replacements.vmt: 2Fort's sky_tf2_04 is sky_pyroland_02). */
+async function loadPicture(name: string, face: SkyFace, pyroland = false): Promise<SkyPicture> {
+  const path = `materials/skybox/${name}${face}.vmt`;
+  const material = parseMaterial(await (pyroland ? loadPyrolandMaterial(path) : loadMaterial(path)));
   const base = material.textures.base;
   if (!base) throw new Error(`${name}${face}: no texture (${material.errors.join("; ") || "unknown"})`);
   return { width: base.width, height: base.height, rgba: base.rgba, transform: parseTextureTransform(material.params["$basetexturetransform"]), clampS: base.clampS === true, clampT: base.clampT === true };
@@ -55,9 +57,9 @@ export function loadSkyPictures(name: string): Promise<Record<SkyFace, SkyPictur
 }
 
 /** The cube texture of a sky (colours in sRGB, as the game's textures are). */
-export async function loadSkyTexture(name: string): Promise<THREE.CubeTexture> {
+export async function loadSkyTexture(name: string, pyroland = false): Promise<THREE.CubeTexture> {
   const pictures = {} as Record<SkyFace, SkyPicture>;
-  await Promise.all(SKY_FACES.map(async (f) => { pictures[f] = await loadPicture(name, f); }));
+  await Promise.all(SKY_FACES.map(async (f) => { pictures[f] = await loadPicture(name, f, pyroland); }));
   const size = Math.min(MAX_FACE, Math.max(...SKY_FACES.map((f) => pictures[f].width)));
   const images: ImageData[] = [];
   for (let i = 0; i < 6; i++) {

@@ -235,8 +235,27 @@ pub async fn load_map_model(state: State<'_, AppState>, path: String) -> Result<
 /// A map material: its shader, parameters and base textures no bigger than `max_size`.
 #[tauri::command]
 /// `level_cubemap`: the cubemap its `$envmap env_cubemap` reflects (a prop's nearest).
-pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32, level_cubemap: Option<String>, compressed: Option<bool>) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size, level_cubemap.as_deref(), compressed.unwrap_or(false))?))
+pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32, level_cubemap: Option<String>, compressed: Option<bool>, pyroland: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size, level_cubemap.as_deref(), compressed.unwrap_or(false), pyroland.unwrap_or(false))?))
+}
+
+/// A material as Pyroland shows it (its replacement, see `vmt::pyroland`; itself when it has none): the sky's faces.
+#[tauri::command]
+pub async fn load_pyroland_material(state: State<'_, AppState>, path: String) -> Result<tauri::ipc::Response, String> {
+    let vpk = state.vpk()?;
+    let mat = source_formats::material::load_pyroland(&vpk, &path.to_ascii_lowercase()).map_err(|e| format!("{path}: {e}"))?;
+    Ok(tauri::ipc::Response::new(workbench_core::payload::encode_material(&mat)))
+}
+
+/// The maps whose surfaces Pyrovision changes (the game's cfg/mtp.cfg, VisionFilterShadersMapWhitelist: "ctf_2fort.bsp" 1), lower case
+/// without the extension.
+#[tauri::command]
+pub fn pyroland_maps(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let vpk = state.vpk()?;
+    let Ok(bytes) = vpk.read("cfg/mtp.cfg") else { return Ok(Vec::new()) };
+    let nodes = source_formats::kv::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())?;
+    let list = nodes.first().and_then(source_formats::kv::Node::block).unwrap_or(&[]);
+    Ok(list.iter().filter(|n| n.as_str().is_some_and(|v| v.trim() != "0")).map(|n| n.key.to_ascii_lowercase().trim_end_matches(".bsp").to_string()).collect())
 }
 
 /// Which of these map materials reflect the cubemap of the level (env_cubemap).

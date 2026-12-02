@@ -41,6 +41,8 @@ fn main() {
             commands::list_custom_effects,
             commands::import_effect_zip,
             commands::remove_custom_effect,
+            commands::load_pyroland_material,
+            commands::pyroland_maps,
             commands::max_health,
             commands::get_weapon_profile,
             commands::particle_system_file,

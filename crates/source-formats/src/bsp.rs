@@ -2420,6 +2420,9 @@ const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$detailtexturetransform", "$phong", "$phongexponent", "$phongboost", "$phongfresnelranges", "$phongtint", "$basemapalphaphongmask",
     "$rimlight", "$rimlightexponent", "$rimlightboost", "$rimmask", "$selfillum", "$halflambert", "$phongalbedotint", "$invertphongmask",
     "$nofog", "$texture2transform",
+    // Pyroland's pyro_vision shader
+    "$effect", "$diffuse_white", "$diffuse_base", "$gray_power", "$gray_step", "$lightmap_gradients", "$vertex_lit", "$stripe_scale", "$stripe_color",
+    "$stripe_lm_scale", "$vertexcolor",
 ];
 
 /// The biggest face of a material's cubemap (reflections are blurry).
@@ -2434,14 +2437,17 @@ pub fn reflects_level_cubemap(vpk: &crate::VpkSet, name: &str) -> bool {
 
 /// A map material, with `level_cubemap` the cubemap its `$envmap env_cubemap` reflects (the one nearest a prop: `maps/<map>/c<x>_<y>_<z>`).
 pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>) -> std::result::Result<MapMaterial, String> {
-    map_material_compressed(vpk, name, max_size, level_cubemap, false)
+    map_material_compressed(vpk, name, max_size, level_cubemap, false, false)
 }
 
 /// `map_material`, with `compressed`: its DXT textures as the file keeps them (in `compressed`), for a GPU that takes them, instead of
 /// decoded (an animated texture's other frames and the cubemap faces are decoded still).
-pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool) -> std::result::Result<MapMaterial, String> {
+/// `pyroland`: the material as Pyrovision shows it (see `vmt::pyroland`): a `pyro_vision` one keeps its base textures and gains its colour
+/// bar (`colorbar`) and stripes (`stripe`) and their parameters.
+pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool, pyroland: bool) -> std::result::Result<MapMaterial, String> {
     let path = format!("materials/{}.vmt", name.trim_start_matches('/').trim_end_matches(".vmt"));
     let vmt = crate::vmt::load(vpk, &path).map_err(|e| e.to_string())?;
+    let vmt = if pyroland { crate::vmt::pyroland(vpk, &path, &vmt).unwrap_or(vmt) } else { vmt };
     let mut textures = Vec::new();
     let mut blocks_out = Vec::new();
     let vtf_of = |tex: &str| {
@@ -2460,6 +2466,9 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         ("exponent", &["$phongexponenttexture"][..]),
         // (a model's self-illumination mask, in place of its base texture's alpha)
         ("illum", &["$selfillummask"][..]),
+        // (Pyroland's: the colour bar its grey is looked up in, and its stripes)
+        ("colorbar", &["$colorbar"][..]),
+        ("stripe", &["$stripetexture"][..]),
     ] {
         let Some(tex) = keys.iter().find_map(|k| vmt.get(k)) else { continue };
         let vtf = vtf_of(tex);

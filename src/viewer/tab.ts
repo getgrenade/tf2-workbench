@@ -24,6 +24,7 @@ import { propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
+import { pyrolandMaps } from "../api";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
@@ -114,7 +115,7 @@ import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
-import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -619,6 +620,12 @@ export function createViewTab(els: Els) {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkNewContent(); });
   let skyUi: ReturnType<typeof createSkyUi> | null = null;
   let skyShown: { name: string; texture: import("three").CubeTexture } | null = null;
+  /** Whether the map is shown as Pyroland now (its setting, on a map the game supports or forced). */
+  let pyrolandOn = false;
+  /** The maps the game makes Pyroland of (cfg/mtp.cfg), once read. */
+  let pyrolandMapList: Set<string> | null = null;
+  void pyrolandMaps().then((list) => { pyrolandMapList = new Set(list); applyMapSettings(); }).catch(() => { pyrolandMapList = new Set(); });
+  const pyrolandSupported = (name: string) => !!pyrolandMapList?.has(name.toLowerCase().replace(/\.bsp$/, "").split("/").pop() ?? "");
   let skyToken = 0;
   // the cubemap the shiny materials reflect (null: their own)
   let reflection: ReflectionState = { ...DEFAULT_REFLECTION };
@@ -689,14 +696,17 @@ export function createViewTab(els: Els) {
       skyShown = null;
       return;
     }
-    let texture = skyShown?.name === sky.name ? skyShown.texture : null;
+    // (the map's own sky in Pyroland is Pyroland's)
+    const pyroSky = pyrolandOn && !!worldMap?.sky && sky.name === worldMap.sky;
+    const shownKey = `${sky.name}${pyroSky ? "|pyroland" : ""}`;
+    let texture = skyShown?.name === shownKey ? skyShown.texture : null;
     if (!texture) {
-      texture = await loadSkyTexture(sky.name);
+      texture = await loadSkyTexture(sky.name, pyroSky);
       if (token !== skyToken) { texture.dispose(); return; }
     }
     v.setSky(texture, sky.rotation, sky.brightness);
     if (skyShown && skyShown.texture !== texture) skyShown.texture.dispose();
-    skyShown = { name: sky.name, texture };
+    skyShown = { name: shownKey, texture };
   }
   /** Shows the reflections of `reflection` in the view. */
   async function applyReflection() {
@@ -4778,7 +4788,7 @@ export function createViewTab(els: Els) {
         editHistory.push({ label: "Map settings", undo: () => setMapSettings(before), redo: () => setMapSettings(after) });
       }
     },
-    info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns } : null),
+    info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns, pyrolandSupported: pyrolandSupported(worldMap.name) } : null),
     viewSpawn: (n) => viewSpawn(n),
     moveToSpawn: (n) => moveToSpawn(n),
     canMove: () => entities.some((e) => multi.has(e.id)),
@@ -4822,6 +4832,11 @@ export function createViewTab(els: Els) {
       map.setFogOverride(s.fog === "map" ? undefined : s.fog === "off" || !f ? null : { color: rgb(f.color), start: f.start, end: Math.max(f.end, f.start + 1), max: f.max });
       map.setDoorMode(s.doors);
     }
+    // Pyroland: on a map the game supports, or forced on another
+    const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
+    map?.setPyroland(pyro);
+    v?.setPyroland(pyro);
+    if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
     syncMapRow();
   }
   /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
@@ -6214,7 +6229,7 @@ export function createViewTab(els: Els) {
     const cls = gameClassOf(e.cls);
     if (!w || !itemUsableBy(w, cls)) return null;
     if (w.slot === "taunt") return "taunt";
-    return weaponCategory(slotForClass(w, cls));
+    return loadoutCategory(w, cls);
   };
 
   const weaponProfiles = new Map<string,Promise<WeaponProfile>>();
@@ -6234,7 +6249,7 @@ export function createViewTab(els: Els) {
     const bySlot = new Map<PlaySlot, ItemInfo[]>();
     for (const w of db.weapons) {
       if (!itemUsableBy(w, cls)) continue;
-      const slot = weaponCategory(slotForClass(w, cls));
+      const slot = loadoutCategory(w, cls);
       bySlot.set(slot, [...(bySlot.get(slot) ?? []), w]);
     }
     const defaults = new Map<PlaySlot, ItemInfo>();
