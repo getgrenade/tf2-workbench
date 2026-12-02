@@ -129,6 +129,13 @@ pub struct Item {
     pub vision_model: Option<String>,
     /// Selectable styles in game order (empty for items without any).
     pub styles: Vec<ItemStyle>,
+    /// What the weapon does: its class and the attributes it shows (`name=value`, sorted); weapons alike in this are one weapon in
+    /// different looks (see `mark_reskins`). Empty for other items.
+    pub stats: String,
+    /// A weapon that is another one in a different look: the same class and stats as an older weapon (or a stock one) for the same
+    /// class and slot (the Festive Rocket Launcher, the Botkillers, the Big Kill, the Australiums, the war-painted weapons), or an
+    /// all-class melee with no stats of its own (the Frying Pan, the Saxxy).
+    pub reskin: bool,
     /// `item_quality` of the definition, lowercase (`unique`, `vintage`, `selfmade`, ...); `unique` when unset.
     pub quality: String,
     /// `item_type_name` token (e.g. `#TF_Wearable_CommunityMedal`), lowercased without the `#`.
@@ -660,6 +667,8 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         particle_suffix: get_str(nodes, "particle_suffix").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default(),
         base_item: get_str(nodes, "baseitem").is_some_and(|s| s.trim() == "1"),
         styles: extra_styles(nodes, parse_styles(nodes, names)),
+        stats: String::new(),
+        reskin: false,
         quality: get_str(nodes, "item_quality").map(str::to_ascii_lowercase).unwrap_or_else(|| "unique".to_string()),
         skin_override: has_attribute_class(nodes, "player_skin_override"),
         material_override: get_block(nodes, "visuals")
@@ -876,6 +885,48 @@ fn add_pyroland_looks(items: &mut Vec<Item>) {
     items.extend(looks);
 }
 
+/// A weapon's class and the attributes it shows, `name=value` sorted (`Item::stats`).
+fn weapon_stats(item_class: &str, nodes: &[Node], hidden: &std::collections::HashSet<String>) -> String {
+    let mut stats: Vec<String> = Vec::new();
+    for block in ["attributes", "static_attrs"] {
+        for n in get_block(nodes, block).unwrap_or(&[]) {
+            let name = n.key.to_ascii_lowercase();
+            // (and what only changes a look: the gold of the Golden Wrench and the Saxxy's kills, a Festive weapon's projectile model, the
+            // Apoco-Fists' gibs, Pyroland's own weapons)
+            if hidden.contains(&name) || matches!(name.as_str(), "turn to gold" | "override projectile type" | "crit kill will gib"
+                | "pyrovision only display only" | "pyrovision opt in display only" | "vision opt in flags") { continue; }
+            let value = n.as_str().map(str::to_string).or_else(|| n.block().and_then(|b| get_str(b, "value")).map(str::to_string)).unwrap_or_default();
+            let mut value = value.trim().to_string();
+            // (a lunchbox's kind: the Fishcake is the Dalokohs Bar, but for the plate it drops; the Festive and Robo Sandviches the Sandvich
+            // (tf_weapon_lunchbox.cpp, lunchbox_weapontypes_t))
+            if name == "lunchbox adds maxhealth bonus" || name == "set_weapon_mode" && item_class == "tf_weapon_lunchbox" {
+                value = match value.as_str() { "7" => "1", "3" | "4" => "0", v => v }.to_string();
+            }
+            stats.push(format!("{name}={value}"));
+        }
+    }
+    stats.sort();
+    // (the Spy's sappers: the stock one is listed as the builder he carries it in)
+    let item_class = if item_class == "tf_weapon_sapper" { "tf_weapon_builder" } else { item_class };
+    format!("{item_class}|{}", stats.join(";"))
+}
+
+/// Marks the reskins (`Item::reskin`): a weapon that is not stock whose stats a stock weapon or an older one has for a class and slot it is
+/// for too, and the all-class melees with no stats of their own (`saxxy`, every class's stock melee).
+fn mark_reskins(weapons: &mut [Item]) {
+    let shares = |a: &Item, b: &Item| {
+        let classes: Vec<&String> = if a.classes.is_empty() { b.classes.iter().collect() } else { a.classes.iter().collect() };
+        classes.iter().any(|c| b.usable_by(c) && a.usable_by(c) && a.slot_for(c) == b.slot_for(c))
+    };
+    let marks: Vec<bool> = weapons.iter().map(|w| {
+        if w.base_item { return false; }
+        if w.id >= AUSTRALIUM && w.id < PYROLAND_LOOK { return true; }
+        if w.item_class == "saxxy" && w.stats == "saxxy|" { return true; }
+        weapons.iter().any(|o| o.id != w.id && o.stats == w.stats && (o.base_item || o.id < w.id) && o.id < AUSTRALIUM && shares(w, o))
+    }).collect();
+    for (w, m) in weapons.iter_mut().zip(marks) { w.reskin = m; }
+}
+
 /// The number added to a weapon's own for its Australium listed besides it (see `split_australiums`).
 pub const AUSTRALIUM: u32 = 0x2000_0000;
 
@@ -1083,6 +1134,10 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
         .map(|b| b.iter().filter_map(|n| n.block().map(|v| (n.key.to_ascii_lowercase(), v.to_vec()))).collect())
         .unwrap_or_default();
 
+    // the attributes the game does not show (a Strange's counters, a war paint's kit, an Australium's mark): not what a weapon does
+    let hidden_attributes: std::collections::HashSet<String> = get_block(game, "attributes").unwrap_or(&[]).iter().filter_map(Node::block)
+        .filter(|a| get_str(a, "hidden").is_some_and(|h| h.trim() == "1"))
+        .filter_map(|a| get_str(a, "name").map(str::to_ascii_lowercase)).collect();
     let mut items = Vec::new();
     let mut weapons = Vec::new();
     let mut taunts = Vec::new();
@@ -1127,6 +1182,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
             } else if is_held_weapon(&item) || (wearable && has_model && matches!(item.slot.as_str(), "primary" | "secondary" | "melee")) || (item.action_item() && (has_model || !item.extra_models.is_empty()) && is_action_kept(&item)) {
                 // (and the weapons that are worn: the Demoman's shields, the Razorback, the Gunboats, the Booties, the Darwin's Danger
                 // Shield: a weapon of their slot, worn whatever is held; see `Item::worn_weapon`)
+                item.stats = weapon_stats(&item.item_class, &resolved, &hidden_attributes);
                 weapons.push(item);
             } else if item.slot == "taunt" && taunt_item(&mut item, &resolved) {
                 taunts.push(item);
@@ -1161,6 +1217,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
 
     drop_duplicate_weapons(&mut weapons);
     split_australiums(&mut weapons);
+    mark_reskins(&mut weapons);
     // (the Engineer's toolbox, the builder he carries a building in, is named "PDA" by the game: it is listed by what it is)
     for w in weapons.iter_mut().filter(|w| w.item_class == "tf_weapon_builder" && w.model.as_deref().is_some_and(|m| m.contains("c_toolbox"))) {
         w.display_name = "Toolbox".to_string();
