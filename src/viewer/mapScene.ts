@@ -461,12 +461,11 @@ const fragmentShader = /* glsl */ `
     if (uPyro) {
       float grey = pow(clamp(dot(albedo.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0), uPyroGrayPower);
       grey = clamp((grey - uPyroGrayStep.x) / max(uPyroGrayStep.y - uPyroGrayStep.x, 1e-4), 0.0, 1.0);
-      float lit = clamp(dot(light * uExposure, vec3(0.299, 0.587, 0.114)), 0.0, 4.0);
-      if (uPyroGradients > 1.0 && uPyroGradients < 255.0) lit = floor(lit * uPyroGradients + 0.5) / uPyroGradients;
-      lit = uPyroBase + (1.0 - uPyroBase) * lit;
-      float at = clamp(grey * lit * 0.5 / max(uPyroWhite, 0.05), 0.002, 0.998);
-      albedo.rgb = texture2D(tColorbar, vec2(at, 0.5)).rgb;
-      light = vec3(1.0 / max(uExposure, 1e-4));
+      // (the surface's colour is the bar's at its grey; it is lit as any other, by the map's baked light and the shadows in it)
+      albedo.rgb = texture2D(tColorbar, vec2(clamp(grey, 0.002, 0.998), 0.5)).rgb;
+      // the light in steps ($LIGHTMAP_GRADIENTS; 255: smooth), never darker than $DIFFUSE_BASE of it
+      if (uPyroGradients > 1.0 && uPyroGradients < 255.0) light = floor(light * uExposure * uPyroGradients + 0.5) / uPyroGradients / max(uExposure, 1e-4);
+      light = max(light, vec3(uPyroBase / max(uExposure, 1e-4)) * 0.5);
     }
     vec3 color = albedo.rgb * light;
 
