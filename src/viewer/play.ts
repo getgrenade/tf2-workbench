@@ -384,6 +384,7 @@ export class PlayController {
     if(!this.host.isDamaged?.())this.host.actor.endLive();
     this.host.actor.setTilt(this.startTilt.pitch, this.startTilt.roll);
     this.host.actor.aimView = null;
+    this.host.actor.liveDuck = null;
     this.host.actor.livePlace = null;
     this.host.actor.liveSpeed = 0;
     this.host.actor.crouched = false;
@@ -952,6 +953,8 @@ export class PlayController {
       crouch: !still && key("ControlLeft", "ControlRight"),
       // (pressed, as in the game: holding Space does not jump again on landing)
       jump: !still && this.jumpQueued,
+      // (IN_JUMP: Space held, as the game reads it each tick)
+      jumpHeld: !still && key("Space"),
     };
     if (!moving && this.noclip) {
       // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
@@ -968,7 +971,7 @@ export class PlayController {
     // through it (let go of, the world's player starts again from where he is)
     const bridge = !moving && !this.noclip ? this.host.world?.() ?? null : null;
     const moved = !!bridge && this.worldStep(bridge, keys, run, dt);
-    if (!bridge) this.worldPlayer = null;
+    if (!bridge) { this.worldPlayer = null; this.host.actor.liveDuck = null; }
     if (!moved && !moving && !this.noclip) stepMotion(m, keys, dt, run, 1,
       // the Scout jumps a second time in the air
       { airJumps: this.host.gameClass === "scout" ? 1 : 0 },
@@ -1043,7 +1046,7 @@ export class PlayController {
     });
   }
 
-  private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean }, run: number, dt: number): boolean {
+  private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean; jumpHeld?: boolean }, run: number, dt: number): boolean {
     const m = this.motion, o = this.startPose;
     if (this.floorY === null) return false;
     let w = this.worldPlayer;
@@ -1066,7 +1069,7 @@ export class PlayController {
       const f = bridge.dirToMap({ x: Math.sin(m.yaw), y: 0, z: Math.cos(m.yaw) });
       const r = bridge.dirToMap({ x: -Math.cos(m.yaw), y: 0, z: Math.sin(m.yaw) });
       tickPlayer(bridge.collision, p, {
-        ...keys, jump,
+        ...keys, jump: jump || !!keys.jumpHeld,
         forwardDir: [f[0], f[1], 0], rightDir: [r[0], r[1], 0],
         maxSpeed: run,
         airJumps: this.host.gameClass === "scout" ? 1 : 0,
@@ -1088,6 +1091,8 @@ export class PlayController {
     m.h = p.onGround ? 0 : 1e-3;
     if (!p.onGround && m.vy === 0) m.vy = -1e-3;
     m.crouching = p.ducked;
+    this.host.actor.liveDuck = p.duckFraction;
+    this.host.actor.liveOnGround = p.onGround;
     w.wrote = [m.x, this.floorY, m.z];
     return true;
   }

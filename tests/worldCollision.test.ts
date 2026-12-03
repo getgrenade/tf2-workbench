@@ -107,11 +107,11 @@ test("a jump into a ceiling stops at it and comes down", () => {
   assert.ok(p.onGround && p.pos[2] < 0.1);
 });
 
-test("a jump in the open goes as high as the game's (about 45 units)", () => {
+test("a jump in the open goes as high as the game's (289 up: about 50 units at TF2's tick)", () => {
   const p = start(0, -1500);
   let top = 0;
   run(world, p, 2, (t) => input([1, 0, 0], { jump: t === 0 }), (q) => { top = Math.max(top, q.pos[2]); });
-  assert.ok(top > 44 && top < 48, String(top));
+  assert.ok(top > 49 && top < 52.5, String(top));
 });
 
 test("ducked under a low ceiling, the player can not stand up", () => {
