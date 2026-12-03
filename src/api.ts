@@ -340,6 +340,15 @@ export const savePromoFile = (id: string, name: string, bytes: Uint8Array) =>
   invoke<void>("save_promo_file", bytes, { headers: { id: encodeURIComponent(id), name: encodeURIComponent(name) } });
 export const readPromoFile = (id: string, name: string) => invoke<ArrayBuffer>("read_promo_file", { id, name });
 export const listPromos = () => invoke<string[]>("list_promos");
+
+/** The custom war paints kept between runs (see viewer/customWarPaints.ts): a folder per paint in the app's config folder. */
+export const importWarpaintFiles = (id: string, paths: string[]) => invoke<string[]>("import_warpaint_files", { id, paths });
+export const writeWarpaintFile = (id: string, name: string, bytes: Uint8Array) =>
+  invoke<void>("write_warpaint_file", bytes, { headers: { id: encodeURIComponent(id), name: encodeURIComponent(name) } });
+/** A file of a custom war paint (a `.vtf` decoded when `decode`: `VTF0`, width, height, RGBA8). */
+export const readWarpaintFile = (id: string, name: string, decode = false) => invoke<ArrayBuffer>("read_warpaint_file", { id, name, decode });
+export const listWarpaints = () => invoke<string[]>("list_warpaints");
+export const removeWarpaint = (id: string) => invoke<void>("remove_warpaint", { id });
 export const removePromo = (id: string) => invoke<void>("remove_promo", { id });
 /** Deletes a kept board's images that are not in `keep` (the files its board.json names); resolves to how many were deleted. */
 export const prunePromo = (id: string, keep: string[]) => invoke<number>("prune_promo", { id, keep });

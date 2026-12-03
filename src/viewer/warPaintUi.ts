@@ -8,6 +8,8 @@ export interface WarPaintChoice {
   name: string;
   grade?: { name: string; color: string; rank: number } | null;
   collection?: { name: string; update: string; order: number } | null;
+  /** A custom war paint (see customWarPaints.ts): imported, or a copy of another with its own textures. */
+  custom?: "import" | "clone";
 }
 
 /**
@@ -40,6 +42,14 @@ export interface WarPaintHooks {
   kits(weapon: string): Promise<WarPaintChoice[]>;
   /** A war paint chosen (null: none). */
   set(paint: WarPaint | null): void;
+  /** Imports war paints from files (a tool's export: .zip, .vpk, definition JSON, proto_defs.vpd); resolves with one to show, or null. */
+  importPaints?(): Promise<number | null>;
+  /** Makes a copy of a paint with textures of your own (asking how); resolves with the copy, or null. */
+  copyPaint?(kit: number): Promise<number | null>;
+  /** Changes a copy's name and textures. */
+  editCopy?(kit: number): Promise<void>;
+  /** Forgets a custom paint (asking first); resolves true when it was. */
+  deletePaint?(kit: number): Promise<boolean>;
 }
 
 /**
@@ -80,7 +90,15 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
     shownWeapon = null;
     void refresh();
   });
-  host.append(label("Paint", kit), label("Sort", sortRow), label("Wear", wear), label("Seed", seedRow));
+  // the custom war paints: imported ones, and copies of a paint with textures of your own
+  const customRow = document.createElement("div");
+  customRow.className = "warPaintCustom";
+  const button = (text: string, title: string) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = title; customRow.append(b); return b; };
+  const importBtn = button("Import…", "Import war paints made with other tools: a .zip or .vpk of a paint (rhgx's war paint viewer exports these), its definition .json files, a proto_defs.vpd, or textures for the paint chosen now");
+  const copyBtn = button("Copy…", "A war paint of your own made from the one chosen: the same paint with textures you pick in place of its own, under a name of its own");
+  const editBtn = button("Edit…", "Change this copy's name and textures");
+  const deleteBtn = button("Delete", "Forget this custom war paint");
+  host.append(label("Paint", kit), label("Sort", sortRow), label("Wear", wear), label("Seed", seedRow), label("Custom", customRow));
 
   let shownWeapon: string | null = null;
   let token = 0;
@@ -95,10 +113,35 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
   };
   /** The closed list shows the chosen paint in its grade's colour too. */
   const tintKit = () => { kit.style.color = kit.selectedOptions[0]?.dataset.color ?? ""; };
+  /** Which custom paints are offered (by id: how each was made). */
+  const customKinds = new Map<number, "import" | "clone">();
   const syncEnabled = () => {
     const on = !!kit.value;
     wear.disabled = seed.disabled = random.disabled = !on;
+    const custom = customKinds.get(Number(kit.value));
+    importBtn.hidden = !hooks.importPaints;
+    copyBtn.disabled = !on || !hooks.copyPaint;
+    editBtn.hidden = custom !== "clone" || !hooks.editCopy;
+    deleteBtn.hidden = !custom || !hooks.deletePaint;
   };
+  /** After a custom paint was made or changed: the list again, with `id` on the weapon. */
+  const show = async (id: number | null) => {
+    shownWeapon = null;
+    await refresh();
+    if (id !== null && [...kit.options].some((o) => o.value === String(id))) {
+      kit.value = String(id);
+      tintKit();
+      changed();
+    }
+  };
+  const busy = async (b: HTMLButtonElement, run: () => Promise<void>) => {
+    b.disabled = true;
+    try { await run(); } catch (err) { host.title = String(err); console.warn("war paint:", err); } finally { syncEnabled(); }
+  };
+  importBtn.onclick = () => void busy(importBtn, async () => { const id = await hooks.importPaints?.(); if (id !== undefined && id !== null) await show(id); else await show(null); });
+  copyBtn.onclick = () => void busy(copyBtn, async () => { const id = await hooks.copyPaint?.(Number(kit.value)); if (id !== undefined && id !== null) await show(id); });
+  editBtn.onclick = () => void busy(editBtn, async () => { const id = Number(kit.value); await hooks.editCopy?.(id); await show(id); });
+  deleteBtn.onclick = () => void busy(deleteBtn, async () => { if (await hooks.deletePaint?.(Number(kit.value))) { kit.value = ""; changed(); await show(null); } });
   kit.onchange = () => { tintKit(); changed(); };
   wear.onchange = changed;
   seed.onchange = changed;
@@ -126,11 +169,19 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
         return;
       }
       if (mine !== token) return;
-      // each in the colour of its grade, as the game shows it, in the order chosen
-      addGrouped(kit, orderWarPaints(kits, sort.order()).map(([group, list]) => [group, list.map((k) => {
+      // the custom ones first, in a group of their own; then the game's, each in the colour of its grade, as the game shows it, in the
+      // order chosen
+      customKinds.clear();
+      for (const k of kits) if (k.custom) customKinds.set(k.id, k.custom);
+      const custom = kits.filter((k) => k.custom).sort((a, b) => a.name.localeCompare(b.name));
+      const groups = orderWarPaints(kits.filter((k) => !k.custom), sort.order());
+      if (custom.length) groups.unshift(["Custom", custom]);
+      // (a group label only where there are groups: "Custom" alone above the game's paints when they are not grouped)
+      if (custom.length && groups.length === 2 && groups[1][0] === "") groups[1][0] = "Team Fortress 2";
+      addGrouped(kit, groups.map(([group, list]) => [group, list.map((k) => {
         const option = new Option(k.name, String(k.id));
         if (k.grade) { option.style.color = k.grade.color; option.dataset.color = k.grade.color; }
-        option.title = [k.grade && `${k.grade.name} grade`, k.collection && `${k.collection.name} (${k.collection.update})`].filter(Boolean).join(" · ");
+        option.title = [k.custom && (k.custom === "clone" ? "Your copy" : "Imported"), k.grade && `${k.grade.name} grade`, k.collection && `${k.collection.name} (${k.collection.update})`].filter(Boolean).join(" · ");
         return option;
       })]));
       kit.disabled = false;

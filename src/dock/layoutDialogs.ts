@@ -1,6 +1,6 @@
 /** Small modal questions of the Layout menu (the webview has no dialogs of its own that suit the interface): a name, and a yes / no. */
 
-function modal(build: (card: HTMLElement, done: (value: unknown) => void) => HTMLElement | null): Promise<unknown> {
+export function modal(build: (card: HTMLElement, done: (value: unknown) => void) => HTMLElement | null): Promise<unknown> {
   return new Promise((resolve) => {
     const back = document.createElement("div");
     back.className = "uiModalBack";

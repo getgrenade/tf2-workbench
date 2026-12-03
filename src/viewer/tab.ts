@@ -32,6 +32,11 @@ import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
+import { buildCustomPaints, packageTextures, paintTextures, readImport, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
+import { readBlocks } from "./paintKitProto";
+import { askWarPaintCopy } from "./warPaintCopyDialog";
+import { askConfirm } from "../dock/layoutDialogs";
+import { importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
 import { maxHealth, addCustomContent } from "../api";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
@@ -1662,11 +1667,39 @@ export function createViewTab(els: Els) {
 
   // ---- war paints (see warPaints.ts and warPaintCompositor.ts) ----
   let warPaintData: Promise<PaintKitDefs> | null = null;
-  /** The game's war paints, read once (proto_defs.vpd and its names; the 15000s' weapons come from the item list). */
+  /** The game's own war paint files, read once: its proto_defs.vpd and their names. */
+  let warPaintGame: Promise<{ vpd: Uint8Array; names: Map<string, string> }> | null = null;
+  function warPaintGameFiles() {
+    warPaintGame ??= Promise.all([readGameFile("scripts/protodefs/proto_defs.vpd"), readGameFile("resource/tf_proto_obj_defs_english.txt")])
+      .then(([proto, names]) => ({ vpd: new Uint8Array(proto), names: parseLocalization(new Uint8Array(names)) }));
+    warPaintGame.catch(() => { warPaintGame = null; });
+    return warPaintGame;
+  }
+  /** The custom war paints kept (see customWarPaints.ts), read once and again when one is added, changed or deleted. */
+  let customPaints: Promise<CustomPaint[]> | null = null;
+  function loadCustomPaints(): Promise<CustomPaint[]> {
+    customPaints ??= (async () => {
+      const text = async (folder: string, name: string) => new TextDecoder().decode(await readWarpaintFile(folder, name));
+      const out: CustomPaint[] = [];
+      for (const folder of (await listWarpaints().catch(() => [] as string[])).sort()) {
+        try {
+          const file = JSON.parse(await text(folder, "paint.json")) as CustomPaintFile;
+          const defs = file.kind === "import" ? (JSON.parse(await text(folder, "defs.json")) as CustomDefinition[]) : [];
+          out.push({ folder, file, defs });
+        } catch (err) { console.warn(`custom war paint ${folder}:`, err); }
+      }
+      return out;
+    })();
+    return customPaints;
+  }
+  /** The war paints: the game's (proto_defs.vpd and their names; the 15000s' weapons come from the item list) and the custom ones. */
   function warPaintDefs(): Promise<PaintKitDefs> {
     warPaintData ??= (async () => {
-      const [proto, names, db] = await Promise.all([readGameFile("scripts/protodefs/proto_defs.vpd"), readGameFile("resource/tf_proto_obj_defs_english.txt"), loadItemDb()]);
-      return parsePaintKits(new Uint8Array(proto), parseLocalization(new Uint8Array(names)), (id) => db.paintkitWeapons?.[String(id)]);
+      const [game, db, custom] = await Promise.all([warPaintGameFiles(), loadItemDb(), loadCustomPaints()]);
+      const build = buildCustomPaints(custom, game.names);
+      const defs = parsePaintKits(game.vpd, game.names, (id) => db.paintkitWeapons?.[String(id)], { blocks: build.blocks, names: build.names });
+      build.finish(defs);
+      return defs;
     })();
     warPaintData.catch(() => { warPaintData = null; });
     return warPaintData;
@@ -1674,8 +1707,132 @@ export function createViewTab(els: Els) {
   let warPaintComp: WarPaintCompositor | null = null;
   async function warPaintCompositor(): Promise<WarPaintCompositor> {
     const defs = await warPaintDefs();
-    warPaintComp ??= new WarPaintCompositor(ensureViewer().renderer, defs, async (path) => parseTextureFrames(await loadTextureFrames(path, 1))[0] ?? null);
+    warPaintComp ??= new WarPaintCompositor(ensureViewer().renderer, defs, async (path) => parseTextureFrames(await loadTextureFrames(path, 1))[0] ?? null, async (ref) => {
+      const at = ref.indexOf("/"), folder = ref.slice(0, at), name = ref.slice(at + 1);
+      try { return await decodeReplacement(await readWarpaintFile(folder, name, /\.vtf$/i.test(name)), name); } catch { return null; }
+    });
     return warPaintComp;
+  }
+  /** The custom war paints changed: everything is read again, and every weapon that wears a custom one is painted again. */
+  async function customPaintsChanged() {
+    customPaints = null;
+    warPaintData = null;
+    warPaintComp?.dispose();
+    warPaintComp = null;
+    for (const x of entities) if (x.warPaintSkin) { x.warPaintSkin = { ...x.warPaintSkin, key: "" }; void refreshWarPaint(x); }
+    await warPaintDefs();
+  }
+  /** A folder for a new custom war paint. */
+  const newPaintFolder = () => `wp-${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 4).toString(36)}`;
+  const writeJson = (folder: string, name: string, value: unknown) => writeWarpaintFile(folder, name, new TextEncoder().encode(JSON.stringify(value, null, "\t")));
+  /**
+   * Imports war paints from files: a tool's package (.zip, .vpk), its definition JSON, a proto_defs.vpd, its textures (each read once and
+   * kept). Paint definitions come in as paints of their own; textures without any are a copy of the paint chosen now, with them in place of
+   * its own. Resolves with the paint to show on the weapon, or null.
+   */
+  async function importWarPaints(): Promise<number | null> {
+    const picked = await open({ multiple: true, directory: false, title: "Import war paints", filters: [{ name: "War paint", extensions: ["zip", "vpk", "json", "vpd", "vtf", "png", "jpg", "jpeg", "tga", "txt"] }] });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (!paths.length) return null;
+    const folder = newPaintFolder();
+    const stem = paths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "").replace(/__(operation|definition|item).*$/i, "");
+    try {
+      const files = (await importWarpaintFiles(folder, paths)).map((f) => `pkg/${f}`);
+      const game = await warPaintGameFiles();
+      // (its own names first, from a tf_proto_obj_defs file it brings)
+      const names = new Map(game.names);
+      for (const f of files.filter((f) => /proto_obj_defs.*english.*\.txt$/i.test(f))) for (const [k, v] of parseLocalization(new Uint8Array(await readWarpaintFile(folder, f)))) names.set(k, v);
+      const read: { name: string; text?: string; bytes?: Uint8Array }[] = [];
+      for (const f of files) {
+        if (/\.json$/i.test(f)) read.push({ name: f, text: new TextDecoder().decode(await readWarpaintFile(folder, f)) });
+        else if (/\.vpd$/i.test(f)) read.push({ name: f, bytes: new Uint8Array(await readWarpaintFile(folder, f)) });
+      }
+      const { defs, names: kitNames } = readImport(read, readBlocks(game.vpd), names);
+      const textures = packageTextures(files);
+      const kits = defs.filter((d) => d.kind === "definition");
+      if (kits.length) {
+        const only = kits.length === 1 ? Object.values(kitNames)[0] : undefined;
+        await writeJson(folder, "defs.json", defs);
+        await writeJson(folder, "paint.json", { version: 1, name: only || stem, kind: "import", created: Date.now(), textures, names: kitNames } satisfies CustomPaintFile);
+        await customPaintsChanged();
+        const all = await warPaintDefs();
+        const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+        const mine = [...(all.custom ?? [])].filter(([, c]) => c.folder === folder).map(([id]) => id);
+        const message = `Imported ${mine.length} war paint${mine.length === 1 ? "" : "s"}${Object.keys(textures).length ? ` with ${Object.keys(textures).length} texture${Object.keys(textures).length === 1 ? "" : "s"}` : ""}.`;
+        els.info.textContent = weapon && !mine.some((id) => all.kits.get(id)?.weapons[weapon]) ? `${message} None of them is made for the held weapon.` : message;
+        return mine.find((id) => weapon && all.kits.get(id)?.weapons[weapon]) ?? null;
+      }
+      // textures alone: the paint chosen now, with them in place of its own (by path, else by file name)
+      const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+      if (!Object.keys(textures).length) throw new Error("no war paint definitions or textures were found in what was picked");
+      if (!weapon) throw new Error("these files have textures but no paint definitions: hold a weapon that can be painted, with the war paint they are made for, then import them again");
+      const all = await warPaintDefs();
+      // (the paint chosen now; else the one the war paint viewer's README says it was built from)
+      let base = selected?.held ? selected.warPaints?.get(selected.held.id)?.kit : undefined;
+      if (base === undefined) {
+        for (const f of files.filter((f) => /readme[^/]*\.txt$/i.test(f))) {
+          const named = /Built from the war paint "([^"]+)"/.exec(new TextDecoder().decode(await readWarpaintFile(folder, f)))?.[1];
+          const kit = named ? [...all.kits.values()].find((k) => !all.custom?.has(k.id) && k.name.toLowerCase() === named.toLowerCase() && k.weapons[weapon]) : undefined;
+          if (kit) { base = kit.id; break; }
+        }
+      }
+      if (base === undefined) throw new Error("these files have textures but no paint definitions: choose the war paint they are made for first, then import them again");
+      const uses = paintTextures(all, base, weapon).map((t) => t.path);
+      const swaps: Record<string, string> = {};
+      for (const [key, file] of Object.entries(textures)) {
+        if (!key.startsWith("*")) { if (uses.includes(key)) swaps[key] = file; continue; }
+        const at = uses.find((u) => u.split("/").pop() === key.slice(1));
+        if (at) swaps[at] = file;
+      }
+      if (!Object.keys(swaps).length) throw new Error(`none of these textures is one ${all.kits.get(base)?.name ?? "the chosen paint"} paints with (by path or file name)`);
+      await writeJson(folder, "paint.json", { version: 1, name: `${all.kits.get(base)?.name ?? "War paint"} (${stem})`, kind: "clone", created: Date.now(), base, textures: swaps } satisfies CustomPaintFile);
+      await customPaintsChanged();
+      els.info.textContent = `Made a copy of ${all.kits.get(base)?.name ?? "the paint"} with ${Object.keys(swaps).length} of its textures swapped.`;
+      return [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0] ?? null;
+    } catch (err) {
+      await removeWarpaint(folder).catch(() => {});
+      els.info.textContent = `Could not import the war paint: ${err instanceof Error ? err.message : String(err)}`;
+      throw err;
+    }
+  }
+  /** Asks for a copy's name and textures (a new copy of `kit`, or `editing` one), and keeps them; resolves with the copy's id, or null. */
+  async function warPaintCopy(kit: number, editing?: { folder: string; file: CustomPaintFile }): Promise<number | null> {
+    const all = await warPaintDefs();
+    const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+    const baseId = editing ? editing.file.base! : kit;
+    const base = all.kits.get(baseId);
+    if (!base || !weapon) return null;
+    const own = editing?.file.textures ?? {};
+    const answer = await askWarPaintCopy({
+      title: editing ? `Edit ${editing.file.name}` : `Copy ${base.name}`,
+      base: base.name,
+      name: editing?.file.name ?? `${base.name} (copy)`,
+      textures: paintTextures(all, baseId, weapon).map((t) => ({ ...t, current: own[t.path]?.split("/").pop() ?? null })),
+      ok: editing ? "Save" : "Make copy",
+      pick: async () => {
+        const f = await open({ multiple: false, directory: false, title: "A texture", filters: [{ name: "Image", extensions: REPLACEMENT_EXTENSIONS }] });
+        return typeof f === "string" ? f : null;
+      },
+    });
+    if (!answer) return null;
+    const folder = editing?.folder ?? newPaintFolder();
+    const textures = { ...own };
+    let n = Date.now();
+    for (const [path, file] of answer.swaps) {
+      if (file === null) { delete textures[path]; continue; }
+      // (kept as it was read: a .vtf decoded, any other picture as it is)
+      const ext = /\.vtf$/i.test(file) ? "vtf0" : file.split(".").pop()!.toLowerCase();
+      const name = `tex/${(n++).toString(36)}.${ext}`;
+      await writeWarpaintFile(folder, name, new Uint8Array(await readTextureFile(file)));
+      textures[path] = name;
+    }
+    await writeJson(folder, "paint.json", { version: 1, name: answer.name, kind: "clone", created: editing?.file.created ?? Date.now(), base: baseId, textures } satisfies CustomPaintFile);
+    await customPaintsChanged();
+    return [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0] ?? null;
+  }
+  async function customPaintOf(kit: number): Promise<CustomPaint | null> {
+    const folder = (await warPaintDefs()).custom?.get(kit)?.folder;
+    return (await loadCustomPaints()).find((p) => p.folder === folder) ?? null;
   }
   /** What the held weapon's skin is made from now (null: none to show). */
   function warPaintKey(e: Entity): string | null {
@@ -1722,7 +1879,20 @@ export function createViewTab(els: Els) {
     current: () => ({ weapon: selected?.held ? warPaintWeaponOf(selected.held) : null, paint: (selected?.held && selected.warPaints?.get(selected.held.id)) || null }),
     kits: async (weapon) => {
       const { paintkitGrades: grades, paintkitCollections: collections } = await loadItemDb();
-      return [...(await warPaintDefs()).kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: gradeOf(grades, k.id, weapon), collection: collectionOf(collections, k.id, weapon) })).sort((a, b) => a.name.localeCompare(b.name));
+      const defs = await warPaintDefs();
+      return [...defs.kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: defs.custom?.has(k.id) ? null : gradeOf(grades, k.id, weapon), collection: defs.custom?.has(k.id) ? null : collectionOf(collections, k.id, weapon), custom: defs.custom?.get(k.id)?.kind })).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    importPaints: importWarPaints,
+    copyPaint: (kit) => warPaintCopy(kit),
+    editCopy: async (kit) => { const p = await customPaintOf(kit); if (p?.file.kind === "clone") await warPaintCopy(kit, p); },
+    deletePaint: async (kit) => {
+      const p = await customPaintOf(kit);
+      if (!p) return false;
+      const what = p.file.kind === "clone" ? `your copy ${p.file.name}` : `the war paints imported as ${p.file.name}`;
+      if (!(await askConfirm({ title: "Delete war paint", message: `Delete ${what}? Characters wearing it go back to their weapon's own look.`, ok: "Delete", danger: true }))) return false;
+      await removeWarpaint(p.folder);
+      await customPaintsChanged();
+      return true;
     },
     set: (paint) => {
       const e = selected;

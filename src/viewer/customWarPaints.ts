@@ -1,0 +1,232 @@
+/**
+ * Custom war paints: paints that are not the game's, kept in the app's config folder (`warpaints/<folder>/`), each one of two kinds.
+ *
+ * - An import: what a war paint tool exported (rhgx's war paint viewer, a mod's files): the definitions of its paint kits (the JSON of
+ *   each operation, item definition and paint kit, or a whole `proto_defs.vpd`, of which only what differs from the game's is taken) and
+ *   its textures. Its paint kits are given ids of their own, so they sit beside the game's paints rather than replacing one.
+ * - A copy of a paint (the game's or another custom one) under a name of its own, with some of the textures it paints with swapped.
+ *
+ * Either way its textures are its own: a paint kit of it is painted with them in place of the game's at the same paths.
+ */
+import { decodeMessage, DEF_TYPES, defindexesIn, encodeMessage, headerDefindex, MESSAGE_OF, readBlocks, readJsonDefinitions, remapDefindexes, shapeOf, type DefKind, type Json } from "./paintKitProto";
+import { resolvePaintKit, type PaintKitDefs, type StageNode } from "./warPaints";
+
+/** `paint.json`: what a custom war paint is. */
+export interface CustomPaintFile {
+  version: 1;
+  /** Its name (a copy's paint kit is named so; an import's are named by their own names). */
+  name: string;
+  kind: "import" | "clone";
+  created: number;
+  /** A copy: the paint kit it copies. */
+  base?: number;
+  /** The textures it has in place of the game's: a texture path (or `*<file name>`) → its file in the folder. */
+  textures: Record<string, string>;
+  /** An import: the names of its paint kits, by their defindex in its files. */
+  names?: Record<string, string>;
+}
+
+/** A definition of an import, as `defs.json` keeps them. */
+export interface CustomDefinition { kind: DefKind; value: Json }
+
+export interface CustomPaint {
+  folder: string;
+  file: CustomPaintFile;
+  defs: CustomDefinition[];
+}
+
+const isObject = (v: unknown): v is Json => v !== null && typeof v === "object" && !Array.isArray(v);
+const defindexOf = (v: Json): number | null => (isObject(v.header) && typeof v.header.defindex === "number" ? v.header.defindex : null);
+
+/** A texture path as the paints name them: lowercase, `/`, no `materials/`, no extension. */
+export function texturePath(path: string): string {
+  return path.toLowerCase().replace(/\\/g, "/").replace(/^\/+/, "").replace(/^materials\//, "").replace(/\.(tga|vtf|psd|png|jpe?g)$/, "");
+}
+const IMAGE = /\.(vtf|png|jpe?g|tga)$/i;
+
+/**
+ * The textures of an import, from its files: one under `materials/` by its path, any other by its file name alone (a package that does not
+ * keep the game's folders, matched as the war paint viewer does).
+ */
+export function packageTextures(files: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const f of files.filter((f) => IMAGE.test(f))) {
+    const rel = f.replace(/^pkg\//, "");
+    const at = rel.split("/").indexOf("materials");
+    // (a .vtf over a picture of the same name: the game reads the .vtf)
+    const key = at >= 0 ? texturePath(rel.split("/").slice(at + 1).join("/")) : `*${texturePath(rel.split("/").pop()!)}`;
+    if (!out[key] || /\.vtf$/i.test(f)) out[key] = f;
+  }
+  return out;
+}
+
+/**
+ * What of a `proto_defs.vpd` differs from the game's: its definitions that are new or not the same as the game's of the same defindex,
+ * and the paint kits that use any of those (an existing paint whose operation was changed in place), as JSON.
+ */
+export function changedDefinitions(stock: Map<number, Uint8Array[]>, theirs: Map<number, Uint8Array[]>): CustomDefinition[] {
+  const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const changed: CustomDefinition[] = [];
+  const changedIds = new Set<number>();
+  const unchanged = new Map<number, { kind: DefKind; bytes: Uint8Array }>();
+  for (const [kind, type] of Object.entries(DEF_TYPES) as [DefKind, number][]) {
+    const mine = new Map<number, Uint8Array>();
+    for (const m of stock.get(type) ?? []) { const id = headerDefindex(m); if (id !== null) mine.set(id, m); }
+    for (const m of theirs.get(type) ?? []) {
+      const id = headerDefindex(m);
+      if (id === null) continue;
+      const before = mine.get(id);
+      if (before && same(before, m)) { unchanged.set(id, { kind, bytes: m }); continue; }
+      changed.push({ kind, value: decodeMessage(MESSAGE_OF[kind], m) });
+      changedIds.add(id);
+    }
+  }
+  if (!changedIds.size) return changed;
+  // (the definitions that name a changed one, over and over until none more: a paint kit of a changed operation is changed too)
+  const decoded = new Map<number, CustomDefinition>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [id, { kind, bytes }] of unchanged) {
+      if (changedIds.has(id)) continue;
+      const def = decoded.get(id) ?? { kind, value: decodeMessage(MESSAGE_OF[kind], bytes) };
+      decoded.set(id, def);
+      const refs = defindexesIn(def.value);
+      refs.delete(id);
+      if ([...refs].some((r) => changedIds.has(r))) { changed.push(def); changedIds.add(id); grew = true; }
+    }
+  }
+  return changed;
+}
+
+/** A custom paint kit's id: the same for the same paint and defindex every time (scenes keep it), out of the game's way (3e9 and up). */
+export function customId(folder: string, original: number | string, taken: Set<number>): number {
+  let h = 0x811c9dc5;
+  for (const c of `${folder}:${original}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  let id = 3_000_000_000 + (h % 1_000_000_000);
+  while (taken.has(id)) id = id + 1 >= 4_000_000_000 ? 3_000_000_000 : id + 1;
+  taken.add(id);
+  return id;
+}
+
+/** What the custom paints add to the game's definitions: messages (by block type) and names, to read with them (parsePaintKits). */
+export interface CustomBuild {
+  blocks: Map<number, Uint8Array[]>;
+  names: Map<number, string>;
+  /** After reading: puts the copies, the textures and which kits are custom into the definitions read. */
+  finish(defs: PaintKitDefs): void;
+}
+
+/** Brings the custom paints' definitions into the game's: each import's under ids of its own, the copies as copies of their paint kits. */
+export function buildCustomPaints(paints: CustomPaint[], localization = new Map<string, string>()): CustomBuild {
+  const blocks = new Map<number, Uint8Array[]>();
+  const names = new Map<number, string>();
+  const taken = new Set<number>();
+  const kitsOf = new Map<string, number[]>();
+  for (const p of paints.filter((p) => p.file.kind === "import")) {
+    const own = new Map<number, number>();
+    for (const d of p.defs) { const id = defindexOf(d.value); if (id !== null && !own.has(id)) own.set(id, customId(p.folder, id, taken)); }
+    const kits: number[] = [];
+    for (const d of p.defs) {
+      const id = defindexOf(d.value);
+      if (id === null) continue;
+      const value = remapDefindexes(d.value, own);
+      try {
+        const bytes = encodeMessage(MESSAGE_OF[d.kind], value);
+        const type = DEF_TYPES[d.kind];
+        blocks.set(type, [...(blocks.get(type) ?? []), bytes]);
+      } catch { continue; }
+      if (d.kind === "definition") {
+        kits.push(own.get(id)!);
+        // (its name: as the import named it, else the game's for its token, its own in the file, the import's)
+        const header = isObject(d.value.header) && typeof d.value.header.name === "string" ? d.value.header.name : "";
+        const token = typeof d.value.loc_desctoken === "string" ? localization.get(d.value.loc_desctoken.replace(/^#/, "")) : undefined;
+        names.set(own.get(id)!, p.file.names?.[String(id)] || token || header || p.file.name);
+      }
+    }
+    kitsOf.set(p.folder, kits);
+  }
+  return {
+    blocks,
+    names,
+    finish(defs) {
+      defs.textures ??= new Map();
+      defs.custom ??= new Map();
+      const where = (p: CustomPaint) => new Map(Object.entries(p.file.textures).map(([k, f]) => [k, `${p.folder}/${f}`]));
+      for (const p of paints) {
+        if (p.file.kind === "import") {
+          const textures = where(p);
+          for (const id of kitsOf.get(p.folder) ?? []) {
+            if (!defs.kits.has(id)) continue;
+            defs.textures.set(id, textures);
+            defs.custom.set(id, { folder: p.folder, kind: "import" });
+          }
+          continue;
+        }
+        const base = p.file.base === undefined ? undefined : defs.kits.get(p.file.base);
+        if (!base) continue;
+        const id = customId(p.folder, "copy", taken);
+        defs.kits.set(id, { ...base, id, name: p.file.name });
+        // (a copy of a custom paint keeps that one's textures, under its own)
+        defs.textures.set(id, new Map([...(defs.textures.get(base.id) ?? []), ...where(p)]));
+        defs.custom.set(id, { folder: p.folder, kind: "clone" });
+      }
+    },
+  };
+}
+
+/** What a texture is to a paint (shown beside it when swapping it). */
+export type TextureRole = "pattern" | "sticker" | "sticker spec" | "mask";
+
+/**
+ * The textures a paint kit paints a weapon with, at every wear and for both teams (its variables resolved as the compositor resolves them):
+ * the ones its copies can swap.
+ */
+export function paintTextures(defs: PaintKitDefs, kit: number, weapon: string): { path: string; role: TextureRole }[] {
+  const found = new Map<string, TextureRole>();
+  const add = (p: string, role: TextureRole) => { const k = texturePath(p); if (k && !found.has(k)) found.set(k, role); };
+  for (let wear = 1; wear <= 5; wear++) {
+    const r = resolvePaintKit(defs, kit, weapon, wear);
+    if (!r) continue;
+    const value = (s: string | undefined) => { let x = s ?? ""; for (let g = 0; x.startsWith("$") && g < 8; g++) x = r.vars[x.slice(1)] ?? ""; return x; };
+    const seen = new Set<number>();
+    const walk = (n: StageNode) => {
+      if (n[0] === "@") { if (seen.has(n[1])) return; seen.add(n[1]); for (const c of defs.ops.get(n[1])?.nodes ?? []) walk(c); return; }
+      if (n[0] === "T") { for (const f of ["texture", "texture_red", "texture_blue"]) if (n[1][f]) add(value(n[1][f]), "pattern"); return; }
+      if (n[0] === "sel") { add(value(n[1]), "mask"); return; }
+      if (n[0] === "stk") {
+        for (const s of n[2]) {
+          const base = value(s.base);
+          if (base) { add(base, "sticker"); add(s.spec ? value(s.spec) : base.replace(/(\.[a-z]+)?$/i, "_spec"), "sticker spec"); }
+        }
+        n[3].forEach(walk);
+        return;
+      }
+      n[2].forEach(walk);
+    };
+    for (const n of defs.ops.get(r.op)?.nodes ?? []) walk(n);
+  }
+  return [...found].map(([path, role]) => ({ path, role }));
+}
+
+/**
+ * The definitions of an import's files: its JSON files (each a definition) and its `proto_defs.vpd`s (what of each differs from the game's
+ * `stock` one), with names for its paint kits (`localization`: its own tf_proto_obj_defs file, then the game's).
+ */
+export function readImport(files: { name: string; text?: string; bytes?: Uint8Array }[], stock: Map<number, Uint8Array[]>, localization: Map<string, string>): { defs: CustomDefinition[]; names: Record<string, string> } {
+  const defs: CustomDefinition[] = readJsonDefinitions(files.filter((f) => /\.json$/i.test(f.name) && f.text !== undefined).map((f) => ({ name: f.name, text: f.text! }))).map(({ kind, value }) => ({ kind, value }));
+  for (const f of files.filter((f) => /\.vpd$/i.test(f.name) && f.bytes)) defs.push(...changedDefinitions(stock, readBlocks(f.bytes!)));
+  // (one definition per defindex: the last read)
+  const byId = new Map<string, CustomDefinition>();
+  for (const d of defs) { const id = defindexOf(d.value); if (id !== null && shapeOf(d.value) !== null) byId.set(`${d.kind}:${id}`, d); }
+  const names: Record<string, string> = {};
+  for (const d of byId.values()) {
+    if (d.kind !== "definition") continue;
+    const id = defindexOf(d.value)!;
+    const token = typeof d.value.loc_desctoken === "string" ? d.value.loc_desctoken.replace(/^#/, "") : "";
+    const header = isObject(d.value.header) && typeof d.value.header.name === "string" ? d.value.header.name : "";
+    const name = (token && localization.get(token)) || header || token;
+    if (name) names[String(id)] = name;
+  }
+  // (the prefabs the game keeps for its own paints are not paints)
+  return { defs: [...byId.values()].filter((d) => !(d.kind === "definition" && isObject(d.value.header) && d.value.header.prefab_only)), names };
+}

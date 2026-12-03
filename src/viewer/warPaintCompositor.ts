@@ -91,6 +91,8 @@ export class WarPaintCompositor {
     private readonly defs: PaintKitDefs,
     /** Reads a game texture (`patterns/...`, without `materials/` or `.vtf`), or null when it is missing. */
     private readonly readTexture: (path: string) => Promise<TextureRgba | null>,
+    /** Reads a custom war paint's own texture (`<folder>/<file>`, see PaintKitDefs.textures), or null when it can't be read. */
+    private readonly readCustom: (ref: string) => Promise<TextureRgba | null> = async () => null,
   ) {
     const u: Record<string, THREE.IUniform> = { n: { value: 0 }, mode: { value: 0 }, sel: { value: new Array(16).fill(0) }, sTL: { value: new THREE.Vector2() }, sTR: { value: new THREE.Vector2() }, sBL: { value: new THREE.Vector2() }, hasSpec: { value: 0 } };
     for (let i = 0; i < 4; i++) { u[`t${i}`] = { value: null }; u[`m${i}`] = { value: IDENTITY() }; u[`a${i}`] = { value: NO_LEVELS() }; }
@@ -103,12 +105,18 @@ export class WarPaintCompositor {
     this.black = pixel([0, 0, 0, 0]);
   }
 
-  /** A game texture as the compositor samples it: a picture repeats and is read in sRGB; a weapon's group mask is read as it is stored. */
-  private texture(path: string, raw = false): Promise<THREE.Texture | null> {
-    const key = `${path.toLowerCase().replace(/\\/g, "/").replace(/\.(tga|vtf|psd)$/, "")}${raw ? "#raw" : ""}`;
+  /**
+   * A game texture as the compositor samples it: a picture repeats and is read in sRGB; a weapon's group mask is read as it is stored. A
+   * custom war paint (`kit`) may have its own in its place.
+   */
+  private texture(path: string, raw = false, kit?: number): Promise<THREE.Texture | null> {
+    const plain = path.toLowerCase().replace(/\\/g, "/").replace(/^materials\//, "").replace(/\.(tga|vtf|psd|png|jpe?g)$/, "");
+    const own = kit === undefined ? undefined : this.defs.textures?.get(kit);
+    const custom = own?.get(plain) ?? own?.get(`*${plain.split("/").pop()}`);
+    const key = `${custom ? `custom:${custom}` : plain}${raw ? "#raw" : ""}`;
     let p = this.textures.get(key);
     if (!p) {
-      p = this.readTexture(key.replace(/#raw$/, "")).then((img) => {
+      p = (custom ? this.readCustom(custom) : this.readTexture(plain)).then((img) => {
         if (!img) return null;
         const t = new THREE.DataTexture(img.rgba as Uint8Array<ArrayBuffer>, img.width, img.height, THREE.RGBAFormat);
         t.flipY = false;
@@ -138,6 +146,7 @@ export class WarPaintCompositor {
   async composite(weapon: string, paint: WarPaint, team: "RED" | "BLU", seed: number, size = 1024): Promise<THREE.Texture | null> {
     const resolved = resolvePaintKit(this.defs, paint.kit, weapon, paint.wear);
     if (!resolved) return null;
+    const texture = (path: string, raw = false) => this.texture(path, raw, paint.kit);
     const { op, vars } = resolved;
     const rng = new UniformRandomStream(seed);
     const targets: THREE.WebGLRenderTarget[] = [];
@@ -199,10 +208,10 @@ export class WarPaintCompositor {
         if (team === "BLU" && f.texture_blue) path = f.texture_blue;
         else if (f.texture_red && (!f.texture || team === "RED")) path = f.texture_red;
         const p = params(f);
-        return { t: (await this.texture(value(path))) ?? this.white, m: p.m, a: p.a };
+        return { t: (await texture(value(path))) ?? this.white, m: p.m, a: p.a };
       }
       if (node[0] === "sel") {
-        const groups = await this.texture(value(node[1]), true);
+        const groups = await texture(value(node[1]), true);
         const kept = new Array(16).fill(0);
         node[2].forEach((s, i) => { if (i < 16) kept[i] = (Number(value(s)) || 0) / 16; });
         return plain(pass(3, [plain(groups ?? this.black)], (u) => { u.sel.value = kept; }));
@@ -217,8 +226,8 @@ export class WarPaintCompositor {
         for (; si < weights.length - 1; si++) { if (pick < weights[si]) break; pick -= weights[si]; }
         const s = node[2][si] ?? {};
         const basePath = value(s.base);
-        const sticker = await this.texture(basePath);
-        const spec = s.spec ? await this.texture(value(s.spec)) : await this.texture(basePath.replace(/(\.[a-z]+)?$/i, "_spec"));
+        const sticker = await texture(basePath);
+        const spec = s.spec ? await texture(value(s.spec)) : await texture(basePath.replace(/(\.[a-z]+)?$/i, "_spec"));
         const v2 = (x: string) => { const a = value(x).split(/\s+/).map(Number); return new THREE.Vector2(a[0] || 0, a[1] || 0); };
         const t = pass(6, [base, plain(sticker ?? this.black), plain(spec ?? this.white)], (u) => {
           u.sTL.value = v2(node[1].dest_tl ?? "0 0");

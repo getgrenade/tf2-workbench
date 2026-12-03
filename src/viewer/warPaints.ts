@@ -55,6 +55,14 @@ export interface PaintKitDefs {
   kits: Map<number, PaintKit>;
   itemDefs: Map<number, PaintKitItemDef>;
   ops: Map<number, { vars: Variable[]; nodes: StageNode[] }>;
+  /**
+   * The textures a custom war paint has in place of the game's (by its paint kit): a texture path as its operation names it (lowercase,
+   * without `materials/` or an extension) → where its own is (`<custom paint folder>/<file>`). A key `*<name>` matches by the file name
+   * alone (a package that does not keep the game's folders).
+   */
+  textures?: Map<number, Map<string, string>>;
+  /** The custom war paints' paint kits: the custom paint (its folder) each is of, and how it was made. */
+  custom?: Map<number, { folder: string; kind: "import" | "clone" }>;
 }
 
 // ---------------- protobuf ----------------
@@ -168,7 +176,13 @@ export function parseLocalization(b: Uint8Array): Map<string, string> {
  * item definitions, 9 the paint kits (named in `localization`, by their `loc_desctoken`). `weaponOfItem` names the weapon of a
  * paint-kit item (15000 → `sniperrifle`): the paint kits of the collections (Gun Mettle and later) list their weapons that way.
  */
-export function parsePaintKits(buffer: ArrayBuffer | Uint8Array, localization: Map<string, string>, weaponOfItem: (id: number) => string | undefined): PaintKitDefs {
+export function parsePaintKits(
+  buffer: ArrayBuffer | Uint8Array,
+  localization: Map<string, string>,
+  weaponOfItem: (id: number) => string | undefined,
+  /** More definitions (custom war paints, by their block type: 7, 8, 9), and names for paint kits the localization does not have. */
+  extra?: { blocks?: Map<number, Uint8Array[]>; names?: Map<number, string> },
+): PaintKitDefs {
   const b = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const blocks = new Map<number, Uint8Array[]>();
@@ -179,6 +193,7 @@ export function parsePaintKits(buffer: ArrayBuffer | Uint8Array, localization: M
     for (let i = 0; i < n; i++) { const s = dv.getUint32(o, true); list.push(b.subarray(o + 4, o + 4 + s)); o += 4 + s; }
     blocks.set(type, list);
   }
+  for (const [type, list] of extra?.blocks ?? []) blocks.set(type, [...(blocks.get(type) ?? []), ...list]);
   const ops = new Map<number, { vars: Variable[]; nodes: StageNode[] }>();
   for (const m of blocks.get(7) ?? []) {
     const F = fields(m), h = header(bytes(one(F, 1)));
@@ -202,7 +217,7 @@ export function parsePaintKits(buffer: ArrayBuffer | Uint8Array, localization: M
   for (const m of blocks.get(9) ?? []) {
     const F = fields(m), h = header(bytes(one(F, 1)));
     if (h.prefab) continue;
-    const name = localization.get(str(one(F, 2)));
+    const name = extra?.names?.get(h.id) ?? localization.get(str(one(F, 2)));
     if (!name) continue;
     const weapons: PaintKit["weapons"] = {};
     const listed: (number | Uint8Array)[] = [];
