@@ -163,7 +163,9 @@ test("a swapped sticker shines by its own alpha: its spec map is the sticker's f
 
 test("war paints are told from decorated weapons: the ones with a paintkit_tool (TF2_TF_DIR)", (t) => {
   if (!have()) return t.skip("no TF2_TF_DIR");
-  const { defs } = load();
+  const { vpd, loc } = load();
+  // (a collection's paint kit names its weapon as an item: 15000 is the Night Owl Sniper Rifle)
+  const defs = parsePaintKits(vpd, loc, (id) => (id === 15000 ? "sniperrifle" : undefined));
   assert.equal([...defs.kits.values()].find((k) => k.name === "Night Owl")?.tool, false);
   assert.ok([...defs.kits.values()].some((k) => /Mk\.II$/.test(k.name) && k.tool));
 });
