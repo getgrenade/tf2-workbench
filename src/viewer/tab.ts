@@ -92,7 +92,7 @@ import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene, type MapSurface } from "./mapScene";
-import { OBJECTIVE_SLOT, flagStyles, objectiveFlag } from "./objectiveItems";
+import { OBJECTIVE_ITEMS, OBJECTIVE_SLOT, flagStyles, objectiveFlag, objectiveMapOf } from "./objectiveItems";
 import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
@@ -4239,7 +4239,7 @@ export function createViewTab(els: Els) {
       if (e === selected) els.info.textContent = `Loading ${path}…`;
       try {
         // a boss only a map has (Saxton Hale) is read from that map's packed files
-        const map = bossOf(cls)?.map;
+        const map = bossOf(cls)?.map ?? objectiveMapOf(path);
         if (map) await mountMap(map);
         data = parsePayload(await loadModel(path));
         models.set(path, data);
@@ -13043,7 +13043,9 @@ export function createViewTab(els: Els) {
     restoreUi(e);
     renderEntities();
     recordAdd("Add prop", [{ kind: "character", id: String(e.id) }]);
-    await show(e, e.cls);
+    // (a flag put down plays "spin", as one at home or dropped does: CCaptureFlag's flag status)
+    const flag = OBJECTIVE_ITEMS.some((f) => f.model === path.toLowerCase()) || objectiveMapOf(path) !== undefined;
+    await show(e, e.cls, flag ? { seqName: "spin" } : undefined);
     // it stands on the floor, wherever the model keeps its origin
     v.placeActorAt(e.actor, place.x, place.y - e.actor.bindMinY, place.z);
     // and then by the pose it plays, not its reference pose: a character crouched in its idle (TF2 Classic's Civilian) is lower than

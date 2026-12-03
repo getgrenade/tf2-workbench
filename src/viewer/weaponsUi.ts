@@ -12,6 +12,7 @@ import { itemImageFor, itemUsableBy, newestFirst, slotForClass, loadoutCategory,
 import { UNUSUAL_ICON } from "./unusualIcon";
 import { OBJECTIVE_SLOT, objectiveFlag } from "./objectiveItems";
 import { propThumbnail } from "../props/propThumbs";
+import { PROP_DRAG_TYPE } from "../props/propPanel";
 import { mountMap } from "../api";
 
 export interface WeaponsEls {
@@ -182,6 +183,10 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       const flag = objectiveFlag(w);
       if (flag && w.model) {
         tile.dataset.model = w.model;
+        // (dragged into the view, it is put down there as a prop: see the view's drop)
+        const model = w.model;
+        tile.draggable = true;
+        tile.ondragstart = (ev) => { ev.dataTransfer?.setData(PROP_DRAG_TYPE, model); if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy"; };
         if (flag.map) tile.dataset.map = flag.map;
         iconObserver.observe(tile);
       } else if (image) {

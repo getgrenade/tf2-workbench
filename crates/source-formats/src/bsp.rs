@@ -1718,7 +1718,11 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             _ => None,
         };
         let kit = kit_model.map(|d| e.get("powerup_model").filter(|m| m.ends_with(".mdl")).cloned().unwrap_or_else(|| d.to_string()));
-        let Some(model) = kit.as_ref().or_else(|| e.get("model")) else { continue };
+        // (the Intelligence: its flag_model, else TF_FLAG_MODEL (CCaptureFlag::GetFlagModel), at home in its team's skin (TeamNum - 2;
+        // 2, neutral, for one of no team) playing "spin", as a flag that is not held does)
+        let flag = class == "item_teamflag";
+        let flag_model = flag.then(|| e.get("flag_model").map(|m| m.trim().to_string()).filter(|m| m.ends_with(".mdl")).unwrap_or_else(|| "models/flag/briefcase.mdl".to_string()));
+        let Some(model) = kit.as_ref().or(flag_model.as_ref()).or_else(|| e.get("model")) else { continue };
         // (one that starts disabled is not drawn until something enables it: StartDisabled, EF_NODRAW; a map's finale, say, its
         // wreckage and the explosion that makes it)
         if e.get("startdisabled").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v != 0.0) {
@@ -1745,13 +1749,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 model: model.replace('\\', "/").to_ascii_lowercase(),
                 origin,
                 angles,
-                skin: e.get("skin").and_then(|s| s.parse().ok()).unwrap_or(0),
+                skin: if flag { match e.get("teamnum").and_then(|t| t.trim().parse::<i32>().ok()) { Some(t @ 2..=3) => t - 2, _ => 2 } } else { e.get("skin").and_then(|s| s.parse().ok()).unwrap_or(0) },
                 scale: e.get("modelscale").and_then(|s| s.parse().ok()).filter(|s: &f32| *s > 0.0).unwrap_or(1.0),
                 ambient: [[0.0; 3]; 6],
                 sunlit: false,
                 key: None,
                 lighting_origin: None,
-                animation: e.get("defaultanim").map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
+                animation: if flag { Some("spin".to_string()) } else { e.get("defaultanim").map(|a| a.trim().to_string()).filter(|a| !a.is_empty()) },
                 sky: false,
                 name: e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).filter(|n| !n.is_empty()),
                 door: None,

@@ -76,3 +76,9 @@ export function flagStyles(skinCount: number): ItemStyleInfo[] {
     ...Array.from({ length: skinCount }, (_, k) => style(skinCount >= 3 && k < FLAG_SKIN_NAMES.length ? FLAG_SKIN_NAMES[k] : `Skin ${k}`, k, k)),
   ];
 }
+
+/** The map a flag model is packed in (to be mounted before it is read), when it is one of a map's own. */
+export function objectiveMapOf(model: string): string | undefined {
+  const m = model.toLowerCase();
+  return FLAGS.find((f) => f.model === m || f.blu === m)?.map;
+}
