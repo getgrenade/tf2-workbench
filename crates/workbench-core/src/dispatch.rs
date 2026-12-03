@@ -42,18 +42,17 @@ pub fn bake_sequence(state: &AppState, path: &str, sequence: usize, params: &[f3
     Ok(payload::encode_clip(&clip))
 }
 
-/// One request of [`eval_poses`]: sequence, cycle, the layers over it (sequence, cycle, weight), how many of those belong to the movement,
-/// and the sequence the left arm is taken from (or -1).
-pub type PoseRequest = (i64, f32, Vec<(i64, f32, f32)>, usize, i64);
+/// One request of [`eval_poses`]: sequence, cycle, the layers over it (sequence, cycle, weight) and the sequence the left arm is taken
+/// from (or -1).
+pub type PoseRequest = (i64, f32, Vec<(i64, f32, f32)>, i64);
 
 /// Poses evaluated live (play mode): the reply is, per request, the local bone positions (`bones * 3` f32) followed by the rotations
-/// (`bones * 4` f32, x y z w), all little endian. `params` are the encoded (0..1) pose parameters. With `pin_params` the feet are planted
-/// where they stand under those parameters, like the game's foot IK.
-pub fn eval_poses(state: &AppState, path: &str, requests: Vec<PoseRequest>, params: &[f32], pin_params: Option<&[f32]>) -> Result<Vec<u8>, String> {
+/// (`bones * 4` f32, x y z w), all little endian. `params` are the encoded (0..1) pose parameters.
+pub fn eval_poses(state: &AppState, path: &str, requests: Vec<PoseRequest>, params: &[f32]) -> Result<Vec<u8>, String> {
     let set = state.anim_set(path)?;
     let nb = set.num_bones();
     let mut out: Vec<u8> = Vec::with_capacity(requests.len() * nb * 7 * 4);
-    for (seq, cycle, layers, base_layers, arm_base) in requests {
+    for (seq, cycle, layers, arm_base) in requests {
         if seq < 0 || seq as usize >= set.num_sequences() {
             return Err(format!("sequence {seq} out of range ({})", set.num_sequences()));
         }
@@ -64,11 +63,6 @@ pub fn eval_poses(state: &AppState, path: &str, requests: Vec<PoseRequest>, para
         if arm_base >= 0 && (arm_base as usize) < set.num_sequences() {
             let standing = set.evaluate_layered(arm_base as usize, 0.0, &layers, params);
             set.copy_left_arm(&mut pose, &standing);
-        }
-        if let Some(pin) = pin_params {
-            // the feet stand where the movement alone (no aim, no attack or gesture on top) has them
-            let base = set.evaluate_layered(seq, cycle, &layers[..base_layers.min(layers.len())], pin);
-            set.plant_feet(&mut pose, &base);
         }
         for p in &pose.pos {
             for v in p {

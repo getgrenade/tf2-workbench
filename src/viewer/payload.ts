@@ -223,6 +223,10 @@ export interface SequenceInfo {
   onClock?: boolean;
   /** How fast the sequence carries the character over the ground at its fastest (units / s): absent for one that stays put. */
   groundSpeed?: number;
+  /** The seconds it fades in and out over when the model changes to or from it (the sequence's fadeintime, fadeouttime). */
+  fade?: [number, number];
+  /** It snaps in: the sequences before it are dropped instead of faded out (STUDIO_SNAP). */
+  snap?: boolean;
   /** Not the game's: an unofficial pose shipped with the program (AndyO's revival of the WAR! update's item preview poses). */
   unofficial?: boolean;
   /** An unofficial pose set's note on its frames (which weapons each is for). */

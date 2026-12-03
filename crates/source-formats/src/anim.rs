@@ -20,6 +20,7 @@ use crate::{
 const BONE_FIXED_ALIGNMENT: i32 = 0x0010_0000;
 
 pub const STUDIO_LOOPING: i32 = 0x0001;
+pub const STUDIO_SNAP: i32 = 0x0002;
 pub const STUDIO_DELTA: i32 = 0x0004;
 pub const STUDIO_POST: i32 = 0x0010;
 pub const STUDIO_ALLZEROS: i32 = 0x0020;
@@ -415,7 +416,42 @@ pub struct AnimSet {
     unofficial: Vec<(usize, &'static str)>,
     /// (while loading) the unofficial animation models to read once the game's files are in
     pending_unofficial: Vec<crate::unofficial_poses::Unofficial>,
+    /// The model's IK chains (`$ikchain`): what its animations' IK rules move (see [`IkRule`]).
+    ik_chains: Vec<IkChain>,
 }
+
+/// An IK chain of the model (`mstudioikchain_t`): its three bones (the thigh, the knee and the foot; for an arm the upper arm, the forearm
+/// and the hand), and the way its knee bends in the thigh's space (zero: the way it is bent).
+#[derive(Clone, Copy)]
+struct IkChain {
+    links: [usize; 3],
+    knee_dir: Vec3,
+}
+
+/// An IK rule of a pose as the game gathers it (`ikcontextikrule_t`): a rule of a sequence's animations, blended over its blend and
+/// weighed by where the sequence is (`weight`) and by how much of it plays (`rule_weight`). `IK_SELF` puts the chain's last bone at
+/// `pos`/`q` in the space of `bone` (the left hand held where the animator had it on the weapon); `IK_RELEASE` lets it go back to the
+/// pose's own.
+#[derive(Clone, Copy)]
+struct IkRule {
+    kind: i32,
+    bone: i32,
+    pos: Vec3,
+    q: Quat,
+    weight: f32,
+    rule_weight: f32,
+}
+
+/// The rules gathered for a pose, per chain (`CIKContext::m_ikChainRule`). Empty: the pose is not solved (none gathered).
+type IkRules = Vec<Vec<IkRule>>;
+
+const IK_SELF: i32 = 1;
+const IK_WORLD: i32 = 2;
+const IK_GROUND: i32 = 3;
+const IK_RELEASE: i32 = 4;
+const IK_ATTACHMENT: i32 = 5;
+const IK_UNLATCH: i32 = 6;
+const SIZEOF_IKRULE: usize = 152;
 
 /// An animation event of a sequence (see [`AnimSet::events_with_options`]).
 #[derive(Debug, Clone, PartialEq)]
@@ -518,6 +554,7 @@ impl AnimSet {
             autoplay: Vec::new(),
             unofficial: Vec::new(),
             pending_unofficial: Vec::new(),
+            ik_chains: Vec::new(),
         };
         let data = vpk.read(mdl_path).map_err(|e| ParseError(e.to_string()))?;
         set.add_group(vpk, data, true)?;
@@ -528,6 +565,7 @@ impl AnimSet {
                 set.unofficial.push((gi, extra.note));
             }
         }
+        set.ik_chains = set.read_ik_chains();
         for (i, _) in set.seqs.iter().enumerate() {
             let (g, l) = set.seqs[i];
             if set.groups[g].seq_flags(l) & STUDIO_AUTOPLAY != 0 {
@@ -761,72 +799,9 @@ impl AnimSet {
         }
     }
 
-    /// `params` with the aim (`body_pitch`, `body_yaw`) back at its default; None when no aim is set (or the model has none).
-    fn without_aim(&self, params: &[f32]) -> Option<Vec<f32>> {
-        let defaults = self.default_pose_params();
-        let mut pin = params.to_vec();
-        let mut aimed = false;
-        for (i, p) in self.pose_params.iter().enumerate() {
-            if (p.name == "body_pitch" || p.name == "body_yaw") && i < pin.len() && i < defaults.len() && (pin[i] - defaults[i]).abs() > 1e-4 {
-                pin[i] = defaults[i];
-                aimed = true;
-            }
-        }
-        aimed.then_some(pin)
-    }
-
     /// Model-space positions of every bone for a local pose.
     pub fn world_positions(&self, pose: &Pose) -> Vec<[f32; 3]> {
         world_transforms(&self.bone_parents(), pose).0
-    }
-
-    /// Plants the feet like the game's foot IK: both legs of `pose` are bent (two-bone IK about their current knee direction) so
-    /// that each foot stands where it does in `base` (a pose of the same movement without the aim), with the foot flat as in
-    /// `base`. Leg bones are found by name (`bip_hip_L`, `bip_knee_L`, `bip_foot_L` and the right side); other skeletons are left alone.
-    pub fn plant_feet(&self, pose: &mut Pose, base: &Pose) {
-        let names = self.bone_names();
-        let parents = self.bone_parents();
-        let find = |n: &str| names.iter().position(|x| x.eq_ignore_ascii_case(n));
-        let base_world = world_transforms(&parents, base);
-        for side in ["L", "R"] {
-            let (Some(h), Some(k), Some(f)) = (find(&format!("bip_hip_{side}")), find(&format!("bip_knee_{side}")), find(&format!("bip_foot_{side}"))) else {
-                continue;
-            };
-            let target = base_world.0[f];
-            // hip
-            let w = world_transforms(&parents, pose);
-            let (ap, bp, cp) = (w.0[h], w.0[k], w.0[f]);
-            let l1 = v_len(v_sub(bp, ap));
-            let l2 = v_len(v_sub(cp, bp));
-            let to_target = v_sub(target, ap);
-            let raw = v_len(to_target);
-            if raw < 1e-4 || l1 < 1e-4 || l2 < 1e-4 {
-                continue;
-            }
-            let dist = raw.clamp((l1 - l2).abs() + 1e-3, l1 + l2 - 1e-3);
-            let u = v_scale(to_target, 1.0 / raw);
-            let knee = v_sub(bp, ap);
-            let mut bend = v_sub(knee, v_scale(u, v_dot(knee, u)));
-            let bl = v_len(bend);
-            if bl < 1e-5 {
-                continue;
-            }
-            bend = v_scale(bend, 1.0 / bl);
-            let cos_a = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
-            let sin_a = (1.0 - cos_a * cos_a).sqrt();
-            let mid = v_add(ap, v_add(v_scale(u, l1 * cos_a), v_scale(bend, l1 * sin_a)));
-            let end = v_add(ap, v_scale(u, dist));
-            // turn the hip so the knee reaches its new place
-            let turn = q_between(v_sub(bp, ap), v_sub(mid, ap));
-            turn_bone(pose, &parents, h, turn);
-            // then the knee so the ankle reaches the end point
-            let w = world_transforms(&parents, pose);
-            let turn = q_between(v_sub(w.0[f], w.0[k]), v_sub(end, w.0[k]));
-            turn_bone(pose, &parents, k, turn);
-            // the foot keeps its flat orientation from the base pose
-            let w = world_transforms(&parents, pose);
-            pose.quat[f] = q_mul(q_conj(w.1[k]), base_world.1[f]);
-        }
     }
 
     pub fn find_sequence(&self, name: &str) -> Option<usize> {
@@ -936,6 +911,14 @@ impl AnimSet {
             }
         }
         best
+    }
+
+    /// The seconds a sequence fades in over and out over when the model changes to or from it (`fadeintime`, `fadeouttime`), and whether
+    /// it snaps in instead (`STUDIO_SNAP`): the game's sequence transitions (CSequenceTransitioner).
+    pub fn fade_times(&self, seq: usize) -> (f32, f32, bool) {
+        if seq >= self.seqs.len() { return (0.2, 0.2, false); }
+        let (_, sv) = self.seq_view(seq);
+        (f32at(sv.d(), sv.base + 104), f32at(sv.d(), sv.base + 108), sv.flags() & STUDIO_SNAP != 0)
     }
 
     fn seq_view(&self, seq: usize) -> (usize, Seq<'_>) {
@@ -1051,8 +1034,8 @@ impl AnimSet {
         Pose { pos: bones.iter().map(|b| b.pos).collect(), quat: bones.iter().map(|b| b.quat).collect() }
     }
 
-    /// `CBoneSetup::InitPose` + `AccumulatePose(seq, cycle, 1)` + autoplay sequences, which is
-    /// how hlmv builds a pose (`StudioModel::SetUpBones`) without IK, layers or head turn.
+    /// `CBoneSetup::InitPose` + `AccumulatePose(seq, cycle, 1)` + autoplay sequences + the IK rules of what played, solved
+    /// (`CIKContext::SolveDependencies`): how the game builds a model's pose (`C_BaseAnimating::SetupBones`), without layers or head turn.
     pub fn evaluate(&self, seq: usize, cycle: f32, params: &[f32]) -> Pose {
         self.evaluate_at(seq, cycle, params, 0.0)
     }
@@ -1061,15 +1044,29 @@ impl AnimSet {
     /// (`STUDIO_REALTIME` in `CalcPoseSingle`) are not at the cycle asked for but where the clock has them, `clock` times their cycles per
     /// second. At 0 they are at their start, as `evaluate` has them.
     pub fn evaluate_at(&self, seq: usize, cycle: f32, params: &[f32], clock: f32) -> Pose {
+        let mut ik = self.ik_rules();
+        let mut pose = self.unsolved_pose(seq, cycle, params, clock, &mut ik);
+        self.solve_ik(&mut pose, &ik);
+        pose
+    }
+
+    /// The pose of a sequence with the autoplay sequences, its IK rules gathered in `ik` and not yet solved.
+    fn unsolved_pose(&self, seq: usize, cycle: f32, params: &[f32], clock: f32, ik: &mut IkRules) -> Pose {
         let mut pose = self.init_pose();
-        self.accumulate_pose(&mut pose, seq as i32, cycle, 1.0, params, clock);
+        self.accumulate_pose(&mut pose, seq as i32, cycle, 1.0, params, clock, ik);
+        self.add_autoplay(&mut pose, params, clock);
+        pose
+    }
+
+    /// `CBoneSetup::CalcAutoplaySequences`: the sequences that always play, on the game's clock.
+    fn add_autoplay(&self, pose: &mut Pose, params: &[f32], clock: f32) {
         for &a in &self.autoplay {
             let (_, sv) = self.seq_view(a);
             if sv.flags() & STUDIO_AUTOPLAY != 0 {
-                self.accumulate_pose(&mut pose, a as i32, self.clock_cycle(a, params, clock), 1.0, params, clock);
+                // (CalcAutoplaySequences gathers their rules in an IK context of its own, which nothing solves)
+                self.accumulate_pose(pose, a as i32, self.clock_cycle(a, params, clock), 1.0, params, clock, &mut Vec::new());
             }
         }
-        pose
     }
 
     /// Where a sequence driven by the game's clock is after `clock` seconds (0..1): `realtime * Studio_CPS`, its whole cycles taken off.
@@ -1085,17 +1082,24 @@ impl AnimSet {
         sv.flags() & (STUDIO_AUTOPLAY | STUDIO_REALTIME) != 0
     }
 
-    /// `evaluate` with more sequences accumulated on top (`layers`: sequence, cycle, weight, in order): how additive (delta)
-    /// sequences such as the jump landing, an attack or a gesture are played over the pose of the movement underneath.
+    /// `evaluate` with more sequences accumulated on top (`layers`: sequence, cycle, weight, in order): the sequences being faded out of
+    /// (C_BaseAnimating::MaintainSequenceTransitions), and additive (delta) sequences such as the jump landing, an attack or a gesture
+    /// played over the pose of the movement underneath (C_BaseAnimatingOverlay::AccumulateLayers), then the autoplay sequences, as
+    /// StandardBlendingRules has them. The layers' IK rules are gathered with the sequence's in the model's IK context and the pose is
+    /// solved once all are on.
     pub fn evaluate_layered(&self, seq: usize, cycle: f32, layers: &[(usize, f32, f32)], params: &[f32]) -> Pose {
-        let mut pose = self.evaluate(seq, cycle, params);
+        let mut ik = self.ik_rules();
+        let mut pose = self.init_pose();
+        self.accumulate_pose(&mut pose, seq as i32, cycle, 1.0, params, 0.0, &mut ik);
         for &(s, c, w) in layers {
-            self.accumulate_pose(&mut pose, s as i32, c, w, params, 0.0);
+            self.accumulate_pose(&mut pose, s as i32, c, w, params, 0.0, &mut ik);
         }
+        self.add_autoplay(&mut pose, params, 0.0);
+        self.solve_ik(&mut pose, &ik);
         pose
     }
 
-    fn accumulate_pose(&self, pose: &mut Pose, seq: i32, cycle: f32, weight: f32, params: &[f32], clock: f32) {
+    fn accumulate_pose(&self, pose: &mut Pose, seq: i32, cycle: f32, weight: f32, params: &[f32], clock: f32, ik: &mut IkRules) {
         if seq < 0 || seq as usize >= self.seqs.len() {
             return;
         }
@@ -1103,19 +1107,23 @@ impl AnimSet {
         let weight = weight.clamp(0.0, 1.0);
         let (g, sv) = self.seq_view(seq);
         let nb = self.num_bones();
+        // (its IK locks: the extremities kept where the pose so far has them, whatever this sequence and its layers do to them)
+        let locks = self.add_sequence_locks(&sv, pose);
 
         let mut pose2 = Pose { pos: vec![[0.0; 3]; nb], quat: vec![[0.0, 0.0, 0.0, 1.0]; nb] };
         if sv.flags() & STUDIO_LOCAL != 0 {
             pose2 = self.init_pose();
         }
         if self.calc_pose_single(&mut pose2, seq, cycle, params, clock) {
-            self.add_local_layers(&mut pose2, seq, cycle, 1.0, params, clock);
+            self.add_local_layers(&mut pose2, seq, cycle, 1.0, params, clock, ik);
             self.slerp_bones(pose, &pose2, g, &sv, weight);
         }
-        self.add_sequence_layers(pose, seq, cycle, weight, params, clock);
+        self.add_ik_dependencies(ik, seq, cycle, params, weight, clock);
+        self.add_sequence_layers(pose, seq, cycle, weight, params, clock, ik);
+        self.solve_sequence_locks(pose, &locks);
     }
 
-    fn add_sequence_layers(&self, pose: &mut Pose, seq: usize, cycle: f32, weight: f32, params: &[f32], clock: f32) {
+    fn add_sequence_layers(&self, pose: &mut Pose, seq: usize, cycle: f32, weight: f32, params: &[f32], clock: f32, ik: &mut IkRules) {
         let (g, sv) = self.seq_view(seq);
         for i in 0..sv.num_autolayers() {
             let layer = sv.autolayer(i);
@@ -1167,12 +1175,12 @@ impl AnimSet {
             }
             let target = self.groups[g].master_seq.get(layer.seq as usize).copied();
             if let Some(t) = target {
-                self.accumulate_pose(pose, t as i32, layer_cycle, layer_weight, params, clock);
+                self.accumulate_pose(pose, t as i32, layer_cycle, layer_weight, params, clock, ik);
             }
         }
     }
 
-    fn add_local_layers(&self, pose: &mut Pose, seq: usize, cycle: f32, weight: f32, params: &[f32], clock: f32) {
+    fn add_local_layers(&self, pose: &mut Pose, seq: usize, cycle: f32, weight: f32, params: &[f32], clock: f32, ik: &mut IkRules) {
         let (g, sv) = self.seq_view(seq);
         if sv.flags() & STUDIO_LOCAL == 0 {
             return;
@@ -1207,7 +1215,7 @@ impl AnimSet {
                 layer_cycle = (cycle - layer.start) / (layer.end - layer.start);
             }
             if let Some(&t) = self.groups[g].master_seq.get(layer.seq as usize) {
-                self.accumulate_pose(pose, t as i32, layer_cycle, layer_weight, params, clock);
+                self.accumulate_pose(pose, t as i32, layer_cycle, layer_weight, params, clock, ik);
             }
         }
     }
@@ -1417,24 +1425,8 @@ impl AnimSet {
                 let w2 = weight * weight;
                 weight = 3.0 * w2 - 2.0 * w2 * weight;
             }
-            // CalcDecompressedAnimation: mstudiocompressedikerror_t, six scales then six value offsets
             let c = rel(hb, local_anim);
-            if c + 36 > d.len() { continue; }
-            let frame = i_frame - i_start;
-            let channel = |i: usize| -> (f32, f32) {
-                let scale = f32at(d, c + i * 4);
-                let off = i16at(d, c + 24 + i * 2);
-                extract_anim_value(d, (off > 0).then(|| c + off as usize), frame, scale)
-            };
-            let v: Vec<(f32, f32)> = (0..6).map(channel).collect();
-            let lerp = |a: f32, b: f32| if s > 0.0001 { a * (1.0 - s) + b * s } else { a };
-            let local_pos = [lerp(v[0].0, v[0].1), lerp(v[1].0, v[1].1), lerp(v[2].0, v[2].1)];
-            let q1 = angle_quaternion([v[3].0, v[4].0, v[5].0]);
-            let local_q = if s > 0.0001 && (v[3].0 != v[3].1 || v[4].0 != v[4].1 || v[5].0 != v[5].1) {
-                q_blend(q1, angle_quaternion([v[3].1, v[4].1, v[5].1]), s)
-            } else {
-                q1
-            };
+            let Some((local_pos, local_q)) = decompressed_error(d, c, i_frame - i_start, s) else { continue };
             let local = quat_pos_matrix(local_q, local_pos);
             let target = if new_parent >= 0 { mat_mul(&world_of(pose, new_parent as usize), &local) } else { local };
             // back solve: the bone's own transform under its real parent
@@ -1883,6 +1875,29 @@ fn calc_3way_blend(i0: i32, i1: i32, s0: f32, s1: f32, sv: &Seq) -> ([i32; 3], [
 // --- animation value decoding (ExtractAnimValue, CalcBoneQuaternion, CalcBonePosition) ---
 
 /// Returns the pair `(v1, v2)` of frame values, `v2` being the next frame's value for interpolation.
+/// `CalcDecompressedAnimation`: a `mstudiocompressedikerror_t` at `c` (six scales, then six value offsets: x y z and the angles) at
+/// `frame`, `s` of the way to the next.
+fn decompressed_error(d: &[u8], c: usize, frame: i32, s: f32) -> Option<(Vec3, Quat)> {
+    if c + 36 > d.len() {
+        return None;
+    }
+    let channel = |i: usize| -> (f32, f32) {
+        let scale = f32at(d, c + i * 4);
+        let off = i16at(d, c + 24 + i * 2);
+        extract_anim_value(d, (off > 0).then(|| c + off as usize), frame, scale)
+    };
+    let v: Vec<(f32, f32)> = (0..6).map(channel).collect();
+    let lerp = |a: f32, b: f32| if s > 0.0001 { a * (1.0 - s) + b * s } else { a };
+    let pos = [lerp(v[0].0, v[0].1), lerp(v[1].0, v[1].1), lerp(v[2].0, v[2].1)];
+    let q1 = angle_quaternion([v[3].0, v[4].0, v[5].0]);
+    let q = if s > 0.0001 && (v[3].0 != v[3].1 || v[4].0 != v[4].1 || v[5].0 != v[5].1) {
+        q_blend(q1, angle_quaternion([v[3].1, v[4].1, v[5].1]), s)
+    } else {
+        q1
+    };
+    Some((pos, q))
+}
+
 fn extract_anim_value(d: &[u8], start: Option<usize>, frame: i32, scale: f32) -> (f32, f32) {
     let Some(mut p) = start else { return (0.0, 0.0) };
     let valid = |p: usize| u8at(d, p) as i32;
@@ -2110,14 +2125,13 @@ impl AnimSet {
         let (_, sv) = self.seq_view(seq);
         let mut pos = Vec::with_capacity(frames * nb * 3);
         let mut quat = Vec::with_capacity(frames * nb * 4);
-        // the aim (body pitch and yaw) leans the body, and with it the feet would come off the floor: the game's foot IK keeps them where
-        // the movement alone has them, so with an aim set the feet are planted where they stand with the aim at its default
-        let pin = self.without_aim(params);
         let eval = |cycle: f32, params: &[f32]| match (&outside, base) {
             _ if gesture.is_some() => self.evaluate_layered(gesture.unwrap(), cycle, &[(seq, cycle, 1.0)], params),
             (Some(under), _) => {
                 let mut pose = under.clone();
-                self.accumulate_pose(&mut pose, seq as i32, cycle, 1.0, params, 0.0);
+                let mut ik = self.ik_rules();
+                self.accumulate_pose(&mut pose, seq as i32, cycle, 1.0, params, 0.0, &mut ik);
+                self.solve_ik(&mut pose, &ik);
                 pose
             }
             (None, Some(base)) => self.evaluate_layered(base, 0.0, &[(seq, cycle, 1.0)], params),
@@ -2125,10 +2139,7 @@ impl AnimSet {
         };
         for f in 0..frames {
             let cycle = if frames > 1 { f as f32 / (frames - 1) as f32 } else { 0.0 };
-            let mut pose = eval(cycle, params);
-            if let Some(pin) = &pin {
-                self.plant_feet(&mut pose, &eval(cycle, pin));
-            }
+            let pose = eval(cycle, params);
             for b in 0..nb {
                 pos.extend_from_slice(&pose.pos[b]);
                 quat.extend_from_slice(&pose.quat[b]);
@@ -2325,14 +2336,6 @@ fn world_transforms(parents: &[i32], pose: &Pose) -> World {
     (wp, wq)
 }
 
-/// Turns a bone by `delta` (a rotation in model space), keeping its position.
-fn turn_bone(pose: &mut Pose, parents: &[i32], bone: usize, delta: Quat) {
-    let w = world_transforms(parents, pose);
-    let new_world = q_mul(delta, w.1[bone]);
-    let p = parents[bone];
-    pose.quat[bone] = if p < 0 { new_world } else { q_mul(q_conj(w.1[p as usize]), new_world) };
-}
-
 fn v_add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
@@ -2367,22 +2370,485 @@ fn q_rotate(q: Quat, v: Vec3) -> Vec3 {
     let t = v_scale(v_cross(qv, v), 2.0);
     v_add(v_add(v, v_scale(t, q[3])), v_cross(qv, t))
 }
-/// The smallest rotation taking the direction `a` to the direction `b`.
-fn q_between(a: Vec3, b: Vec3) -> Quat {
-    let (la, lb) = (v_len(a), v_len(b));
-    if la < 1e-6 || lb < 1e-6 {
-        return [0.0, 0.0, 0.0, 1.0];
+// ---------------------------------------------------------------- IK (bone_setup.cpp: CIKContext)
+
+impl Seq<'_> {
+    /// `mstudioseqdesc_t::numikrules`: how many IK rules each of its animations has.
+    fn numikrules(&self) -> i32 {
+        i32at(self.d(), self.base + 144)
     }
-    let (a, b) = (v_scale(a, 1.0 / la), v_scale(b, 1.0 / lb));
-    let d = v_dot(a, b);
-    if d < -0.999999 {
-        // opposite: any axis perpendicular to a
-        let axis = if a[0].abs() < 0.9 { v_cross(a, [1.0, 0.0, 0.0]) } else { v_cross(a, [0.0, 1.0, 0.0]) };
-        let l = v_len(axis);
-        return [axis[0] / l, axis[1] / l, axis[2] / l, 0.0];
+
+    /// `mstudioseqdesc_t::pIKLock`: its locks (`mstudioiklock_t`, 32 bytes): the chain, how much of the position is kept and how much of
+    /// the bone's own local turn stays.
+    fn ik_locks(&self) -> Vec<(usize, f32, f32)> {
+        let d = self.d();
+        let (n, index) = (i32at(d, self.base + 164), i32at(d, self.base + 168));
+        (0..n.max(0) as usize)
+            .map(|i| {
+                let at = (self.base as i64 + index as i64) as usize + i * 32;
+                (i32at(d, at).max(0) as usize, f32at(d, at + 4), f32at(d, at + 8))
+            })
+            .collect()
     }
-    let c = v_cross(a, b);
-    let q = [c[0], c[1], c[2], 1.0 + d];
-    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-    [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
+}
+
+/// A lock of `CIKContext::AddSequenceLocks`: a chain's last bone, where it was (model space) before the sequence was added, and how
+/// much of that is kept.
+struct IkLock {
+    chain: usize,
+    pos_weight: f32,
+    local_q_weight: f32,
+    pos: Vec3,
+    q: Quat,
+}
+
+/// `Studio_IKRuleWeight` of an animation's own rule: its influence at `cycle` (SimpleSpline of the ramp), and the frame of its error
+/// data and how far it is to the next.
+fn ik_rule_weight_frame(r: [f32; 4], numframes: i32, i_start: i32, mut cycle: f32) -> (f32, i32, f32) {
+    let [start, peak, tail, end] = r;
+    if end > 1.0 && cycle < start {
+        cycle += 1.0;
+    }
+    let at = |c: f32| {
+        let f = (numframes - 1) as f32 * (c - start) + i_start as f32;
+        let i = f.floor();
+        (i as i32, f - i)
+    };
+    let (mut frame, mut fraq) = at(cycle);
+    let value;
+    if cycle < start {
+        return (0.0, i_start, 0.0);
+    } else if cycle < peak {
+        value = (cycle - start) / (peak - start);
+    } else if cycle < tail {
+        return (1.0, frame, fraq);
+    } else if cycle < end {
+        value = 1.0 - (cycle - tail) / (end - tail);
+    } else {
+        (frame, fraq) = at(end);
+        value = 0.0;
+    }
+    (3.0 * value * value - 2.0 * value * value * value, frame, fraq)
+}
+
+/// `Studio_IKRuleWeight` of a gathered rule (its ramp blended over the sequence's animations).
+fn ik_rule_weight(r: [f32; 4], mut cycle: f32) -> f32 {
+    let [start, peak, tail, end] = r;
+    if end > 1.0 && cycle < start {
+        cycle += 1.0;
+    }
+    let value = if cycle < start {
+        return 0.0;
+    } else if cycle < peak {
+        (cycle - start) / (peak - start)
+    } else if cycle < tail {
+        return 1.0;
+    } else if cycle < end {
+        1.0 - (cycle - tail) / (end - tail)
+    } else {
+        0.0
+    };
+    3.0 * value * value - 2.0 * value * value * value
+}
+
+/// Column `c` of a matrix (its axis `c`) and setting it.
+fn mat_col(m: &Mat, c: usize) -> Vec3 {
+    [m[c], m[4 + c], m[8 + c]]
+}
+fn set_mat_col(m: &mut Mat, c: usize, v: Vec3) {
+    m[c] = v[0];
+    m[4 + c] = v[1];
+    m[8 + c] = v[2];
+}
+fn v_normalized(v: Vec3) -> Vec3 {
+    let l = v_len(v);
+    if l > 0.0 { v_scale(v, 1.0 / l) } else { v }
+}
+
+/// `Studio_AlignIKMatrix`: the matrix turned so its X axis points along `to`, keeping its Z axis as near as it can.
+fn align_ik_matrix(m: &mut Mat, to: Vec3) {
+    let x = v_normalized(to);
+    set_mat_col(m, 0, x);
+    let y = v_normalized(v_cross(mat_col(m, 2), x));
+    set_mat_col(m, 1, y);
+    set_mat_col(m, 2, v_cross(x, y));
+}
+
+/// `CIKSolver::solve` (Ken Perlin's two-link solver): the knee `q` of links `a` and `b` from the root to `p`, bent toward `d`.
+fn ik_solve(a: f32, b: f32, p: Vec3, d: Vec3) -> Option<Vec3> {
+    // (in the frame whose x axis is P and whose y axis is toward D, the knee is at (d, e, 0))
+    let x = v_normalized(p);
+    let y = v_normalized(v_sub(d, v_scale(x, v_dot(d, x))));
+    let r = v_len(p);
+    let dd = (r + (a * a - b * b) / r) / 2.0;
+    let e = (a * a - dd * dd).sqrt();
+    (dd > r - b && dd < a).then_some(v_add(v_scale(x, dd), v_scale(y, e)))
+}
+
+const KNEEMAX_EPSILON: f32 = 0.9998;
+
+impl AnimSet {
+    /// The model's IK chains (`studiohdr_t::numikchains` at 284, `ikchainindex` at 288; `mstudioikchain_t` 16 bytes, `mstudioiklink_t` 28).
+    fn read_ik_chains(&self) -> Vec<IkChain> {
+        let Some(g) = self.groups.first() else { return Vec::new() };
+        let d = &g.data;
+        let (count, index) = (i32at(d, 284), i32at(d, 288));
+        if count <= 0 || count > 32 || index <= 0 {
+            return Vec::new();
+        }
+        let mut chains = Vec::new();
+        for c in 0..count as usize {
+            let b = index as usize + c * 16;
+            if b + 16 > d.len() || i32at(d, b + 8) != 3 {
+                return Vec::new(); // (the rules name chains by their place: all or none)
+            }
+            let links = rel(b, i32at(d, b + 12));
+            let bone = |k: usize| -> Option<usize> {
+                let local = i32at(d, links + k * 28);
+                let master = *g.master_bone.get(usize::try_from(local).ok()?)?;
+                usize::try_from(master).ok()
+            };
+            let (Some(a), Some(k), Some(f)) = (bone(0), bone(1), bone(2)) else { return Vec::new() };
+            chains.push(IkChain { links: [a, k, f], knee_dir: [f32at(d, links + 4), f32at(d, links + 8), f32at(d, links + 12)] });
+        }
+        chains
+    }
+
+    /// An empty set of rules for a pose of this model (none when it has no IK chains: nothing is gathered or solved).
+    fn ik_rules(&self) -> IkRules {
+        vec![Vec::new(); self.ik_chains.len()]
+    }
+
+    /// Where an animation's IK rule `i` is (`mstudioanimdesc_t::pIKRule`): in the model, or in its external animation block.
+    fn ik_rule_at(&self, a: &AnimDesc, i: usize) -> Option<usize> {
+        let d = a.d();
+        if i as i32 >= i32at(d, a.base + 60) {
+            return None;
+        }
+        let (index, block_index, block) = (i32at(d, a.base + 64), i32at(d, a.base + 68), i32at(d, a.base + 52));
+        let at = if index != 0 {
+            rel(a.base, index)
+        } else if block_index != 0 {
+            if block == 0 {
+                rel(a.base, block_index)
+            } else {
+                a.grp.ani_base + *a.grp.anim_blocks.get(usize::try_from(block).ok()?)? + usize::try_from(block_index).ok()?
+            }
+        } else {
+            return None;
+        };
+        let at = at + i * SIZEOF_IKRULE;
+        (at + SIZEOF_IKRULE <= d.len()).then_some(at)
+    }
+
+    /// `Studio_IKAnimationError`: the offset an animation's rule (at `r`) holds at `cycle` (its error data, uncompressed or compressed).
+    fn ik_animation_error(&self, a: &AnimDesc, r: usize, cycle: f32) -> Option<(Vec3, Quat)> {
+        let d = a.d();
+        let ramp = [f32at(d, r + 76), f32at(d, r + 80), f32at(d, r + 84), f32at(d, r + 88)];
+        let i_start = i32at(d, r + 68);
+        let (weight, frame, fraq) = ik_rule_weight_frame(ramp, a.numframes(), i_start, cycle);
+        if i32at(d, r + 4) != IK_GROUND && weight.clamp(0.0, 1.0) < 0.0001 {
+            return None;
+        }
+        let error = i32at(d, r + 72);
+        if error != 0 {
+            let e = rel(r, error) + (frame - i_start).max(0) as usize * 28;
+            if e + 56 > d.len() {
+                return None;
+            }
+            let read = |o: usize| ([f32at(d, o), f32at(d, o + 4), f32at(d, o + 8)], [f32at(d, o + 12), f32at(d, o + 16), f32at(d, o + 20), f32at(d, o + 24)]);
+            let (p0, q0) = read(e);
+            if fraq < 0.001 {
+                return Some((p0, q0));
+            }
+            let (p1, q1) = read(e + 28);
+            return Some(([p0[0] * (1.0 - fraq) + p1[0] * fraq, p0[1] * (1.0 - fraq) + p1[1] * fraq, p0[2] * (1.0 - fraq) + p1[2] * fraq], q_blend(q0, q1, fraq)));
+        }
+        let compressed = i32at(d, r + 60);
+        if compressed != 0 {
+            return decompressed_error(d, rel(r, compressed), frame - i_start, fraq);
+        }
+        None
+    }
+
+    /// `Studio_IKSequenceError`: rule `rule` of a sequence, blended over its animations (`anims`, with their weights) at `cycle`.
+    fn ik_sequence_error(&self, anims: &[(AnimDesc, f32)], rule: usize, cycle: f32) -> Option<(usize, IkRule)> {
+        // the overall influence
+        let mut ramp = [0.0f32; 4];
+        let mut prev: Option<f32> = None;
+        let mut rules = Vec::with_capacity(anims.len());
+        for (a, w) in anims {
+            let r = self.ik_rule_at(a, rule)?;
+            let d = a.d();
+            let own = [f32at(d, r + 76), f32at(d, r + 80), f32at(d, r + 84), f32at(d, r + 88)];
+            let mut dt = 0.0;
+            match prev {
+                Some(p) if own[0] - p > 0.5 => dt = -1.0,
+                Some(p) if own[0] - p < -0.5 => dt = 1.0,
+                Some(_) => {}
+                None => prev = Some(own[0]),
+            }
+            for k in 0..4 {
+                ramp[k] += (own[k] + dt) * w;
+            }
+            rules.push(r);
+        }
+        if ramp[0] > 1.0 {
+            ramp.iter_mut().for_each(|v| *v -= 1.0);
+        } else if ramp[0] < 0.0 {
+            ramp.iter_mut().for_each(|v| *v += 1.0);
+        }
+        let weight = ik_rule_weight(ramp, cycle);
+        // (a looping IK_GROUND rule gets a virtual section in the game; ground rules are not followed here)
+        if weight <= 0.001 {
+            return None;
+        }
+        // the target's offset
+        let (mut pos, mut q, mut total) = ([0.0f32; 3], [0.0f32; 4], 0.0f32);
+        let (mut chain, mut kind, mut bone, mut group) = (0i32, 0i32, -1i32, 0usize);
+        for ((a, w), &r) in anims.iter().zip(&rules) {
+            let d = a.d();
+            kind = i32at(d, r + 4);
+            chain = i32at(d, r + 8);
+            bone = i32at(d, r + 12);
+            group = a.group;
+            match kind {
+                IK_SELF | IK_WORLD | IK_GROUND | IK_ATTACHMENT => {
+                    if let Some((p1, q1)) = self.ik_animation_error(a, r, cycle) {
+                        for k in 0..3 {
+                            pos[k] += p1[k] * w;
+                        }
+                        // (QuaternionAccumulate)
+                        let q1 = q_align(q, q1);
+                        for k in 0..4 {
+                            q[k] += q1[k] * w;
+                        }
+                        total += w;
+                    }
+                }
+                _ => total += w,
+            }
+        }
+        if total <= 0.0001 {
+            return None;
+        }
+        if total < 0.999 {
+            pos = v_scale(pos, 1.0 / total);
+            q = q_scale(q, 1.0 / total);
+        }
+        if kind == IK_SELF && bone != -1 {
+            // (the rule's bone is its animation's: the model's own, through its file's bone map)
+            bone = *self.groups[group].master_bone.get(usize::try_from(bone).ok()?)?;
+            if bone < 0 {
+                return None;
+            }
+        }
+        q_normalize(&mut q);
+        Some((usize::try_from(chain).ok()?, IkRule { kind, bone, pos, q, weight, rule_weight: 0.0 }))
+    }
+
+    /// `CIKContext::AddDependencies`: the IK rules of a sequence playing at `cycle` with `weight`, added to the chains' (a rule at full
+    /// weight takes the place of those before it, and a full release only clears them).
+    fn add_ik_dependencies(&self, ik: &mut IkRules, seq: usize, mut cycle: f32, params: &[f32], weight: f32, clock: f32) {
+        if ik.is_empty() {
+            return;
+        }
+        let (_, sv) = self.seq_view(seq);
+        let count = sv.numikrules();
+        if count <= 0 {
+            return;
+        }
+        let weight = weight.clamp(0.0, 1.0);
+        let flags = sv.flags();
+        if flags & STUDIO_REALTIME != 0 {
+            cycle = self.clock_cycle(seq, params, clock);
+        } else if !(0.0..1.0).contains(&cycle) {
+            if flags & STUDIO_LOOPING != 0 {
+                cycle -= cycle.trunc();
+                if cycle < 0.0 {
+                    cycle += 1.0;
+                }
+            } else {
+                cycle = cycle.clamp(0.0, 0.9999);
+            }
+        }
+        let anims: Vec<(AnimDesc, f32)> = self.seq_anims(seq, params).into_iter().filter(|(_, w)| *w != 0.0).collect();
+        let Some((first, _)) = anims.first() else { return };
+        let first_count = i32at(first.d(), first.base + 60);
+        // (animations of one sequence with different rules: the game asserts and skips them)
+        if anims.iter().any(|(a, _)| i32at(a.d(), a.base + 60) != first_count) {
+            return;
+        }
+        for i in 0..count as usize {
+            let Some((chain, mut rule)) = self.ik_sequence_error(&anims, i, cycle) else { continue };
+            let Some(rules) = ik.get_mut(chain) else { continue };
+            rule.rule_weight = weight;
+            if rule.rule_weight * rule.weight > 0.999 && rule.kind != IK_UNLATCH {
+                rules.clear();
+                if rule.kind == IK_RELEASE {
+                    continue;
+                }
+            }
+            rules.push(rule);
+        }
+    }
+
+    /// `CIKContext::SolveDependencies` for the rules a pose's own animations carry (`IK_SELF`, `IK_RELEASE`): each chain's target, its
+    /// last bone moved there and the two bones above it bent to reach it (`Studio_SolveIK`), their local transforms solved back.
+    /// (Targets in the world, `IK_GROUND` / `IK_ATTACHMENT`, need the world around the model and are not followed; a sequence's locks are solved as it is added.)
+    fn solve_ik(&self, pose: &mut Pose, ik: &IkRules) {
+        if ik.iter().all(|r| r.is_empty()) {
+            return;
+        }
+        let parents = self.bone_parents();
+        let (wp, wq) = world_transforms(&parents, pose);
+        let mut world: Vec<Mat> = wp.iter().zip(&wq).map(|(p, q)| quat_pos_matrix(*q, *p)).collect();
+        let n = world.len();
+        // each chain's result: where its last bone goes, its turn and how much
+        let mut results: Vec<(Vec3, Quat, f32)> = self.ik_chains.iter().map(|c| (wp[c.links[2]], wq[c.links[2]], 0.0)).collect();
+        for (chain, rules) in ik.iter().enumerate() {
+            let Some(c) = self.ik_chains.get(chain) else { continue };
+            if c.links.iter().any(|&b| b >= n) {
+                continue;
+            }
+            for rule in rules {
+                let w = rule.weight * rule.rule_weight;
+                let target = match rule.kind {
+                    IK_SELF => {
+                        let local = quat_pos_matrix(rule.q, rule.pos);
+                        let at = if rule.bone >= 0 && (rule.bone as usize) < n { mat_mul(&world[rule.bone as usize], &local) } else { local };
+                        results[chain].2 = results[chain].2 * (1.0 - w) + w;
+                        at
+                    }
+                    // (back toward the pose's own place)
+                    IK_RELEASE => world[c.links[2]],
+                    _ => continue,
+                };
+                let (p2, q2) = ([target[3], target[7], target[11]], matrix_quat(&target));
+                let r = &mut results[chain];
+                r.0 = v_add(v_scale(r.0, 1.0 - w), v_scale(p2, w));
+                r.1 = q_slerp(r.1, q2, w);
+            }
+        }
+        for (chain, c) in self.ik_chains.iter().enumerate() {
+            let (target, q, weight) = results[chain];
+            if weight <= 0.0 || c.links.iter().any(|&b| b >= n) {
+                continue;
+            }
+            if !self.solve_chain(c, target, &mut world) {
+                continue;
+            }
+            let [thigh, knee, foot] = c.links;
+            let at = [world[foot][3], world[foot][7], world[foot][11]];
+            world[foot] = quat_pos_matrix(q, at);
+            // (SolveBone: each bone's transform under its parent, from the world's)
+            for b in [foot, knee, thigh] {
+                let local = match parents[b] {
+                    p if p >= 0 => mat_mul(&mat_invert(&world[p as usize]), &world[b]),
+                    _ => world[b],
+                };
+                pose.quat[b] = matrix_quat(&local);
+                pose.pos[b] = [local[3], local[7], local[11]];
+            }
+        }
+    }
+
+    /// `CIKContext::AddSequenceLocks`: where the last bone of each locked chain is in the pose so far (a lock keeps the feet planted while
+    /// the aim matrices and gestures bend the body over them).
+    fn add_sequence_locks(&self, sv: &Seq, pose: &Pose) -> Vec<IkLock> {
+        let locks = sv.ik_locks();
+        if locks.is_empty() || self.ik_chains.is_empty() {
+            return Vec::new();
+        }
+        let (wp, wq) = world_transforms(&self.bone_parents(), pose);
+        locks
+            .into_iter()
+            .filter_map(|(chain, pos_weight, local_q_weight)| {
+                let bone = self.ik_chains.get(chain)?.links[2];
+                Some(IkLock { chain, pos_weight, local_q_weight, pos: *wp.get(bone)?, q: *wq.get(bone)? })
+            })
+            .collect()
+    }
+
+    /// `CIKContext::SolveSequenceLocks` (`SolveLock`): each locked chain bent back so its last bone is where it was (as much as the lock
+    /// keeps), that bone turned as it was, and the chain's local transforms solved back.
+    fn solve_sequence_locks(&self, pose: &mut Pose, locks: &[IkLock]) {
+        if locks.is_empty() {
+            return;
+        }
+        let parents = self.bone_parents();
+        for lock in locks {
+            let c = &self.ik_chains[lock.chain];
+            let (wp, wq) = world_transforms(&parents, pose);
+            if c.links.iter().any(|&b| b >= wp.len()) {
+                continue;
+            }
+            let mut world: Vec<Mat> = wp.iter().zip(&wq).map(|(p, q)| quat_pos_matrix(*q, *p)).collect();
+            let [thigh, knee, foot] = c.links;
+            let target = v_add(v_scale(wp[foot], 1.0 - lock.pos_weight), v_scale(lock.pos, lock.pos_weight));
+            // (as the engine: the turn is put back whether or not the limb could be bent)
+            self.solve_chain(c, target, &mut world);
+            let at = [world[foot][3], world[foot][7], world[foot][11]];
+            world[foot] = quat_pos_matrix(lock.q, at);
+            let own = pose.quat[foot];
+            for b in [foot, knee, thigh] {
+                let local = match parents[b] {
+                    p if p >= 0 => mat_mul(&mat_invert(&world[p as usize]), &world[b]),
+                    _ => world[b],
+                };
+                pose.quat[b] = matrix_quat(&local);
+                pose.pos[b] = [local[3], local[7], local[11]];
+                if b == foot {
+                    pose.quat[b] = q_slerp(pose.quat[b], own, lock.local_q_weight);
+                }
+            }
+        }
+    }
+
+    /// `Studio_SolveIK`: the chain bent so its last bone is at `target` (the knee bending as the chain's knee direction says, else as
+    /// it is bent); false (nothing changed) when the limb is too straight to tell, or the target cannot be reached that way.
+    fn solve_chain(&self, c: &IkChain, target: Vec3, world: &mut [Mat]) -> bool {
+        let [thigh, knee, foot] = c.links;
+        let pos = |m: &Mat| [m[3], m[7], m[11]];
+        let (world_thigh, world_knee, world_foot) = (pos(&world[thigh]), pos(&world[knee]), pos(&world[foot]));
+        let knee_dir = if v_dot(c.knee_dir, c.knee_dir) > 0.0 {
+            let m = &world[thigh];
+            let k = c.knee_dir;
+            [m[0] * k[0] + m[1] * k[1] + m[2] * k[2], m[4] * k[0] + m[5] * k[1] + m[6] * k[2], m[8] * k[0] + m[9] * k[1] + m[10] * k[2]]
+        } else {
+            let l1 = v_len(v_sub(world_knee, world_thigh));
+            let l2 = v_len(v_sub(world_foot, world_knee));
+            let l3 = v_len(v_sub(world_foot, world_thigh));
+            if l3 > (l1 + l2) * KNEEMAX_EPSILON {
+                return false;
+            }
+            let half = v_scale(v_sub(world_foot, world_thigh), l1 / l3);
+            v_normalized(v_sub(v_sub(world_knee, world_thigh), half))
+        };
+        let mut ik_foot = v_sub(target, world_thigh);
+        let ik_knee = v_sub(world_knee, world_thigh);
+        let l1 = v_len(v_sub(world_knee, world_thigh));
+        let l2 = v_len(v_sub(world_foot, world_knee));
+        // (the knee's target pushed far out along its direction)
+        let d = (v_len(v_sub(target, world_thigh)) - l1.min(l2)).max(l1 + l2) * 100.0;
+        let ik_target_knee = v_add(ik_knee, v_scale(knee_dir, d));
+        if v_len(ik_foot) > (l1 + l2) * KNEEMAX_EPSILON {
+            ik_foot = v_scale(v_normalized(ik_foot), (l1 + l2) * KNEEMAX_EPSILON);
+        }
+        let min_dist = ((l1 - l2).abs() * 1.15).max(l1.min(l2) * 0.15);
+        if v_len(ik_foot) < min_dist {
+            ik_foot = v_scale(v_normalized(v_sub(world_foot, world_thigh)), min_dist);
+        }
+        let Some(new_knee) = ik_solve(l1, l2, ik_foot, ik_target_knee) else { return false };
+        align_ik_matrix(&mut world[thigh], new_knee);
+        align_ik_matrix(&mut world[knee], v_sub(ik_foot, new_knee));
+        let set_pos = |m: &mut Mat, p: Vec3| {
+            m[3] = p[0];
+            m[7] = p[1];
+            m[11] = p[2];
+        };
+        set_pos(&mut world[knee], v_add(new_knee, world_thigh));
+        set_pos(&mut world[foot], v_add(ik_foot, world_thigh));
+        true
+    }
 }

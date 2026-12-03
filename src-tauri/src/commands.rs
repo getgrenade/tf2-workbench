@@ -1580,22 +1580,19 @@ pub fn open_light_setups_folder(app: tauri::AppHandle) -> Result<String, String>
     Ok(dir.to_string_lossy().into_owned())
 }
 
-/// Evaluates poses live (for play mode): each request is `[sequence, cycle, layers, base layers, arm base]`, the layers being `[sequence, cycle, weight]`
-/// triples of additive sequences played over the first (the landing, an attack, a gesture), the first `base layers` of them belonging
-/// to the movement itself (the landing); with an `arm base` sequence (or -1) the left arm comes from the same layers played over that
+/// Evaluates poses live (for play mode): each request is `[sequence, cycle, layers, arm base]`, the layers being `[sequence, cycle, weight]`
+/// triples of additive sequences played over the first (the landing, an attack, a gesture); with an `arm base` sequence (or -1) the left arm comes from the same layers played over that
 /// sequence instead (the standing pose, for gestures made while crouching); the reply is, per request, the local bone positions (`bones * 3` f32)
 /// followed by the rotations (`bones * 4` f32, x y z w), all little endian. `params` are the encoded (0..1) pose parameters.
-/// With `pin_params` the feet are planted where they stand under those parameters (the movement without the aim): the legs bend
-/// to reach them like the game's foot IK, so aiming does not lift the character off the floor.
+/// (The feet stay planted under the aim by the sequences' own IK locks.)
 #[tauri::command]
 pub async fn eval_poses(
     state: State<'_, AppState>,
     path: String,
     requests: Vec<workbench_core::dispatch::PoseRequest>,
     params: Vec<f32>,
-    pin_params: Option<Vec<f32>>,
 ) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(workbench_core::dispatch::eval_poses(&state, &path, requests, &params, pin_params.as_deref())?))
+    Ok(tauri::ipc::Response::new(workbench_core::dispatch::eval_poses(&state, &path, requests, &params)?))
 }
 
 #[tauri::command]

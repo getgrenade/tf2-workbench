@@ -180,7 +180,6 @@ export interface TauntPlan {
 /** `v` moved toward `goal` by at most `step`. */
 const approach = (v: number, goal: number, step: number) => (v < goal ? Math.min(goal, v + step) : Math.max(goal, v - step));
 
-const FADE_TIME = 0.15;
 /** Seconds a taunt crossfades in from the pose the player was in, and out into play mode's again (studiomdl's default sequence fade, 0.2 s: the game's sequence transition). */
 const TAUNT_FADE = 0.2;
 const MOUSE_DEGREES_PER_PIXEL = 0.25;
@@ -216,7 +215,7 @@ export class PlayController {
   private readonly host: PlayHost;
   private readonly motion: Motion;
   private readonly keys = new Set<string>();
-  private readonly seqInfo = new Map<number, { frames: number; fps: number; name: string; groundSpeed: number }>();
+  private readonly seqInfo = new Map<number, { frames: number; fps: number; name: string; groundSpeed: number; fade: [number, number]; snap: boolean }>();
   private readonly seqNames = new Map<string, number>();
   /** The sequences by their authored activity (upper case, `ACT_MP_THROW`). */
   private readonly seqActs = new Map<string, number[]>();
@@ -290,8 +289,11 @@ export class PlayController {
   private healingCrouch=false;
   private signal: Gesture | null = null;
   private cur: Playing | null = null;
-  private prev: Playing | null = null;
-  private fade = 0;
+  /**
+   * The animations being faded out of, oldest first (CSequenceTransitioner's queue): each keeps playing for its fade-out time
+   * (the shorter of its own `fadeouttime` and the next one's `fadeintime`) and is laid over the current one at a weight that falls from 1 to 0.
+   */
+  private fading: { p: Playing; age: number; out: number }[] = [];
   private wasGround = true;
   /** The pose requests in flight (they overlap: waiting for each before the next skipped frames, the body moving on without its pose),
    * the newest one asked and the newest one shown (an older answer arriving late is dropped). */
@@ -317,7 +319,7 @@ export class PlayController {
     a.setTilt(0, 0);
     this.motion = newMotion(0, 0, a.yaw);
     for (const s of host.anim.info?.sequences ?? []) {
-      this.seqInfo.set(s.index, { frames: s.frames, fps: s.fps, name: s.name.toLowerCase(), groundSpeed: s.groundSpeed ?? 0 });
+      this.seqInfo.set(s.index, { frames: s.frames, fps: s.fps, name: s.name.toLowerCase(), groundSpeed: s.groundSpeed ?? 0, fade: s.fade ?? [0.2, 0.2], snap: s.snap ?? false });
       this.seqNames.set(s.name.toLowerCase(), s.index);
       if (s.activity) { const act = s.activity.toUpperCase(); this.seqActs.set(act, [...(this.seqActs.get(act) ?? []), s.index]); }
     }
@@ -428,7 +430,6 @@ export class PlayController {
     this.host.actor.liveSpeed = 0;
     this.host.actor.crouched = false;
     this.host.setHeldHidden?.(false);
-    this.host.actor.setHandLock(null);
     if (this.meal || this.taunting) this.host.onTauntCamera?.(false);
     this.meal = null;
     this.taunting = null;
@@ -669,9 +670,42 @@ export class PlayController {
     }
     const events=this.weapon.step(dt,attack);
     for (const event of events) this.weaponEvent(event);
-    this.host.onFiring?.((profile.charge ? this.weapon.chargeTime!==null : attack) && !this.weapon.phase && (this.weapon.hasAmmo || events.some(event=>event.type==="shot")));
+    const firing=(profile.charge ? this.weapon.chargeTime!==null : attack) && !this.weapon.phase && (this.weapon.hasAmmo || events.some(event=>event.type==="shot"));
+    this.host.onFiring?.(firing);
+    if (profile.weaponClass === "tf_weapon_flamethrower") this.flameBody(dt, firing); else this.flame = null;
     this.host.onAmmo?.(this.weapon.chargeTime!==null ? `Charge ${Math.min(100,Math.round(this.weapon.chargeTime/(profile.charge?.seconds ?? 1)*100))}%` : this.weapon.statusText);
     if (profile.continuous && (!attack || !this.weapon.hasAmmo) && this.fight?.looping) this.fight=null;
+  }
+
+  /** The flamethrower firing (see flameBody): the seconds since the press, and when its fire gesture starts (again). */
+  private flame: { t: number; next: number } | null = null;
+  /**
+   * The body of a firing flamethrower as the game plays it: the press plays the spool-up (ACT_MP_ATTACK_*_PREFIRE, held at its end: not
+   * killed for a flamethrower), 0.16 s on the fire gesture starts (ACT_MP_ATTACK_*_PRIMARYFIRE) and starts over every 1.4 s, before its
+   * end (its last frames settle the arm), and letting go plays the spool-down (ACT_MP_ATTACK_*_POSTFIRE). Each is chosen crouched or not
+   * as the player is when it starts. A compression blast takes the slot until the flamethrower can fire again.
+   */
+  private flameBody(dt: number, firing: boolean) {
+    if (performance.now() / 1000 < this.airblastReady) { this.flame = null; return; }
+    const crouched = this.motion.crouching;
+    if (!firing) {
+      if (!this.flame) return;
+      this.flame = null;
+      const seq = findMinigunTransition(this.seqNames, false, crouched);
+      this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0 };
+      return;
+    }
+    if (!this.flame) {
+      this.flame = { t: 0, next: 0.16 };
+      const seq = findMinigunTransition(this.seqNames, true, crouched);
+      this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0, hold: true };
+      return;
+    }
+    this.flame.t += dt;
+    if (this.flame.t < this.flame.next) return;
+    this.flame.next = this.flame.t + 1.4;
+    const seqs = findAction(this.seqNames, "attack", this.host.weaponSets(), crouched, !grounded(this.motion));
+    this.fight = seqs.length ? { seqs: [seqs[0]], at: 0, cycle: 0 } : null;
   }
 
   /** When the flamethrower can blast again (tf_weapon_flamethrower: one compression blast every 0.75 s). */
@@ -703,7 +737,8 @@ export class PlayController {
     if (event.type === "shot") {
       if (this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook") this.grappleShot = true;
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
-      if (!this.weapon?.profile.continuous || !this.fight?.looping) {
+      // (a flamethrower's body is its own: see flameBody)
+      if (this.weapon?.profile.weaponClass !== "tf_weapon_flamethrower" && (!this.weapon?.profile.continuous || !this.fight?.looping)) {
         this.animate("attack");
         if (this.weapon?.profile.continuous && this.fight) this.fight.looping=true;
       }
@@ -851,7 +886,8 @@ export class PlayController {
     this.host.onTauntPart?.(null);
     if (!this.meal) this.host.onTauntCamera?.(false);
     this.motion.vx = this.motion.vz = 0;
-    this.cur = this.prev = null; // (play mode poses from the stand again, not from before the taunt)
+    this.cur = null; // (play mode poses from the stand again, not from before the taunt)
+    this.fading = [];
     this.host.showTaunt?.(null, 0);
     if (over && this.host.heldSlot() === "taunt") {
       const slots = this.host.slots();
@@ -925,12 +961,6 @@ export class PlayController {
     this.useUp(profile, false);
   }
 
-  /** The Huntsman's bow is carried in the left hand by a bone of the right: it is kept in the hand through every blend of animations. */
-  private updateHandLock() {
-    const bow = this.weapon?.profile.weaponClass === "tf_weapon_compound_bow";
-    this.host.actor.setHandLock(bow ? { hand: "bip_hand_L", root: "weapon_bone", follow: ["weapon_bone", "weapon_bone_1", "weapon_bone_2"] } : null);
-  }
-
   /** A thrown weapon (jar, cleaver) is out of the hand from the moment it leaves until it is back (the effect bar is full again). */
   private thrownAt = -1;
   private updateHeldVisibility() {
@@ -1000,7 +1030,6 @@ export class PlayController {
     const still = !!this.meal || !!this.taunting;
     this.updateFiring(dt);
     this.updateHeldVisibility();
-    this.updateHandLock();
     const aiming = this.scoped || this.spin !== "idle" || this.weapon?.chargeTime!==null && this.weapon?.chargeTime!==undefined;
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
@@ -1170,8 +1199,9 @@ export class PlayController {
   /** Picks the movement animation for the state of the motion (the game's jump / land / crouch / run activities). */
   private chooseAnimation(run: number) {
     if (this.meal) {
-      if (this.cur?.loco !== "taunt") { this.prev = this.cur; this.fade = FADE_TIME; }
-      this.cur = { seq: this.meal.seq, cycle: Math.min(1, this.meal.t / this.meal.length), loco: "taunt" };
+      const next: Playing = { seq: this.meal.seq, cycle: Math.min(1, this.meal.t / this.meal.length), loco: "taunt" };
+      if (this.cur?.loco !== "taunt") this.transition(next.seq);
+      this.cur = next;
       return;
     }
     const m = this.motion;
@@ -1196,20 +1226,36 @@ export class PlayController {
     const seq = (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets());
     if (seq === null) return;
     if (this.cur && this.cur.loco === want && this.cur.seq === seq) return;
-    if (this.cur) {
-      this.prev = this.cur;
-      this.fade = FADE_TIME;
-    }
+    this.transition(seq);
     // ground animations carry their phase over to the next so a run does not restart its stride
     const keep = this.cur && (this.cur.loco === want || (GROUND_KINDS.has(this.cur.loco) && GROUND_KINDS.has(want))) ? this.cur.cycle : 0;
     this.cur = { seq, cycle: keep, loco: want };
+  }
+
+  /**
+   * The current animation starts fading out as `next` takes over (CSequenceTransitioner::CheckForSequenceChange): over the shorter of its
+   * fade-out and the next one's fade-in; a sequence that snaps in drops everything before it.
+   */
+  private transition(next: number) {
+    const cur = this.cur;
+    if (!cur) return;
+    const to = this.seqInfo.get(next);
+    if (to?.snap) { this.fading = []; return; }
+    const out = Math.min(this.seqInfo.get(cur.seq)?.fade[1] ?? 0.2, to?.fade[0] ?? 0.2);
+    if (out > 0) this.fading.push({ p: cur, age: 0, out });
+  }
+
+  /** How much of an animation being faded out is still laid over the current one (CAnimationLayer::GetFadeout: a spline from 1 to 0). */
+  private static fadeWeight(f: { age: number; out: number }): number {
+    const s = Math.min(1, 1 - f.age / f.out);
+    return s > 0 ? 3 * s * s - 2 * s * s * s : 0;
   }
 
   private advance(dt: number) {
     const m = this.motion;
     // a movement animation's 9-way blend carries the speed; its clock runs faster only past its own ground speed (the game's playback rate)
     const rate = (p: Playing) => (p.loco === "run" || p.loco === "crouch_walk" ? movementPlaybackRate(m, this.seqInfo.get(p.seq)?.groundSpeed ?? 0) : 1);
-    for (const p of [this.cur, this.prev]) {
+    for (const p of [this.cur, ...this.fading.map((f) => f.p)]) {
       if (!p) continue;
       const info = this.seqInfo.get(p.seq);
       if (!info) continue;
@@ -1231,14 +1277,12 @@ export class PlayController {
       }
     }
     if (this.meal && this.cur?.loco === "taunt") this.cur.cycle = Math.min(1, this.meal.t / this.meal.length);
-    if (this.fade > 0) {
-      this.fade -= dt;
-      if (this.fade <= 0) this.prev = null;
-    }
+    for (const f of this.fading) f.age += dt;
+    this.fading = this.fading.filter((f) => PlayController.fadeWeight(f) > 0);
   }
 
   /** The pose parameters (encoded 0..1) for this frame: the animation panel's values with the movement and aim on top. */
-  private params(run: number, level = false): number[] {
+  private params(run: number): number[] {
     const { info, encoded } = this.host.anim;
     const out = encoded.slice();
     const info2 = info?.poseParams ?? [];
@@ -1251,42 +1295,48 @@ export class PlayController {
     };
     set("move_x", moveX);
     set("move_y", moveY);
-    set("body_pitch", level ? 0 : Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
+    set("body_pitch", Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
     // the model's body_yaw turns the torso the other way round to the way the feet are measured against the aim
-    set("body_yaw", level ? 0 : -bodyYawDegrees(this.motion));
+    set("body_yaw", -bodyYawDegrees(this.motion));
     return out;
   }
 
   /**
-   * What to evaluate for a playing animation: the animation itself and the additive layers over it. The landing is an additive
-   * (delta) sequence, played over the standing pose and fading in and out instead of on its own (which would show the bind pose);
-   * attacks, reloads and gestures are additive too and lie over whatever the legs are doing.
+   * How a playing animation is evaluated: its sequence and the layers that belong to it. A taunt is authored to lie over the player's
+   * stand pose (its first and last frames hold nothing: alone they lay the body flat in the bind pose), and the game plays it as a layer
+   * over the weapon's stand animation, blending in and out by itself; the landing is an additive (delta) sequence, played over the
+   * standing pose and fading in and out instead of on its own (which would show the bind pose).
+   */
+  private movement(p: Playing): { seq: number; cycle: number; layers: [number, number, number][] } {
+    if (p.loco === "taunt" || (p.loco === "jumpland" && this.seqInfo.get(p.seq)?.name.startsWith("jumpland"))) {
+      const stand = findSequence(this.seqNames, "stand", this.host.weaponSets());
+      const weight = p.loco === "taunt" ? 1 : Math.max(0, Math.min(1, p.cycle / 0.12, (1 - p.cycle) / 0.3));
+      if (stand !== null) return { seq: stand, cycle: 0, layers: [[p.seq, p.cycle, weight]] };
+    }
+    return { seq: p.seq, cycle: p.cycle, layers: [] };
+  }
+
+  /**
+   * What to evaluate for the current animation, as C_BaseAnimating::StandardBlendingRules builds the pose: the animation, the ones being
+   * faded out of laid over it (the newest first, MaintainSequenceTransitions), then the attacks, reloads and gestures (additive, over
+   * whatever the legs are doing); the IK is solved once all are on.
    */
   private request(p: Playing): PoseRequest {
-    const layers: [number, number, number][] = [];
-    let seq = p.seq;
-    let cycle = p.cycle;
-    // A taunt is authored to lie over the player's stand pose (its first and last frames hold nothing: alone they lay the body flat in the bind pose), and the game
-    // plays it as a layer over the weapon's stand animation: so the stand pose is the base and the taunt the layer, which blends in and out by itself.
-    if (p.loco === "taunt") {
-      const stand = findSequence(this.seqNames, "stand", this.host.weaponSets());
-      if (stand !== null) return [stand, 0, [[p.seq, p.cycle, 1]], 0, -1];
+    const { seq, cycle, layers } = this.movement(p);
+    for (let i = this.fading.length - 1; i >= 0; i--) {
+      const f = this.fading[i];
+      const w = PlayController.fadeWeight(f);
+      const m = this.movement(f.p);
+      layers.push([m.seq, m.cycle, w], ...m.layers.map(([s, c, lw]): [number, number, number] => [s, c, lw * w]));
     }
-    if (p.loco === "jumpland" && this.seqInfo.get(p.seq)?.name.startsWith("jumpland")) {
-      const base = findSequence(this.seqNames, "stand", this.host.weaponSets());
-      if (base !== null) {
-        layers.push([p.seq, p.cycle, Math.max(0, Math.min(1, p.cycle / 0.12, (1 - p.cycle) / 0.3))]);
-        seq = base;
-        cycle = 0;
-      }
-    }
-    const base = layers.length; // the landing belongs to the movement: the feet are planted by the pose without what follows
+    // (a taunt is played alone: the gestures are the player's, not the taunt's)
+    if (p.loco === "taunt") return [seq, cycle, layers, -1];
     for (const g of [this.fight, this.signal]) if (g) layers.push([g.seqs[g.at], g.cycle, 1]);
     // A gesture's arm is authored over the standing pose: while crouching its arm is played over the standing pose and taken over,
     // so it points ahead instead of following the crouched shoulder down to the floor.
     let armBase = -1;
     if (this.signal && !this.fight && (p.loco === "crouch" || p.loco === "crouch_walk")) armBase = findSequence(this.seqNames, "stand", this.host.weaponSets()) ?? -1;
-    return [seq, cycle, layers, base, armBase];
+    return [seq, cycle, layers, armBase];
   }
 
   /**
@@ -1321,19 +1371,14 @@ export class PlayController {
     this.inFlight++;
     const ticket = ++this.poseAsked;
     try {
-      const cur = this.cur;
-      const prev = this.prev;
-      const fade = prev ? Math.max(this.fade, 0) / FADE_TIME : 0;
-      const requests: PoseRequest[] = [this.request(cur)];
-      if (prev && fade > 0) requests.push(this.request(prev));
-      const buf = await evalPoses(path, requests, this.params(run), this.params(run, true));
+      const requests: PoseRequest[] = [this.request(this.cur)];
+      const buf = await evalPoses(path, requests, this.params(run));
       if (!this.running || this.host.isDamaged?.() || this.taunting || ticket < this.poseShown) return;
       this.poseShown = ticket;
       const f = new Float32Array(buf);
       const nb = f.length / (7 * requests.length);
       const at = (i: number): RawPose => ({ pos: f.subarray(i * nb * 7, i * nb * 7 + nb * 3), quat: f.subarray(i * nb * 7 + nb * 3, (i + 1) * nb * 7) });
       let pose = at(0);
-      if (requests.length > 1) pose = blendPoses(at(1), at(0), 1 - fade, { pos: new Float32Array(nb * 3), quat: new Float32Array(nb * 4) });
       const out = this.tauntFade;
       if (out && out.left > 0 && out.pose.pos.length === pose.pos.length) pose = blendPoses(out.pose, pose, 1 - out.left / TAUNT_FADE, { pos: new Float32Array(nb * 3), quat: new Float32Array(nb * 4) });
       // kept to be shown with where the character was when it was asked for (see present)
