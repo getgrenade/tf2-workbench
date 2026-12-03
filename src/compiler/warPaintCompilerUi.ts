@@ -3,6 +3,10 @@
  * Import the ones made with other tools (rhgx's war paint viewer, mods), or make one from a paint of the game's: its look, with textures of
  * your own in place of its own. One made so can be compiled: a zip of its files where the game reads them.
  */
+import { orderWarPaints, type WarPaintChoice } from "../viewer/warPaintUi";
+import { addGrouped, createSortSelect } from "../viewer/browserView";
+/** A name to search: lowercase, accents and punctuation aside ("high rollers" finds "High Roller's"). */
+const plain = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 import { randomSeed } from "../viewer/warPaints";
 import type { TextureRole } from "../viewer/customWarPaints";
 
@@ -23,12 +27,15 @@ export interface WorkshopPaint {
   count: number;
 }
 
+/** A paint a war paint can be made from: its grade and collection (as the war paint list shows them), or imported. */
+export type BaseChoice = WarPaintChoice & { imported: boolean };
+
 export interface WarPaintCompilerHost {
   /** The selected character's held weapon, when it can be painted: its war paint key (`rocketlauncher`) and name. */
   weapon(): { key: string; name: string } | null;
   list(): Promise<WorkshopPaint[]>;
   /** The paints a war paint can be made from for a weapon: the game's, and the imported ones. */
-  bases(weapon: string): Promise<{ id: number; name: string; imported: boolean }[]>;
+  bases(weapon: string): Promise<BaseChoice[]>;
   textures(kit: number, weapon: string): Promise<{ path: string; role: TextureRole }[]>;
   /** Imports war paints from files (asking which); resolves with what came in, to say. */
   importFiles(): Promise<string | null>;
@@ -113,7 +120,9 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   let weaponList: { id: number; key: string; name: string; classes: string[] }[] = [];
   /** The weapons the paint being made is made for (null: any). */
   let draftWeapons: { base: number; keys: string[] } | null = null;
-  let bases: { id: number; name: string; imported: boolean }[] = [];
+  let bases: BaseChoice[] = [];
+  /** What the paints to make one from are searched for (their names, punctuation and accents aside). */
+  let baseSearch = "";
   let basesFor = "";
   let draft: Draft | null = null;
   let status = "";
@@ -198,13 +207,32 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const name = h("input", { className: "text", type: "text", value: d.name, placeholder: "its name", spellcheck: false, maxLength: 60 });
     name.oninput = () => { d.name = name.value; syncSave(); };
     const base = h("select", { disabled: d.kind === "import", title: "The paint whose look it has (its patterns, stickers and how they are laid out). Choosing another keeps your textures: each goes to the new paint's texture of the same kind (its first pattern to the other's first pattern)" });
-    base.append(h("option", { value: "", textContent: weapon ? "Choose a paint…" : "Hold a weapon that can be painted" }));
-    const game = h("optgroup", { label: "Team Fortress 2" }), imported = h("optgroup", { label: "Workshop" });
-    for (const b of bases) (b.imported ? imported : game).append(h("option", { value: String(b.id), textContent: b.name, selected: b.id === d.base }));
-    if (imported.children.length) base.append(imported);
-    base.append(game);
-    if (d.kind === "import") base.replaceChildren(h("option", { value: String(d.base ?? ""), textContent: "Imported: its own textures, with yours over them", selected: true }));
-    else if (d.folder && d.base !== null && !bases.some((b) => b.id === d.base)) base.append(h("option", { value: String(d.base), textContent: paints.find((p) => p.folder === d.folder)?.baseName ?? "(not made for the held weapon)", selected: true }));
+    /** The paints offered: the imported ones first, then the game's war paints in their grades' colours, in the order chosen, as searched. */
+    const fill = () => {
+      base.replaceChildren(h("option", { value: "", textContent: weapon ? "Choose a paint…" : "Hold a weapon that can be painted" }));
+      const words = plain(baseSearch).split(" ").filter(Boolean);
+      const shown = bases.filter((b) => b.id === d.base || words.every((w) => plain(`${b.name} ${b.collection?.name ?? ""}`).includes(w)));
+      const groups = orderWarPaints(shown.filter((b) => !b.imported), sort.order());
+      const imported = shown.filter((b) => b.imported).sort((a, b) => a.name.localeCompare(b.name));
+      if (imported.length) groups.unshift(["Workshop", imported]);
+      if (imported.length && groups.length === 2 && groups[1][0] === "") groups[1][0] = "Team Fortress 2";
+      addGrouped(base, groups.map(([group, list]) => [group, list.map((b) => {
+        const option = new Option(b.name, String(b.id), false, b.id === d.base);
+        if (b.grade) { option.style.color = b.grade.color; option.dataset.color = b.grade.color; }
+        option.title = [b.grade && `${b.grade.name} grade`, b.collection && `${b.collection.name} (${b.collection.update})`].filter(Boolean).join(" · ");
+        return option;
+      })]));
+      if (words.length && !shown.length) base.append(h("option", { value: "", textContent: "No paint has that name", disabled: true }));
+      if (d.kind === "import") base.replaceChildren(h("option", { value: String(d.base ?? ""), textContent: "Imported: its own textures, with yours over them", selected: true }));
+      else if (d.folder && d.base !== null && !bases.some((b) => b.id === d.base)) base.append(h("option", { value: String(d.base), textContent: paints.find((p) => p.folder === d.folder)?.baseName ?? "(not made for the held weapon)", selected: true }));
+      base.style.color = base.selectedOptions[0]?.dataset.color ?? "";
+    };
+    // its order (A–Z, newest, by update, by case, by grade: the war paint list's) and a search box
+    const sortHost = h("div", { className: "wpBaseSort" });
+    const sort = createSortSelect(sortHost, "warPaintBases", [["alpha", "A–Z"], ["newest", "Date added"], ["update", "Update added"], ["case", "Case"], ["grade", "Grade"]] as const, "alpha", fill);
+    const search = h("input", { className: "text", type: "search", value: baseSearch, placeholder: "Search paints", spellcheck: false, disabled: d.kind === "import" });
+    search.oninput = () => { baseSearch = search.value; fill(); };
+    fill();
     base.onchange = () => {
       const before = d.textures ?? [];
       d.base = base.value ? Number(base.value) : null;
@@ -311,6 +339,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     return h("div", { className: "cmpSection" },
       h("div", { className: "cmpHead", textContent: d.folder ? `Edit ${paints.find((p) => p.folder === d.folder)?.name ?? d.name}` : "New war paint" }),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Name" }), name),
+      d.kind === "import" ? null : h("div", { className: "cmpRow" }, h("label", { textContent: "Find" }), h("div", { className: "wpBaseFind" }, search, sortHost)),
       h("div", { className: "cmpRow" }, h("label", { textContent: d.kind === "import" ? "Paint" : "Made from" }), base),
       previewRow,
       h("div", { className: "cmpHead", textContent: "Textures" }),

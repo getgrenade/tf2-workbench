@@ -2063,7 +2063,11 @@ export function createViewTab(els: Els) {
     bases: async (weapon) => {
       const all = await warPaintDefs();
       // (the game's war paints, not its decorated weapons; and the imported ones)
-      return [...all.kits.values()].filter((k) => k.weapons[weapon] && k.id !== PREVIEW_KIT && all.custom?.get(k.id)?.kind !== "clone" && (k.tool || all.custom?.has(k.id))).map((k) => ({ id: k.id, name: k.name, imported: all.custom?.has(k.id) ?? false })).sort((a, b) => a.name.localeCompare(b.name));
+      const { paintkitGrades: grades, paintkitCollections: collections } = await loadItemDb();
+      return [...all.kits.values()].filter((k) => k.weapons[weapon] && k.id !== PREVIEW_KIT && all.custom?.get(k.id)?.kind !== "clone" && (k.tool || all.custom?.has(k.id))).map((k) => {
+        const imported = all.custom?.has(k.id) ?? false;
+        return { id: k.id, name: k.name, imported, grade: imported ? null : gradeOf(grades, k.id, weapon), collection: imported ? null : collectionOf(collections, k.id, weapon) };
+      }).sort((a, b) => a.name.localeCompare(b.name));
     },
     textures: async (kit, weapon) => paintOwnTextures(await warPaintDefs(), kit, weapon),
     carry: carrySwaps,
