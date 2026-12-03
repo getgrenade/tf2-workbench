@@ -46,6 +46,7 @@ const LUMP_PLANES: usize = 1;
 const LUMP_VISIBILITY: usize = 4;
 const LUMP_NODES: usize = 5;
 const LUMP_LEAFS: usize = 10;
+const LUMP_LEAFFACES: usize = 16;
 const LUMP_LEAF_BRUSHES: usize = 17;
 const LUMP_BRUSHES: usize = 18;
 const LUMP_BRUSH_SIDES: usize = 19;
@@ -119,7 +120,16 @@ pub struct MapMesh {
     pub tint: Option<[f32; 3]>,
     /// Part of a rotating brush (an index into [`Map::spins`]): it turns with it.
     pub spin: Option<usize>,
+    /// What of it the game draws from where: runs of `indices` (start, count) and the visibility group (an index into
+    /// [`Map::vis_groups`]: the clusters of the leaves they are in) of each; none when it is always drawn (a brush entity's, the 3D
+    /// skybox's). The indices are ordered by group.
+    pub vis_runs: Vec<[u32; 3]>,
+    /// While it is built: where each face's indices start and its group (ALWAYS, or BY_BOX: found from the box of its vertices).
+    marks: Vec<(u32, u32)>,
 }
+
+const ALWAYS: u32 = u32::MAX;
+const BY_BOX: u32 = u32::MAX - 1;
 
 /// A brush that turns for ever (`func_rotating`, started on): around `origin`, about `axis` (the map's axes), `speed` degrees a second.
 pub struct MapSpin {
@@ -395,6 +405,8 @@ pub struct Map {
     pub spins: Vec<MapSpin>,
     pub sprites: Vec<MapSprite>,
     pub beams: Vec<MapBeam>,
+    /// The clusters of each visibility group of the world's faces (see [`MapMesh::vis_runs`]).
+    pub vis_groups: Vec<Vec<u32>>,
 }
 
 /// What the light of a map is made of, to ask it where things stand: its BSP tree (which leaf a point is in), its brushes (whether a
@@ -698,6 +710,29 @@ impl MapLight {
             row: self.clusters.div_ceil(8),
             pvs: self.pvs.clone(),
         })
+    }
+
+    /// The clusters of the leaves a box reaches (as the engine finds the leaves of a displacement or an overlay: down the tree by its box).
+    pub fn clusters_in_box(&self, lo: [f32; 3], hi: [f32; 3]) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut stack = vec![self.head];
+        while let Some(node) = stack.pop() {
+            if out.len() > 65536 { break; }
+            if node < 0 {
+                if let Some(l) = self.leaves.get((-1 - node) as usize) { if l.cluster >= 0 { out.push(l.cluster as u32); } }
+                continue;
+            }
+            let Some(&(plane, children)) = self.nodes.get(node as usize) else { continue };
+            let Some(&(n, d)) = self.planes.get(plane) else { continue };
+            // the box's corner furthest along the normal and the one furthest against it
+            let far = dot(n, [if n[0] >= 0.0 { hi[0] } else { lo[0] }, if n[1] >= 0.0 { hi[1] } else { lo[1] }, if n[2] >= 0.0 { hi[2] } else { lo[2] }]) - d;
+            let near = dot(n, [if n[0] >= 0.0 { lo[0] } else { hi[0] }, if n[1] >= 0.0 { lo[1] } else { hi[1] }, if n[2] >= 0.0 { lo[2] } else { hi[2] }]) - d;
+            if far >= 0.0 { stack.push(children[0]); }
+            if near < 0.0 { stack.push(children[1]); }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The clusters of some leaves (a static prop's), each once.
@@ -1858,6 +1893,29 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         })
         .collect();
 
+    // the clusters each face of the world is in (the leaves that list it: LUMP_LEAFFACES; the game draws a face when one is visible)
+    let mut face_clusters: Vec<Vec<u32>> = vec![Vec::new(); faces.len()];
+    {
+        let leaf_faces = bsp.lump(LUMP_LEAFFACES);
+        let leaf_size = if u32_at(bsp.file, 4).unwrap_or(20) <= 19 { 56 } else { 32 };
+        for l in bsp.lump(LUMP_LEAFS).data.chunks_exact(leaf_size) {
+            let cluster = i16_at(l, 4).unwrap_or(-1);
+            if cluster < 0 { continue; }
+            let (first, n) = (u16_at(l, 20).unwrap_or(0) as usize, u16_at(l, 22).unwrap_or(0) as usize);
+            for k in first..first + n {
+                if let Some(f) = u16_at(&leaf_faces.data, k * 2).map(|f| f as usize).filter(|&f| f < faces.len()) {
+                    if !face_clusters[f].contains(&(cluster as u32)) { face_clusters[f].push(cluster as u32); }
+                }
+            }
+        }
+    }
+    let mut vis_groups: Vec<Vec<u32>> = Vec::new();
+    let mut group_of: HashMap<Vec<u32>, u32> = HashMap::new();
+    let mut intern = |mut c: Vec<u32>| -> u32 {
+        c.sort_unstable();
+        *group_of.entry(c.clone()).or_insert_with(|| { vis_groups.push(c); vis_groups.len() as u32 - 1 })
+    };
+    let face_group: Vec<u32> = face_clusters.into_iter().map(|c| if c.is_empty() { BY_BOX } else { intern(c) }).collect();
     // the faces of the shown models, by material
     let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>), MapMesh> = HashMap::new();
     // the displacements of the world, by face: the overlays on them follow their surface
@@ -1898,6 +1956,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 }
             };
             let mesh = by_material.entry((material.clone(), sky, door, tint, spin)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, ..Default::default() });
+            // (the world's faces by the leaves they are in; a brush entity's always: the game draws those by the entity's box)
+            mesh.marks.push((mesh.indices.len() as u32, if model == 0 && !sky && door.is_none() && spin.is_none() { face_group[i] } else { ALWAYS }));
             if !sky_face {
                 mesh.tex_size = Some([tw, th]);
             }
@@ -2061,6 +2121,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         }).collect();
         let uvs = [[u[0], v[0]], [u[0], v[1]], [u[1], v[1]], [u[1], v[0]]];
         let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, ..Default::default() });
+        mesh.marks.push((mesh.indices.len() as u32, if sky { ALWAYS } else { BY_BOX }));
         let ts = bu;
         let tt = bv.map(|c| -c);
         // wound to face along the normal
@@ -2173,6 +2234,37 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         }
     }
     let mut meshes: Vec<MapMesh> = by_material.into_values().filter(|m| !m.indices.is_empty()).collect();
+    // each mesh's triangles by visibility group: a face found by the box of its vertices (a displacement, which the leaves do not list;
+    // an overlay) gets the clusters of the leaves that box reaches
+    for m in &mut meshes {
+        let marks = std::mem::take(&mut m.marks);
+        if marks.iter().all(|&(_, g)| g == ALWAYS) { continue; }
+        let mut runs: Vec<(u32, u32, u32)> = Vec::new();
+        for (k, &(start, g)) in marks.iter().enumerate() {
+            let end = marks.get(k + 1).map_or(m.indices.len() as u32, |n| n.0);
+            if end <= start { continue; }
+            let g = if g == BY_BOX {
+                let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+                for &v in &m.indices[start as usize..end as usize] {
+                    for a in 0..3 { let x = m.positions[v as usize * 3 + a]; lo[a] = lo[a].min(x); hi[a] = hi[a].max(x); }
+                }
+                let c = light.clusters_in_box([lo[0] - 1.0, lo[1] - 1.0, lo[2] - 1.0], [hi[0] + 1.0, hi[1] + 1.0, hi[2] + 1.0]);
+                if c.is_empty() { ALWAYS } else { intern(c) }
+            } else { g };
+            runs.push((g, start, end));
+        }
+        runs.sort_by_key(|r| r.0);
+        let mut indices = Vec::with_capacity(m.indices.len());
+        for &(g, start, end) in &runs {
+            let at = indices.len() as u32;
+            indices.extend_from_slice(&m.indices[start as usize..end as usize]);
+            match m.vis_runs.last_mut() {
+                Some(last) if last[2] == g && last[0] + last[1] == at => last[1] += end - start,
+                _ => m.vis_runs.push([at, end - start, g]),
+            }
+        }
+        m.indices = indices;
+    }
     meshes.sort_by(|a, b| (a.sky, &a.material).cmp(&(b.sky, &b.material)));
     if bounds[0] > bounds[3] {
         bounds = [0.0; 6];
@@ -2193,7 +2285,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         let distance = control.and_then(|c| c.get("distance")).and_then(|d| d.trim().parse().ok()).filter(|d: &f32| *d > 0.0).unwrap_or(75.0);
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, spins, sprites, beams })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, spins, sprites, beams, vis_groups })
 }
 
 /// A displacement of the world: its flat quad (from the corner its grid starts at: the grid's y runs toward the second, x toward the

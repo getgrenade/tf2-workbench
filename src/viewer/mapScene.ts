@@ -60,7 +60,7 @@ type V3 = [number, number, number];
 
 interface MapJson {
   name: string;
-  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; texSize?: [number, number] | null }[];
+  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; texSize?: [number, number] | null; /** Offset in the blob of its runs of indices by visibility group (start, count, group: u32 each). */ visRuns?: number | null; visRunCount?: number }[];
   props: MapProp[];
   spawns: MapSpawn[];
   lightmap: { width: number; height: number; pages: number; offset: number; range: number; average: number };
@@ -92,7 +92,7 @@ interface MapJson {
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
   /** Its PVS (see MapVis in bsp.rs): offsets into the blob of the tree's planes (4 f32 each) and nodes (3 i32), the leaves' clusters (i32), the rows. */
-  vis?: { planes: number; planeCount: number; nodes: number; nodeCount: number; head: number; leaves: number; leafCount: number; clusters: number; row: number; pvs: number } | null;
+  vis?: { groups: number; groupStarts: number; groupClusters: number; planes: number; planeCount: number; nodes: number; nodeCount: number; head: number; leaves: number; leafCount: number; clusters: number; row: number; pvs: number } | null;
 }
 
 /**
@@ -842,9 +842,57 @@ export class MapScene {
   private propFade = true;
   setPropFade(on: boolean) { this.propFade = on; }
   /** The map's PVS (none: compiled without vvis, all of it drawn), and whether the props are drawn by it. */
-  private vis: { planes: Float32Array; nodes: Int32Array; head: number; leaves: Int32Array; row: number; pvs: Uint8Array } | null = null;
+  private vis: { planes: Float32Array; nodes: Int32Array; head: number; leaves: Int32Array; row: number; pvs: Uint8Array; groupStarts: Uint32Array; groupClusters?: Uint32Array } | null = null;
   private propVis = true;
   setPropVis(on: boolean) { this.propVis = on; }
+  /** Whether the world's brush faces are drawn by the PVS too (see updateWorldVis). */
+  private worldVis = true;
+  setWorldVis(on: boolean) { this.worldVis = on; }
+  /** The world's meshes drawn by the PVS: their drawn geometry and index buffer, all their indices, and their runs (start, count, group). */
+  private readonly visMeshes: { geo: THREE.BufferGeometry; index: THREE.BufferAttribute; full: Uint32Array; runs: Uint32Array }[] = [];
+  /** Which visibility groups the eye's cluster sees, and the cluster they were found for (-1: all of them; -2: not yet). */
+  private groupSeen = new Uint8Array(0);
+  private worldCluster = -2;
+
+  /**
+   * The world's faces as the game draws them (R_DrawWorldLists after Map_VisSetup): those in a leaf whose cluster the eye's cluster sees,
+   * each material's still in one draw. Done again only when the eye goes into another cluster: the index buffers are written then.
+   */
+  private updateWorldVis(cluster: number) {
+    const v = this.vis;
+    if (!v || !this.visMeshes.length) return;
+    if (!this.worldVis) cluster = -1;
+    if (cluster === this.worldCluster) return;
+    this.worldCluster = cluster;
+    const seen = this.groupSeen, starts = v.groupStarts, clusters = v.groupClusters!;
+    if (cluster >= 0) {
+      const row = cluster * v.row;
+      for (let g = 0; g < seen.length; g++) {
+        let s = 0;
+        for (let k = starts[g]; k < starts[g + 1]; k++) { const c = clusters[k]; if (v.pvs[row + (c >> 3)] & (1 << (c & 7))) { s = 1; break; } }
+        seen[g] = s;
+      }
+    }
+    for (const m of this.visMeshes) {
+      const out = m.index.array as Uint32Array, runs = m.runs;
+      let n = 0;
+      if (cluster < 0) { out.set(m.full); n = m.full.length; }
+      else for (let r = 0; r < runs.length; r += 3) {
+        const g = runs[r + 2];
+        if (g !== 0xffffffff && !seen[g]) continue;
+        const start = runs[r], count = runs[r + 1];
+        // (runs one after another in the whole list stay one copy)
+        let end = start + count;
+        while (r + 3 < runs.length && runs[r + 3] === end && (runs[r + 5] === 0xffffffff || seen[runs[r + 5]])) { end += runs[r + 4]; r += 3; }
+        out.set(m.full.subarray(start, end), n);
+        n += end - start;
+      }
+      m.index.clearUpdateRanges();
+      m.index.addUpdateRange(0, n);
+      m.index.needsUpdate = true;
+      m.geo.setDrawRange(0, n);
+    }
+  }
 
   /** The cluster a point (map units) is in (CM_PointLeafnum, then its leaf's cluster): -1 in a solid leaf or out of the map. */
   private clusterAt(p: THREE.Vector3): number {
@@ -871,7 +919,9 @@ export class MapScene {
     const fov = view.isPerspectiveCamera ? 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) * 4 / 3) : Math.PI / 2;
     const k = Math.min(1, fov / (Math.PI / 2)), k2 = k * k;
     // the clusters seen from the eye's (Map_VisSetup: from a solid leaf, or outside the map, all of it)
-    const cluster = this.propVis ? this.clusterAt(eye) : -1;
+    const here = this.propVis || this.worldVis ? this.clusterAt(eye) : -1;
+    this.updateWorldVis(here);
+    const cluster = this.propVis ? here : -1;
     const v = this.vis, row = cluster >= 0 && v ? cluster * v.row : -1;
     for (const f of this.fading) {
       let any = false, changed = false;
@@ -1024,7 +1074,10 @@ export class MapScene {
     if (json.vis) {
       const v = json.vis;
       this.vis = { planes: new Float32Array(buf.slice(blob + v.planes, blob + v.planes + v.planeCount * 16)), nodes: new Int32Array(buf.slice(blob + v.nodes, blob + v.nodes + v.nodeCount * 12)),
-        head: v.head, leaves: new Int32Array(buf.slice(blob + v.leaves, blob + v.leaves + v.leafCount * 4)), row: v.row, pvs: new Uint8Array(buf.slice(blob + v.pvs, blob + v.pvs + v.clusters * v.row)) };
+        head: v.head, leaves: new Int32Array(buf.slice(blob + v.leaves, blob + v.leaves + v.leafCount * 4)), row: v.row, pvs: new Uint8Array(buf.slice(blob + v.pvs, blob + v.pvs + v.clusters * v.row)),
+        groupStarts: new Uint32Array(buf.slice(blob + v.groupStarts, blob + v.groupStarts + (v.groups + 1) * 4)) };
+      this.vis.groupClusters = new Uint32Array(buf.slice(blob + v.groupClusters, blob + v.groupClusters + this.vis.groupStarts[v.groups] * 4));
+      this.groupSeen = new Uint8Array(v.groups);
     }
     this.fog = json.fog ?? null;
     this.mapFogs.fog = this.fog;
@@ -1080,7 +1133,21 @@ export class MapScene {
       geo.setIndex(new THREE.BufferAttribute(new Uint32Array(buf.slice(blob + m.index, blob + m.index + m.indexCount * 4)), 1));
       geo.computeBoundingSphere();
       this.geometries.push(geo);
-      const mesh = new THREE.Mesh(geo, this.material(m.material, "w"));
+      // the world's faces by the leaves they are in: drawn with indices of their own, of the runs the PVS shows (the whole geometry
+      // stays for what is solid)
+      let drawn: THREE.BufferGeometry = geo;
+      if (m.visRuns != null && m.visRunCount && this.vis) {
+        drawn = new THREE.BufferGeometry();
+        for (const [k, a] of Object.entries(geo.attributes)) drawn.setAttribute(k, a);
+        const full = geo.index!.array as Uint32Array;
+        const index = new THREE.BufferAttribute(full.slice(), 1);
+        index.setUsage(THREE.DynamicDrawUsage);
+        drawn.setIndex(index);
+        drawn.boundingSphere = geo.boundingSphere!.clone();
+        this.geometries.push(drawn);
+        this.visMeshes.push({ geo: drawn, index, full, runs: new Uint32Array(buf.slice(blob + m.visRuns, blob + m.visRuns + m.visRunCount * 12)) });
+      }
+      const mesh = new THREE.Mesh(drawn, this.material(m.material, "w"));
       MapScene.tint(mesh, m.tint);
       mesh.name = m.material;
       if (m.texSize) mesh.userData.texSize = m.texSize;

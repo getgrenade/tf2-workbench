@@ -4900,6 +4900,7 @@ export function createViewTab(els: Els) {
       map.setDoorMode(s.doors);
       map.setPropFade(s.propFade);
       map.setPropVis(s.propVis);
+      map.setWorldVis(s.worldVis);
     }
     // Pyroland: on a map the game supports, or forced on another
     if (map) learnPyrolandMaps();

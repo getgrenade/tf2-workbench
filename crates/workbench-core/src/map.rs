@@ -215,11 +215,17 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
             let blend = push_f32(&mut blob, &m.blend);
             let tangent_s = push_f32(&mut blob, &m.tangents_s);
             let tangent_t = push_f32(&mut blob, &m.tangents_t);
+            // (its runs of indices by visibility group: start, count, group, u32 each)
+            let vis_runs = (!m.vis_runs.is_empty()).then(|| {
+                let at = blob.len();
+                for r in &m.vis_runs { for x in r { blob.extend_from_slice(&x.to_le_bytes()); } }
+                at
+            });
             let index = blob.len();
             for i in &m.indices {
                 blob.extend_from_slice(&i.to_le_bytes());
             }
-            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "texSize": m.tex_size })
+            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "texSize": m.tex_size, "visRuns": vis_runs, "visRunCount": m.vis_runs.len() })
         })
         .collect();
     let lightmap = blob.len();
@@ -234,7 +240,14 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         for x in &v.leaf_clusters { blob.extend_from_slice(&x.to_le_bytes()); }
         let pvs = blob.len();
         blob.extend_from_slice(&v.pvs);
-        json!({ "planes": planes, "planeCount": v.planes.len() / 4, "nodes": nodes, "nodeCount": v.nodes.len() / 3, "head": v.head, "leaves": leaves, "leafCount": v.leaf_clusters.len(), "clusters": v.clusters, "row": v.row, "pvs": pvs })
+        // the visibility groups: where each one's clusters start (one more than there are groups), then the clusters (u32)
+        let group_starts = blob.len();
+        let mut at = 0u32;
+        for g in &map.vis_groups { blob.extend_from_slice(&at.to_le_bytes()); at += g.len() as u32; }
+        blob.extend_from_slice(&at.to_le_bytes());
+        let group_clusters = blob.len();
+        for g in &map.vis_groups { for c in g { blob.extend_from_slice(&c.to_le_bytes()); } }
+        json!({ "groups": map.vis_groups.len(), "groupStarts": group_starts, "groupClusters": group_clusters, "planes": planes, "planeCount": v.planes.len() / 4, "nodes": nodes, "nodeCount": v.nodes.len() / 3, "head": v.head, "leaves": leaves, "leafCount": v.leaf_clusters.len(), "clusters": v.clusters, "row": v.row, "pvs": pvs })
     });
     // the average light of the lit faces (linear), to set the exposure by, as the game's auto exposure does
     let page = (map.lightmap_width * map.lightmap_height * 4) as usize;
