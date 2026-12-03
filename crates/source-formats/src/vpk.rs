@@ -712,6 +712,36 @@ impl VpkSet {
         Some(info)
     }
 
+    /// Mounts the addon archives of a folder (`tf/custom`'s `<name>.vpk`, or a split one's `<name>_dir.vpk`, as the game reads them),
+    /// each under its name, found by itself: what they hold is listed and read like a loose addon's. An archive with no models or
+    /// materials, or one that cannot be read, is left out; the numbered parts of a split one are read through its `_dir`.
+    pub fn mount_custom_vpks(&self, dir: &Path) -> Vec<CustomInfo> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpk"))).collect();
+        paths.sort();
+        let mut added = Vec::new();
+        for path in paths {
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let lower = stem.to_ascii_lowercase();
+            // (a split archive's parts: `_000`, `_001`... are read through its `_dir`)
+            if lower.rsplit_once('_').is_some_and(|(_, n)| n.len() == 3 && n.chars().all(|c| c.is_ascii_digit())) { continue; }
+            let name = lower.strip_suffix("_dir").map(|_| stem[..stem.len() - 4].to_string()).unwrap_or(stem.clone());
+            let Ok(set) = Self::open_dirs(std::slice::from_ref(&path)) else { continue };
+            if !set.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/")) { continue; }
+            let set = Some(std::sync::Arc::new(set));
+            let root = std::fs::canonicalize(&path).unwrap_or(path.clone());
+            let mut mounts = self.custom.write().unwrap();
+            if let Some(m) = mounts.iter_mut().find(|m| m.root == root) { m.set = set; added.push(m.info()); continue; }
+            let mut unique = name.clone();
+            let mut n = 2;
+            while mounts.iter().any(|m| m.name == unique) { unique = format!("{name} {n}"); n += 1; }
+            let mount = CustomMount { name: unique, root, auto: true, files: HashMap::new(), set, game: false };
+            added.push(mount.info());
+            mounts.push(mount);
+        }
+        added
+    }
+
     /// Takes a mounted folder away (one that was found by itself stays).
     pub fn unmount_custom(&self, root: &Path) {
         let canonical = std::fs::canonicalize(root).unwrap_or(root.to_path_buf());

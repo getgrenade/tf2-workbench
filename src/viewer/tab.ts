@@ -33,7 +33,7 @@ import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { createWarPaintUi } from "./warPaintUi";
-import { maxHealth } from "../api";
+import { maxHealth, addCustomContent } from "../api";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
@@ -1838,6 +1838,8 @@ export function createViewTab(els: Els) {
       ballReadyAt: 0, ballTimer: 0 };
   })();
   let armsModels: string[] = [];
+  /** The Arms list's choices that are not a model: any model (typed), a model file of the user's. */
+  const ARMS_ANY = "\u0000any", ARMS_FILE = "\u0000file";
   let vmRowSync = () => {};
   /** The hands' animation state (the Animation panel's, in first person). */
   const vmAnim = newAnimState();
@@ -1870,7 +1872,8 @@ export function createViewTab(els: Els) {
   vmRow.hidden = true;
   vmRow.innerHTML = `<label class="inline-check"><input type="checkbox" data-vm="on" /> Hands</label>
 <label class="slider vmFov">FOV <output></output><input type="range" data-vm="fov" min="30" max="120" step="1" /></label>
-<label class="vmArms">Arms <select data-vm="arms"><option value="">Class default</option></select></label>`;
+<label class="vmArms">Arms <select data-vm="arms"><option value="">Class default</option></select></label>
+<label class="vmArmsAny" hidden>Model <input data-vm="armsAny" list="vmArmsAll" placeholder="Type a model's path…" spellcheck="false" /><datalist id="vmArmsAll"></datalist></label>`;
   els.anim.search.parentElement!.before(vmRow);
   {
     const on = vmRow.querySelector<HTMLInputElement>('[data-vm="on"]')!, fov = vmRow.querySelector<HTMLInputElement>('[data-vm="fov"]')!, arms = vmRow.querySelector<HTMLSelectElement>('[data-vm="arms"]')!;
@@ -1894,16 +1897,70 @@ export function createViewTab(els: Els) {
       };
       group("Arms", armsModels.filter((p) => /_arms\.mdl$/i.test(p)));
       group("Old viewmodels", armsModels.filter((p) => /\/v_models\//i.test(p)));
-      arms.value = vm.arms[cls] ?? "";
+      // (a model chosen another way: any model, or a file of the user's)
+      const own = vm.arms[cls];
+      if (own && !armsModels.includes(own)) group("Chosen", [own]);
+      const other = document.createElement("optgroup");
+      other.label = "Another model";
+      other.append(new Option("Any model…", ARMS_ANY), new Option("Model file…", ARMS_FILE));
+      arms.append(other);
+      arms.value = own ?? "";
+    };
+    const anyRow = vmRow.querySelector<HTMLLabelElement>(".vmArmsAny")!, anyInput = anyRow.querySelector<HTMLInputElement>("input")!, anyList = anyRow.querySelector<HTMLDataListElement>("datalist")!;
+    /** Every model there is (the game's and every mounted one's), for "Any model…". */
+    let allModels: string[] = [];
+    const useArms = (path: string) => {
+      const e = vmEntity();
+      if (!e) return;
+      vm.arms[gameClassOf(e.cls)] = path;
+      keepVm();
+      fill();
+      void refreshViewmodel(true);
     };
     arms.onfocus = () => {
       if (armsModels.length) return fill();
       void listModels().then((all) => { armsModels = all.map((m) => m.path).filter((p) => /_arms\.mdl$|\/v_models\//i.test(p)).sort(); fill(); }).catch(() => {});
     };
+    anyInput.onchange = () => {
+      const want = anyInput.value.trim().replace(/\\/g, "/").toLowerCase();
+      const path = allModels.find((p) => p.toLowerCase() === want || p.toLowerCase() === `models/${want}` || p.toLowerCase() === `${want}.mdl` || p.toLowerCase() === `models/${want}.mdl`);
+      if (!path) { anyInput.setCustomValidity("No model has that path"); anyInput.reportValidity(); return; }
+      anyInput.setCustomValidity("");
+      anyRow.hidden = true;
+      useArms(path);
+    };
     arms.onchange = () => {
       const e = vmEntity();
       if (!e) return;
       const cls = gameClassOf(e.cls);
+      // any model there is: typed with its path, suggested from the list of all of them
+      if (arms.value === ARMS_ANY) {
+        arms.value = vm.arms[cls] ?? "";
+        anyRow.hidden = false;
+        anyInput.value = "";
+        anyInput.focus();
+        if (!allModels.length) void listModels().then((all) => { allModels = all.map((m) => m.path).sort(); anyList.replaceChildren(...allModels.map((p) => new Option(p.replace(/^models\//, ""), p.replace(/^models\//, "")))); }).catch(() => {});
+        return;
+      }
+      // a model file of the user's: the folder it is in (the one holding its models folder) is mounted, as Props' Add folder does
+      if (arms.value === ARMS_FILE) {
+        arms.value = vm.arms[cls] ?? "";
+        void (async () => {
+          const picked = await open({ multiple: false, directory: false, filters: [{ name: "Model", extensions: ["mdl"] }] });
+          if (typeof picked !== "string") return;
+          const parts = picked.replace(/\\/g, "/").split("/");
+          const at = parts.map((p) => p.toLowerCase()).lastIndexOf("models");
+          if (at < 1) { window.alert("The model has to be inside a models folder (as an addon's are: <addon>/models/...), with its .vvd and .vtx files beside it."); return; }
+          try {
+            await addCustomContent(parts.slice(0, at).join("/"));
+            document.dispatchEvent(new CustomEvent("workbench:custom-content-changed", { detail: {} }));
+          } catch (error) { window.alert(`Could not use the model: ${error instanceof Error ? error.message : String(error)}`); return; }
+          armsModels = [];
+          allModels = [];
+          useArms(parts.slice(at).join("/").toLowerCase());
+        })();
+        return;
+      }
       if (arms.value) vm.arms[cls] = arms.value; else delete vm.arms[cls];
       keepVm();
       void refreshViewmodel(true);
