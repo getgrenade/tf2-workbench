@@ -1710,8 +1710,12 @@ export function createViewTab(els: Els) {
   async function warPaintCompositor(): Promise<WarPaintCompositor> {
     const defs = await warPaintDefs();
     warPaintComp ??= new WarPaintCompositor(ensureViewer().renderer, defs, async (path) => parseTextureFrames(await loadTextureFrames(path, 1))[0] ?? null, async (ref) => {
-      const at = ref.indexOf("/"), folder = ref.slice(0, at), name = ref.slice(at + 1);
-      try { return await decodeReplacement(await readWarpaintFile(folder, name, /\.vtf$/i.test(name)), name); } catch { return null; }
+      try {
+        // (a picture just picked, not kept yet: the war paint being edited, see previewWarPaint)
+        if (ref.startsWith("picked:")) { const path = ref.slice(7); return await decodeReplacement(await readTextureFile(path), path); }
+        const at = ref.indexOf("/"), folder = ref.slice(0, at), name = ref.slice(at + 1);
+        return await decodeReplacement(await readWarpaintFile(folder, name, /\.vtf$/i.test(name)), name);
+      } catch { return null; }
     });
     return warPaintComp;
   }
@@ -1814,8 +1818,60 @@ export function createViewTab(els: Els) {
       throw new Error(`Could not import the war paint: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  /** The paint kit of the war paint being edited in the compiler, shown on the held weapon as it changes (never saved with a scene). */
+  const PREVIEW_KIT = 4_100_000_000;
+  /** The weapon the preview is on, and the paint it had before. */
+  let previewOn: { e: Entity; weaponId: number; before: WarPaint | undefined } | null = null;
+  let previewToken = 0;
+  /** Gives the weapon the preview is on its paint back. */
+  function endWarPaintPreview() {
+    const on = previewOn;
+    previewOn = null;
+    if (!on) return;
+    if (on.before) (on.e.warPaints ??= new Map()).set(on.weaponId, on.before);
+    else on.e.warPaints?.delete(on.weaponId);
+    if (on.e.held?.id === on.weaponId) {
+      if (on.e.warPaintSkin) on.e.warPaintSkin = { ...on.e.warPaintSkin, key: "" };
+      void refreshWarPaint(on.e);
+    }
+  }
+  /**
+   * Shows the war paint being edited in the compiler on the selected character's held weapon, as it is now (its unsaved swaps too: a
+   * picture's path read as it is), or (null) puts back the paint the weapon had.
+   */
+  function previewWarPaint(state: Parameters<WarPaintCompilerHost["preview"]>[0]) {
+    const token = ++previewToken;
+    void (async () => {
+      const defs = await warPaintDefs();
+      const paints = await loadCustomPaints();
+      if (token !== previewToken) return;
+      const e = selected;
+      if (!state || !e?.held || !defs.kits.get(state.base)) { endWarPaintPreview(); return; }
+      if (previewOn && (previewOn.e !== e || previewOn.weaponId !== e.held.id)) endWarPaintPreview();
+      const base = defs.kits.get(state.base)!;
+      // its textures: an import's own (its package's) or what the paint it is made from paints with, then its kept ones, then the swaps
+      const baseMap = new Map(defs.textures?.get(state.base) ?? []);
+      const file = state.folder ? paints.find((p) => p.folder === state.folder)?.file : undefined;
+      const under = state.kind === "import" && file ? new Map(Object.entries(file.textures).map(([k, f]) => [k, `${state.folder}/${f}`])) : baseMap;
+      const map = new Map(under);
+      if (state.folder) for (const [k, f] of Object.entries(state.own)) map.set(k, `${state.folder}/${f}`);
+      for (const [k, f] of state.swaps) {
+        if (f) map.set(k, `picked:${f}`);
+        else if (under.has(k)) map.set(k, under.get(k)!);
+        else map.delete(k);
+      }
+      defs.kits.set(PREVIEW_KIT, { ...base, id: PREVIEW_KIT, name: `${base.name} (editing)` });
+      (defs.textures ??= new Map()).set(PREVIEW_KIT, map);
+      previewOn ??= { e, weaponId: e.held.id, before: e.warPaints?.get(e.held.id) };
+      const before = previewOn.before;
+      (e.warPaints ??= new Map()).set(e.held.id, { kit: PREVIEW_KIT, wear: state.wear, seed: before?.seed ?? "0" });
+      if (e.warPaintSkin) e.warPaintSkin = { ...e.warPaintSkin, key: "" };
+      void refreshWarPaint(e);
+    })();
+  }
   /** Puts a war paint on the selected character's held weapon (its wear and seed as they were). */
   function equipWarPaint(kit: number) {
+    endWarPaintPreview();
     const e = selected;
     if (!e?.held) return;
     const was = e.warPaints?.get(e.held.id);
@@ -1927,7 +1983,7 @@ export function createViewTab(els: Els) {
     },
     bases: async (weapon) => {
       const all = await warPaintDefs();
-      return [...all.kits.values()].filter((k) => k.weapons[weapon] && all.custom?.get(k.id)?.kind !== "clone").map((k) => ({ id: k.id, name: k.name, imported: all.custom?.has(k.id) ?? false })).sort((a, b) => a.name.localeCompare(b.name));
+      return [...all.kits.values()].filter((k) => k.weapons[weapon] && k.id !== PREVIEW_KIT && all.custom?.get(k.id)?.kind !== "clone").map((k) => ({ id: k.id, name: k.name, imported: all.custom?.has(k.id) ?? false })).sort((a, b) => a.name.localeCompare(b.name));
     },
     textures: async (kit, weapon) => paintTextures(await warPaintDefs(), kit, weapon),
     importFiles: importWarPaints,
@@ -1948,6 +2004,7 @@ export function createViewTab(els: Els) {
     },
     compile: compileWarPaint,
     reveal: (path) => void revealFile(path),
+    preview: previewWarPaint,
     thumbnail: async (src) => {
       let img: { width: number; height: number; rgba: Uint8Array } | null = null;
       const own = async (folder: string, file: string) => decodeReplacement(await readWarpaintFile(folder, file, /\.vtf$/i.test(file)), file);
@@ -2017,7 +2074,7 @@ export function createViewTab(els: Els) {
     kits: async (weapon) => {
       const { paintkitGrades: grades, paintkitCollections: collections } = await loadItemDb();
       const defs = await warPaintDefs();
-      return [...defs.kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: defs.custom?.has(k.id) ? null : gradeOf(grades, k.id, weapon), collection: defs.custom?.has(k.id) ? null : collectionOf(collections, k.id, weapon), custom: defs.custom?.get(k.id)?.kind })).sort((a, b) => a.name.localeCompare(b.name));
+      return [...defs.kits.values()].filter((k) => k.weapons[weapon] && k.id !== PREVIEW_KIT).map((k) => ({ id: k.id, name: k.name, grade: defs.custom?.has(k.id) ? null : gradeOf(grades, k.id, weapon), collection: defs.custom?.has(k.id) ? null : collectionOf(collections, k.id, weapon), custom: defs.custom?.get(k.id)?.kind })).sort((a, b) => a.name.localeCompare(b.name));
     },
     set: (paint) => {
       const e = selected;
@@ -10940,7 +10997,11 @@ export function createViewTab(els: Els) {
         held: e.held?.id ?? null,
         ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
-        ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].map(([id, p]) => [id, { ...p }])) } : {}),
+        // (a weapon showing the compiler's preview is kept with the paint it had)
+        ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].flatMap(([id, p]) => {
+          const kept = p.kit === PREVIEW_KIT ? (previewOn?.e === e && previewOn.weaponId === id ? previewOn.before : undefined) : p;
+          return kept ? [[id, { ...kept }]] : [];
+        })) } : {}),
         ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
