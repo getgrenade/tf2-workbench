@@ -109,7 +109,8 @@ header { display: flex; gap: 6px; align-items: center; height: 30px; padding: 0 
 header .headerInfo { min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--ui-fs-small); }
 header .stat { color: var(--dim); }
 header .stat b { color: var(--fg); font-weight: 600; }
-button { height: var(--ui-h); display: inline-flex; align-items: center; justify-content: center; background: var(--ui-input); color: var(--fg); border: 1px solid var(--line); border-radius: var(--ui-radius); padding: 0 10px; font: inherit; cursor: pointer; }
+/* (a button is one line high: its label never wraps out of it; a row too narrow for its buttons wraps them, see the rows) */
+button { height: var(--ui-h); display: inline-flex; align-items: center; justify-content: center; background: var(--ui-input); color: var(--fg); border: 1px solid var(--line); border-radius: var(--ui-radius); padding: 0 10px; font: inherit; cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--ui-line-strong); background: var(--ui-hover); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: none; box-shadow: var(--ui-focus); }
 pre { background: var(--panel); padding: 10px; border-radius: var(--ui-radius); overflow: auto; font: 12px Consolas, monospace; }
@@ -1813,7 +1814,7 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpPreviewRow { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .wpPreviewRow select { min-width: 0; }
 .wpPreviewRow { flex-wrap: wrap; }
-.wpPreviewControls { display: flex; gap: 4px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+.wpPreviewControls { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
 .wpTeams { display: flex; }
 .wpTeam { padding: 0 8px; }
 .wpTeams .wpTeam:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -1826,7 +1827,7 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpSectionHead .cmpHead { margin-top: 0; }
 /* the War Paint being made or edited: a box of its own under them */
 .cmpWarPaint > .cmpSection { border: 1px solid var(--ui-line); border-radius: var(--ui-radius-l); padding: 6px 8px 8px; background: var(--ui-raised); }
-.wpButtons { display: flex; justify-content: flex-end; gap: 4px; }
+.wpButtons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .wpButtons button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 /* the Weapons panel's Festivized switch, under the slot buttons */
 #weaponFestive { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; cursor: pointer; }
