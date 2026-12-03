@@ -41,6 +41,11 @@ export interface PaintKit {
   weapons: Record<string, [itemDef: number, vars: Assignment[]]>;
   /** Whether it looks different for each team. */
   team: boolean;
+  /**
+   * A war paint (it has a paintkit_tool: it comes as a War Paint item to paint weapons with), not a decorated weapon of a collection (a
+   * skin only one weapon item has, such as the Night Owl Sniper Rifle).
+   */
+  tool?: boolean;
 }
 
 export interface PaintKitItemDef {
@@ -221,7 +226,9 @@ export function parsePaintKits(
     if (!name) continue;
     const weapons: PaintKit["weapons"] = {};
     const listed: (number | Uint8Array)[] = [];
+    let tool = false;
     for (const [f, , v] of F) {
+      if (f === 6) tool = true;
       if (f === 5) { listed.push(v); continue; }
       const key = f >= 6 ? PAINTKIT_WEAPON_FIELDS[f - 6] : undefined;
       if (!key || key === "paintkit_tool" || weapons[key]) continue;
@@ -229,7 +236,7 @@ export function parsePaintKits(
       weapons[key] = [Number(one(fields(bytes(one(X, 1))), 1) ?? 0), data ? assignments(all(fields(data), 4)) : []];
     }
     const op = one<Uint8Array>(F, 3);
-    kits.set(h.id, { id: h.id, name, vars: h.vars, op: op ? Number(one(fields(op), 1) ?? 0) : null, weapons, team: !!one(F, 4) });
+    kits.set(h.id, { id: h.id, name, vars: h.vars, op: op ? Number(one(fields(op), 1) ?? 0) : null, weapons, team: !!one(F, 4), tool });
     if (listed.length) fromItems.set(h.id, listed);
   }
   // the collections' paint kits list their weapons as items ("item", field 5), each a paint kit item definition whose item is the weapon

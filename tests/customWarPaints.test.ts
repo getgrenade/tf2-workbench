@@ -160,3 +160,10 @@ test("a swapped sticker shines by its own alpha: its spec map is the sticker's f
     { "patterns/stickers/a": "tex/1.tga", "patterns/camo/x": "tex/2.png", "patterns/stickers/a_spec": "tex/1.tga#alpha" });
   assert.deepEqual(withStickerShine({ "patterns/camo/x": "tex/2.png", "patterns/stickers/a_spec": "tex/1.tga#alpha" }, textures), { "patterns/camo/x": "tex/2.png" });
 });
+
+test("war paints are told from decorated weapons: the ones with a paintkit_tool (TF2_TF_DIR)", (t) => {
+  if (!have()) return t.skip("no TF2_TF_DIR");
+  const { defs } = load();
+  assert.equal([...defs.kits.values()].find((k) => k.name === "Night Owl")?.tool, false);
+  assert.ok([...defs.kits.values()].some((k) => /Mk\.II$/.test(k.name) && k.tool));
+});
