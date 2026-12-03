@@ -783,8 +783,8 @@ fn is_held_weapon(item: &Item) -> bool {
     let has = |needle: &str| item.model.iter().chain(item.per_class.values()).any(|m| m.to_ascii_lowercase().contains(needle));
     match item.slot.as_str() {
         "primary" | "secondary" | "melee" => has("weapons/c_models/"),
-        // the action items that are held: the Grappling Hook
-        "action" => item.item_class == "tf_weapon_grapplinghook" && has("weapons/c_models/"),
+        // the action items that are held: the Grappling Hook, the PASS Time JACK
+        "action" => (item.item_class == "tf_weapon_grapplinghook" && has("weapons/c_models/")) || (item.item_class == "tf_weapon_passtime_gun" && has("passtime/")),
         "pda" | "pda2" | "building" => has("weapons/c_models/") || has("weapons/w_models/"),
         _ => false,
     }
@@ -1036,6 +1036,14 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
                 continue;
             }
             let mut item = build_item(id, &resolved, names);
+            // the PASS Time JACK: held as the game holds it (the "passtime gun", given with the ball), listed among the action items; its
+            // inventory picture is the game's placeholder (a wrench), so it has the program's own of the ball
+            if item.item_class == "tf_weapon_passtime_gun" {
+                item.slot = "action".to_string();
+                item.image = Some("builtin:passtime_jack".to_string());
+                // (its name is not in the game's English text)
+                if item.display_name.starts_with("TF_") || item.display_name.starts_with('#') { item.display_name = "PASS Time JACK".to_string(); }
+            }
             item.prefabs = get_str(own, "prefab").map(|p| p.split_whitespace().map(str::to_ascii_lowercase).collect()).unwrap_or_default();
             let wearable = item.item_class.starts_with("tf_wearable") && !item.item_class.contains("_vm");
             let cosmetic_slot = matches!(item.slot.as_str(), "head" | "misc");

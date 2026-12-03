@@ -904,7 +904,8 @@ export class Actor {
         this.classGroup.add(mesh);
       }
     }
-    this.classGroup.visible = this.shownRegions.size > 0;
+    // (and not seen from its own eyes: a class changed while the view is in them keeps the body out of the way)
+    this.classGroup.visible = this.shownRegions.size > 0 && !this.firstPersonHidden;
     this.updateFlexes();
     this.updateEyes();
     if (anyCondition(this.conditions)) this.applyConditions();
@@ -1992,7 +1993,7 @@ export class Actor {
     // (seen from its own eyes the body and what it wears are not drawn, but its weapon's effects are: the muzzle flash, the flames,
     // the smoke; they hang under the model's group. A taunt's invisibility hides it all.)
     if (this.modelGroup) this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
-    for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden;
+    for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden && (g !== this.classGroup || this.shownRegions.size > 0);
     if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver;
     this.changed = true;
   }
