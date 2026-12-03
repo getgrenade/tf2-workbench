@@ -239,7 +239,7 @@ app.innerHTML = `
         <div id="weaponSlots" class="slotBtns"><button data-slot="taunt" title="Taunts with a prop; picking one plays the taunt">Taunt</button><button data-slot="primary" class="on">Primary</button><button data-slot="secondary">Secondary</button><button data-slot="melee">Melee</button><button data-slot="pda" title="PDAs, sappers, toolbox, disguise kit">PDA</button><button data-slot="action" title="Canteens, Secret Diary, ConTracker, Duck Badge, Grappling Hook, PASS Time JACK">Utility</button></div>
         <div id="weaponPop" class="paintMenu weaponPop" hidden>
           <div class="paintTitle" id="weaponPopTitle"></div>
-          <div class="weaponPopSection" id="warPaintSection"><div class="weaponPopHead">War paint</div><div id="warPaint" hidden></div></div>
+          <div class="weaponPopSection" id="warPaintSection"><div class="weaponPopHead">War Paint</div><div id="warPaint" hidden></div></div>
           <div class="weaponPopSection" id="weaponKillstreak" title="The held weapon's killstreak: a Specialized Killstreak's sheen, and a Professional Killstreak's eye effect in the sheen's colour">
             <div class="weaponPopHead">Killstreak</div>
             <div class="killstreakRow">

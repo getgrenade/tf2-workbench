@@ -158,7 +158,7 @@ export function createCompilerUi(host: CompilerHost) {
     return h("div", { className: "cmpTabs cmpMode", role: "tablist" },
       make("cosmetic", "Cosmetic", "An item for a character: hats, glasses, shirts"),
       propsAvailable ? make("prop", "Prop", "A model for a map: a crate, a barrel, a lamp") : null,
-      warPaintUi ? make("warpaint", "War paint", "War paints of your own: imported from other tools, or made from one of the game's with your own textures") : null);
+      warPaintUi ? make("warpaint", "War Paint", "War Paints of your own: imported from other tools, or made from one of the game's with your own textures") : null);
   }
   function setMode(next: Mode) {
     if (next === mode) return;

@@ -50,7 +50,7 @@ export interface WarPaintCompilerHost {
   /** The weapons war paints are made for (one item of each, with the classes that hold it). */
   weapons(): Promise<{ id: number; key: string; name: string; classes: string[] }[]>;
   /** Gives the selected character that weapon to hold (switching to a class that holds it when its own can't). */
-  previewOn(id: number): Promise<void>;
+  previewOn(id: number, gameClass?: string): Promise<void>;
   /** The weapons a paint is made for (their war paint keys). */
   kitWeapons(kit: number): Promise<string[]>;
   /** A class's icon (its scoreboard icon's URL), or "" when it has not been read. */
@@ -194,13 +194,13 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
         h("div", { className: "wpRowText" }, h("span", { className: "wpRowName", textContent: p.name }), h("span", { className: "dim", textContent: sub })),
         equip, edit, remove);
     });
-    const importBtn = h("button", { textContent: "Import…", title: "War paints made with other tools: a .zip or .vpk (rhgx's war paint viewer exports these), their definition .json files, a proto_defs.vpd; or textures for the paint on the held weapon", disabled: busy });
+    const importBtn = h("button", { textContent: "Import…", title: "War Paints made with other tools: a .zip or .vpk (rhgx's War Paint viewer exports these), their definition .json files, a proto_defs.vpd; or textures for the paint on the held weapon", disabled: busy });
     importBtn.onclick = () => void run(async () => { const said = await host.importFiles(); await reload(); if (said) say(said); });
-    const newBtn = h("button", { className: "primary", textContent: "New war paint", title: "A war paint of your own: a paint of the game's, with textures of your own", disabled: busy || !weapon });
+    const newBtn = h("button", { className: "primary", textContent: "New War Paint", title: "A War Paint of your own: a paint of the game's, with textures of your own", disabled: busy || !weapon });
     newBtn.onclick = () => startDraft();
     return h("div", { className: "cmpSection" },
-      h("div", { className: "cmpHead", textContent: "Your war paints" }),
-      h("div", { className: "dim hint", textContent: "They are at the top of the war paint list (Workshop) when you paint a weapon. A zip compiled here can be imported again to edit it." }),
+      h("div", { className: "cmpHead", textContent: "Your War Paints" }),
+      h("div", { className: "dim hint", textContent: "They are at the top of the War Paint list (Workshop) when you paint a weapon. A zip compiled here can be imported again to edit it." }),
       rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet: import one, or make one." }),
       h("div", { className: "row2 wpButtons" }, importBtn, newBtn));
   }
@@ -239,7 +239,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     base.onchange = () => {
       const before = d.textures ?? [];
       d.base = base.value ? Number(base.value) : null;
-      if (!d.name.trim() && d.base !== null) d.name = `${bases.find((b) => b.id === d.base)?.name ?? "War paint"} (mine)`;
+      if (!d.name.trim() && d.base !== null) d.name = `${bases.find((b) => b.id === d.base)?.name ?? "War Paint"} (mine)`;
       if (d.base === null || !weapon) { d.textures = null; render(); return; }
       const next = d.base;
       void host.textures(next, weapon.key).then((t) => {
@@ -284,7 +284,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     if (d.textures && !d.textures.length) rows.push(h("div", { className: "dim hint", textContent: "This paint uses no textures on the held weapon." }));
     const saved = paints.find((p) => p.folder === d.folder);
     const unsaved = !d.folder || d.swaps.size > 0 || d.name.trim() !== (saved?.name ?? "") || (d.kind === "clone" && d.base !== (saved?.base ?? null)) || JSON.stringify(d.own) !== JSON.stringify(saved?.textures ?? {});
-    const saveBtn = h("button", { className: "primary", textContent: d.folder ? "Save" : "Add to your war paints", disabled: busy });
+    const saveBtn = h("button", { className: "primary", textContent: d.folder ? "Save" : "Add to your War Paints", disabled: busy });
     const syncSave = () => { saveBtn.disabled = busy || !d.name.trim() || d.base === null; };
     syncSave();
     saveBtn.onclick = () => void run(async () => {
@@ -328,7 +328,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const mode = h("select", { title: "What the zip does in the game" });
     mode.append(
       h("option", { value: "replace", textContent: "Replace the paint it is made from", selected: compileMode === "replace" }),
-      h("option", { value: "new", textContent: "A war paint of its own (needs a plugin)", selected: compileMode === "new", disabled: !!baseImported }));
+      h("option", { value: "new", textContent: "A War Paint of its own (needs a plugin)", selected: compileMode === "new", disabled: !!baseImported }));
     mode.onchange = () => { compileMode = mode.value as "replace" | "new"; render(); };
     const compileBtn = h("button", { textContent: "Compile…", title: unsaved ? "Save it first" : "Write a zip of its files where the game reads them", disabled: busy || unsaved || !d.folder });
     compileBtn.onclick = () => void run(async () => {
@@ -338,9 +338,9 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const reveal = lastBuilt && host.reveal ? h("button", { textContent: "Show the zip", onclick: () => host.reveal!(lastBuilt) }) : null;
     const modeHint = compileMode === "replace"
       ? "Its textures at the paths of the paint it is made from: in the game that paint looks like this one (offline, and on servers that allow custom files). Nothing else is needed."
-      : "Its textures under paths of their own, the game's war paint definitions with it added (a new war paint), and its name. The game reads those only with the custom_items_games plugin and -insecure; no item owns the paint, so the tf2warpaints server plugin gives it for testing.";
+      : "Its textures under paths of their own, the game's War Paint definitions with it added (a new War Paint), and its name. The game reads those only with the custom_items_games plugin and -insecure; no item owns the paint, so the tf2warpaints server plugin gives it for testing.";
     return h("div", { className: "cmpSection" },
-      h("div", { className: "cmpHead", textContent: d.folder ? `Edit ${paints.find((p) => p.folder === d.folder)?.name ?? d.name}` : "New war paint" }),
+      h("div", { className: "cmpHead", textContent: d.folder ? `Edit ${paints.find((p) => p.folder === d.folder)?.name ?? d.name}` : "New War Paint" }),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Name" }), name),
       d.kind === "import" ? null : h("div", { className: "cmpRow" }, h("label", { textContent: "Find" }), h("div", { className: "wpBaseFind" }, search, sortHost)),
       h("div", { className: "cmpRow" }, h("label", { textContent: d.kind === "import" ? "Paint" : "Made from" }), base),
@@ -352,7 +352,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       compileable ? h("div", { className: "cmpRow" }, h("label", { textContent: "As" }), mode) : null,
       compileable ? h("div", { className: "dim hint", textContent: modeHint }) : null,
       compileable ? h("div", { className: "row2 wpButtons" }, reveal, compileBtn) : null,
-      compileable ? null : h("div", { className: "dim hint", textContent: "An imported war paint is used as it came; your textures are kept over its own. To compile one, make a new war paint from it." }));
+      compileable ? null : h("div", { className: "dim hint", textContent: "An imported War Paint is used as it came; your textures are kept over its own. To compile one, make a new War Paint from it." }));
   }
 
   /** "Preview on": the weapon the character holds (switching to it, and to a class that holds it, when another is picked). */
@@ -365,26 +365,22 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       void host.kitWeapons(base).then((keys) => { if (draftWeapons?.base === base) { draftWeapons.keys = keys; render(); } });
     }
     const made = d?.base !== null && d && draftWeapons?.base === d.base && draftWeapons.keys.length ? new Set(draftWeapons.keys) : null;
-    // a menu of the weapons by class, as the war paint list is by its groups: each class's own under it (with its icon), then the ones
-    // several classes hold, then the ones every class does
+    // a menu of the weapons by class, as the war paint list is by its groups: under each class (with its icon), every weapon it holds
+    // (a weapon several classes hold is under each of them)
     const CLASS_ORDER = ["scout", "soldier", "pyro", "demoman", "heavy", "engineer", "medic", "sniper", "spy"];
-    const title = (c: string) => (c === "demoman" ? "Demoman" : c === "heavy" ? "Heavy" : c[0].toUpperCase() + c.slice(1));
+    const title = (c: string) => c[0].toUpperCase() + c.slice(1);
     const entry = (w: (typeof weaponList)[number]): MenuItem => {
       const fits = !made || made.has(w.key);
-      return { label: w.name, hint: fits ? (w.classes.length > 1 && w.classes.length < 9 ? w.classes.map(title).join(", ") : undefined) : "not made for it", disabled: !fits, checked: weapon?.key === w.key, run: () => void host.previewOn(w.id) };
+      return { label: w.name, hint: fits ? undefined : "not made for it", disabled: !fits, checked: weapon?.key === w.key, run: () => void host.previewOn(w.id) };
     };
     const groups: MenuItem[] = [];
     for (const c of CLASS_ORDER) {
-      const own = weaponList.filter((w) => w.classes.length === 1 && w.classes[0] === c);
-      if (own.length) groups.push({ label: title(c), image: host.classIcon(c) || undefined, icon: host.classIcon(c) ? undefined : "userRound", hint: String(own.length), children: own.map(entry) });
+      const own = weaponList.filter((w) => w.classes.includes(c));
+      if (own.length) groups.push({ label: title(c), image: host.classIcon(c) || undefined, icon: host.classIcon(c) ? undefined : "userRound", hint: String(own.length), children: own.map((w) => ({ ...entry(w), run: () => void host.previewOn(w.id, c) })) });
     }
-    const multi = weaponList.filter((w) => w.classes.length > 1 && w.classes.length < CLASS_ORDER.length);
-    const all = weaponList.filter((w) => w.classes.length >= CLASS_ORDER.length);
-    if (multi.length) groups.push({ label: "Multi-class", icon: "users", hint: String(multi.length), separator: true, children: multi.map(entry) });
-    if (all.length) groups.push({ label: "All classes", icon: "users", hint: String(all.length), separator: !multi.length, children: all.map(entry) });
     const held = weaponList.find((w) => w.key === weapon?.key);
     const heldClass = held?.classes.length === 1 ? held.classes[0] : null;
-    const button = h("button", { className: "wpWeaponPick", type: "button", title: "The weapon to see the war paint on: picking one takes it out (on a class that holds it, switching class when the character's own can't)" });
+    const button = h("button", { className: "wpWeaponPick", type: "button", title: "The weapon to see the War Paint on: picking one takes it out (on a class that holds it, switching class when the character's own can't)" });
     if (heldClass && host.classIcon(heldClass)) button.append(h("img", { src: host.classIcon(heldClass), alt: "", draggable: false }));
     button.append(h("span", { textContent: weapon?.name ?? "Choose a weapon…" }), h("span", { className: "wpCaret", textContent: "▾" }));
     button.onclick = () => openMenu(button, groups);
@@ -396,7 +392,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const weapon = host.weapon();
     const parts: (HTMLElement | null)[] = [
       previewOnRow(),
-      weapon ? null : h("div", { className: "dim hint", textContent: "Pick a weapon to make, preview and equip war paints on." }),
+      weapon ? null : h("div", { className: "dim hint", textContent: "Pick a weapon to make, preview and equip War Paints on." }),
       draft ? editorView(draft) : listView(),
       status ? h("div", { className: "cmpStatus" + (statusError ? " err" : ""), textContent: status }) : null,
       draft ? listView() : null,

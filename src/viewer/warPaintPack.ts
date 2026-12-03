@@ -125,7 +125,7 @@ export const slugOf = (name: string) => name.toLowerCase().normalize("NFKD").rep
 
 /** The README that goes with a compiled war paint: what is in it and where it goes. */
 export function packReadme(o: { name: string; base: string; mode: "replace" | "new"; slug: string; textures: string[]; kit?: number }): string {
-  const lines = [o.name, "=".repeat(o.name.length), "", `A war paint made from ${o.base} in TF2 Workbench.`, ""];
+  const lines = [o.name, "=".repeat(o.name.length), "", `A War Paint made from ${o.base} in TF2 Workbench.`, ""];
   lines.push("INSTALL", "-------", `Put the ${o.slug} folder into Team Fortress 2/tf/custom/.`, "");
   if (o.mode === "replace") {
     lines.push(`It paints ${o.base} with these textures in place of its own, wherever the game lets custom files load (offline, and servers`);
@@ -135,9 +135,9 @@ export function packReadme(o: { name: string; base: string; mode: "replace" | "n
     lines.push("This pack has a changed scripts/protodefs/proto_defs.vpd, which TF2 refuses unless its check is bypassed:");
     lines.push("1. Install custom_items_games: https://github.com/ficool2/custom_items_games/releases/latest");
     lines.push("2. Add -insecure to TF2's launch options.");
-    lines.push(`The paint is war paint ${o.kit}. No item owns it: the tf2warpaints server plugin (https://github.com/Mince1844/tf2warpaints)`);
+    lines.push(`The paint is War Paint ${o.kit}. No item owns it: the tf2warpaints server plugin (https://github.com/Mince1844/tf2warpaints)`);
     lines.push("gives it to players for testing.", "");
-    lines.push("It also replaces resource/tf_proto_obj_defs_english.txt (the war paints' names, with this one's added): take it out after");
+    lines.push("It also replaces resource/tf_proto_obj_defs_english.txt (the War Paints' names, with this one's added): take it out after");
     lines.push("a game update that changes that file, and compile the paint again.", "");
   }
   lines.push("CONTENTS", "--------", ...o.textures.map((t) => `materials/${t}.vtf`));

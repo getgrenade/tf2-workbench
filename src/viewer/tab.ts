@@ -1688,7 +1688,7 @@ export function createViewTab(els: Els) {
           const file = JSON.parse(await text(folder, "paint.json")) as CustomPaintFile;
           const defs = file.kind === "import" ? (JSON.parse(await text(folder, "defs.json")) as CustomDefinition[]) : [];
           out.push({ folder, file, defs });
-        } catch (err) { console.warn(`custom war paint ${folder}:`, err); }
+        } catch (err) { console.warn(`custom War Paint ${folder}:`, err); }
       }
       return out;
     })();
@@ -1752,7 +1752,7 @@ export function createViewTab(els: Els) {
    * held weapon), or null when nothing was picked.
    */
   async function importWarPaints(): Promise<string | null> {
-    const picked = await open({ multiple: true, directory: false, title: "Import war paints", filters: [{ name: "War paint", extensions: ["zip", "vpk", "json", "vpd", "vtf", "png", "jpg", "jpeg", "tga", "txt"] }] });
+    const picked = await open({ multiple: true, directory: false, title: "Import War Paints", filters: [{ name: "War Paint", extensions: ["zip", "vpk", "json", "vpd", "vtf", "png", "jpg", "jpeg", "tga", "txt"] }] });
     const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
     if (!paths.length) return null;
     const folder = newPaintFolder();
@@ -1794,15 +1794,15 @@ export function createViewTab(els: Els) {
         const all = await warPaintDefs();
         const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
         const mine = [...(all.custom ?? [])].filter(([, c]) => c.folder === folder).map(([id]) => id);
-        const message = `Imported ${mine.length} war paint${mine.length === 1 ? "" : "s"}${Object.keys(textures).length ? ` with ${Object.keys(textures).length} texture${Object.keys(textures).length === 1 ? "" : "s"}` : ""}.`;
+        const message = `Imported ${mine.length} War Paint${mine.length === 1 ? "" : "s"}${Object.keys(textures).length ? ` with ${Object.keys(textures).length} texture${Object.keys(textures).length === 1 ? "" : "s"}` : ""}.`;
         const fits = mine.find((id) => weapon && all.kits.get(id)?.weapons[weapon]);
         if (fits !== undefined) equipWarPaint(fits);
         return weapon && fits === undefined ? `${message} None of them is made for the held weapon.` : fits !== undefined ? `${message} ${all.kits.get(fits)?.name} is on the held weapon.` : message;
       }
       // textures alone: the paint chosen now, with them in place of its own (by path, else by file name)
       const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
-      if (!Object.keys(textures).length) throw new Error("no war paint definitions or textures were found in what was picked");
-      if (!weapon) throw new Error("these files have textures but no paint definitions: hold a weapon that can be painted, with the war paint they are made for, then import them again");
+      if (!Object.keys(textures).length) throw new Error("no War Paint definitions or textures were found in what was picked");
+      if (!weapon) throw new Error("these files have textures but no paint definitions: hold a weapon that can be painted, with the War Paint they are made for, then import them again");
       const all = await warPaintDefs();
       // (the paint chosen now; else the one the war paint viewer's README says it was built from)
       let base = selected?.held ? selected.warPaints?.get(selected.held.id)?.kit : undefined;
@@ -1813,7 +1813,7 @@ export function createViewTab(els: Els) {
           if (kit) { base = kit.id; break; }
         }
       }
-      if (base === undefined) throw new Error("these files have textures but no paint definitions: choose the war paint they are made for first, then import them again");
+      if (base === undefined) throw new Error("these files have textures but no paint definitions: choose the War Paint they are made for first, then import them again");
       const uses = paintTextures(all, base, weapon).map((t) => t.path);
       const swaps: Record<string, string> = {};
       for (const [key, file] of Object.entries(textures)) {
@@ -1822,14 +1822,14 @@ export function createViewTab(els: Els) {
         if (at) swaps[at] = file;
       }
       if (!Object.keys(swaps).length) throw new Error(`none of these textures is one ${all.kits.get(base)?.name ?? "the chosen paint"} paints with (by path or file name)`);
-      await writeJson(folder, "paint.json", { version: 1, name: `${all.kits.get(base)?.name ?? "War paint"} (${stem})`, kind: "clone", created: Date.now(), base, textures: swaps } satisfies CustomPaintFile);
+      await writeJson(folder, "paint.json", { version: 1, name: `${all.kits.get(base)?.name ?? "War Paint"} (${stem})`, kind: "clone", created: Date.now(), base, textures: swaps } satisfies CustomPaintFile);
       await customPaintsChanged();
       const made = [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0];
       if (made !== undefined) equipWarPaint(made);
-      return `Made a war paint from ${all.kits.get(base)?.name ?? "the paint"} with ${Object.keys(swaps).length} of its textures swapped; it is on the held weapon.`;
+      return `Made a War Paint from ${all.kits.get(base)?.name ?? "the paint"} with ${Object.keys(swaps).length} of its textures swapped; it is on the held weapon.`;
     } catch (err) {
       await removeWarpaint(folder).catch(() => {});
-      throw new Error(`Could not import the war paint: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`Could not import the War Paint: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   /** The paint kit of the war paint being edited in the compiler, shown on the held weapon as it changes (never saved with a scene). */
@@ -1902,13 +1902,16 @@ export function createViewTab(els: Els) {
     return [...one].map(([key, w]) => ({ id: w.id, key, name: w.displayName, classes: CLASSES.map(([, , c]) => c).filter((c) => itemUsableBy(w, c)) })).sort((a, b) => a.name.localeCompare(b.name));
   }
   /** Gives the selected character a weapon to hold: as its class when it can, else as the first class that can (switching class). */
-  async function holdForPreview(id: number) {
+  async function holdForPreview(id: number, gameClass?: string) {
     const e = selected;
     if (!e || isBuildingCls(e.cls)) return;
     const item = (await loadItemDb()).weapons.find((w) => w.id === id);
-    if (!item || e.held?.id === id) return;
-    if (itemUsableBy(item, gameClassOf(e.cls))) { weapons.load(item); weaponPicked(item, true); return; }
-    const next = CLASSES.find(([, , c]) => itemUsableBy(item, c));
+    if (!item) return;
+    // (as the class it was picked under; else the character's own when it can hold it, else the first that can)
+    const own = gameClassOf(e.cls);
+    const want = gameClass ?? (itemUsableBy(item, own) ? own : undefined);
+    if (want === own && itemUsableBy(item, own)) { if (e.held?.id !== id) { weapons.load(item); weaponPicked(item, true); } return; }
+    const next = CLASSES.find(([, , c]) => (want ? c === want : true) && itemUsableBy(item, c));
     if (!next) return;
     // (the class picked takes it out: the weapon remembered for a class is what it holds when switched to)
     heldById.set(item.id, item);
@@ -1917,6 +1920,7 @@ export function createViewTab(els: Els) {
     pick(next[1]);
   }
   /** The view before the compiler's War paint side took it into the character's eyes, to come back to. */
+  let warPaintViewToken = 0;
   let warPaintViewReturn: { view: ReturnType<Viewer["viewState"]>; follow: { actor: Actor; mode: FollowMode } | null } | null = null;
   /** The War paint side looks through the selected character's eyes (on), or the view goes back to what it was (off). */
   function warPaintView(on: boolean) {
@@ -1929,10 +1933,18 @@ export function createViewTab(els: Els) {
         const before = v.following;
         warPaintViewReturn = { view: v.viewState(), follow: before ? { actor: before.actor, mode: before.mode } : null };
       }
-      if (v.following?.actor !== e.actor || v.following.mode !== "first") v.focusActor(e.actor, "first");
-      syncFollowChip();
+      // (two frames on: the compiler's panels have taken their place and the view its size, which the first time they had not yet,
+      // leaving the view black)
+      const token = ++warPaintViewToken;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (token !== warPaintViewToken || !warPaintViewReturn || selected !== e) return;
+        window.dispatchEvent(new Event("resize"));
+        if (v.following?.actor !== e.actor || v.following.mode !== "first") v.focusActor(e.actor, "first");
+        syncFollowChip();
+      }));
       return;
     }
+    warPaintViewToken++;
     const back = warPaintViewReturn;
     warPaintViewReturn = null;
     if (!back) return;
@@ -1998,14 +2010,14 @@ export function createViewTab(els: Els) {
    */
   async function compileWarPaint(folder: string, mode: "replace" | "new"): Promise<{ path: string; message: string } | null> {
     const p = (await loadCustomPaints()).find((x) => x.folder === folder);
-    if (!p || p.file.kind !== "clone" || p.file.base === undefined) throw new Error("Only a war paint made from another can be compiled.");
+    if (!p || p.file.kind !== "clone" || p.file.base === undefined) throw new Error("Only a War Paint made from another can be compiled.");
     const all = await warPaintDefs();
     const base = all.kits.get(p.file.base);
     if (!base) throw new Error("The paint it is made from is gone.");
-    if (mode === "new" && all.custom?.has(base.id)) throw new Error("A war paint of its own can only be made from one of the game's paints.");
+    if (mode === "new" && all.custom?.has(base.id)) throw new Error("A War Paint of its own can only be made from one of the game's paints.");
     if (!Object.keys(p.file.textures).length) throw new Error("Swap at least one texture first: without any it is the paint it is made from.");
     const slug = slugOf(p.file.name);
-    const target = await save({ title: "Compile war paint", defaultPath: `${slug}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+    const target = await save({ title: "Compile War Paint", defaultPath: `${slug}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
     if (!target) return null;
     const files: [string, Uint8Array][] = [];
     const retarget = new Map<string, string>();
@@ -2037,7 +2049,7 @@ export function createViewTab(els: Els) {
     files.push([`${slug}/workbench_warpaint.json`, new TextEncoder().encode(JSON.stringify(info, null, "\t"))]);
     files.push([`${slug}/README.txt`, new TextEncoder().encode(packReadme({ name: p.file.name, base: base.name, mode, slug, textures: [...used], kit }))]);
     await writeZipFile(target, files);
-    return { path: target, message: mode === "replace" ? `Compiled ${p.file.name}: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` : `Compiled ${p.file.name} as war paint ${kit}: see its README for the plugin the game needs to read it.` };
+    return { path: target, message: mode === "replace" ? `Compiled ${p.file.name}: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` : `Compiled ${p.file.name} as War Paint ${kit}: see its README for the plugin the game needs to read it.` };
   }
   /** The compiler's War paint side (warPaintCompilerUi.ts): your own war paints. (A function: the compiler is made before this part.) */
   function warPaintCompilerHost(): WarPaintCompilerHost { return {
@@ -2076,7 +2088,7 @@ export function createViewTab(els: Els) {
     remove: async (folder) => {
       const p = (await loadCustomPaints()).find((x) => x.folder === folder);
       if (!p) return false;
-      if (!(await askConfirm({ title: "Delete war paint", message: `Delete ${p.file.name}? Weapons wearing it go back to their own look.`, ok: "Delete", danger: true }))) return false;
+      if (!(await askConfirm({ title: "Delete War Paint", message: `Delete ${p.file.name}? Weapons wearing it go back to their own look.`, ok: "Delete", danger: true }))) return false;
       await removeWarpaint(folder);
       await customPaintsChanged();
       void warPaintUi.refresh();

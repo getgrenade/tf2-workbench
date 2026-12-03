@@ -51,7 +51,7 @@ export interface WarPaintHooks {
 export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
   host.classList.add("warPaint");
   const kit = document.createElement("select");
-  kit.title = "The war paint on the held weapon (the game's own paint kits for it)";
+  kit.title = "The War Paint on the held weapon (the game's own paint kits for it)";
   const wear = document.createElement("select");
   wear.title = "How worn it is: the scratches and dirt the paint shows";
   WEARS.forEach((w, i) => wear.add(new Option(w, String(i + 1))));
@@ -123,8 +123,8 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
       } catch (err) {
         if (mine !== token) return;
         kit.innerHTML = "";
-        kit.add(new Option("War paints unavailable", ""));
-        kit.title = `Could not read the game's war paints: ${String(err)}`;
+        kit.add(new Option("War Paints unavailable", ""));
+        kit.title = `Could not read the game's War Paints: ${String(err)}`;
         return;
       }
       if (mine !== token) return;
