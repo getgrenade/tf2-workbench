@@ -93,6 +93,11 @@ export interface CosmeticSpec {
   itemId?: number;
   /** A model without any of the class's bones held at this one (its root follows it): a ball in a pose's hand, on `weapon_bone_L`. */
   followBone?: string;
+  /**
+   * A model parented to an attachment of the class (its roots that no class bone matches go there, with the attachment's offset and their own
+   * pose under it): the Intelligence on the back, at the `flag` attachment (CCaptureFlag::PickUp).
+   */
+  followAttachment?: { bone: number; local: THREE.Matrix4 };
   /** A weapon held in the other hand (a pose's toolbox): its `weapon_bone` follows the class's `weapon_bone_L`, its other weapon bones its own. */
   leftHand?: boolean;
   /** The weapon the character holds. */
@@ -261,7 +266,7 @@ export class Actor {
   private flexGlobals: FlexGlobals = new Map();
   private flexClass: FlexMesh[] = [];
   private flexCosmetic: FlexMesh[] = [];
-  private cosmetics: { rig: Rig; bones: THREE.Bone[]; bindLocal: THREE.Matrix4[]; map: number[]; jiggles: (JiggleBone | null)[]; own: Playback | null; idle: boolean; loop: boolean; clock: number; taunt: Playback | null; build: Playback | null }[] = [];
+  private cosmetics: { rig: Rig; bones: THREE.Bone[]; bindLocal: THREE.Matrix4[]; map: number[]; jiggles: (JiggleBone | null)[]; own: Playback | null; idle: boolean; loop: boolean; clock: number; taunt: Playback | null; build: Playback | null; attach?: { local: THREE.Matrix4; roots: Set<number> } }[] = [];
   /** The character plays a taunt: worn items with a taunt animation of their own play it (see CosmeticSpec.tauntClip). */
   private taunting = false;
   /** A manual aim (a turn about the bone's own axes, clamped to the bone's limits) on an overridden jiggle bone, keyed by lowercase name. */
@@ -1122,7 +1127,7 @@ export class Actor {
     this.boneAims.clear(); // the worn items changed; any hand-aim/override no longer refers to a bone that is on
     this.boneOverride.clear();
     const classIndex = new Map(this.classData.bones.map((b, i) => [b.name.toLowerCase(), i]));
-    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose, followBone, leftHand }] of list.entries()) {
+    for (const [index, { data, paint, skin, clip, idle, loop, tauntClip, buildClip, buildPose, followBone, followAttachment, leftHand }] of list.entries()) {
       let weaponFrame: ReturnType<typeof sheenFrame> | undefined;
       const rig = new Rig(data.bones);
       const bones = data.bones.map((info) => {
@@ -1147,6 +1152,12 @@ export class Actor {
       // (a model held at a bone: its roots that no class bone matches follow that bone)
       const follow = followBone ? classIndex.get(followBone.toLowerCase()) : undefined;
       if (follow !== undefined) data.bones.forEach((b, i) => { if (b.parent < 0 && map[i] < 0) map[i] = follow; });
+      // (a model at an attachment: its free roots there, posed under it)
+      let attach: { local: THREE.Matrix4; roots: Set<number> } | undefined;
+      if (followAttachment && followAttachment.bone >= 0 && followAttachment.bone < this.classData.bones.length) {
+        attach = { local: followAttachment.local.clone(), roots: new Set() };
+        data.bones.forEach((b, i) => { if (b.parent < 0 && map[i] < 0) { map[i] = followAttachment.bone; attach!.roots.add(i); } });
+      }
       // Jiggle bones that are not merged into the class skeleton are simulated; merged ones follow the class bone.
       const jiggles = data.bones.map((b, i) => (b.jiggle && map[i] < 0 ? new JiggleBone(b.jiggle) : null));
       let own: Playback | null = null;
@@ -1164,7 +1175,7 @@ export class Actor {
         build = new Playback();
         build.clip = buildClip;
       }
-      this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build });
+      this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build, attach });
       for (const [partIndex, bp] of data.bodyParts.entries()) {
         const sub = (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0];
         if (!sub) continue;
@@ -2406,6 +2417,14 @@ export class Actor {
           _cosLocal.makeRotationZ(this.weaponBarrelAngle).setPosition(bind[12], bind[13], bind[14]);
           if (c.rig.parents[i] >= 0) world[i].multiplyMatrices(world[c.rig.parents[i]], _cosLocal);
           else world[i].copy(_cosLocal);
+        } else if (j >= 0 && j < classWorld.length && c.attach?.roots.has(i)) {
+          // a root at an attachment: the attachment's frame, then the root's own pose under it (its idle's, else its bind pose)
+          world[i].copy(classWorld[j]).multiply(c.attach.local);
+          if (c.own) {
+            const p = c.own;
+            p.time = c.loop ? c.clock : 0;
+            world[i].multiply(ownLocal(p.clip!, p.frame(), i, _cosLocal));
+          } else world[i].multiply(c.bindLocal[i]);
         } else if (j >= 0 && j < classWorld.length) {
           world[i].copy(classWorld[j]); // merged bone: identical transform
         } else if (c.taunt && this.taunting && this.playback.clip) {

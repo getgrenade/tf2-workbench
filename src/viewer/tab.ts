@@ -92,6 +92,7 @@ import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene, type MapSurface } from "./mapScene";
+import { OBJECTIVE_SLOT, objectiveFlag } from "./objectiveItems";
 import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
@@ -138,7 +139,7 @@ import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
-import { blankUnusuals, isGenteelSmoke, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
+import { blankUnusuals, isGenteelSmoke, loadParticleModel, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
 import { particleHelperMissing } from "./particles/native";
 import { DEFAULT_SHADOW, type ShadowParams } from "./shadowMath";
 import { parseStudio, studioAo, studioRigLights, DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, type StudioLight } from "./studioLight";
@@ -1561,6 +1562,19 @@ export function createViewTab(els: Els) {
         for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
         continue;
       }
+      if (it.slot === OBJECTIVE_SLOT) {
+        // the Intelligence on the back (CCaptureFlag::PickUp): parented to the class's `flag` attachment with no offset, in the team's picked-up
+        // skin (the team's plus TF_FLAG_NUMBEROFSKINS, 3), playing its `idle` sequence; a map's own flag is read from the map, mounted
+        const flag = objectiveFlag(it);
+        if (flag?.map) await mountMap(flag.map).catch(() => undefined);
+        const classInfo = await loadParticleModel(modelPath(e)).catch(() => null);
+        const at = classInfo?.attachments.find((a) => a.name.toLowerCase() === "flag");
+        const before = list.length;
+        const idle = await flagIdleClip(path);
+        await add(path, null, team + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
+        if (list.length > before && at) list[list.length - 1].followAttachment = { bone: at.bone, local: at.local };
+        continue;
+      }
       if (it.slot === "taunt") {
         // A prop with its own intro scene is a separate entity (tf_taunt_prop). One without replaces the weapon's world model,
         // which the engine bonemerges: it follows the class's prop bones and plays its own animation on the bones the class lacks.
@@ -2757,6 +2771,15 @@ export function createViewTab(els: Els) {
       activityClips.set(key, clip);
     }
     return clip;
+  }
+
+  /** A flag's `idle` sequence, which it plays while carried (CCaptureFlag: "idle" held, "spin" on the ground); null when it has none. */
+  async function flagIdleClip(path: string): Promise<ClipData | null> {
+    try {
+      const info = parseAnimInfo(await listSequences(path));
+      const seq = info.sequences.find((s) => s.name.toLowerCase() === "idle") ?? info.sequences[0];
+      return seq ? await bakeClip(path, seq.index, info.poseParams.map((p) => p.default)) : null;
+    } catch { return null; }
   }
 
   /** The first frame of a worn item's own first sequence, for the item's bones that the class does not have (null when it has none). */
