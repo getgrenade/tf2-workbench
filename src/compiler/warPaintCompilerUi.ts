@@ -3,6 +3,7 @@
  * Import the ones made with other tools (rhgx's war paint viewer, mods), or make one from a paint of the game's: its look, with textures of
  * your own in place of its own. One made so can be compiled: a zip of its files where the game reads them.
  */
+import { openMenu, type MenuItem } from "../viewer/popMenu";
 import { orderWarPaints, type WarPaintChoice } from "../viewer/warPaintUi";
 import { addGrouped, createSortSelect } from "../viewer/browserView";
 /** A name to search: lowercase, accents and punctuation aside ("high rollers" finds "High Roller's"). */
@@ -52,6 +53,8 @@ export interface WarPaintCompilerHost {
   previewOn(id: number): Promise<void>;
   /** The weapons a paint is made for (their war paint keys). */
   kitWeapons(kit: number): Promise<string[]>;
+  /** A class's icon (its scoreboard icon's URL), or "" when it has not been read. */
+  classIcon(gameClass: string): string;
   /** Looks through the selected character's eyes (on), or puts the view back as it was before (off). */
   view(on: boolean): void;
   /** The selected character's team (0 RED, 1 BLU), and a switch of it: a paint with team textures shows the team's. */
@@ -362,14 +365,30 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       void host.kitWeapons(base).then((keys) => { if (draftWeapons?.base === base) { draftWeapons.keys = keys; render(); } });
     }
     const made = d?.base !== null && d && draftWeapons?.base === d.base && draftWeapons.keys.length ? new Set(draftWeapons.keys) : null;
-    const select = h("select", { title: "The weapon to see the war paint on: picking one takes it out (on a class that holds it, switching class when the character's own can't)" });
-    if (!weapon) select.append(h("option", { value: "", textContent: "Choose a weapon…", selected: true }));
-    for (const w of weaponList) {
+    // a menu of the weapons by class, as the war paint list is by its groups: each class's own under it (with its icon), then the ones
+    // several classes hold, then the ones every class does
+    const CLASS_ORDER = ["scout", "soldier", "pyro", "demoman", "heavy", "engineer", "medic", "sniper", "spy"];
+    const title = (c: string) => (c === "demoman" ? "Demoman" : c === "heavy" ? "Heavy" : c[0].toUpperCase() + c.slice(1));
+    const entry = (w: (typeof weaponList)[number]): MenuItem => {
       const fits = !made || made.has(w.key);
-      select.append(h("option", { value: String(w.id), textContent: `${w.name}${w.classes.length === 1 ? ` (${w.classes[0][0].toUpperCase()}${w.classes[0].slice(1)})` : ""}${fits ? "" : " (not made for it)"}`, disabled: !fits, selected: weapon?.key === w.key }));
+      return { label: w.name, hint: fits ? (w.classes.length > 1 && w.classes.length < 9 ? w.classes.map(title).join(", ") : undefined) : "not made for it", disabled: !fits, checked: weapon?.key === w.key, run: () => void host.previewOn(w.id) };
+    };
+    const groups: MenuItem[] = [];
+    for (const c of CLASS_ORDER) {
+      const own = weaponList.filter((w) => w.classes.length === 1 && w.classes[0] === c);
+      if (own.length) groups.push({ label: title(c), image: host.classIcon(c) || undefined, icon: host.classIcon(c) ? undefined : "userRound", hint: String(own.length), children: own.map(entry) });
     }
-    select.onchange = () => { if (select.value) void host.previewOn(Number(select.value)); };
-    return h("div", { className: "cmpRow" }, h("label", { textContent: "Preview on" }), select);
+    const multi = weaponList.filter((w) => w.classes.length > 1 && w.classes.length < CLASS_ORDER.length);
+    const all = weaponList.filter((w) => w.classes.length >= CLASS_ORDER.length);
+    if (multi.length) groups.push({ label: "Multi-class", icon: "users", hint: String(multi.length), separator: true, children: multi.map(entry) });
+    if (all.length) groups.push({ label: "All classes", icon: "users", hint: String(all.length), separator: !multi.length, children: all.map(entry) });
+    const held = weaponList.find((w) => w.key === weapon?.key);
+    const heldClass = held?.classes.length === 1 ? held.classes[0] : null;
+    const button = h("button", { className: "wpWeaponPick", type: "button", title: "The weapon to see the war paint on: picking one takes it out (on a class that holds it, switching class when the character's own can't)" });
+    if (heldClass && host.classIcon(heldClass)) button.append(h("img", { src: host.classIcon(heldClass), alt: "", draggable: false }));
+    button.append(h("span", { textContent: weapon?.name ?? "Choose a weapon…" }), h("span", { className: "wpCaret", textContent: "▾" }));
+    button.onclick = () => openMenu(button, groups);
+    return h("div", { className: "cmpRow" }, h("label", { textContent: "Preview on" }), button);
   }
 
   function render() {

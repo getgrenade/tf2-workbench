@@ -2091,6 +2091,7 @@ export function createViewTab(els: Els) {
     reveal: (path) => void revealFile(path),
     preview: previewWarPaint,
     weapons: paintableWeapons,
+    classIcon: (c) => { const mdl = CLASSES.find(([, , g]) => g === c)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
     previewOn: holdForPreview,
     view: warPaintView,
     kitWeapons: async (kit) => Object.keys((await warPaintDefs()).kits.get(kit)?.weapons ?? {}),
