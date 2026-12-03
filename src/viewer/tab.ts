@@ -2024,12 +2024,24 @@ export function createViewTab(els: Els) {
    */
   async function exportWarPaint(folder: string, how: "workshop" | "mod"): Promise<{ path: string; message: string } | null> {
     const p = (await loadCustomPaints()).find((x) => x.folder === folder);
-    if (!p || p.file.kind !== "clone" || p.file.base === undefined) throw new Error("Only a War Paint made from a template can be exported.");
+    if (!p) throw new Error("That War Paint is gone.");
     const all = await warPaintDefs();
-    const base = all.kits.get(p.file.base);
-    if (!base) throw new Error("The template it is made from is gone.");
-    const own = Object.entries(p.file.textures).filter(([, f]) => !f.endsWith("#alpha"));
-    if (!own.length) throw new Error("Swap at least one texture first: without any it is its template.");
+    const heldKey = selected?.held ? warPaintWeaponOf(selected.held) : null;
+    // its template: what it is made from; an import is its own (its paint kit for the held weapon, else its first)
+    const mine = [...(all.custom ?? [])].filter(([, c]) => c.folder === folder).map(([id]) => id);
+    const baseId = p.file.kind === "clone" ? p.file.base : mine.find((id) => heldKey && all.kits.get(id)?.weapons[heldKey]) ?? mine[0];
+    const base = baseId === undefined ? undefined : all.kits.get(baseId);
+    if (!base) throw new Error(p.file.kind === "clone" ? "The template it is made from is gone." : "Its War Paints could not be read.");
+    // its own textures: a made one's (with its stickers' shines), an import's (its package's, with yours over them) that its paint uses
+    let ownAll: [string, string][];
+    if (p.file.kind === "clone") ownAll = Object.entries(p.file.textures);
+    else {
+      const uses = new Set(Object.keys(base.weapons).flatMap((w) => paintTextures(all, base.id, w)).filter((t) => t.role !== "mask" && !t.path.startsWith("models/")).map((t) => t.path));
+      ownAll = Object.entries({ ...p.file.textures, ...(p.file.swaps ?? {}) }).filter(([k]) => uses.has(k));
+    }
+    const specs = new Set(Object.keys(base.weapons).flatMap((w) => paintTextures(all, base.id, w)).filter((t) => t.role === "sticker spec").map((t) => t.path));
+    const own = ownAll.filter(([k, f]) => !f.endsWith("#alpha") && (p.file.kind === "clone" || !specs.has(k)));
+    if (!own.length) throw new Error(p.file.kind === "clone" ? "Swap at least one texture first: without any it is its template." : "Its paint uses none of its own textures.");
     const slug = slugOf(p.file.name);
     const stem = p.file.name.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "") || "WarPaint";
     const folderName = how === "workshop" ? stem : slug;
@@ -2039,7 +2051,7 @@ export function createViewTab(els: Els) {
     const info: CompiledPaintInfo = { app: "tf2-workbench", kind: "warpaint", version: 1, name: p.file.name, base: base.id, baseName: base.name, mode: how === "workshop" ? "workshop" : "replace", textures: {} };
     if (how === "workshop") {
       // (named by what each is to the template, on a weapon it is made for: the held one, else its first)
-      const weapon = (selected?.held && warPaintWeaponOf(selected.held) && base.weapons[warPaintWeaponOf(selected.held)!] ? warPaintWeaponOf(selected.held)! : Object.keys(base.weapons)[0]) ?? "";
+      const weapon = (heldKey && base.weapons[heldKey] ? heldKey : Object.keys(base.weapons)[0]) ?? "";
       const known = paintOwnTextures(all, base.id, weapon);
       const labels = slotLabels(known);
       const used = new Set<string>();
@@ -2057,7 +2069,7 @@ export function createViewTab(els: Els) {
       }
       const text = [
         `War Paint: ${p.file.name}`,
-        `Template: ${base.name} (paint kit ${base.id})`,
+        p.file.kind === "clone" ? `Template: ${base.name} (paint kit ${base.id})` : `Template: ${base.name} (an imported War Paint: its own textures)`,
         "Made with TF2 Workbench.",
         "",
         "This War Paint is the template above with these textures in place of the template's own. Every other texture, and how the",
@@ -2075,7 +2087,7 @@ export function createViewTab(els: Els) {
     }
     // as a mod: the game's .vtf at the template's paths (a sticker's shine from its alpha: its spec map)
     const used: string[] = [];
-    for (const [path, file] of Object.entries(p.file.textures)) {
+    for (const [path, file] of ownAll) {
       const img = powerOfTwo(await readSwapRef(`${folder}/${file}`));
       used.push(path);
       if (!file.endsWith("#alpha")) info.textures[path] = path;
@@ -2129,7 +2141,21 @@ export function createViewTab(els: Els) {
       void warPaintUi.refresh();
       return true;
     },
-    equip: equipWarPaint,
+    equip: (kit, look) => { equipWarPaint(kit, look); compiler.weaponChanged(); },
+    equipped: () => {
+      const e = selected;
+      const p = e?.held ? e.warPaints?.get(e.held.id) : undefined;
+      return p && p.kit !== PREVIEW_KIT ? p.kit : null;
+    },
+    unequip: () => {
+      const e = selected;
+      if (!e?.held) return;
+      endWarPaintPreview();
+      e.warPaints?.delete(e.held.id);
+      void refreshWarPaint(e);
+      void warPaintUi.refresh();
+      compiler.weaponChanged();
+    },
     pickImage: async () => {
       const f = await open({ multiple: false, directory: false, title: "A texture", filters: [{ name: "Image", extensions: REPLACEMENT_EXTENSIONS }] });
       return typeof f === "string" ? f : null;
@@ -2226,6 +2252,7 @@ export function createViewTab(els: Els) {
       if (paint) e.warPaints.set(e.held.id, paint);
       else e.warPaints.delete(e.held.id);
       void refreshWarPaint(e);
+      compiler.weaponChanged();
     },
   };
   const warPaintUi = createWarPaintUi(document.getElementById("warPaint") ?? document.createElement("div"), warPaintHooks);

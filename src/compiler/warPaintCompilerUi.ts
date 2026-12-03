@@ -47,6 +47,9 @@ export interface WarPaintCompilerHost {
   remove(folder: string): Promise<boolean>;
   /** Puts a war paint on the held weapon. */
   equip(kit: number, look?: { wear: number; seed?: string }): void;
+  /** The War Paint on the held weapon (its paint kit), or null; and taking it off. */
+  equipped(): number | null;
+  unequip(): void;
   /** The weapons war paints are made for (one item of each, with the classes that hold it). */
   weapons(): Promise<{ id: number; key: string; name: string; classes: string[] }[]>;
   /** Gives the selected character that weapon to hold (switching to a class that holds it when its own can't). */
@@ -189,13 +192,17 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const weapon = host.weapon();
     const rows = paints.map((p) => {
       const sub = p.kind === "import" ? `Imported${p.count > 1 ? ` · ${p.count} war paints` : ""}` : `Made from ${p.baseName ?? "a paint that is gone"}`;
-      const equip = h("button", { textContent: "Equip", title: weapon ? (p.fits ? `Paint the ${weapon.name} with it` : `Not made for the ${weapon.name}`) : "Hold a weapon that can be painted", disabled: !weapon || !p.fits || p.kit === null });
-      equip.onclick = () => { if (p.kit !== null) { host.equip(p.kit); say(`${p.name} is on the ${weapon?.name ?? "weapon"}.`); } };
+      const on = p.kit !== null && host.equipped() === p.kit;
+      const equip = h("button", { textContent: on ? "Unequip" : "Equip", title: on ? `Take it off the ${weapon?.name ?? "weapon"}` : weapon ? (p.fits ? `Paint the ${weapon.name} with it` : `Not made for the ${weapon.name}`) : "Hold a weapon that can be painted", disabled: !on && (!weapon || !p.fits || p.kit === null) });
+      equip.onclick = () => {
+        if (on) { host.unequip(); say(`${p.name} is off the ${weapon?.name ?? "weapon"}.`); }
+        else if (p.kit !== null) { host.equip(p.kit); say(`${p.name} is on the ${weapon?.name ?? "weapon"}.`); }
+      };
       const edit = h("button", { textContent: "Edit", title: p.kind === "clone" ? "Change its name and textures, or export it" : "Change its name, and swap its textures for your own", disabled: p.kind === "import" && !p.fits });
       if (p.kind === "import" && !p.fits) edit.title = weapon ? `Hold a weapon it is made for to edit it (not the ${weapon.name})` : "Hold a weapon it is made for to edit it";
       edit.onclick = () => startDraft(p);
-      const exportBtn = p.kind === "clone" ? h("button", { textContent: "Export ▾", title: "Export it: for the Workshop (.tga named after it, with instructions), or as a mod (.vtf for tf/custom)", disabled: busy }) : null;
-      if (exportBtn) exportBtn.onclick = () => openMenu(exportBtn, [
+      const exportBtn = h("button", { textContent: "Export ▾", title: "Export it: for the Workshop (.tga named after it, with instructions), or as a mod (.vtf for tf/custom)", disabled: busy });
+      exportBtn.onclick = () => openMenu(exportBtn, [
         { label: "Export for Workshop…", hint: ".tga + instructions", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "workshop"); if (built) { lastBuilt = built.path; say(built.message); } }) },
         { label: "Export as Mod…", hint: ".vtf for tf/custom", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "mod"); if (built) { lastBuilt = built.path; say(built.message); } }) },
       ]);
