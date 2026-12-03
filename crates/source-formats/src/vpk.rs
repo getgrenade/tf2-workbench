@@ -635,7 +635,8 @@ impl VpkSet {
         archives.sort();
         for path in archives {
             let is_bin = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
-            let gma_path = if is_bin { match crate::gma::unpack_legacy(&path, cache) { Ok(p) => p, Err(_) => continue } } else { path.clone() };
+            // (an older download with no models or materials is not unpacked: there is nothing in it to mount)
+            let gma_path = if is_bin { match crate::gma::unpack_legacy(&path, cache) { Ok(Some(p)) => p, _ => continue } } else { path.clone() };
             let Ok(gma) = crate::gma::Gma::open(&gma_path) else { continue };
             if !gma.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/")) { continue; }
             // (mounted by the download's own path, so a refresh finds it again)
@@ -659,6 +660,20 @@ impl VpkSet {
             mounts.push(mount);
         }
         added
+    }
+
+    /// After every Garry's Mod folder (`dirs`) has been mounted: the unpacked copies in `cache` that no download there uses now are deleted
+    /// (unsubscribed or updated addons, leftovers of an unpack that failed).
+    pub fn prune_gmod_cache(dirs: &[PathBuf], cache: &Path) {
+        let mut used = std::collections::HashSet::new();
+        for dir in dirs {
+            let mut archives = Vec::new();
+            gmod_archives(dir, 0, &mut archives);
+            for a in archives.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"))) {
+                used.extend(crate::gma::cache_entry(a, cache));
+            }
+        }
+        crate::gma::prune_cache(cache, &used);
     }
 
     /// Mounts another Source game's content under `name`: its archives (`vpks`, in the order its gameinfo searches them) and the models and
