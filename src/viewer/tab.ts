@@ -463,6 +463,8 @@ interface Entity {
   /** What keeps the sounds and particles of the animation now playing in step with it (a taunt's); see tauntFx.ts. */
   tauntFx?: TauntFxDriver | null;
   tauntFxToken?: number;
+  /** The sequence of the taunt Play mode is playing (its sounds, particles and face follow it, not the Animation panel's). */
+  playTauntSeq?: string | null;
   /** What the character played before a taunt was picked (it comes back when the taunt is put away). */
   beforeTaunt?: SavedAnimation;
   /** The held weapon is the stock stand-in of the sequence picked (see holdForSequence), not one picked by hand. */
@@ -6278,7 +6280,7 @@ export function createViewTab(els: Els) {
       const clip = baked ?? (await bakeClip(e.anim.modelPath, seq.index, e.anim.encoded.slice(), e.anim.targetPath));
       const offset = event?.start ?? 0;
       const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
-      return { clip, loop: at > to && to >= 0 ? { to, at } : null };
+      return { clip, sequence: seq.name, loop: at > to && to >= 0 ? { to, at } : null };
     };
     let tauntPlan: Promise<TauntPlan | null> | null = null;
     const makeTauntPlan = async (): Promise<TauntPlan | null> => {
@@ -6357,6 +6359,11 @@ export function createViewTab(els: Els) {
           if (heldSlotOf(e) === "taunt") takeWeapon("taunt");
           return true;
         },
+      },
+      onTauntPart: (sequence) => {
+        e.playTauntSeq = sequence;
+        void refreshTauntFx(e);
+        void refreshFace(e);
       },
       showTaunt: (clip, time, propTime) => {
         const a = e.actor;
@@ -6514,6 +6521,8 @@ export function createViewTab(els: Els) {
     const pose = e?.actor.snapshotPose() ?? null;
     if(e) viewer?.freezeWeaponEffects(e.actor);
     p.stop();
+    // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
+    if (e?.playTauntSeq) { e.playTauntSeq = null; void refreshTauntFx(e); void refreshFace(e); }
     e?.actor.clearPropTime();
     ammoLabel.textContent="";
     if (e && viewer) {
@@ -7414,8 +7423,8 @@ export function createViewTab(els: Els) {
     if (e.faceVoiceLine) return;
     const token = (e.faceToken = (e.faceToken ?? 0) + 1);
     const game = gameClassOf(e.cls);
-    const seqName = e.anim.seqName;
-    if (!sceneFaces || isBuildingCls(e.cls) || !seqName || e.anim.seq < 0) { clearFace(e); return; }
+    const seqName = e.playTauntSeq ?? e.anim.seqName;
+    if (!sceneFaces || isBuildingCls(e.cls) || !seqName || (!e.playTauntSeq && e.anim.seq < 0)) { clearFace(e); return; }
     const plays = (s: SceneData | null) => !!s?.events.some((ev) => ev.kind === "sequence" && ev.params.toLowerCase() === seqName.toLowerCase());
     const own = e.held?.slot === "taunt" ? e.held.tauntScenePaths?.[game] : undefined;
     let scene = own ? await loadSceneCached(own) : null;
@@ -7454,8 +7463,8 @@ export function createViewTab(els: Els) {
       controllers: controllersOf(e),
       base: () => flexBase(e),
       clock: (pb) => (pb.clip ? pb.frame() / pb.clip.fps : 0) + at,
-      audible: (pb) => pb.playing && !!pb.clip && e === selected && !e.hidden,
-      running: (pb) => pb.playing,
+      audible: (pb) => (pb.playing || !!e.playTauntSeq) && !!pb.clip && e === selected && !e.hidden,
+      running: (pb) => pb.playing || !!e.playTauntSeq,
       show: (values) => showFace(e, values),
     });
     e.face = driver;
@@ -7493,7 +7502,9 @@ export function createViewTab(els: Els) {
   async function refreshTauntFx(e: Entity) {
     clearTauntFx(e);
     const token = e.tauntFxToken!;
-    const path = e.anim.modelPath, seq = e.anim.seq, seqName = e.anim.seqName.toLowerCase();
+    // (in Play mode, the taunt it plays)
+    const playSeq = e.playTauntSeq ? e.anim.info?.sequences.find((s) => s.name.toLowerCase() === e.playTauntSeq!.toLowerCase()) : undefined;
+    const path = e.anim.modelPath, seq = playSeq ? playSeq.index : e.anim.seq, seqName = (playSeq ? playSeq.name : e.anim.seqName).toLowerCase();
     // (the held taunt's sequence, as its scene names it: the Yeti Smash's yeti_taunt plays taunt_yeti)
     const heldName = e.held?.slot === "taunt" ? tauntSequence(e.held.tauntScenes[gameClassOf(e.cls)] ?? "", gameClassOf(e.cls), anim.sequenceNames(e.anim), itemModelFor(e.held, gameClassOf(e.cls)) ?? undefined)?.toLowerCase() : undefined;
     const heldTaunt = !!heldName && heldName === seqName;
@@ -7520,7 +7531,7 @@ export function createViewTab(els: Els) {
     if (token !== e.tauntFxToken) return;
     const v = viewer;
     const driver = new TauntFxDriver(`tauntfx${e.id}`, plan, buffers,
-      (pb) => pb.playing && !!pb.clip && e === selected && !e.hidden,
+      (pb) => (pb.playing || !!e.playTauntSeq) && !!pb.clip && e === selected && !e.hidden,
       (running) => v.setTauntParticles(e.actor, e.hidden ? [] : running),
       (body, prop, weapon) => e.actor.setTauntHidden(body, prop, weapon));
     e.tauntFx = driver;
