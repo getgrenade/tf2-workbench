@@ -92,7 +92,7 @@ import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene, type MapSurface } from "./mapScene";
-import { OBJECTIVE_SLOT, objectiveFlag } from "./objectiveItems";
+import { OBJECTIVE_SLOT, flagStyles, objectiveFlag } from "./objectiveItems";
 import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
@@ -1571,7 +1571,12 @@ export function createViewTab(els: Els) {
         const at = classInfo?.attachments.find((a) => a.name.toLowerCase() === "flag");
         const before = list.length;
         const idle = await flagIdleClip(path);
-        await add(path, null, team + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
+        // its skins as styles (the first, the default, the team's picked-up one when it has them), once its model is read
+        if (!it.styles.length) {
+          const data = models.get(path) ?? await loadModel(path).then(parsePayload).then((d) => { models.set(path, d); return d; }).catch(() => null);
+          if (data) it.styles = flagStyles(data.skinCount);
+        }
+        await add(path, null, itemSkinFor(it, team, style) ?? team + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
         if (list.length > before && at) list[list.length - 1].followAttachment = { bone: at.bone, local: at.local };
         continue;
       }

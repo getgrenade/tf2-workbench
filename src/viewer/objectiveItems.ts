@@ -4,7 +4,7 @@
  * picked-up one; its `idle` sequence while held). Each map's flag is its item_teamflag's `flag_model` (models/flag/briefcase.mdl when it
  * names none: TF_FLAG_MODEL); most of the event maps' flags are packed in the map itself, which is mounted to read them.
  */
-import type { ItemInfo } from "./payload";
+import type { ItemInfo, ItemStyleInfo } from "./payload";
 
 export const OBJECTIVE_SLOT = "objective";
 
@@ -43,4 +43,21 @@ export const OBJECTIVE_ITEMS: ItemInfo[] = FLAGS.map((f, i) => ({
 export function objectiveFlag(item: ItemInfo): { map?: string; group: string } | undefined {
   const f = item.slot === OBJECTIVE_SLOT ? FLAGS[item.id - FIRST_ID] : undefined;
   return f ? { map: f.map, group: f.group } : undefined;
+}
+
+/** What each of a flag's six skins is (the entity's m_nSkin: the team, 0 RED 1 BLU 2 neutral, plus TF_FLAG_NUMBEROFSKINS once picked up). */
+const FLAG_SKIN_NAMES = ["RED", "BLU", "Neutral", "RED (picked up)", "BLU (picked up)", "Neutral (picked up)"];
+
+/**
+ * A flag's styles, one a skin of its model, after a first that is what the game shows on a carrier: the team's picked-up skin when the model
+ * has them (3 RED, 4 BLU), else the team's own. A model with one skin has no styles.
+ */
+export function flagStyles(skinCount: number): ItemStyleInfo[] {
+  if (skinCount < 2) return [];
+  const style = (name: string, red: number, blu: number): ItemStyleInfo => ({ name, model: null, perClass: {}, skinRed: red, skinBlu: blu, image: null, bodygroups: {} });
+  const pickedUp = skinCount >= 5;
+  return [
+    pickedUp ? style("Picked up (team)", 3, 4) : style("Team", 0, 1),
+    ...Array.from({ length: skinCount }, (_, k) => style(skinCount >= 3 && k < FLAG_SKIN_NAMES.length ? FLAG_SKIN_NAMES[k] : `Skin ${k}`, k, k)),
+  ];
 }
