@@ -92,9 +92,11 @@ export class ActorEffects {
           : lane.system ? catalog.find((e) => e.system === lane.system) : UNUSUALS[id!];
         if (!config?.file) throw new Error(`Particle definition not installed for ${kind} effect ${selected !== undefined ? `#${selected}` : lane.system ?? id}`);
         const attachmentName = lane.attachment ?? ("attachment" in config ? config.attachment : "unusual");
-        // an effect an item always shows plays at an attachment of its model: a style whose model has none (the cigarette left out) shows no effect,
-        // not one from the middle of the head
-        if (!lane.chosen && !lane.weapon && kind === "hat" && lane.item !== null && hatModel && !hatModel.attachments.some((x) => x.name.toLowerCase() === attachmentName.toLowerCase())) continue;
+        // an effect an item always shows plays where CEconEntity::UpdateSingleParticleSystem puts it: at the attachment named, else following the
+        // item's root bone (attach_to_rootbone: the Treasure Hat's coins), else at its origin, which for an item on a character is the character's
+        // (MoveToAimEnt). (A style that puts the pipe smoke out says so itself: use_smoke_particle_effect, see the effects of the worn items in tab.ts.)
+        const own = !lane.chosen && !lane.weapon && kind === "hat" && lane.item !== null;
+        const ownAttachment = lane.attachment ?? ("attachment" in config ? config.attachment : "");
         const rootBoneFallback = "root_bone" in config ? config.root_bone : true;
         let root = particleSystemForTeam(config.system, actor.particleTeam);
         const file = catalog.find((e) => e.system === root)?.file ?? config.file;
@@ -108,6 +110,7 @@ export class ActorEffects {
             cp.identity();
             if (kind === "hat") {
               if (lane.item === null && lane.attachment) bodyControlPoint(actor, model, lane.attachment, cp);
+              else if (own) ownControlPoint(actor, lane.item, hat, hatModel, ownAttachment, rootBoneFallback, cp);
               else hatControlPoint(actor, lane.item, hat, hatModel, attachmentName, rootBoneFallback, cp);
             }
             return effect.world ? effect.inWorld(cp) : cp;
@@ -216,6 +219,36 @@ export function bodyControlPoint(actor: Actor, model: ParticleModelInfo, attachm
   const headIndex = actor.boneNames.findIndex((name) => /^(bip_head|head)$/i.test(name));
   const head = actor.particleBoneFrame(headIndex);
   return head ? out.copy(head) : out;
+}
+
+/**
+ * Where an effect an item always shows plays (CEconEntity::UpdateSingleParticleSystem): at the attachment named (PATTACH_POINT_FOLLOW); else,
+ * with attach_to_rootbone, following the item's root bone (PATTACH_ROOTBONE_FOLLOW, the first bone merged onto the wearer: see
+ * particleCosmeticRootFrame); else at the item's origin (PATTACH_ABSORIGIN_FOLLOW), the wearer's own for an item merged onto him.
+ * A name that is no attachment of the item but a bone, of the item or of the wearer, is taken as that bone: the Spy-cicle names the
+ * wearer's bip_middle_0_R, the hand that holds it, where the game shows its mist.
+ */
+export function ownControlPoint(actor: Actor, itemId: number | null, hat: Actor["particleModel"], model: ParticleModelInfo | null,
+  attachmentName: string, rootBone: boolean, out = new THREE.Matrix4()): THREE.Matrix4 {
+  out.identity();
+  if (!hat || !model) return out;
+  const want = attachmentName.toLowerCase();
+  if (want) {
+    const named = model.attachments.find((a) => a.name.toLowerCase() === want);
+    const frame = named ? actor.particleCosmeticBoneFrame(itemId, hat.path, named.bone) : null;
+    if (named && frame) return out.copy(frame).multiply(named.local);
+    const own = hat.bones.findIndex((b) => b.name.toLowerCase() === want);
+    const ownFrame = own >= 0 ? actor.particleCosmeticBoneFrame(itemId, hat.path, own) : null;
+    if (ownFrame) return out.copy(ownFrame);
+    const body = actor.boneNames.findIndex((name) => name.toLowerCase() === want);
+    const bodyFrame = body >= 0 ? actor.particleBoneFrame(body) : null;
+    if (bodyFrame) return out.copy(bodyFrame);
+  }
+  if (rootBone) {
+    const root = actor.particleCosmeticRootFrame(itemId, hat.path);
+    if (root) return out.copy(root);
+  }
+  return out;
 }
 
 /** The system of a weapon unusual effect on a weapon: `<system>_<particle_suffix>`, else `<system>_base`, else the system itself. */

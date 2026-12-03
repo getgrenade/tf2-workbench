@@ -299,6 +299,8 @@ export interface ItemStyleInfo {
   bodygroups: Record<string, number>;
   /** The model drawn of the item's own first body group (the Neon Annihilator's sign whole or broken). */
   heldBody?: number;
+  /** The style puts out the item's pipe smoke (use_smoke_particle_effect 0). */
+  noSmoke?: boolean;
 }
 
 export interface ItemInfo {

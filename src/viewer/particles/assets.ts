@@ -23,13 +23,18 @@ export interface UnusualSettings {
    * effect id, or a system by name at an attachment. Not kept: worked out from what is worn.
    */
   items?: { item: number | null; effect?: number; system?: string; attachment?: string; colors?: number[] }[];
+  /** The Genteel Smoke (`drg_pipe_smoke`, effect 28) of the pipes, cigars and cigarettes worn is put out. */
+  noGenteel?: boolean;
 }
+/** The pipe smoke the game's styles can put out (CEconEntity::SetParticleSystemsVisible names it): attached particle effect 28, Genteel Smoke. */
+export const isGenteelSmoke = (p: { effect?: number; system?: string }) => p.effect === 28 || p.system === "drg_pipe_smoke";
 export const blankUnusuals = (): UnusualSettings => ({ silver: false, arctic: false, hatItem: null });
 export function parseUnusualSettings(value: unknown): UnusualSettings {
   const v = value as Partial<UnusualSettings> | null;
   return { silver: v?.silver === true, arctic: v?.arctic === true, hatItem: Number.isInteger(v?.hatItem) ? v!.hatItem! : null,
     ...(Number.isInteger(v?.hatEffect) && v!.hatEffect! > 0 ? { hatEffect: v!.hatEffect } : {}),
-    ...(Number.isInteger(v?.tauntEffect) && v!.tauntEffect! > 0 ? { tauntEffect: v!.tauntEffect } : {}) };
+    ...(Number.isInteger(v?.tauntEffect) && v!.tauntEffect! > 0 ? { tauntEffect: v!.tauntEffect } : {}),
+    ...(v?.noGenteel === true ? { noGenteel: true } : {}) };
 }
 let catalog: Promise<UnusualEffectInfo[]> | null = null;
 let customZips: CustomEffectInfo[] = [];

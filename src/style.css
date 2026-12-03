@@ -2071,3 +2071,5 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the 3D view's frame failed (see showFrameError in viewer.ts) */
 .viewFrameError { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); z-index: 20; max-width: min(640px, 90%); padding: 10px 12px; background: #2a1a1a; border: 1px solid #b04a4a; border-radius: 4px; color: #eee; font-size: 12px; }
 .viewFrameError pre { margin: 6px 0; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; color: #f0b0b0; user-select: text; }
+.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.particleGenteel[hidden] { display: none; }

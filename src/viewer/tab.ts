@@ -138,7 +138,7 @@ import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
-import { blankUnusuals, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
+import { blankUnusuals, isGenteelSmoke, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
 import { particleHelperMissing } from "./particles/native";
 import { DEFAULT_SHADOW, type ShadowParams } from "./shadowMath";
 import { parseStudio, studioAo, studioRigLights, DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, type StudioLight } from "./studioLight";
@@ -1194,7 +1194,24 @@ export function createViewTab(els: Els) {
     tauntClear: document.getElementById("unusualTauntPaneClear") as HTMLButtonElement | null,
   };
   const tauntValue = (e: Entity | null) => (e?.unusuals.tauntEffect ? `effect:${e.unusuals.tauntEffect}` : e?.unusuals.arctic ? "arctic" : "");
+  /** The Particles panel's switch that puts out the Genteel Smoke of what the character wears (shown when something worn has it). */
+  const genteelOff = document.getElementById("unusualNoGenteel") as HTMLInputElement | null;
+  const genteelRow = document.getElementById("unusualNoGenteelRow");
+  if (genteelOff) genteelOff.onchange = () => {
+    const e = selected;
+    if (!e) return;
+    const { noGenteel: _, ...rest } = e.unusuals;
+    e.unusuals = genteelOff.checked ? { ...rest, noGenteel: true } : rest;
+    void applyUnusuals(e);
+  };
+  function syncGenteel() {
+    const e = selected;
+    const smokes = !!e && [...e.applied.map((x) => x.item), ...(e.held ? [e.held] : [])].some((item) => (item.particles ?? []).some(isGenteelSmoke));
+    if (genteelRow) genteelRow.hidden = !smokes;
+    if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
+  }
   function syncPanePickers() {
+    syncGenteel();
     const e = selected;
     for (const kind of ["hat", "taunt"] as const) {
       const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
@@ -1341,7 +1358,13 @@ export function createViewTab(els: Els) {
       e.unusuals = { ...e.unusuals, hatItem: hat?.item.id ?? null };
     }
     // the effects the worn items always show (a halo, a pipe's smoke) play with the ones chosen, each on its own item
-    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap((x) => (x.item.particles ?? []).map((p) => ({ item: x.item.id, ...p }))), ...cigaretteEffects(e.actor.conditions),
+    // (the pipe smoke, Genteel Smoke: not shown on a style that puts it out (use_smoke_particle_effect 0, as CEconEntity::SetParticleSystemsVisible),
+    // nor on any item when the Particles panel's switch has it off)
+    const smokeOut = (x: Equipped) => !!e.unusuals.noGenteel || !!x.item.styles[x.style]?.noSmoke;
+    const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
+    // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
+    const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }) : [];
+    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...cigaretteEffects(e.actor.conditions),
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
       ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
     const chosen = e.unusuals;
