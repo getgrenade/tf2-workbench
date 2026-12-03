@@ -1,4 +1,5 @@
 import { ERROR_MODEL } from "./missingAssets";
+import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
 import { playSoundEntry, stepVolume, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
@@ -11531,6 +11532,14 @@ export function createViewTab(els: Els) {
       mapPanel.refresh();
       for (const n of moved) map.setPropHidden(n, true);
       v.setWorld(map.group, Math.max(20000, map.extent * 1.5), map.skyboxDraw);
+      // the map's own particle systems (info_particle_system that start active)
+      v.mapParticles?.dispose();
+      v.mapParticles = null;
+      if (map.particles.length) {
+        const mp = new MapParticles(map.particleParent);
+        v.mapParticles = mp;
+        void mp.load(map.particles, null).catch((err) => console.warn("map particles", err));
+      }
       // the world a player walks in, as the game's (read once the map is placed; until then Play uses the floor's raycasts)
       void mapCollision(name).then((buffer) => {
         if (worldMap !== map || !buffer?.byteLength) return;
@@ -11575,6 +11584,8 @@ export function createViewTab(els: Els) {
     worldSounds?.dispose();
     worldSounds = null;
     pickMapProp(null);
+    viewer?.mapParticles?.dispose();
+    if (viewer) viewer.mapParticles = null;
     worldMap.dispose();
     worldMap = null;
     worldSolid = null;

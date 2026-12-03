@@ -130,6 +130,35 @@ fn map_ropes(ents: &[std::collections::HashMap<String, String>]) -> Vec<Value> {
     out
 }
 
+/// A map's particle systems that play from the start (info_particle_system with `start_active`: CParticleSystem::Activate): the
+/// system (`effect_name`), where it is and how it is turned, and its control points 1.. (`cpoint1`..`cpoint63`: where the entities they
+/// name are; null for none). One that waits for an input to start is not played.
+fn map_particles(ents: &[std::collections::HashMap<String, String>]) -> Vec<Value> {
+    let get = |e: &std::collections::HashMap<String, String>, k: &str| e.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
+    let vec3 = |s: Option<String>| -> [f32; 3] {
+        let v: Vec<f32> = s.map(|o| o.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+        if v.len() >= 3 { [v[0], v[1], v[2]] } else { [0.0; 3] }
+    };
+    let mut named: std::collections::HashMap<String, [f32; 3]> = std::collections::HashMap::new();
+    for e in ents {
+        if let Some(n) = get(e, "targetname") {
+            named.entry(n.to_ascii_lowercase()).or_insert_with(|| vec3(get(e, "origin")));
+        }
+    }
+    let mut out = Vec::new();
+    for e in ents.iter().filter(|e| get(e, "classname").as_deref() == Some("info_particle_system")) {
+        let Some(system) = get(e, "effect_name").filter(|s| !s.is_empty()) else { continue };
+        if get(e, "start_active").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) == 0.0 {
+            continue;
+        }
+        // (the control points it names, up to the last one named)
+        let mut cps: Vec<Option<[f32; 3]>> = (1..64).map(|i| get(e, &format!("cpoint{i}")).filter(|n| !n.is_empty()).and_then(|n| named.get(&n.to_ascii_lowercase()).copied())).collect();
+        while cps.last().is_some_and(|c| c.is_none()) { cps.pop(); }
+        out.push(json!({ "system": system, "origin": vec3(get(e, "origin")), "angles": vec3(get(e, "angles")), "controlPoints": cps }));
+    }
+    out
+}
+
 fn push_f32(blob: &mut Vec<u8>, v: &[f32]) -> usize {
     let at = blob.len();
     for x in v {
@@ -198,9 +227,12 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     }
     let average_light = if n > 0 { sum / n as f64 } else { 0.0 };
     let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team })).collect();
-    let ropes = source_formats::bsp::entities(&bytes).map(|ents| map_ropes(&ents)).unwrap_or_default();
+    let ents = source_formats::bsp::entities(&bytes).unwrap_or_default();
+    let ropes = map_ropes(&ents);
+    let particles = map_particles(&ents);
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
+        "particles": particles,
         "name": name,
         "meshes": meshes,
         "props": props,

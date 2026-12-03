@@ -1,4 +1,5 @@
 import { Precipitation, type WeatherState } from "./weather";
+import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
@@ -938,6 +939,7 @@ void main() {
       }
       if (!moved && this.reactions?.animating) moved = true;
       for (const entry of this.unusualEffects.values()) entry.effect?.step(dt, this.camera);
+      if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
       for (const screens of this.dispenserScreens.values()) screens.step(dt);
@@ -1088,6 +1090,7 @@ void main() {
     for (const lane of this.tauntParticles.all) effects.push(lane);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
+    if (this.mapParticles && this.world?.visible) effects.push(this.mapParticles);
     let wantDepth = false, wantColor = false;
     for (const effect of effects) {
       if (!effect.group.visible) continue;
@@ -1865,6 +1868,8 @@ void main() {
     const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range);
     return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance,surface:r.surface} : null;
   }
+  /** The map's own particle systems (see MapParticles), while the map is shown. */
+  mapParticles: MapParticles | null = null;
   /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
   private readonly bulletHoles=new Map<string,BloodDecals>();
   /**

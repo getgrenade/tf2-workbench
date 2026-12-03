@@ -284,7 +284,19 @@ pub async fn native_particle_start(app: tauri::AppHandle, state: State<'_, AppSt
     // a custom effect's files are unpacked once, for the helper to find them
     let extra = match vpk.effect_archives().into_iter().find(|z| z.contains(&file.to_ascii_lowercase())) {
         Some(zip) => Some(unpack_effect(&crate::commands::effects_cache_dir(&app)?, &zip)?),
-        None => None,
+        // a map's own PCF (in its pakfile): written out for the helper, which reads files
+        None => match vpk.map_packed(&file) {
+            Some(bytes) => {
+                let dir = crate::commands::effects_cache_dir(&app)?.join("map-particles");
+                let target = dir.join(file.replace('\\', "/").trim_start_matches('/'));
+                if std::fs::metadata(&target).map_or(true, |m| m.len() != bytes.len() as u64) {
+                    if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+                    std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+                }
+                Some(dir)
+            }
+            None => None,
+        },
     };
     let pool = native.0.clone();
     tauri::async_runtime::spawn_blocking(move || {

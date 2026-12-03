@@ -549,8 +549,21 @@ pub async fn load_particle_asset(state: State<'_, AppState>, path: String) -> Re
 #[tauri::command]
 pub fn particle_system_file(state: State<'_,AppState>, system: String) -> Result<String,String> {
     let files=state.particle_files()?;
-    files.get(&system).cloned().or_else(||files.iter().find(|(name,_)|name.eq_ignore_ascii_case(&system)).map(|(_,file)|file.clone()))
-        .ok_or_else(|| format!("Particle system not installed: {system}"))
+    if let Some(f) = files.get(&system).cloned().or_else(||files.iter().find(|(name,_)|name.eq_ignore_ascii_case(&system)).map(|(_,file)|file.clone())) {
+        return Ok(f);
+    }
+    // a system of a map's own particles (a PCF its pakfile brings): the mounted maps' PCFs, read once each
+    static MAP_SYSTEMS: std::sync::Mutex<Option<(std::collections::HashSet<String>, std::collections::HashMap<String, String>)>> = std::sync::Mutex::new(None);
+    let vpk = state.vpk()?;
+    let mut guard = MAP_SYSTEMS.lock().map_err(|e| e.to_string())?;
+    let (seen, map_files) = guard.get_or_insert_with(Default::default);
+    let known: std::collections::HashSet<&String> = files.values().collect();
+    for path in vpk.files_with_prefix("particles/").into_iter().filter(|p| p.ends_with(".pcf") && !p.contains("_dx80") && !known.contains(p)) {
+        if !seen.insert(path.clone()) { continue; }
+        let Some(bytes) = vpk.map_packed(&path) else { continue };
+        if let Some(names) = workbench_core::game::pcf_system_names(&bytes) { for n in names { map_files.entry(n.to_ascii_lowercase()).or_insert(path.clone()); } }
+    }
+    map_files.get(&system.to_ascii_lowercase()).cloned().ok_or_else(|| format!("Particle system not installed: {system}"))
 }
 
 #[tauri::command]
