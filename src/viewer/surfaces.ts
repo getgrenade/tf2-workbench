@@ -47,6 +47,12 @@ export async function surfaceOf(surface: MapSurface | undefined): Promise<Surfac
   return t.surfaces[name] ?? t.surfaces["default"] ?? DEFAULT;
 }
 
+/** A game material's surface by its name in scripts/surfaceproperties (`concrete`), else the default one. */
+export async function surfaceNamed(name: string): Promise<SurfaceInfo> {
+  const t = await impactTables();
+  return t.surfaces[name] ?? t.surfaces["default"] ?? DEFAULT;
+}
+
 /** The impact decal materials of a game material (none: no decal, as the game leaves none on it). */
 export async function impactDecalsOf(material: string): Promise<string[]> {
   return (await impactTables()).decals[material] ?? [];

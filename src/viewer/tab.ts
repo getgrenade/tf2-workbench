@@ -1,7 +1,7 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceOf } from "./surfaces";
+import { overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
@@ -7316,7 +7316,7 @@ export function createViewTab(els: Els) {
         if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
       onFootstep: (step) => {
-        // (what the feet stand on: its surface's step sounds, as loud as its game material says; with no map, the floor is the default surface)
+        // (what the feet stand on: its surface's step sounds, as loud as its game material says; with no map, the floor is concrete)
         const map = worldMap;
         let surface: MapSurface | undefined;
         if (map) {
@@ -7332,7 +7332,7 @@ export function createViewTab(els: Els) {
         const set = worn.reduce((n, it) => it.footsteps || n, 0);
         const jingle = worn.reduce((n, it) => n + (it.jingle ?? 0), 0);
         const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
-        void surfaceOf(surface).then((info) => {
+        void (map ? surfaceOf(surface) : surfaceNamed("concrete")).then((info) => {
           const volume = stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
           void playSoundEntry(overrideStepSound(step.right ? info.stepRight : info.stepLeft, set), volume);
           if (jingle > 0 && !cloaked) void playSoundEntry(jingle === 1 ? "xmas.jingle" : "xmas.jingle_higher", 0.3 * volume);
