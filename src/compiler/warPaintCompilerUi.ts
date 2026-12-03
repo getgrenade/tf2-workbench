@@ -388,7 +388,9 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     inspectBtn.onclick = () => { inspecting = !inspecting; host.inspect(inspecting); render(); };
     const previewRow = h("div", { className: "wpPreviewRow" },
       h("label", { className: "cmpCheck", title: weapon ? `Paint the ${weapon.name} with it as you change it (saved or not)` : "Hold a weapon it is made for" }, liveBox, " Show on the held weapon"),
-      h("div", { className: "wpPreviewControls" }, teams, wearSel, seedBox, roll, inspectBtn));
+      // (its team and wear on one line, its seed and what to do on the next: each control the same height, lined up)
+      h("div", { className: "wpPreviewLine" }, teams, wearSel),
+      h("div", { className: "wpPreviewLine" }, seedBox, roll, inspectBtn));
     close.onclick = () => { draft = null; status = ""; render(); };
     const reveal = lastBuilt && host.reveal ? h("button", { textContent: "Show the zip", onclick: () => host.reveal!(lastBuilt) }) : null;
     return h("div", { className: "cmpSection" },

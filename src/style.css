@@ -1811,18 +1811,18 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpBaseFind { display: flex; gap: 4px; min-width: 0; }
 .wpBaseFind input { flex: 1; min-width: 0; }
 .wpBaseSort select { min-width: 0; }
-.wpPreviewRow { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.wpPreviewRow select { min-width: 0; }
-.wpPreviewRow { flex-wrap: wrap; }
-.wpPreviewControls { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
-.wpTeams { display: flex; }
+/* the preview's controls: "Show on the held weapon", then team and wear, then seed, Random and Inspect, each line filling the width */
+.wpPreviewRow { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.wpPreviewLine { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.wpPreviewLine > select, .wpPreviewLine > input { flex: 1 1 0; min-width: 0; height: var(--ui-h); box-sizing: border-box; margin: 0; }
+.wpPreviewLine > .wpSeed { font-variant-numeric: tabular-nums; }
+.wpPreviewLine button.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.wpTeams { display: flex; flex: none; }
 .wpTeam { padding: 0 8px; }
 .wpTeams .wpTeam:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .wpTeams .wpTeam:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
 .wpTeam.on.red { background: color-mix(in srgb, #b8383b 55%, transparent); border-color: #b8383b; color: #fff; }
 .wpTeam.on.blu { background: color-mix(in srgb, #5885a2 55%, transparent); border-color: #5885a2; color: #fff; }
-.wpPreviewControls button.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
-.wpPreviewControls .wpSeed { width: 150px; min-width: 0; font-variant-numeric: tabular-nums; }
 .wpSectionHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
 .wpSectionHead .cmpHead { margin-top: 0; }
 /* the War Paint being made or edited: a box of its own under them */
