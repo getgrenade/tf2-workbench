@@ -1369,7 +1369,8 @@ export function createViewTab(els: Els) {
     // carrier runs at 20% of his top speed or more)
     const flagPapers = e.wornWeapons.filter((w) => itemUsableBy(w, gameClassOf(e.cls))).flatMap((w) => {
       const paper = objectiveFlag(w)?.paper;
-      return paper ? [{ item: null, system: e.team === 1 ? paper.blu : paper.red, attachment: "flag", file: paper.file, moving: 0.2 * (CLASS_SPEED[gameClassOf(e.cls)] ?? 300) }] : [];
+      // (the papers of the flag he carries: the other team's)
+      return paper ? [{ item: null, system: e.team === 1 ? paper.red : paper.blu, attachment: "flag", file: paper.file, moving: 0.2 * (CLASS_SPEED[gameClassOf(e.cls)] ?? 300) }] : [];
     });
     const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...flagPapers, ...cigaretteEffects(e.actor.conditions),
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
@@ -1569,12 +1570,13 @@ export function createViewTab(els: Els) {
         continue;
       }
       if (it.slot === OBJECTIVE_SLOT) {
-        // the Intelligence on the back (CCaptureFlag::PickUp): parented to the class's `flag` attachment with no offset, in the team's picked-up
-        // skin (the team's plus TF_FLAG_NUMBEROFSKINS, 3), playing its `idle` sequence; a map's own flag is read from the map, mounted
+        // the Intelligence on the back (CCaptureFlag::PickUp): parented to the class's `flag` attachment with no offset, in its team's picked-up
+        // skin (its team's plus TF_FLAG_NUMBEROFSKINS, 3), playing its `idle` sequence; a map's own flag is read from the map, mounted
         const flag = objectiveFlag(it);
         if (flag?.map) await mountMap(flag.map).catch(() => undefined);
-        // (a team whose flag is a model of its own: BLU's penguin)
-        const flagPath = team === 1 && flag?.blu ? flag.blu : path;
+        // (the flag a player carries is the other team's: a RED carrier has BLU's, which on Penguin Peak is a model of its own)
+        const flagTeam = team === 1 ? 0 : 1;
+        const flagPath = flagTeam === 1 && flag?.blu ? flag.blu : path;
         const classInfo = await loadParticleModel(modelPath(e)).catch(() => null);
         const at = classInfo?.attachments.find((a) => a.name.toLowerCase() === "flag");
         const before = list.length;
@@ -1584,7 +1586,7 @@ export function createViewTab(els: Els) {
           const data = models.get(flagPath) ?? await loadModel(flagPath).then(parsePayload).then((d) => { models.set(flagPath, d); return d; }).catch(() => null);
           if (data) it.styles = flagStyles(data.skinCount);
         }
-        await add(flagPath, null, itemSkinFor(it, team, style) ?? team + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
+        await add(flagPath, null, itemSkinFor(it, team, style) ?? flagTeam + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
         if (list.length > before && at) list[list.length - 1].followAttachment = { bone: at.bone, local: at.local };
         continue;
       }

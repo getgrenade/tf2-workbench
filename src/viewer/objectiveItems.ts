@@ -8,7 +8,7 @@ import type { ItemInfo, ItemStyleInfo } from "./payload";
 
 export const OBJECTIVE_SLOT = "objective";
 
-/** One flag: its model, the map it is packed in (none: in the game's files), the group it is listed under. */
+/** One flag: its model, the map it is packed in (none: in the game's files), the group it is listed under. A carrier holds the other team's. */
 interface Flag {
   name: string; model: string; map?: string; group: string;
   /** BLU's own model, when its team's flag is another (Penguin Peak's). */
@@ -63,15 +63,16 @@ export function objectiveFlag(item: ItemInfo): { map?: string; group: string; bl
 const FLAG_SKIN_NAMES = ["RED", "BLU", "Neutral", "RED (picked up)", "BLU (picked up)", "Neutral (picked up)"];
 
 /**
- * A flag's styles, one a skin of its model, after a first that is what the game shows on a carrier: the team's picked-up skin when the model
- * has them (3 RED, 4 BLU), else the team's own. A model with one skin has no styles.
+ * A flag's styles, one a skin of its model, after a first that is what the game shows on a carrier: the flag he carries is the other team's
+ * (a RED player takes BLU's Intelligence), in its picked-up skin when the model has them (4 on a RED carrier, 3 on a BLU one), else that
+ * team's own. A model with one skin has no styles.
  */
 export function flagStyles(skinCount: number): ItemStyleInfo[] {
   if (skinCount < 2) return [];
   const style = (name: string, red: number, blu: number): ItemStyleInfo => ({ name, model: null, perClass: {}, skinRed: red, skinBlu: blu, image: null, bodygroups: {} });
   const pickedUp = skinCount >= 5;
   return [
-    pickedUp ? style("Picked up (team)", 3, 4) : style("Team", 0, 1),
+    pickedUp ? style("Picked up (enemy team's)", 4, 3) : style("Enemy team's", 1, 0),
     ...Array.from({ length: skinCount }, (_, k) => style(skinCount >= 3 && k < FLAG_SKIN_NAMES.length ? FLAG_SKIN_NAMES[k] : `Skin ${k}`, k, k)),
   ];
 }

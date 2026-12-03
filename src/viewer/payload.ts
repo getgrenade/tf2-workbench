@@ -516,9 +516,18 @@ export function slotForClass(item: ItemInfo, gameClass: string): string {
  * Sequence names (lowercase) that show a held weapon's idle pose, best first: the weapon's `anim_slot` set, then
  * the set of its loadout slot (`stand_primary` ...). The engine builds the same names from the animation slot.
  */
+/**
+ * The animation set an `anim_slot` names, lower case: the PASS Time JACK's PASSTIME_BALL is the class models' PASSTIME set (stand_PASSTIME,
+ * run_PASSTIME...: ACT_MP_STAND_PASSTIME, played while the player has the ball).
+ */
+export function animSet(animSlot: string | undefined): string {
+  const anim = (animSlot ?? "").toLowerCase();
+  return anim === "passtime_ball" ? "passtime" : anim;
+}
+
 export function weaponIdleSequences(item: ItemInfo, gameClass: string): string[] {
   const names: string[] = [];
-  const anim = item.animSlot.toLowerCase();
+  const anim = animSet(item.animSlot);
   if (anim && anim !== "force_not_used") names.push(`stand_${anim}`);
   const slot = slotForClass(item, gameClass);
   names.push(`stand_${slot}`);

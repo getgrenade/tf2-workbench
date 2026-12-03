@@ -2,7 +2,7 @@
  * The rules of the random poses and faces, shared by every roll that poses a character (the Random loadout window and the promo maker):
  * what is picked is plain data in and out, and the callers dress and pose the character with it.
  */
-import { itemUsableBy, slotForClass, type ItemInfo, type PoseParamInfo, type SequenceInfo } from "./payload";
+import { animSet, itemUsableBy, slotForClass, type ItemInfo, type PoseParamInfo, type SequenceInfo } from "./payload";
 import { isJunkSequence } from "./sequenceFilter";
 
 /** Animations a random pose does not pick: overlays and aim matrices (half a pose on their own), and the reference pose. */
@@ -44,7 +44,7 @@ const pickOne = <T,>(list: readonly T[], rand: () => number): T | undefined => l
 const fresh = <T,>(list: readonly T[], id: (x: T) => string, avoid: ReadonlySet<string>, rand: () => number) => pickOne(list.filter((x) => !avoid.has(id(x))), rand) ?? pickOne(list, rand);
 
 /** The animation set a weapon plays: its `anim_slot`, else its loadout slot. */
-const animKey = (w: ItemInfo, game: string) => { const a = w.animSlot.toLowerCase(); return a && a !== "force_not_used" ? a : slotForClass(w, game).toLowerCase(); };
+const animKey = (w: ItemInfo, game: string) => { const a = animSet(w.animSlot); return a && a !== "force_not_used" ? a : slotForClass(w, game).toLowerCase(); };
 
 /** The taunts a random roll may pick for the class. */
 export function rollableTaunts(src: Pick<PoseSource, "game" | "taunts" | "props">): ItemInfo[] {
