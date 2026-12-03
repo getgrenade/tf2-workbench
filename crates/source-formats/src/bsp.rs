@@ -2652,6 +2652,9 @@ pub struct MapMaterial {
     /// The size the game maps its texture coordinates by (IMaterial::GetMappingWidth / Height): its representative texture's, the
     /// first of $basetexture, $envmapmask, $bumpmap, $dudvmap and $normalmap it has (CMaterial::FindRepresentativeTexture), at full size.
     pub mapping: Option<[u32; 2]>,
+    /// The cubemap it reflects as its HDR file keeps it (`.hdr.vtf`: six faces of linear RGBA half floats), in place of `env<N>`
+    /// in `textures`.
+    pub hdr_env: Vec<(u32, u32, Vec<u16>)>,
 }
 
 /// The most frames of an animated map texture kept.
@@ -2715,6 +2718,8 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         ("envmask", &["$envmapmask"][..]),
         ("detail", &["$detail"][..]),
         ("exponent", &["$phongexponenttexture"][..]),
+        // (a phong material's diffuse light ramp)
+        ("lightwarp", &["$lightwarptexture"][..]),
         // (a model's self-illumination mask, in place of its base texture's alpha)
         ("illum", &["$selfillummask"][..]),
         // (Pyroland's: the colour bar its grey is looked up in, and its stripes)
@@ -2743,18 +2748,27 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
             }
         }
     }
-    // the cubemap it reflects: its own, or the map's nearest (a patch material of the map names that one in place of env_cubemap)
+    // the cubemap it reflects: its own, or the map's nearest (a patch material of the map names that one in place of env_cubemap).
+    // The game runs in HDR and reads a cubemap's HDR file then (vbsp's cubemap.cpp writes both, `<name>.hdr.vtf` beside `<name>.vtf`;
+    // the LDR one is only for LDR mode, and can be black: half of ctf_sawmill's); the LDR file when there is no HDR one.
+    let mut hdr_env = Vec::new();
     let env = vmt.get("$envmap").and_then(|e| if e.trim().eq_ignore_ascii_case("env_cubemap") { level_cubemap } else { Some(e) });
     if let Some(env) = env {
         let base = vtf_of(env);
         let hdr = base.replace(".vtf", ".hdr.vtf");
-        for path in [base, hdr] {
+        for path in [hdr, base] {
             let Ok(bytes) = vpk.read(&path) else { continue };
             let Ok(info) = crate::vtf::info(&bytes) else { continue };
             // (as big as its other textures may be, as the game loads it: a map can draw its sky with one, cp_holyhell's dome)
             let mut mip = 0;
             while (info.width >> mip) > max_size && mip + 1 < info.mip_count {
                 mip += 1;
+            }
+            if info.format == crate::vtf::Format::Rgba16161616F {
+                if let Ok(faces) = crate::vtf::decode_faces_half(&bytes, mip) {
+                    hdr_env = faces;
+                    break;
+                }
             }
             if let Ok(faces) = crate::vtf::decode_faces(&bytes, mip) {
                 textures.extend(faces.into_iter().enumerate().map(|(i, img)| (format!("env{i}"), img)));
@@ -2777,7 +2791,7 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         let info = crate::vtf::info(&bytes).ok()?;
         Some([info.width, info.height]).filter(|[w, h]| *w > 0 && *h > 0)
     });
-    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, compressed: blocks_out, proxies: vmt.proxies.clone(), mapping })
+    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, compressed: blocks_out, proxies: vmt.proxies.clone(), mapping, hdr_env })
 }
 
 #[cfg(test)]

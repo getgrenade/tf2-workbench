@@ -360,6 +360,11 @@ pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: 
         let levels: Vec<_> = b.levels.iter().map(|l| json!({ "offset": put(l), "size": l.len() })).collect();
         textures.push(json!({ "slot": slot, "width": b.width, "height": b.height, "format": format, "levels": levels }));
     }
+    // an HDR cubemap's faces as half floats (linear light, unclamped)
+    for (i, (w, h, half)) in m.hdr_env.iter().enumerate() {
+        let bytes: Vec<u8> = half.iter().flat_map(|v| v.to_le_bytes()).collect();
+        textures.push(json!({ "slot": format!("env{i}"), "width": w, "height": h, "hdr": true, "offset": put(&bytes) }));
+    }
     let proxies: Vec<_> = m.proxies.iter().map(|p| json!({ "name": p.name, "params": p.params })).collect();
     let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies, "mapping": m.mapping })).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(8 + header.len() + blob.len());
