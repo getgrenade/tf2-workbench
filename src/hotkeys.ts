@@ -24,7 +24,7 @@ export const HOTKEYS = [
   { id: "tool.rotate", label: "Rotate gizmo", group: "Tools", hint: "Shift: rotate with the mouse. Alt: reset.", default: "KeyE", kind: "tool" },
   { id: "tool.scale", label: "Scale gizmo", group: "Tools", hint: "Shift: scale with the mouse. Alt: reset.", default: "KeyR", kind: "tool" },
   { id: "select.box", label: "Box select", group: "Selection and view", hint: "Esc to cancel.", default: "KeyQ", kind: "key" },
-  { id: "view.focus", label: "Focus under pointer", group: "Selection and view", hint: "", default: "KeyF", kind: "key" },
+  { id: "view.focus", label: "Focus under pointer", group: "Selection and view", hint: "With the pointer outside the viewport: the selected character, light or camera; the map: all of it, from above.", default: "KeyF", kind: "key" },
   { id: "view.focusSelected", label: "Frame selected", group: "Selection and view", hint: "Double-click a character to do the same.", default: "Period", kind: "key" },
   { id: "view.followMode", label: "Follow: static / third / first person", group: "Selection and view", hint: "Third person in play mode only.", default: "KeyC", kind: "key" },
   { id: "view.stopFollow", label: "Stop following (play mode)", group: "Selection and view", hint: "", default: "Alt+KeyC", kind: "key" },

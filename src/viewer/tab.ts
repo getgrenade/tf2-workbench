@@ -5570,6 +5570,27 @@ export function createViewTab(els: Els) {
     if (propsKind === "effect" || propsKind === "rig" || propsKind === "map") return null;
     return { kind: "camera", id: propsCamera };
   }
+  /** Frames the selected thing that the properties show (a character, a light, a camera, the whole map); false: nothing to frame. */
+  function focusPrimary(): boolean {
+    const pick = currentPrimary(), v = viewer;
+    if (v && !nothingSelected && propsKind === "map") {
+      const box = worldMap?.viewBounds();
+      if (!box) return false;
+      v.focusMap(box);
+      return true;
+    }
+    if (!pick || !v) return false;
+    if (pick.kind === "character") {
+      const e = entityById(Number(pick.id));
+      if (!e?.actor.hasModel) return false;
+      v.focusActor(e.actor);
+      return true;
+    }
+    const at = pick.kind === "light" ? v.lightGizmos.placeOfId(pick.id) : v.cameras.cameras.find((c) => c.id === pick.id)?.position;
+    if (!at) return false;
+    v.focusPoint(Array.isArray(at) ? new THREE.Vector3().fromArray(at) : at, 30);
+    return true;
+  }
   /** What a box (or a click) of the box select tool covers becomes the selection, is added to it, or is taken from it. */
   function applyBox(hits: BoxHits<Actor>, mode: BoxMode) {
     const hitPicks: Pick[] = [
@@ -7020,8 +7041,9 @@ export function createViewTab(els: Els) {
   window.addEventListener("keydown", ev => {
     const target = ev.target as HTMLElement | null;
     if (!hotkeyMatches("view.focus", ev) || play?.active || ev.repeat || ev.defaultPrevented || target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName))) return;
-    if (document.getElementById("view")?.hidden || play?.active) return;
-    if (viewer?.focusAtPointer()) ev.preventDefault();
+    if (document.getElementById("view")?.hidden || play?.active || !viewer) return;
+    // (the pointer elsewhere, over the outliner say: the thing selected in it)
+    if (viewer.pointerInView ? viewer.focusAtPointer() : focusPrimary()) ev.preventDefault();
   });
   // . (Frame selected): the camera zoomed in on the selected character, following it
   window.addEventListener("keydown", ev => {

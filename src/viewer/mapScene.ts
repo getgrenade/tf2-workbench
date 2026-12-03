@@ -649,6 +649,15 @@ export class MapScene {
   sky: string | null = null;
   /** The size of the map (its diagonal, in units). */
   extent = 0;
+  /** The world's bounds in the map's units (min xyz, max xyz: its brushes and displacements, not those of its 3D skybox). */
+  private sourceBounds: number[] | null = null;
+  /** The world's bounds in the view (null: not loaded yet). */
+  viewBounds(): THREE.Box3 | null {
+    const b = this.sourceBounds;
+    if (!b || b.every((v) => v === 0)) return null;
+    this.group.updateMatrixWorld(true);
+    return new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])).applyMatrix4(this.group.matrixWorld);
+  }
   /** The tonemap scale (see the exposure constants), and the limits it keeps to. */
   private tonemap = 1;
   private tonemapRange: [number, number] = [...DEFAULT_EXPOSURE];
@@ -775,11 +784,12 @@ export class MapScene {
   /** Where the eye looks, in the map's axes (what a blended fog's colour follows). */
   private readonly eyeForward = new THREE.Vector3(1, 0, 0);
   /**
-   * Sets the fog uniforms to a fog (null: none). `scale`: map units to the view's (the 3D skybox is drawn that much bigger, and the game
-   * measures its fog in the skybox's own units).
+   * Sets the fog uniforms to a fog (null: none), its distances in map units. (The 3D skybox's too: the game divides the sky_camera's by its
+   * scale to fog the skybox in its own units, CSkyboxView::Enable3dSkyboxFog, which is the sky_camera's figure in the map's units; the
+   * viewer draws the skybox that much bigger around the same eye, so its fog is measured in the map's units already.)
    */
-  private setFog(fog: MapFog | null, scale = 1) {
-    this.shared.uFog.value.set((fog?.start ?? 0) * scale, (fog?.end ?? 1) * scale, fog?.max ?? 0, fog ? 1 : 0);
+  private setFog(fog: MapFog | null) {
+    this.shared.uFog.value.set(fog?.start ?? 0, fog?.end ?? 1, fog?.max ?? 0, fog ? 1 : 0);
     this.shared.uFogRadial.value = !!fog?.radial;
     if (!fog) return;
     const b = fog.blend;
@@ -805,7 +815,7 @@ export class MapScene {
           u.uSrcEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.skyInverse);
           u.uViewToSrc.value.copy(this.skyInverse);
           u.uShadowOn.value = false;
-          this.setFog(this.skyFog, this.skyScale);
+          this.setFog(this.skyFog);
         } else {
           u.uSrcEye.value.copy(this.beforeSky.eye);
           u.uViewToSrc.value.copy(this.beforeSky.viewToSrc);
@@ -1055,6 +1065,7 @@ export class MapScene {
     this.sky = json.sky;
     const b = json.bounds;
     this.extent = Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+    this.sourceBounds = [...b];
     const lm = json.lightmap;
     const [lo, hi] = [json.exposureMin ?? DEFAULT_EXPOSURE[0], json.exposureMax ?? DEFAULT_EXPOSURE[1]];
     const auto = lm.average > 0 ? EXPOSURE_TARGET / (TYPICAL_ALBEDO * lm.average) : 1;

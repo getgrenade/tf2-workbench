@@ -241,7 +241,7 @@ pub struct MapTrigger {
 pub struct SkyCamera {
     pub origin: [f32; 3],
     pub scale: f32,
-    /// Its fog (`fogenable`), in the skybox's own units.
+    /// Its fog (`fogenable`): its distances in the map's units (the game divides them by `scale` to fog the skybox in its own, CSkyboxView::Enable3dSkyboxFog).
     pub fog: Option<EntityFog>,
 }
 

@@ -60,6 +60,8 @@ export class LightGizmos {
   get active() { const l = this.selected(); return this.available() && !!l?.enabled; }
   get rotatable() { const type = this.selected()?.type; return type === "spot" || type === "directional" || type === "area"; }
   /** Where the gizmo of a light sits: at the light; for a directional one (which has no place) where it was put, or else in the middle of the scene. */
+  /** Where a light's gizmo sits (see placeOf), by its id; null: no such light. */
+  placeOfId(id: string): THREE.Vector3 | null { const light = this.all().find((l) => l.id === id); return light ? this.placeOf(light) : null; }
   private placeOf(light: RigLight) { return light.type === "directional" ? (light.pivot ? new THREE.Vector3().fromArray(light.pivot) : this.anchor().clone()) : new THREE.Vector3().fromArray(light.position); }
   /** The turn that points the gizmo's +Z the way a directional light shines (its direction is relative to the view when the light follows the camera). */
   private directionalRotation(light: RigLight) {
