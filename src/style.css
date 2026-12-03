@@ -1777,12 +1777,12 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .cmpWarPaint .cmpStatus.err { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
 .wpList, .wpTexList { display: flex; flex-direction: column; gap: 4px; }
 /* your War Paints: a box of their own that folds away, each outlined in the Community quality's green as the workshop's items are */
-.wpBox { --q: #70b04a; border: 1px solid color-mix(in srgb, var(--q) 45%, transparent); border-radius: var(--ui-radius-l); background: color-mix(in srgb, var(--q) 5%, var(--ui-raised)); }
+.wpBox { --q: #70b04a; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-l); background: var(--ui-raised); }
 .wpBoxHead { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer; list-style: none; user-select: none; }
 .wpBoxHead::-webkit-details-marker { display: none; }
 .wpBoxHead::before { content: "▸"; color: var(--dim); transition: transform .12s; }
 .wpBox[open] > .wpBoxHead::before { transform: rotate(90deg); }
-.wpBoxTitle { font-size: var(--ui-fs-small); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--q); }
+.wpBoxTitle { font-size: var(--ui-fs-small); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ui-text); }
 .wpBoxCount { color: var(--dim); font-size: var(--ui-fs-small); }
 .wpBoxHead .wpButtons { margin-left: auto; }
 .wpBoxBody { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
@@ -1820,6 +1820,7 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpTeams .wpTeam:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
 .wpTeam.on.red { background: color-mix(in srgb, #b8383b 55%, transparent); border-color: #b8383b; color: #fff; }
 .wpTeam.on.blu { background: color-mix(in srgb, #5885a2 55%, transparent); border-color: #5885a2; color: #fff; }
+.wpPreviewControls button.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 .wpPreviewControls .wpSeed { width: 150px; min-width: 0; font-variant-numeric: tabular-nums; }
 .wpSectionHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
 .wpSectionHead .cmpHead { margin-top: 0; }

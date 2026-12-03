@@ -60,6 +60,8 @@ export interface WarPaintCompilerHost {
   classIcon(gameClass: string): string;
   /** Looks through the selected character's eyes (on), or puts the view back as it was before (off). */
   view(on: boolean): void;
+  /** Brings the weapon up in the first-person hands to look at, held in its inspect idle (on), or puts it back (off). */
+  inspect(on: boolean): void;
   /** The selected character's team (0 RED, 1 BLU), and a switch of it: a paint with team textures shows the team's. */
   team(): number | null;
   setTeam(team: number): Promise<void>;
@@ -147,6 +149,8 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   /** Whether the war paint being edited shows on the held weapon as it changes, and at which wear. */
   let live = true;
   let wear = 1;
+  /** Whether the weapon is held up in its inspect idle. */
+  let inspecting = false;
   /** The seed the preview is painted with (the weapon's own until one is typed or rolled). */
   let seed: string | undefined;
   let previewKey = "null";
@@ -203,10 +207,11 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       const edit = h("button", { textContent: "Edit", title: p.kind === "clone" ? "Change its name and textures, or export it" : "Change its name, and swap its textures for your own", disabled: p.kind === "import" && !p.fits });
       if (p.kind === "import" && !p.fits) edit.title = weapon ? `Hold a weapon it is made for to edit it (not the ${weapon.name})` : "Hold a weapon it is made for to edit it";
       edit.onclick = () => startDraft(p);
-      const exportBtn = h("button", { textContent: "Export ▾", title: "Export it: for the Workshop (.tga named after it, with instructions), or as a mod (.vtf for tf/custom)", disabled: busy });
+      const exportBtn = h("button", { textContent: "Export ▾", title: p.kind === "clone" ? "Export it: for the Workshop (.tga named after it, with instructions), or as a mod (.vtf for tf/custom)" : "Export it for the Workshop (.tga named after it, with instructions)", disabled: busy });
       exportBtn.onclick = () => openMenu(exportBtn, [
         { label: "Export for Workshop…", hint: ".tga + instructions", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "workshop"); if (built) { lastBuilt = built.path; say(built.message); } }) },
-        { label: "Export as Mod…", hint: ".vtf for tf/custom", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "mod"); if (built) { lastBuilt = built.path; say(built.message); } }) },
+        // (a custom coded paint is not one of the game's: no mod of it)
+        ...(p.kind === "clone" ? [{ label: "Export as Mod…", hint: ".vtf for tf/custom", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "mod"); if (built) { lastBuilt = built.path; say(built.message); } }) }] : []),
       ]);
       const remove = h("button", { textContent: "Delete", title: "Forget it" });
       remove.onclick = () => void run(async () => { if (await host.remove(p.folder)) { if (draft?.folder === p.folder) draft = null; await reload(); say(`Deleted ${p.name}.`); } });
@@ -378,9 +383,12 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       return b;
     };
     const teams = h("div", { className: "wpTeams", role: "group" }, teamBtn(0, "RED"), teamBtn(1, "BLU"));
+    // inspecting: the weapon brought up to the eyes and held there (the game's inspect), to see the paint close
+    const inspectBtn = h("button", { textContent: inspecting ? "Stop inspecting" : "Inspect", className: inspecting ? "on" : "", title: "Bring the weapon up to look at it, as the game's inspect key does, and hold it there", disabled: !weapon });
+    inspectBtn.onclick = () => { inspecting = !inspecting; host.inspect(inspecting); render(); };
     const previewRow = h("div", { className: "wpPreviewRow" },
       h("label", { className: "cmpCheck", title: weapon ? `Paint the ${weapon.name} with it as you change it (saved or not)` : "Hold a weapon it is made for" }, liveBox, " Show on the held weapon"),
-      h("div", { className: "wpPreviewControls" }, teams, wearSel, seedBox, roll));
+      h("div", { className: "wpPreviewControls" }, teams, wearSel, seedBox, roll, inspectBtn));
     close.onclick = () => { draft = null; status = ""; render(); };
     const reveal = lastBuilt && host.reveal ? h("button", { textContent: "Show the zip", onclick: () => host.reveal!(lastBuilt) }) : null;
     return h("div", { className: "cmpSection" },
@@ -446,7 +454,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   return {
     element,
     async show() { active = true; host.view(true); render(); await reload().catch((err) => say(String(err), true)); },
-    hide() { active = false; syncPreview(); host.view(false); },
+    hide() { active = false; syncPreview(); if (inspecting) { inspecting = false; host.inspect(false); } host.view(false); },
     /** The selected character or its weapon changed. */
     refresh() { if (active) { host.view(true); basesFor = ""; if (draft) draft.textures = null; void reload().catch((err) => say(String(err), true)); } },
     render,

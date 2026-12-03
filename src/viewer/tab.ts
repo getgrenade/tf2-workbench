@@ -2065,15 +2065,13 @@ export function createViewTab(els: Els) {
         files.push([`${folderName}/${name}.tga`, tga]);
         info.files[path] = `${name}.tga`;
         const role = known.find((t) => t.path === path)?.role ?? "pattern";
-        lines.push(`${name}.tga`.padEnd(40) + ` replaces  materials/${path}.vtf  (${role === "sticker" ? "sticker; its shine is in its alpha" : role})`);
+        lines.push(`${name}.tga`.padEnd(40) + ` replaces  materials/${path}.vtf  (${role})`);
       }
       const text = [
         `War Paint: ${p.file.name}`,
-        p.file.kind === "clone" ? `Template: ${base.name} (paint kit ${base.id})` : `Template: ${base.name} (an imported War Paint: its own textures)`,
-        "Made with TF2 Workbench.",
         "",
-        "This War Paint is the template above with these textures in place of the template's own. Every other texture, and how the",
-        "textures are laid out and combined, stays the template's.",
+        `This War Paint uses ${base.name} as a base${p.file.kind === "clone" ? ` (paint kit ${base.id})` : ""}, with these textures in place of its own. Every other`,
+        "texture, and how the textures are laid out and combined, stays the base's.",
         "",
         "TEXTURES",
         "--------",
@@ -2085,7 +2083,9 @@ export function createViewTab(els: Els) {
       await writeZipFile(target, files);
       return { path: target, message: `Exported ${p.file.name} for the Workshop: ${own.length} texture${own.length === 1 ? "" : "s"} as .tga, with ${stem}_instructions.txt saying what each replaces in ${base.name}.` };
     }
-    // as a mod: the game's .vtf at the template's paths (a sticker's shine from its alpha: its spec map)
+    // as a mod: the game's .vtf at the template's paths (a sticker's shine from its alpha: its spec map); not a custom coded paint's,
+    // which is not one of the game's
+    if (p.file.kind !== "clone") throw new Error("A custom coded War Paint cannot be exported as a mod: it is not one of the game's.");
     const used: string[] = [];
     for (const [path, file] of ownAll) {
       const img = powerOfTwo(await readSwapRef(`${folder}/${file}`));
@@ -2163,6 +2163,7 @@ export function createViewTab(els: Els) {
     exportPaint: exportWarPaint,
     reveal: (path) => void revealFile(path),
     preview: previewWarPaint,
+    inspect: (on) => void viewmodelPlay(on ? "inspectHold" : "inspectEnd"),
     weapons: paintableWeapons,
     classIcon: (c) => { const mdl = CLASSES.find(([, , g]) => g === c)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
     previewOn: holdForPreview,
@@ -2669,7 +2670,7 @@ export function createViewTab(els: Els) {
 
   /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
   const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "throw" | "grab") {
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
     // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
@@ -2688,14 +2689,17 @@ export function createViewTab(els: Els) {
     };
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
-    const q = action === "idle" ? null : play(action === "inspect" ? seqs.inspectStart : seqs[action], false);
+    // (inspectHold: brought up to look at, and held there, its inspect idle looping, until something else is played)
+    const inspecting = action === "inspect" || action === "inspectHold";
+    const q = action === "idle" ? null : play(inspecting ? seqs.inspectStart : seqs[action as keyof ViewmodelInfo["sequences"]], false);
     // (after a throw the ball is gone: the bat's own idle)
     if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
     void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
-    const next = action === "inspect" ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
+    const next = inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
+      if (action === "inspectHold" && next) { play(next, true); return; }
       if (action === "inspect" && next) { play(next, true); vm.timer = window.setTimeout(() => void viewmodelPlay("inspectEnd"), 2500); }
       else play(next ?? seqs.idle, next === seqs.idle);
     }, (Math.max(1, q.frames - 1) / Math.max(1, q.fps)) * 1000);

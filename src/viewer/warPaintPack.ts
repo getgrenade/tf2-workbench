@@ -125,7 +125,7 @@ export const slugOf = (name: string) => name.toLowerCase().normalize("NFKD").rep
 
 /** The README that goes with a compiled war paint: what is in it and where it goes. */
 export function packReadme(o: { name: string; base: string; mode: "replace" | "new"; slug: string; textures: string[]; kit?: number }): string {
-  const lines = [o.name, "=".repeat(o.name.length), "", `A War Paint made from ${o.base} in TF2 Workbench.`, ""];
+  const lines = [o.name, "=".repeat(o.name.length), "", `This War Paint uses ${o.base} as a base.`, ""];
   lines.push("INSTALL", "-------", `Put the ${o.slug} folder into Team Fortress 2/tf/custom/.`, "");
   if (o.mode === "replace") {
     lines.push(`It paints ${o.base} with these textures in place of its own, wherever the game lets custom files load (offline, and servers`);
