@@ -1810,6 +1810,9 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpTeam.on.red { background: color-mix(in srgb, #b8383b 55%, transparent); border-color: #b8383b; color: #fff; }
 .wpTeam.on.blu { background: color-mix(in srgb, #5885a2 55%, transparent); border-color: #5885a2; color: #fff; }
 .wpPreviewControls .wpSeed { width: 150px; min-width: 0; font-variant-numeric: tabular-nums; }
+.wpSectionHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
+.wpSectionHead .cmpHead { margin-top: 0; }
+.cmpWarPaint .cmpSection + .cmpSection { border-top: 1px solid var(--ui-line); padding-top: 8px; }
 .wpButtons { display: flex; justify-content: flex-end; gap: 4px; }
 .wpButtons button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 /* the Weapons panel's Festivized switch, under the slot buttons */

@@ -216,11 +216,11 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     importBtn.onclick = () => void run(async () => { const said = await host.importFiles(); await reload(); if (said) say(said); });
     const newBtn = h("button", { className: "primary", textContent: "New War Paint", title: "A War Paint of your own: a paint of the game's, with textures of your own", disabled: busy || !weapon });
     newBtn.onclick = () => startDraft();
+    // (its title with what adds to it, then what is in it)
     return h("div", { className: "cmpSection" },
-      h("div", { className: "cmpHead", textContent: "Your War Paints" }),
+      h("div", { className: "wpSectionHead" }, h("div", { className: "cmpHead", textContent: "Your War Paints" }), h("div", { className: "wpButtons" }, importBtn, newBtn)),
       h("div", { className: "dim hint", textContent: "They are at the top of the War Paint list (Workshop) when you paint a weapon. A zip exported here can be imported again to edit it." }),
-      rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet: import one, or make one." }),
-      h("div", { className: "row2 wpButtons" }, importBtn, newBtn));
+      rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet: import one, or make one." }));
   }
 
   function editorView(d: Draft): HTMLElement {
@@ -422,9 +422,10 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const parts: (HTMLElement | null)[] = [
       previewOnRow(),
       weapon ? null : h("div", { className: "dim hint", textContent: "Pick a weapon to make, preview and equip War Paints on." }),
-      draft ? editorView(draft) : listView(),
+      // your War Paints, then the one being made or edited (under them), then what was last said
+      listView(),
+      draft ? editorView(draft) : null,
       status ? h("div", { className: "cmpStatus" + (statusError ? " err" : ""), textContent: status }) : null,
-      draft ? listView() : null,
     ];
     element.replaceChildren(...parts.filter((p): p is HTMLElement => !!p));
     syncPreview();
