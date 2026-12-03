@@ -229,10 +229,11 @@ ${bodyMaskDiscard}
     } else diffuseLighting += color * diffuseTerm(N, direction);
   }
 
-  // $detail layers that change the base colour (TextureCombine in common_ps_fxc.h): 0 base * detail * 2, 1 base + detail, 8 base * detail
+  // $detail layers that change the base colour (TextureCombine in common_ps_fxc.h): 0 base * detail * 2, 1 base + detail, 3 the detail
+  // faded over the base (TCOMBINE_FADE), 8 base * detail
   if (uDetailMode >= 0) {
     vec3 detailRgb = texture2D(tDetailMat, (uDetailXf * vec3(vUv * uDetailScale, 1.0)).xy).rgb;
-    vec3 combined = uDetailMode == 1 ? baseTex.rgb + detailRgb : baseTex.rgb * detailRgb * (uDetailMode == 0 ? 2.0 : 1.0);
+    vec3 combined = uDetailMode == 1 ? baseTex.rgb + detailRgb : uDetailMode == 3 ? detailRgb : baseTex.rgb * detailRgb * (uDetailMode == 0 ? 2.0 : 1.0);
     baseTex.rgb = mix(baseTex.rgb, combined, uDetailAmount);
   }
 
