@@ -12169,6 +12169,13 @@ export function createViewTab(els: Els) {
     if (worldMap) {
       if (children[0]) children[0] = { ...children[0], separator: true };
       children.unshift({ label: `Remove ${mapLabel(worldMap.name)}`, run: () => removeWorldMap() });
+      // (read again from its file, its settings kept: a map compiled again since, or one whose content changed)
+      const name = worldMap.name;
+      children.unshift({ label: `Reload ${mapLabel(name)}`, run: () => {
+        const moved = worldMap?.name === name ? [...worldMap.hiddenPropList] : [];
+        removeWorldMap();
+        void loadWorldMap(name, moved);
+      } });
     }
     return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
   }
