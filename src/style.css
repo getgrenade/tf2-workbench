@@ -1178,6 +1178,10 @@ header > button#pick { height: var(--ui-h-bar); }
 .sortToggle svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .lookSeed { display: flex; align-items: center; gap: var(--ui-4); margin: var(--ui-2) 0; color: var(--dim); }
 .lookSeed span { flex: 1; font-size: var(--ui-fs-label); }
+.lookSelect { display: flex; align-items: center; gap: var(--ui-4); margin: var(--ui-2) 0; color: var(--dim); font-size: var(--ui-fs-label); }
+.lookSelect select { flex: 1; }
+.lookChoice { display: flex; gap: var(--ui-6); }
+section.lightCol > [hidden] { display: none !important; }
 .lookSeed input { width: 72px; height: var(--ui-h); text-align: right; }
 
 /* the Settings tab: a list of sections, and the rows of the chosen one */
@@ -1246,8 +1250,11 @@ div.setRow:hover { background: none; }
 /* the prop browser */
 .propPane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .propPane[hidden] { display: none; }
-.propBar { display: flex; gap: 6px; align-items: center; }
-.propBar input.text { flex: 1; min-width: 100px; margin: 0; }
+.propBar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.propBar input.text { flex: 1 1 140px; min-width: 140px; margin: 0; }
+/* (the buttons keep their own width and one line: a narrow panel wraps them onto the next row instead of squeezing them) */
+.propBar > button, .propBar > select { flex: none; white-space: nowrap; }
+.propBar > button.propGame { flex: 0 1 auto; min-width: 110px; }
 .propBody { flex: 1; min-height: 0; display: flex; gap: 6px; }
 .propFolders { flex: 0 0 34%; min-width: 90px; max-width: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--ui-radius); background: var(--bg); display: flex; flex-direction: column; padding: 2px; }
 .propFolder { flex: none; justify-content: flex-start; text-align: left; border: 0; background: transparent; color: var(--dim); padding: 2px 8px; font-size: var(--ui-fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: var(--ui-radius); }
@@ -1520,6 +1527,8 @@ body.dndActive.dndRefused * { cursor: no-drop !important; }
 .mapGap { height: 1px; margin: var(--ui-3) 0; background: var(--ui-line); }
 .mapGap[hidden] { display: none; }
 .mapSpawnButtons button { flex: 1; }
+.mapForce { display: flex; align-items: center; gap: var(--ui-2); cursor: pointer; }
+.mapNote { color: var(--ui-text-dim); font-size: 0.92em; }
 .hierMap { cursor: pointer; }
 /* editing a promo shot in the 3D view: a bar over the view, in the look of the view's floating bars */
 .promoEditBar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: var(--ui-4); max-width: calc(100% - 32px); padding: var(--ui-3) var(--ui-4) var(--ui-3) var(--ui-5); border-radius: var(--ui-radius-l); background: var(--ui-float); border: 1px solid var(--ui-accent-line); box-shadow: 0 6px 20px var(--ui-shade-3); font-size: var(--ui-fs-body); }
@@ -1943,6 +1952,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .vmRow .vmFov { flex: 1 1 140px; display: flex; align-items: center; gap: var(--ui-2); }
 .vmRow .vmFov input { flex: 1; }
 .vmRow .vmArms select { max-width: 190px; }
+.vmRow .vmArmsAny { display: flex; align-items: center; gap: var(--ui-2); }
+.vmRow .vmArmsAny[hidden] { display: none; }
+.vmRow .vmArmsAny input { width: 220px; }
 
 /* loading indicator: the TF logo turning in the highlight colour, over an icon still loading or over the view while models load */
 .tfSpin { position: absolute; left: 50%; top: 50%; width: min(56px, 46%); aspect-ratio: 1; translate: -50% -50%; background: var(--accent); opacity: .85; -webkit-mask: url("./assets/tflogo.webp") center / contain no-repeat; mask: url("./assets/tflogo.webp") center / contain no-repeat; animation: tfSpin 1.6s linear infinite; pointer-events: none; z-index: 3; }
@@ -1964,6 +1976,20 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the Content sources window (contentSources.ts) */
 .contentSourcesOverlay { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; }
 .contentSources { width: min(820px, 92vw); max-height: 84vh; display: flex; flex-direction: column; gap: var(--ui-2, 6px); padding: 12px; background: var(--ui-panel, var(--bg)); color: var(--ui-text, var(--fg)); border: 1px solid var(--line); border-radius: var(--ui-radius-xl, 6px); box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+.contentSources.contentSourcesEmbedded { width: auto; max-height: none; box-shadow: none; border: none; padding: 4px 0; background: transparent; }
+.contentSources.contentSourcesEmbedded .csList { max-height: 60vh; }
+.contentSources.contentSourcesEmbedded .csRow.off .csName { text-decoration: none; }
+.contentSources .csIcon { width: 20px; height: 20px; border-radius: 3px; flex: none; object-fit: cover; }
+.contentSources .csGroup { display: flex; align-items: center; gap: 6px; }
+.contentSources .csGroup .csIcon { width: 16px; height: 16px; }
+.contentSources button.csGroup { background: none; border: none; padding: 2px 4px; text-align: left; cursor: pointer; width: 100%; font: inherit; font-weight: 600; font-size: var(--ui-fs-small, 12px); text-transform: uppercase; letter-spacing: .04em; color: var(--ui-text-dim, var(--dim)); border-radius: var(--ui-radius, 3px); }
+.contentSources button.csGroup:hover { background: var(--ui-hover, rgba(255, 255, 255, .05)); color: var(--ui-text, var(--fg)); }
+.contentSources .csArrow { width: 10px; display: inline-block; }
+.contentSources button.csGroup { justify-content: flex-start; }
+.contentSources .csText, .contentSources .csName, .contentSources .csPath { text-align: left; }
+.contentSources .csText { flex: 1; min-width: 0; }
+.contentSources .csTag { font-size: var(--ui-fs-small, 11px); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-left: 4px; }
+.contentSources .csGroup .csCount { margin-left: auto; text-transform: none; font-weight: 400; letter-spacing: 0; }
 .contentSources .csHead { display: flex; align-items: baseline; gap: 10px; }
 .contentSources .csHead .csClose { margin-left: auto; }
 .contentSources .csBar { display: flex; gap: 6px; }
@@ -1974,6 +2000,8 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .contentSources .csRow:hover { background: var(--ui-hover, rgba(255, 255, 255, .05)); }
 .contentSources .csRow.off .csName { opacity: .55; text-decoration: line-through; }
 .contentSources .csText { flex: 1; min-width: 0; }
-.contentSources .csPath { font-size: var(--ui-fs-small, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contentSources .csPath { font-size: var(--ui-fs-small, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .55; }
+.contentSources .csName { font-weight: 600; }
+.contentSources .csName .csTag { font-weight: 400; }
 .contentSources .csCount { white-space: nowrap; font-size: var(--ui-fs-small, 11px); }
 .contentSources .csCache { border-top: 1px solid var(--line); padding-top: 8px; }

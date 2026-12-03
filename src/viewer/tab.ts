@@ -1,7 +1,7 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { playSoundEntry, stepVolume, surfaceOf } from "./surfaces";
+import { playSoundEntry, startSoundEntry, stepVolume, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
@@ -24,6 +24,7 @@ import { propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
+import { pyrolandMaps } from "../api";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
@@ -32,17 +33,18 @@ import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { createWarPaintUi } from "./warPaintUi";
+import { maxHealth, addCustomContent } from "../api";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
-import { sequenceEvents, soundEntries, type AnimEvent, type SoundEntry } from "../api";
+import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
 import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
 import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
 import { loadVoice, setSoundVolume, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
-import { MapSounds } from "./mapSounds";
+import { MapSounds, soundGain } from "./mapSounds";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
 import { VmtEdits } from "./vmtEdits";
@@ -113,7 +115,7 @@ import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
-import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -121,6 +123,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
+import { deltaClip } from "./animator";
 import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
@@ -151,6 +154,23 @@ import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
+
+/** A line shown over the view for a few seconds (Play mode's reports: why a weapon does not fire, what its projectiles did). */
+let playNoticeTimer = 0;
+function playNotice(text: string) {
+  let el = document.getElementById("playNotice");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "playNotice";
+    el.style.cssText = "position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:9999;max-width:80vw;padding:6px 12px;border-radius:6px;background:rgba(0,0,0,.8);color:#fff;font:13px/1.4 Consolas,monospace;pointer-events:none;white-space:pre-wrap";
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(playNoticeTimer);
+  playNoticeTimer = window.setTimeout(() => { if (el) el.hidden = true; }, 6000);
+}
+
 
 /** The models (and their materials) and maps the view is waiting for: the TF logo turns over the view while any is loading. */
 const viewLoads = loadCounter(() => document.getElementById("canvasWrap"));
@@ -601,6 +621,19 @@ export function createViewTab(els: Els) {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkNewContent(); });
   let skyUi: ReturnType<typeof createSkyUi> | null = null;
   let skyShown: { name: string; texture: import("three").CubeTexture } | null = null;
+  /** Whether the map is shown as Pyroland now (its setting, on a map the game supports or forced). */
+  let pyrolandOn = false;
+  /** The maps the game makes Pyroland of (cfg/mtp.cfg), once read. */
+  let pyrolandMapList: Set<string> | null = null;
+  let pyrolandAsking = false;
+  /** Reads the list (once it can be: the game's files may not be open yet when the tab starts; a failure is asked again with the next map). */
+  function learnPyrolandMaps() {
+    if (pyrolandMapList || pyrolandAsking) return;
+    pyrolandAsking = true;
+    void pyrolandMaps().then((list) => { pyrolandMapList = new Set(list); applyMapSettings(); mapPanel.refresh(); })
+      .catch((err) => console.warn("Pyroland maps", err)).finally(() => { pyrolandAsking = false; });
+  }
+  const pyrolandSupported = (name: string) => !!pyrolandMapList?.has(name.toLowerCase().replace(/\.bsp$/, "").split("/").pop() ?? "");
   let skyToken = 0;
   // the cubemap the shiny materials reflect (null: their own)
   let reflection: ReflectionState = { ...DEFAULT_REFLECTION };
@@ -671,14 +704,17 @@ export function createViewTab(els: Els) {
       skyShown = null;
       return;
     }
-    let texture = skyShown?.name === sky.name ? skyShown.texture : null;
+    // (the map's own sky in Pyroland is Pyroland's)
+    const pyroSky = pyrolandOn && !!worldMap?.sky && sky.name === worldMap.sky;
+    const shownKey = `${sky.name}${pyroSky ? "|pyroland" : ""}`;
+    let texture = skyShown?.name === shownKey ? skyShown.texture : null;
     if (!texture) {
-      texture = await loadSkyTexture(sky.name);
+      texture = await loadSkyTexture(sky.name, pyroSky);
       if (token !== skyToken) { texture.dispose(); return; }
     }
     v.setSky(texture, sky.rotation, sky.brightness);
     if (skyShown && skyShown.texture !== texture) skyShown.texture.dispose();
-    skyShown = { name: sky.name, texture };
+    skyShown = { name: shownKey, texture };
   }
   /** Shows the reflections of `reflection` in the view. */
   async function applyReflection() {
@@ -1797,9 +1833,13 @@ export function createViewTab(els: Els) {
   const vm = (() => {
     const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
     return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
-      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true };
+      key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true,
+      /** When the ball is back (performance.now() ms): it has one from then (CTFBat_Wood's TF_AMMO_GRENADES1). */
+      ballReadyAt: 0, ballTimer: 0 };
   })();
   let armsModels: string[] = [];
+  /** The Arms list's choices that are not a model: any model (typed), a model file of the user's. */
+  const ARMS_ANY = "\u0000any", ARMS_FILE = "\u0000file";
   let vmRowSync = () => {};
   /** The hands' animation state (the Animation panel's, in first person). */
   const vmAnim = newAnimState();
@@ -1832,7 +1872,8 @@ export function createViewTab(els: Els) {
   vmRow.hidden = true;
   vmRow.innerHTML = `<label class="inline-check"><input type="checkbox" data-vm="on" /> Hands</label>
 <label class="slider vmFov">FOV <output></output><input type="range" data-vm="fov" min="30" max="120" step="1" /></label>
-<label class="vmArms">Arms <select data-vm="arms"><option value="">Class default</option></select></label>`;
+<label class="vmArms">Arms <select data-vm="arms"><option value="">Class default</option></select></label>
+<label class="vmArmsAny" hidden>Model <input data-vm="armsAny" list="vmArmsAll" placeholder="Type a model's path…" spellcheck="false" /><datalist id="vmArmsAll"></datalist></label>`;
   els.anim.search.parentElement!.before(vmRow);
   {
     const on = vmRow.querySelector<HTMLInputElement>('[data-vm="on"]')!, fov = vmRow.querySelector<HTMLInputElement>('[data-vm="fov"]')!, arms = vmRow.querySelector<HTMLSelectElement>('[data-vm="arms"]')!;
@@ -1856,16 +1897,70 @@ export function createViewTab(els: Els) {
       };
       group("Arms", armsModels.filter((p) => /_arms\.mdl$/i.test(p)));
       group("Old viewmodels", armsModels.filter((p) => /\/v_models\//i.test(p)));
-      arms.value = vm.arms[cls] ?? "";
+      // (a model chosen another way: any model, or a file of the user's)
+      const own = vm.arms[cls];
+      if (own && !armsModels.includes(own)) group("Chosen", [own]);
+      const other = document.createElement("optgroup");
+      other.label = "Another model";
+      other.append(new Option("Any model…", ARMS_ANY), new Option("Model file…", ARMS_FILE));
+      arms.append(other);
+      arms.value = own ?? "";
+    };
+    const anyRow = vmRow.querySelector<HTMLLabelElement>(".vmArmsAny")!, anyInput = anyRow.querySelector<HTMLInputElement>("input")!, anyList = anyRow.querySelector<HTMLDataListElement>("datalist")!;
+    /** Every model there is (the game's and every mounted one's), for "Any model…". */
+    let allModels: string[] = [];
+    const useArms = (path: string) => {
+      const e = vmEntity();
+      if (!e) return;
+      vm.arms[gameClassOf(e.cls)] = path;
+      keepVm();
+      fill();
+      void refreshViewmodel(true);
     };
     arms.onfocus = () => {
       if (armsModels.length) return fill();
       void listModels().then((all) => { armsModels = all.map((m) => m.path).filter((p) => /_arms\.mdl$|\/v_models\//i.test(p)).sort(); fill(); }).catch(() => {});
     };
+    anyInput.onchange = () => {
+      const want = anyInput.value.trim().replace(/\\/g, "/").toLowerCase();
+      const path = allModels.find((p) => p.toLowerCase() === want || p.toLowerCase() === `models/${want}` || p.toLowerCase() === `${want}.mdl` || p.toLowerCase() === `models/${want}.mdl`);
+      if (!path) { anyInput.setCustomValidity("No model has that path"); anyInput.reportValidity(); return; }
+      anyInput.setCustomValidity("");
+      anyRow.hidden = true;
+      useArms(path);
+    };
     arms.onchange = () => {
       const e = vmEntity();
       if (!e) return;
       const cls = gameClassOf(e.cls);
+      // any model there is: typed with its path, suggested from the list of all of them
+      if (arms.value === ARMS_ANY) {
+        arms.value = vm.arms[cls] ?? "";
+        anyRow.hidden = false;
+        anyInput.value = "";
+        anyInput.focus();
+        if (!allModels.length) void listModels().then((all) => { allModels = all.map((m) => m.path).sort(); anyList.replaceChildren(...allModels.map((p) => new Option(p.replace(/^models\//, ""), p.replace(/^models\//, "")))); }).catch(() => {});
+        return;
+      }
+      // a model file of the user's: the folder it is in (the one holding its models folder) is mounted, as Props' Add folder does
+      if (arms.value === ARMS_FILE) {
+        arms.value = vm.arms[cls] ?? "";
+        void (async () => {
+          const picked = await open({ multiple: false, directory: false, filters: [{ name: "Model", extensions: ["mdl"] }] });
+          if (typeof picked !== "string") return;
+          const parts = picked.replace(/\\/g, "/").split("/");
+          const at = parts.map((p) => p.toLowerCase()).lastIndexOf("models");
+          if (at < 1) { window.alert("The model has to be inside a models folder (as an addon's are: <addon>/models/...), with its .vvd and .vtx files beside it."); return; }
+          try {
+            await addCustomContent(parts.slice(0, at).join("/"));
+            document.dispatchEvent(new CustomEvent("workbench:custom-content-changed", { detail: {} }));
+          } catch (error) { window.alert(`Could not use the model: ${error instanceof Error ? error.message : String(error)}`); return; }
+          armsModels = [];
+          allModels = [];
+          useArms(parts.slice(at).join("/").toLowerCase());
+        })();
+        return;
+      }
       if (arms.value) vm.arms[cls] = arms.value; else delete vm.arms[cls];
       keepVm();
       void refreshViewmodel(true);
@@ -1913,6 +2008,14 @@ export function createViewTab(els: Els) {
       await learnVmSlots(cls).catch(() => undefined);
       await anim.attach(actor, vmAnim, hands);
       if (token !== vm.token) return;
+      // the hand's grip as the weapon has it, as on the character: the arms' all-class melee sequences layer r_handposes by r_hand_grip
+      // (0 the Saxxy's grip, the all-class weapons'; the others the breads'), so left at its middle the hand held a loaf's grip and
+      // the weapon hung off it on every class whose arms have that layer
+      const grip: Record<string, number> = { r_arm: 0, r_hand_grip: 0, ...(held?.poseParams ?? {}) };
+      vmAnim.info?.poseParams.forEach((p, i) => {
+        const val = grip[p.name.toLowerCase()];
+        if (val !== undefined) vmAnim.encoded[i] = encodeParam(val, p.start, p.end);
+      });
       // (a sequence picked in the panel that brought this weapon goes on playing; else the weapon is drawn)
       const pending = vm.pending;
       vm.pending = "";
@@ -1933,7 +2036,10 @@ export function createViewTab(els: Els) {
     const k = held ? e.killstreaks?.get(held.id) : undefined;
     const effect = held ? e.weaponUnusuals?.get(held.id) : undefined;
     const festive = !!held && !!e.festive?.has(held.id);
-    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown]);
+    // (the ball, while the bat has one: CTFBat_Wood::AddBallChild, bonemerged on the arms, BLU's skin 1)
+    const ballInfo = held ? (await getWeaponProfile(held.id, cls, e.team).catch(() => null))?.viewmodel?.ball ?? null : null;
+    const ballShown = !!ballInfo && performance.now() >= vm.ballReadyAt;
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
     if (key === vm.extrasKey) return;
     vm.extrasKey = key;
     const load = async (path: string, skin: number) => {
@@ -1944,12 +2050,13 @@ export function createViewTab(els: Els) {
     };
     const list: CosmeticSpec[] = [];
     try {
-      const weaponPath = held && vm.attached ? itemModelFor(held, cls, 0) : null;
+      const weaponPath = held && vm.attached ? held.vmModel ?? itemModelFor(held, cls, 0) : null;
       if (held && weaponPath) {
         const skin = itemSkinFor(held, e.team, 0) ?? e.team;
         list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
-        for (const extra of held.extraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
+        for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
         if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
+        if (ballInfo && ballShown) { const ballSkin = e.team === 1 ? 1 : 0; list.push({ data: await load(ballInfo.model, ballSkin), paint: null, skin: ballSkin, clip: null, itemId: held.id }); }
       }
     } catch (err) {
       console.error("viewmodel weapon", err);
@@ -1988,10 +2095,62 @@ export function createViewTab(els: Els) {
    * The viewmodel plays an action of its weapon once (through the Animation panel, which shows the hands' sequences in first person), then
    * idles: a reload's start runs into its loop. A sequence picked in the panel stays (see the panel's onPicked).
    */
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect") {
+  /** The viewmodel sequence's sounds waiting their time (stopped when it plays another). */
+  const vmSoundTimers: number[] = [];
+  /**
+   * The sounds a viewmodel sequence's animation events play as it does (C_BaseAnimating::FireEvent on the viewmodel: AE_CL_PLAYSOUND, a
+   * sound script entry; AE_WPN_PLAYWPNSOUND, one of the weapon's script sounds): the reload's clicks and clatter heard in first person.
+   */
+  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token): Promise<number> {
+    if (!path || seq < 0) return 0;
+    const key = `${path}|${seq}`;
+    let lookup = eventCache.get(key);
+    if (!lookup) eventCache.set(key, (lookup = sequenceEvents(path, seq).catch(() => null)));
+    const own = await lookup;
+    if (!own || !live()) return 0;
+    let count = 0;
+    const kinds: Record<string, string> = { SINGLE: "single_shot", DOUBLE: "double_shot", BURST: "burst", RELOAD: "reload", EMPTY: "empty", MELEE_MISS: "melee_miss", MELEE_HIT: "melee_hit", MELEE_HIT_WORLD: "melee_hit_world", SPECIAL1: "special1", SPECIAL2: "special2", SPECIAL3: "special3" };
+    for (const ev of own.events) {
+      const name = ev.options.trim();
+      if (!name) continue;
+      const fire = ev.name === "AE_CL_PLAYSOUND" ? () => void playSoundEntry(name)
+        : ev.name === "AE_WPN_PLAYWPNSOUND" && kinds[name.toUpperCase()] ? () => void weaponSounds?.play(kinds[name.toUpperCase()])
+        : null;
+      if (fire) { count++; vmSoundTimers.push(window.setTimeout(() => { if (live()) fire(); }, Math.max(0, ev.time) * 1000)); }
+    }
+    return count;
+  }
+  /** A reload whose viewmodel sequence sounds nothing: its world reload instead, so it is never silent. */
+  function reloadFallback(action: string, played: number) {
+    if (played === 0 && (action === "reload" || action === "reloadStart")) void weaponSounds?.play("reload");
+  }
+  /** The hands' sequence names to their numbers, by model. */
+  const vmSequenceIndex = new Map<string, Promise<Map<string, number>>>();
+  let thirdPersonVm = 0;
+  /**
+   * In third person the player's viewmodel goes on animating unseen, and its sound events still play (C_BaseViewModel fires them
+   * whether it is drawn or not): the reload heard from behind as from the eyes. `held`: the weapon's viewmodel and the class's arms.
+   */
+  async function thirdPersonViewmodelSounds(cls: string, info: ViewmodelInfo | undefined, action: string) {
+    const name = info?.sequences[action as keyof ViewmodelInfo["sequences"]];
+    if (!info || !name) return;
+    const hands = vm.arms[cls] ?? info.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
+    let lookup = vmSequenceIndex.get(hands);
+    if (!lookup) vmSequenceIndex.set(hands, (lookup = listSequences(hands).then((l) => new Map(parseAnimInfo(l).sequences.map((q) => [q.name.toLowerCase(), q.index] as [string, number]))).catch(() => new Map<string, number>())));
+    const index = (await lookup).get(name.toLowerCase());
+    if (index === undefined) { reloadFallback(action, 0); return; }
+    for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
+    const token = ++thirdPersonVm;
+    reloadFallback(action, await viewmodelSounds(hands, index, token, () => token === thirdPersonVm));
+  }
+
+  /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
+  const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "throw" | "grab") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
-    const seqs = vm.info?.sequences ?? {};
+    // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
+    const seqs: Partial<Record<string, string>> = { ...(vm.info?.sequences ?? {}), ...(hasBall() || action === "throw" ? vm.info?.ball?.sequences ?? {} : {}) };
     const a = v.viewmodelActor();
     const token = vm.token;
     const seqOf = (name?: string) => (name ? vmAnim.info?.sequences.find((q) => q.name.toLowerCase() === name.toLowerCase()) : undefined);
@@ -2005,8 +2164,12 @@ export function createViewTab(els: Els) {
       return q;
     };
     clearTimeout(vm.timer);
+    for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
     const q = action === "idle" ? null : play(action === "inspect" ? seqs.inspectStart : seqs[action], false);
+    // (after a throw the ball is gone: the bat's own idle)
+    if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
+    void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
     const next = action === "inspect" ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
@@ -4690,7 +4853,7 @@ export function createViewTab(els: Els) {
         editHistory.push({ label: "Map settings", undo: () => setMapSettings(before), redo: () => setMapSettings(after) });
       }
     },
-    info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns } : null),
+    info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns, pyrolandSupported: pyrolandSupported(worldMap.name) } : null),
     viewSpawn: (n) => viewSpawn(n),
     moveToSpawn: (n) => moveToSpawn(n),
     canMove: () => entities.some((e) => multi.has(e.id)),
@@ -4734,6 +4897,11 @@ export function createViewTab(els: Els) {
       map.setFogOverride(s.fog === "map" ? undefined : s.fog === "off" || !f ? null : { color: rgb(f.color), start: f.start, end: Math.max(f.end, f.start + 1), max: f.max });
       map.setDoorMode(s.doors);
     }
+    // Pyroland: on a map the game supports, or forced on another
+    if (map) learnPyrolandMaps();
+    const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
+    map?.setPyroland(pyro);
+    if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
     syncMapRow();
   }
   /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
@@ -6126,7 +6294,7 @@ export function createViewTab(els: Els) {
     const cls = gameClassOf(e.cls);
     if (!w || !itemUsableBy(w, cls)) return null;
     if (w.slot === "taunt") return "taunt";
-    return weaponCategory(slotForClass(w, cls));
+    return loadoutCategory(w, cls);
   };
 
   const weaponProfiles = new Map<string,Promise<WeaponProfile>>();
@@ -6146,7 +6314,7 @@ export function createViewTab(els: Els) {
     const bySlot = new Map<PlaySlot, ItemInfo[]>();
     for (const w of db.weapons) {
       if (!itemUsableBy(w, cls)) continue;
-      const slot = weaponCategory(slotForClass(w, cls));
+      const slot = loadoutCategory(w, cls);
       bySlot.set(slot, [...(bySlot.get(slot) ?? []), w]);
     }
     const defaults = new Map<PlaySlot, ItemInfo>();
@@ -6181,6 +6349,70 @@ export function createViewTab(els: Els) {
     }).catch(() => {});
     if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 3000 }); else setTimeout(run, 500);
   }
+  /**
+   * Each character's most health in the game, by class and what it has on (its held and worn weapons, its cosmetics): the class's
+   * health_max with the items' add_maxhealth. Asked of the game's scripts once for each such loadout.
+   */
+  const maxHealths = new Map<string, Promise<number>>();
+  const knownMaxHealth = new Map<string, number>();
+  function healthKey(e: Entity) {
+    const cls = gameClassOf(e.cls);
+    if (!CLASSES.some(([, , g]) => g === cls)) return null;
+    const ids = [e.held?.id, ...e.wornWeapons.map((w) => w.id), ...e.applied.map((x) => x.item.id)].filter((x): x is number => typeof x === "number").sort((a, b) => a - b);
+    return { cls, ids, key: `${cls}|${ids.join(",")}` };
+  }
+  function learnMaxHealth(e: Entity) {
+    const k = healthKey(e);
+    if (!k) return Promise.resolve(null);
+    let p = maxHealths.get(k.key);
+    if (!p) { p = maxHealth(k.cls, k.ids).then((n) => { knownMaxHealth.set(k.key, n); return n; }); maxHealths.set(k.key, p); p.catch(() => maxHealths.delete(k.key)); }
+    return p.catch(() => null);
+  }
+  function maxHealthOfActor(actor: Actor): number | null {
+    const e = entities.find((x) => x.actor === actor);
+    const k = e ? healthKey(e) : null;
+    if (!e || !k) return null;
+    const n = knownMaxHealth.get(k.key);
+    if (n === undefined) void learnMaxHealth(e);
+    return n ?? null;
+  }
+  /**
+   * A character's flinch for a hit (CTFPlayer::PlayFlinch): the gesture of where it was struck (ACT_MP_GESTURE_FLINCH_HEAD, _LEFTARM,
+   * _RIGHTARM, _LEFTLEG, _RIGHTLEG; the chest's for the rest), played over what it is doing; a model without that gesture does not flinch,
+   * as in the game.
+   */
+  const flinchClips = new Map<string, Promise<ClipData | null>>();
+  async function playFlinch(x: Entity, group = 0) {
+    const info = x.anim.info, path = x.anim.modelPath;
+    if (!info || !path || x.actor.isLive) return;
+    const region = ({ 1: "HEAD", 4: "LEFTARM", 5: "RIGHTARM", 6: "LEFTLEG", 7: "RIGHTLEG" } as Record<number, string>)[group] ?? "CHEST";
+    const seq = info.sequences.find((s) => s.activity?.toUpperCase() === `ACT_MP_GESTURE_FLINCH_${region}`);
+    if (!seq) return;
+    const key = `${path}|${seq.index}`;
+    let clip = flinchClips.get(key);
+    if (!clip) { clip = bakeClip(path, seq.index, info.poseParams.map((p) => p.default)).then(deltaClip).catch(() => null); flinchClips.set(key, clip); }
+    const delta = await clip;
+    if (delta && delta.numBones === x.actor.boneCount) x.actor.playFlinch(delta);
+  }
+  /**
+   * A character's pain where it stands (CTFPlayer::PainSound): what its class says for TLK_PLAYER_ATTACKER_PAIN (the louder line the game
+   * plays to the one who hurt it, which the view is), its sound as loud as its sound level carries it to the camera. Its length (s).
+   */
+  async function hurtLine(x: Entity): Promise<number> {
+    const label = CLASSES.find(([, , g]) => g === gameClassOf(x.cls))?.[0] ?? "";
+    const criteria: [string, string][] = [["damagecritical", "1"], ["playerclass", label], ["OnRedTeam", x.team === 0 ? "1" : "0"], ["disguised", "0"], ["cloaked", "0"], ["invulnerable", "0"]];
+    const r = (await speakConcept("TLK_PLAYER_ATTACKER_PAIN", criteria).catch(() => null)) ?? (await speakConcept("TLK_PLAYER_PAIN", criteria).catch(() => null));
+    if (!r || r.kind !== "scene") return 0;
+    const scene = await loadSceneCached(r.value).catch(() => null);
+    const v = viewer;
+    if (!scene || !v) return r.duration;
+    const at = x.actor.offset.clone();
+    for (const ev of scene.events.filter((ev) => ev.kind === "speak")) {
+      const sound = scene.sounds[ev.params.toLowerCase()];
+      if (sound) window.setTimeout(() => void startSoundEntry(sound.name, (lvl) => soundGain(lvl, v.camera.position.distanceTo(at))), Math.max(0, ev.start) * 1000);
+    }
+    return r.duration;
+  }
   async function startPlay() {
     const v = viewer;
     v?.setConditionsPaused(false);
@@ -6189,6 +6421,9 @@ export function createViewTab(els: Els) {
     // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
     v.cameras.stopEditing();
     v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
+    // (everyone's health, known before the first hit)
+    v.maxHealthOf = maxHealthOfActor;
+    await Promise.all(entities.map((x) => learnMaxHealth(x)));
     if (e.actor.isPosing) exitPosing();
     const db = await loadItemDb();
     if (selected !== e || play?.active) return;
@@ -6204,28 +6439,110 @@ export function createViewTab(els: Els) {
     const held = heldSlotOf(e);
     if (held && e.held) playPicks.set(held, e.held);
     const profiles = new Map<number,WeaponProfile>();
+    const profileErrors = new Map<number,string>();
     // (a taunt has no weapon script: its item class is no_entity)
     await Promise.all([...new Map([...defaults.values(),...playPicks.values()].filter(w=>w.slot!=="taunt").map(w=>[w.id,w])).values()].map(async w=> {
-      try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);}
+      try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
     }));
     if (selected!==e || play?.active) return;
     let weaponReady=false, weaponGeneration=0;
+    // (how far the held weapon got in being made ready to fire: told in the status line when it is fired before it is)
+    let weaponStage="not started", notReadyShown=0;
     let wasFiring=false;
     // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
-    v.onWeaponExplosion=(actor,position)=>{
+    // (what happens to the projectiles, in the status line while playing: to find out why they do not show)
+    const onProjectile=(ev:Event)=>{ if(play?.active && settings().playWeaponReports) { const m=`Projectile: ${(ev as CustomEvent<string>).detail}`; els.info.textContent=m; playNotice(m); } };
+    window.removeEventListener("tf2wb-projectile",(window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile ?? (()=>{}));
+    (window as unknown as {__tf2wbProjectile?:EventListener}).__tf2wbProjectile=onProjectile;
+    window.addEventListener("tf2wb-projectile",onProjectile);
+    // (each weapon's burst sound, kept apart from the held weapon's sounds: a rocket fired before switching still bursts with its own)
+    const burstSounds=new Map<number,WeaponSounds>();
+    v.onWeaponExplosion=(actor,position,prof)=>{
       if(actor!==e.actor) return;
-      // its own blast pushes the player (a rocket or sticky jump)
-      const prof=e.held ? profiles.get(e.held.id) : undefined, pr=prof?.projectile;
+      // its own blast pushes the player (a rocket or sticky jump), as the weapon that fired it has it
+      const pr=prof.projectile;
       if(pr && play?.active && (pr.damageRadius ?? 0)>0) play.blast(position,{damage:pr.damage ?? 90,radius:pr.damageRadius ?? 146,rocket:pr.kind==="rocket" || pr.kind==="energy",demo:pr.kind==="grenade" || pr.kind==="sticky" || pr.kind==="cannon"});
       const d=position.distanceTo(v.camera.position);
-      void weaponSounds?.play("explode",Math.max(0,Math.min(1,1-(d-1500)/4500)));
+      const volume=Math.max(0,Math.min(1,1-(d-1500)/4500));
+      let burst=burstSounds.get(prof.itemId);
+      if(!burst && prof.sounds?.explode) { burst=new WeaponSounds({ explode: prof.sounds.explode }); burstSounds.set(prof.itemId,burst); }
+      if(burst) void burst.load().then(()=>burst!.play("explode",volume));
+      // (caught in his own blast: hurt, CTFPlayer::PainSound; a blast's damage reaches him while he is inside its radius)
+      if(pr && play?.active && (pr.damageRadius ?? 0)>0) {
+        const centre=e.actor.offset.clone().add(new THREE.Vector3(0,41,0));
+        if(position.distanceTo(centre)<=(pr.damageRadius ?? 0)) painSound();
+      }
+    };
+    // what the player says, as CTFPlayer::SpeakConceptIfAllowed has it: the talker rules' response to a concept and his criteria (his
+    // class, the held weapon's slot, his team, the contexts his recent lines applied), its scene on his face
+    const speech={ contexts:new Map<string,{value:string;until:number}>(), sceneUntil:0, fireNext:0, painNext:0 };
+    const speechCriteria=(extra:[string,string][]=[]):[string,string][]=>{
+      const now=performance.now();
+      const label=CLASSES.find(([, , g])=>g===gameClassOf(e.cls))?.[0] ?? "";
+      const slot=e.held?.slot ?? "";
+      const mode=slot==="pda" || slot==="pda2" ? "pda" : slot==="building" ? "building" : ["primary","secondary","melee"].includes(slot) ? slot : "";
+      // (the extras first: the first value of a key is the one matched)
+      const out:[string,string][]=[...extra,["playerclass",label],["OnRedTeam",e.team===0 ? "1" : "0"],["disguised","0"],["cloaked","0"],["invulnerable","0"],["playerhealthfrac","1.000"],["healthfrac","1.000"]];
+      if(mode) out.push(["weaponmode",mode]);
+      for(const [k,c] of speech.contexts) if(c.until>now) out.push([k,c.value]);
+      return out;
+    };
+    const speak=async(concept:string,extra:[string,string][]=[]):Promise<number>=>{
+      if(!label()) return 0;
+      const r=await speakConcept(concept,speechCriteria(extra)).catch(()=>null);
+      if(!r || r.kind!=="scene" || !play?.active) return 0;
+      // (ApplyContext "Name:value:seconds")
+      for(const c of r.contexts) { const [k,val,secs]=c.split(":"); if(k) speech.contexts.set(k,{value:val ?? "1",until:performance.now()+(Number(secs) || 0)*1000}); }
+      await playSceneOn(e,r.value,r.duration);
+      return r.duration;
+    };
+    const label=()=>CLASSES.some(([, , g])=>g===gameClassOf(e.cls));
+    /** CTFPlayer::SpeakWeaponFire: the attack expression at most every 5 s (then for as long as it lasts), not over a line being said. */
+    const speakWeaponFire=()=>{
+      const now=performance.now();
+      if(now<speech.fireNext || now<speech.sceneUntil) return;
+      speech.fireNext=now+5000;
+      void speak("TLK_FIREWEAPON").then(d=>{ if(d>0) speech.fireNext=performance.now()+d*1000; });
+    };
+    /** CTFPlayer::PainSound: TLK_PLAYER_PAIN (damagecritical:1, as it is asked), not again until it has been said. */
+    const painSound=()=>{
+      const now=performance.now();
+      if(now<speech.painNext) return;
+      speech.painNext=now+1000;
+      void speak("TLK_PLAYER_PAIN",[["damagecritical","1"]]).then(d=>{ speech.painNext=performance.now()+d*1000; speech.sceneUntil=Math.max(speech.sceneUntil,speech.painNext); });
+    };
+    /** CTFPlayer::DeathSound: the class's death sound for how he died (a blast: its explosion death). */
+    const deathSound=(how:"generic"|"melee"|"explosion")=>{
+      void deathSoundsOf(gameClassOf(e.cls)).then(s=>{ if(s && play?.active) void playSoundEntry(s[how]); });
+    };
+    // other characters hurt (CTFPlayer::OnTakeDamage_Alive): the flinch of where they were hit and their pain (PainSound), where they are
+    const painNext=new Map<Actor,number>();
+    v.onCharacterHurt=(actor,_amount,hit)=>{
+      if(actor===e.actor) return;
+      const other=entities.find(x=>x.actor===actor);
+      if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
+      void playFlinch(other,hit.group);
+      // (the burning's pain is the fire's own loop, not a line: none for afterburn; and not again until the last one has been said)
+      if(hit.burn) return;
+      const now=performance.now();
+      if(now<(painNext.get(actor) ?? 0)) return;
+      painNext.set(actor,now+1000);
+      void hurtLine(other).then(d=>painNext.set(actor,performance.now()+d*1000));
+    };
+    // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
+    v.onCharacterDown=(actor,how)=>{
+      if(actor===e.actor) return;
+      const other=entities.find(x=>x.actor===actor);
+      if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
+      const at=actor.offset.clone();
+      void deathSoundsOf(gameClassOf(other.cls)).then(s=>{ if(s) void startSoundEntry(s[how],(lvl)=>soundGain(lvl,v.camera.position.distanceTo(at))); });
     };
     let floor=e.actor.offset.y;
     const takeWeapon = (slot: PlaySlot) => {
       const w = playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
       playPicks.set(slot, w);
-      const generation=++weaponGeneration; weaponReady=false; v.retireWeaponEffects(e.actor);
+      const generation=++weaponGeneration; weaponReady=false; weaponStage="putting on the loadout"; v.retireWeaponEffects(e.actor);
       // its sounds (the one put away is silenced)
       weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
       const soundsOf=w.slot!=="taunt" ? profiles.get(w.id)?.sounds : undefined;
@@ -6248,14 +6565,15 @@ export function createViewTab(els: Els) {
         if (generation!==weaponGeneration || !play?.active) return;
         const profile=profiles.get(w.id);
         clearNativeParticleProblem();
-        if (profile) await v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor);
+        weaponStage=profile ? "making its effects" : `no weapon script (${profileErrors.get(w.id) ?? "not read"})`;
+        if (profile) await v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor,(stage)=>{ if(generation===weaponGeneration) weaponStage=stage; });
         // (the weapon fires and its projectiles fly without the particle helper: only its particles are missing, and it says why)
         const problem = nativeParticleProblem();
         if (problem && generation === weaponGeneration) els.info.textContent = `Weapon particles are off: ${problem}`;
         if (generation===weaponGeneration && play?.active) weaponReady=true;
       }).catch(error=> {
         if (generation!==weaponGeneration || !play?.active) return;
-        weaponReady=true; els.info.textContent=`Weapon effects: ${String(error)}`; console.error(error);
+        weaponReady=true; weaponStage=`failed: ${String(error)}`; els.info.textContent=`Weapon effects: ${String(error)}`; console.error(error);
       });
     };
     // starting again from a pose left in mid-air: the floor is where the jump began, not where the character hangs
@@ -6381,13 +6699,23 @@ export function createViewTab(els: Els) {
       slots: () => available,
       heldSlot: () => heldSlotOf(e),
       switchSlot: takeWeapon,
-      weaponProfile: () => e.held ? profiles.get(e.held.id) ?? null : null,
-      onViewmodel: (action) => { if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action); },
-      weaponReady: () => weaponReady,
+      onViewmodel: (action) => {
+        if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
+        else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }
+      },
+      weaponReady: () => {
+        if (!weaponReady && settings().playWeaponReports && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon not ready to fire: ${weaponStage}`; els.info.textContent=m; playNotice(m); } }
+        return weaponReady;
+      },
+      weaponProfile: () => {
+        const p = e.held ? profiles.get(e.held.id) ?? null : null;
+        if (!p && e.held && settings().playWeaponReports && play?.primaryHeld && performance.now()-notReadyShown>500) { notReadyShown=performance.now(); { const m=`Weapon can't fire: no weapon script for ${e.held.name ?? e.held.id} (${profileErrors.get(e.held.id) ?? "not read"})`; els.info.textContent=m; playNotice(m); } }
+        return p;
+      },
       isDamaged:()=>v.isDamaged(e.actor),
       onDamage:(action,direction)=>{
-        if(action==="ragdoll")v.selfRagdoll(e.actor,direction,floor);
-        else if(action==="explode")v.selfExplode(e.actor,direction,floor,loadWeaponShell);
+        if(action==="ragdoll") { deathSound("generic"); v.selfRagdoll(e.actor,direction,floor); }
+        else if(action==="explode") { deathSound("explosion"); v.selfExplode(e.actor,direction,floor,loadWeaponShell); }
         else if(action==="resetDamage")v.resetHitReactions();
         else {
           const enabled=!v.damageEnabled,generation=++damageGeneration;pendingDamage=enabled;v.setHitReactions(enabled);
@@ -6396,6 +6724,7 @@ export function createViewTab(els: Els) {
         syncHud();
       },
       onMelee: (direction,profile) => {
+        speakWeaponFire();
         const struck=v.meleeWeapon(e.actor,direction,profile);
         if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
@@ -6411,10 +6740,42 @@ export function createViewTab(els: Els) {
           void playSoundEntry(step.right ? info.stepRight : info.stepLeft, volume);
         });
       },
-      onWeaponSound: (kind,on) => { if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on); },
-      onShot: (direction,charge) => v.fireWeapon(e.actor,direction,charge),
+      onWeaponSound: (kind,on) => {
+        // (a reload in first person: the viewmodel's own sound events, as the game's client leaves the world reload to the others, but for
+        // the weapons that play it themselves: ShouldPlayClientReloadSound, the pistols, the flare guns and the ray guns)
+        if(kind==="reload" && (viewer?.firstPersonActor===e.actor ? !!vm.hands : !!(e.held && profiles.get(e.held.id)?.viewmodel?.sequences.reload))) {
+          const cls=e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
+          if(!/^tf_weapon_(pistol|handgun_scout|flaregun|particle_cannon|raygun|drg_pomson|flaregun_revenge)/.test(cls)) return;
+        }
+        if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
+      },
+      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined); speakWeaponFire(); },
+      voiceMenu: (menu) => { void showVoiceMenu(menu); },
+      onVoiceCommand: (menu,item) => {
+        void (voiceMenuList ??= voiceMenus().catch(()=>[])).then(menus=>{
+          const cmd=menus[menu]?.[item];
+          if(!cmd?.concept || !play?.active) return;
+          play.voiceGesture(cmd.activity);
+          void speak(cmd.concept).then(d=>{ speech.sceneUntil=performance.now()+d*1000; });
+        });
+      },
       onHealing: (direction,attack)=>v.healWeapon(e.actor,direction,attack),
-      onSecondary: direction => {if(cls==="demoman") v.detonateWeapon(e.actor,direction);},
+      onSecondary: direction => {
+        if(cls==="demoman") v.detonateWeapon(e.actor,direction);
+        // the Sandman's / Wrap Assassin's ball thrown (CTFBat_Wood::SecondaryAttack): the throw, the ball let go 0.1 s on
+        // (tf_scout_bat_launch_delay) with its sound (SPECIAL2), gone from the hand until a new one comes (10 s) and is grabbed
+        const ball=vm.info?.ball;
+        if(ball && hasBall() && e.held && viewer?.firstPersonActor===e.actor) {
+          void viewmodelPlay("throw");
+          window.setTimeout(()=>{
+            vm.ballReadyAt=performance.now()+ball.recharge*1000;
+            void weaponSounds?.play("special2");
+            void vmExtras(e,e.held,vm.token);
+            clearTimeout(vm.ballTimer);
+            vm.ballTimer=window.setTimeout(()=>{ if(!play?.active) return; void vmExtras(e,e.held,vm.token).then(()=>viewmodelPlay("grab")); },ball.recharge*1000+20);
+          },100);
+        }
+      },
       onFiring: firing => {
         v.setWeaponFiring(e.actor,firing);
         // a weapon that fires on and on sounds as a loop while it does: the minigun's fire, the flamethrower's flame (started by its burst)
@@ -6424,9 +6785,7 @@ export function createViewTab(els: Els) {
           if(profile.weaponClass==="tf_weapon_flamethrower") {
             // the flamethrower: its burst as the flame starts, the flame's loop while it burns (the pilot light quiet meanwhile, as the
             // game's weapon channel has one at a time), its wind down as it stops and the pilot light again
-            if(firing) void weaponSounds?.play("single_shot"); else void weaponSounds?.play("special3");
-            void weaponSounds?.loop("special2",!firing);
-            void weaponSounds?.loop("special1",firing);
+            if(firing) weaponSounds?.startFlame(); else weaponSounds?.stopFlame();
           } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
         }
       },
@@ -6501,6 +6860,7 @@ export function createViewTab(els: Els) {
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   function stopPlay(keepView = false) {
+    void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
     const p = play;
@@ -6605,7 +6965,7 @@ export function createViewTab(els: Els) {
     hudGame.classList.toggle("on", gaming);
     hudGame.title = gaming
       ? "Leave play mode (Esc)"
-      : "Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, C follow camera static / behind, 1 ragdoll, 2 explode, 3-6 gestures, 8 reset damage, 9 damage on/off, mouse wheel or Q / E switch weapons";
+      : "Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, C follow camera static / behind, 1 ragdoll, 2 explode, 3-6 gestures, 8 reset damage, 9 damage on/off, mouse wheel or Q switch weapons, E calls for a medic, Z / X (and C once the follow camera has another key) open the voice menus";
     hudGame.disabled = !actor || posing || !actor.playback.clip;
   }
   hudFly.onclick = () => {
@@ -7600,6 +7960,50 @@ export function createViewTab(els: Els) {
 
   /** Counts the lines put on: a line still loading when another is picked is dropped. */
   let voicePick = 0;
+
+  /** Counts the scenes Play mode puts on a face (a later one replaces one still playing). */
+  let playScene = 0;
+  /**
+   * A response's scene on a character in Play mode, as the game's InstancedScriptedScene plays it: its lines spoken and its face moving
+   * from the start, the face let go when it ends.
+   */
+  async function playSceneOn(e: Entity, path: string, duration: number) {
+    if (selected !== e) return;
+    const token = ++playScene;
+    await playVoiceLine({ group: "", scene: path, sound: { name: "", waves: [] }, duration });
+    if (token !== playScene || voiceEntity !== e) return;
+    voiceClock = { time: 0, playing: true, since: performance.now() };
+    e.face?.invalidate();
+    window.setTimeout(() => { if (token === playScene && voiceEntity === e) void playVoiceLine(null); }, (duration + 0.3) * 1000);
+  }
+  /** The voice command menus, read once. */
+  let voiceMenuList: Promise<{ concept: string; label: string; activity: string }[][]> | null = null;
+  /** The voice command menu over the view (as the game's: its items numbered), or none. */
+  async function showVoiceMenu(menu: number | null) {
+    let el = document.getElementById("voiceMenu");
+    if (menu === null) { if (el) el.hidden = true; return; }
+    const menus = await (voiceMenuList ??= voiceMenus().catch(() => []));
+    const items = menus[menu] ?? [];
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "voiceMenu";
+      el.style.cssText = "position:fixed;left:24px;top:50%;transform:translateY(-50%);z-index:9999;padding:10px 14px;border-radius:6px;background:rgba(0,0,0,.75);color:#fff;font:14px/1.6 'TF2 Build',sans-serif;pointer-events:none;min-width:180px";
+      document.body.appendChild(el);
+    }
+    el.replaceChildren(...items.map((it, i) => { const row = document.createElement("div"); row.textContent = `${i + 1}. ${it.label}`; return row; }));
+    const close = document.createElement("div");
+    close.textContent = "0. Cancel";
+    close.style.opacity = "0.7";
+    el.append(close);
+    el.hidden = false;
+  }
+  /** A class's death sounds, by class. */
+  const deathSounds = new Map<string, Promise<{ generic: string; crit: string; melee: string; explosion: string } | null>>();
+  const deathSoundsOf = (cls: string) => {
+    let p = deathSounds.get(cls);
+    if (!p) deathSounds.set(cls, (p = classDeathSounds(cls).catch(() => null)));
+    return p;
+  };
 
   async function playVoiceLine(line: VoiceLine | null): Promise<number> {
     const token = ++voicePick;
@@ -11458,11 +11862,18 @@ export function createViewTab(els: Els) {
       if (len < 1) return false;
       const hit = map.raycast(from, d.normalize(), len);
       return !!hit && hit.distance < len - 16;
-    });
+    }, (entity) => map.entityAt(entity));
     worldSounds = sounds;
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
     v.worldRaycast = (o, d, max) => map.raycast(o, d, max);
+    v.doorOffset = (i) => map.doorOffset(i);
+    // (a door's sounds: SNDLVL_NORM, 75 dB, as loud as the camera's distance from the door makes it when it starts)
+    map.onDoorSound = (name, at, loop) => {
+      const cam = v.camera.position;
+      const distance = cam ? cam.distanceTo(at) : 0;
+      return startSoundEntry(name, (soundlevel) => soundGain(soundlevel, distance), loop);
+    };
     // every frame: the eye for its reflections, the characters' shadow on its floors, and (now and then) its light where each stands
     let lightAsked = 0;
     const lightAt = new Map<Actor, THREE.Vector3>();
@@ -11606,7 +12017,7 @@ export function createViewTab(els: Els) {
     viewer?.setWorld(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
-    if (viewer) viewer.worldRaycast = null;
+    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; }
     if (propsKind === "map") propsKind = "character";
     syncMapRow();
     if (skyBeforeMap) {

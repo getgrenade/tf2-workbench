@@ -30,7 +30,9 @@ import {Viewer} from "../../src/viewer/viewer";
 import {SOURCE_TO_VIEWER} from "../../src/viewer/animator";
 test("melee traces from the shoot position, then uses the Source hull; setting disables reaction",()=>{
   let hits=0;const calls:number[]=[];const actor:any={particleRootFrame:()=>SOURCE_TO_VIEWER.clone(),eyeFrame:()=>new T.Matrix4().makeTranslation(0,0,68)};
-  const viewer=Object.create(Viewer.prototype);const target={};viewer.hitReactionsEnabled=true;viewer.reactionSystem=()=>({trace:(_:unknown,start:T.Vector3,end:T.Vector3,hull=0)=>{assert.equal(start.z,68);assert.equal(end.x,48);calls.push(hull);return hull?{actor:target}:null;},ragdoll:()=>hits++});
+  const viewer=Object.create(Viewer.prototype);const target={conditions:{}};viewer.hitReactionsEnabled=true;viewer.actorList=[];viewer.health=new Map();viewer.maxHealthOf=()=>null;viewer.onCharacterHurt=()=>{};
+  // (a swing's 65 does not kill a character of 125: it bleeds; the second would)
+  viewer.reactionSystem=()=>({trace:(_:unknown,start:T.Vector3,end:T.Vector3,hull=0)=>{assert.equal(start.z,68);assert.equal(end.x,48);calls.push(hull);return hull?{actor:target,point:new T.Vector3()}:null;},has:()=>false,bleed:()=>hits++,ragdoll:()=>hits++,traceCorpse:()=>null,hitGroup:()=>0});
   viewer.meleeWeapon(actor,new T.Vector3(1,0,0),{melee:{range:48,hull:18,delay:.2}} as any);assert.deepEqual(calls,[0,18]);assert.equal(hits,1);
   viewer.hitReactionsEnabled=false;viewer.meleeWeapon(actor,new T.Vector3(1,0,0),{melee:{range:48,hull:18,delay:.2}} as any);assert.equal(hits,1);
 });
@@ -113,4 +115,31 @@ test("a ragdoll with joints reports its first touch of the floor too",()=>{
   const hits:T.Vector3[]=[];sim.onImpact=point=>hits.push(point);
   for(let i=0;i<360;i++)sim.step(1/120);
   assert.ok(hits.length>=1);assert.ok(hits.every(p=>Math.abs(p.z)<4),"the points are at the floor");
+});
+test("a ragdoll that starts in the floor is set on it, not thrown up out of it",()=>{
+  const bones=[{name:"root",parent:-1,poseToBone:[1,0,0,0,0,1,0,0,0,0,1,0]},{name:"leg",parent:0,poseToBone:[1,0,0,0,0,1,0,0,0,0,1,-20]}];
+  const box=(z:number,bone:number)=>({positions:new Float32Array([-4,-4,z-8,4,4,z+8]),skinIndices:new Uint16Array([bone,0,0,0,bone,0,0,0]),skinWeights:new Float32Array([1,0,0,0,1,0,0,0])});
+  const model={bones,bodyParts:[{models:[{meshes:[box(0,0),box(20,1)]}]}]} as unknown as ModelData;
+  const physics:any={solids:[{index:0,bone:"root",mass:10},{index:1,bone:"leg",mass:10}],joints:[{parent:0,child:1,min:[-30,-30,-30],max:[30,30,30]}],collisionPairs:[],selfCollisions:false};
+  // (the body 40 units under the floor, as one hit on a map whose floor is below the scene's)
+  const sim=new ArticulatedRagdoll(model,[new T.Matrix4().makeTranslation(0,0,-40),new T.Matrix4().makeTranslation(0,0,-20)],physics,new T.Vector3(),0);
+  let highest=-Infinity;for(let i=0;i<240;i++){sim.step(1/120);highest=Math.max(highest,...sim.bodies.map(b=>b.p.z));}
+  assert.ok(highest<40,`thrown up to ${highest}`);
+  assert.ok(sim.bodies.every(b=>b.v.z<50),"no body keeps an upward speed from the floor");
+});
+test("a ragdoll meets the map: it does not fall through a ledge's floor or a wall it is thrown at",()=>{
+  const bones=[{name:"root",parent:-1,poseToBone:[1,0,0,0,0,1,0,0,0,0,1,0]},{name:"leg",parent:0,poseToBone:[1,0,0,0,0,1,0,0,0,0,1,-20]}];
+  const box=(z:number,bone:number)=>({positions:new Float32Array([-4,-4,z-8,4,4,z+8]),skinIndices:new Uint16Array([bone,0,0,0,bone,0,0,0]),skinWeights:new Float32Array([1,0,0,0,1,0,0,0])});
+  const model={bones,bodyParts:[{models:[{meshes:[box(0,0),box(20,1)]}]}]} as unknown as ModelData;
+  const physics:any={solids:[{index:0,bone:"root",mass:10},{index:1,bone:"leg",mass:10}],joints:[{parent:0,child:1,min:[-30,-30,-30],max:[30,30,30]}],collisionPairs:[],selfCollisions:false};
+  // the map: a floor at z 100 (a ledge, the plane far below it) and a wall at x 60, as a box sweep finds them
+  const world=(start:T.Vector3,end:T.Vector3,r:number)=>{
+    if(end.z-r<100 && start.z-r>=100-1e-3){const t=(start.z-r-100)/Math.max(1e-6,start.z-end.z);return {point:start.clone().lerp(end,Math.min(1,Math.max(0,t))).setZ(100+r),normal:new T.Vector3(0,0,1)};}
+    if(end.x+r>60 && start.x+r<=60+1e-3){const t=(60-r-start.x)/Math.max(1e-6,end.x-start.x);return {point:start.clone().lerp(end,Math.min(1,Math.max(0,t))).setX(60-r),normal:new T.Vector3(-1,0,0)};}
+    return null;
+  };
+  const sim=new ArticulatedRagdoll(model,[new T.Matrix4().makeTranslation(0,0,140),new T.Matrix4().makeTranslation(0,0,160)],physics,new T.Vector3(),-4000);
+  sim.world=world;sim.push(0,new T.Vector3(8000,0,0));
+  for(let i=0;i<360;i++)sim.step(1/120);
+  for(const b of sim.bodies){assert.ok(b.p.z>95,`through the floor: ${b.p.z}`);assert.ok(b.p.x<62,`through the wall: ${b.p.x}`);}
 });

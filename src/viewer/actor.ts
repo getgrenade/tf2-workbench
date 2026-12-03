@@ -114,6 +114,8 @@ export interface ActorContext {
   jiggle: () => boolean;
 }
 
+const _jigFrame = new THREE.Matrix4();
+const _jigGoal = new THREE.Matrix4();
 const _lp = new THREE.Vector3();
 const _lq = new THREE.Quaternion();
 const _lq2 = new THREE.Quaternion();
@@ -2062,6 +2064,8 @@ export class Actor {
   setListHidden(hidden: boolean) { this.listHidden = hidden; this.syncHidden(); }
   get hiddenInList(): boolean { return this.listHidden; }
 
+  /** How many bones its skeleton has (0 before its model). */
+  get boneCount(): number { return this.rig?.boneWorld.length ?? 0; }
   /** True while a controller (play mode) feeds the character a new pose every frame. */
   get isLive(): boolean {
     return this.liveClip !== null && this.playback.clip === this.liveClip;
@@ -2382,6 +2386,29 @@ export class Actor {
     this.changed = true;
   }
 
+  /**
+   * The viewmodel: what its weapon has that does not hang from the arms (a bone chain none of whose bones the arms have, the Thermal
+   * Thruster's tank and thrusters, which ride the player's back) is not drawn there; only what is merged onto the hands shows.
+   */
+  hideUnmergedRoots = false;
+  /**
+   * Where the character's jiggle bones swing in the world (the rigid part of its placement, without the viewmodel's squeeze): their
+   * simulation runs there, as the game's does (CJiggleBones::BuildJiggleTransformations works on world-space bone matrices), so the
+   * player's moving and turning sets them swinging; null: in the character's own space.
+   */
+  jiggleWorld: THREE.Matrix4 | null = null;
+  private readonly jiggleDown = new THREE.Vector3(0, -1, 0);
+
+  /** A jiggle bone's step: in the world when the character has its place there (jiggleWorld), else in its own space. */
+  private jiggleStep(j: JiggleBone, now: number, goal: THREE.Matrix4): THREE.Matrix4 {
+    const gravity = this.playback.clip ? this.gravitySource : this.gravityBind;
+    if (!this.jiggleWorld) return j.update(now, goal, gravity);
+    _jigFrame.copy(this.jiggleWorld);
+    if (this.playback.clip) _jigFrame.multiply(SOURCE_TO_VIEWER);
+    const out = j.update(now, _jigGoal.multiplyMatrices(_jigFrame, goal), this.jiggleDown);
+    return out.premultiply(_jigFrame.invert());
+  }
+
   updateCosmetics() {
     if (!this.rig) return;
     const classWorld = this.rig.boneWorld;
@@ -2435,7 +2462,7 @@ export class Actor {
             if (this.boneOverride.has(lower)) {
               const aim = this.boneAims.get(lower);
               if (aim && !isIdentityTurn(aim)) turnedWorld(world[i], aim, world[i]);
-            } else if (jiggleOn) world[i].copy(c.jiggles[i]!.update(now, world[i], this.playback.clip ? this.gravitySource : this.gravityBind));
+            } else if (jiggleOn) world[i].copy(this.jiggleStep(c.jiggles[i]!, now, world[i]));
           }
         } else if (c.rig.parents[i] >= 0) {
           world[i].multiplyMatrices(world[c.rig.parents[i]], c.bindLocal[i]); // extra bone: follow the parent (the goal)
@@ -2446,10 +2473,16 @@ export class Actor {
             if (aim && !isIdentityTurn(aim)) turnedWorld(world[i], aim, world[i]);
           } else {
             const jiggle = jiggleOn ? c.jiggles[i] : null;
-            if (jiggle) world[i].copy(jiggle.update(now, world[i], this.playback.clip ? this.gravitySource : this.gravityBind));
+            if (jiggle) world[i].copy(this.jiggleStep(jiggle, now, world[i]));
           }
         } else {
           world[i].copy(c.rig.bindWorld[i]);
+        }
+        // (on the viewmodel: a chain from an unmerged root with no merged bone above it is folded away)
+        if (this.hideUnmergedRoots && j < 0) {
+          let k = i, loose = true;
+          while (k >= 0) { if (c.map[k] >= 0) { loose = false; break; } k = c.rig.parents[k]; }
+          if (loose && c.map.some((m) => m >= 0)) world[i].makeScale(0, 0, 0).setPosition(new THREE.Vector3().setFromMatrixPosition(world[i]));
         }
         c.bones[i].matrixWorld.copy(world[i]);
       }
@@ -2497,9 +2530,28 @@ export class Actor {
    * Advances the clip and poses the skeleton. Returns whether the picture changed: a paused character is not re-posed (unless
    * a jiggle bone is still settling or the time was moved).
    */
+  /** The flinch of a hit playing over the character's animation (a delta clip, see animator's deltaClip) and how far in it is (s). */
+  private flinch: { clip: ClipData; time: number } | null = null;
+  /** Plays a hit's flinch over whatever the character plays (the game's gesture slot, GESTURE_SLOT_FLINCH: it starts again on each hit). */
+  playFlinch(delta: ClipData) { this.flinch = { clip: delta, time: 0 }; }
+  private flinchOverlay() {
+    const f = this.flinch;
+    if (!f) return null;
+    const frame = f.time * f.clip.fps;
+    // (eased in and out at the ends, as a gesture's layer is)
+    const end = (f.clip.frames - 1) / Math.max(1, f.clip.fps);
+    const weight = Math.min(1, f.time / 0.05, Math.max(0, end - f.time) / 0.1);
+    return { clip: f.clip, frame, weight };
+  }
+
   step(dt: number): boolean {
     if (!this.rig || !this.modelGroup) return false;
     const pb = this.playback;
+    if (this.flinch) {
+      this.flinch.time += dt;
+      if (this.flinch.time * this.flinch.clip.fps >= this.flinch.clip.frames - 1) this.flinch = null;
+      if (pb.clip && !this.isLive) { pb.advance(dt); this.fxDriver?.(pb); this.stepFace(); this.poseBones(); return true; }
+    }
     // (an item's own animation runs on its own clock: the class standing still does not stop it)
     for (const c of this.cosmetics) if (c.loop) c.clock += dt;
     if (!pb.clip) {
@@ -2524,7 +2576,7 @@ export class Actor {
     if (!this.rig || !this.modelGroup) return;
     const clip = this.playback.clip;
     if (clip) {
-      this.rig.poseFromClip(clip, this.playback.frame());
+      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay());
       this.rootMatrix(this.modelGroup.matrix, true);
     } else {
       this.rig.setBindPose();

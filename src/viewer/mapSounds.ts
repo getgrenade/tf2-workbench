@@ -51,6 +51,8 @@ interface Placed {
   /** Whether a wall stands between it and the listener (looked at now and then), and the part of that heard now. */
   blocked: boolean;
   obscure: number;
+  /** Where it is now, for one that moves with an entity (its SourceEntityName): asked every frame. */
+  follow?: () => THREE.Vector3 | null;
 }
 
 interface Layer {
@@ -85,6 +87,8 @@ export class MapSounds {
     name: string,
     private readonly toView: (p: V3) => THREE.Vector3,
     private readonly blocked: (from: THREE.Vector3, to: THREE.Vector3) => boolean,
+    /** Where a named entity of the map is now in the view (one that moves: on a door or a func_movelinear), null when it is not known. */
+    private readonly entityAt: (name: string) => THREE.Vector3 | null = () => null,
   ) {
     this.unit = Math.max(1e-6, toView([1, 0, 0]).distanceTo(toView([0, 0, 0])));
     void fetchMapSounds(name)
@@ -129,6 +133,12 @@ export class MapSounds {
     const dt = Math.min(0.1, this.lastFrame ? (now - this.lastFrame) / 1000 : 0);
     this.lastFrame = now;
     for (const s of this.placed) {
+      const here = s.follow?.();
+      if (here) {
+        s.at.copy(here);
+        if (s.panner.positionX) { s.panner.positionX.value = here.x; s.panner.positionY.value = here.y; s.panner.positionZ.value = here.z; }
+        else s.panner.setPosition(here.x, here.y, here.z);
+      }
       if (traceWalls) s.blocked = this.blocked(p, s.at);
       // (the engine eases the obscured gain in and out over about a second)
       s.obscure += ((s.blocked ? OBSCURED : 1) - s.obscure) * Math.min(1, dt * 2);
@@ -163,8 +173,10 @@ export class MapSounds {
     let pick = this.current;
     let inRange = false, distance = 0;
     if (pick >= 0 && zones[pick]) {
-      distance = this.toView(zones[pick].origin).distanceTo(p);
-      inRange = reaches(zones[pick], distance);
+      const at = this.toView(zones[pick].origin);
+      distance = at.distanceTo(p);
+      // (still in range only while it sees the listener too: UpdateForPlayer traces from it for the one playing as well)
+      inRange = reaches(zones[pick], distance) && !this.blocked(at, p);
     }
     zones.forEach((z, i) => {
       if (i === pick) return;
@@ -193,7 +205,12 @@ export class MapSounds {
         gain.gain.value = a.volume;
         src.connect(gain);
         if (a.everywhere || !(a.soundlevel > 0)) gain.connect(this.master);
-        else this.place(gain, this.toView(a.origin), a.soundlevel ?? 0, a.volume, this.master);
+        else {
+          // (from its source entity when it has one: CAmbientGeneric::SendSound plays it at that entity, wherever it has gone)
+          const source = a.source;
+          const placed = this.place(gain, (source && this.entityAt(source)) || this.toView(a.origin), a.soundlevel ?? 0, a.volume, this.master);
+          if (source) placed.follow = () => this.entityAt(source);
+        }
         // (each starts at a place of its own: the same wave in two places does not play in step)
         src.start(0, Math.random() * buffer.duration);
         this.ambientSources.push(src);

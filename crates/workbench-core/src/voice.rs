@@ -309,7 +309,7 @@ pub fn sound_entries(state: &AppState, names: &[String]) -> Result<Value, String
     for name in names {
         let entry = v.sounds.get(&name.to_ascii_lowercase());
         out.insert(name.to_ascii_lowercase(), json!({ "name": name, "waves": waves_of(&v, name),
-            "volume": entry.map_or(1.0, |e| e.volume), "channel": entry.map_or("", |e| e.channel.as_str()), "pitch": entry.map_or([1.0, 1.0], |e| [e.pitch.0, e.pitch.1]) }));
+            "volume": entry.map_or(1.0, |e| e.volume), "channel": entry.map_or("", |e| e.channel.as_str()), "pitch": entry.map_or([1.0, 1.0], |e| [e.pitch.0, e.pitch.1]), "soundlevel": entry.map_or(75.0, |e| e.soundlevel) }));
     }
     Ok(Value::Object(out))
 }
@@ -362,4 +362,71 @@ pub fn model_surfaceprop(state: &AppState, path: &str) -> Result<String, String>
     let s = &b[at as usize..];
     let end = s.iter().position(|&c| c == 0).unwrap_or(s.len()).min(128);
     Ok(String::from_utf8_lossy(&s[..end]).to_ascii_lowercase())
+}
+
+/// The talker scripts' response system, read once (its responses are used up across the calls, as the game's are).
+static RESPONSES: std::sync::Mutex<Option<source_formats::response::ResponseSystem>> = std::sync::Mutex::new(None);
+
+/// What a character says for a concept (CTFPlayer::SpeakConceptIfAllowed): the response system's best rule for the concept and the
+/// criteria given (playerclass, weaponmode...), its scene and how long that lasts, and the contexts saying it applies. Null when nothing
+/// answers.
+pub fn speak_concept(state: &AppState, concept: &str, criteria: &[(String, String)]) -> Result<Value, String> {
+    let vpk = state.vpk()?;
+    let mut guard = RESPONSES.lock().map_err(|e| e.to_string())?;
+    if guard.is_none() {
+        let read = |p: &str| vpk.read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        *guard = Some(source_formats::response::ResponseSystem::load("scripts/talker/response_rules.txt", &read));
+    }
+    let sys = guard.as_mut().unwrap();
+    // (the concept at weight 5, as AI_Speech appends it; randomnum 0..100 as CBaseEntity::ModifyOrAppendCriteria)
+    let mut set: Vec<(String, String, f32)> = vec![("concept".into(), concept.to_string(), 5.0)];
+    let mut rng = { let mut x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7) | 1; move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 40) as f32 / (1u64 << 24) as f32 } };
+    if !criteria.iter().any(|(k, _)| k.eq_ignore_ascii_case("randomnum")) {
+        set.push(("randomnum".into(), ((rng() * 101.0) as u32).min(100).to_string(), 1.0));
+    }
+    set.extend(criteria.iter().map(|(k, v)| (k.clone(), v.clone(), 1.0)));
+    let Some(answer) = sys.find(&set, &mut rng) else { return Ok(Value::Null) };
+    drop(guard);
+    let duration = if answer.kind == "scene" {
+        state.voice().ok().and_then(|v| v.image.as_ref().and_then(|i| i.scene(&answer.value).ok().flatten()).map(|s| s.all_events().map(|e| e.end).fold(0.0f32, f32::max))).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    Ok(json!({ "kind": answer.kind, "value": answer.value, "duration": duration, "contexts": answer.contexts }))
+}
+
+/// A class's death sounds (TFPlayerClassData_t, from scripts/playerclasses/<class>): generic, crit, melee and explosion; the game's
+/// defaults for a key the script leaves out.
+pub fn class_death_sounds(state: &AppState, class: &str) -> Result<Value, String> {
+    let vpk = state.vpk()?;
+    let file = match class.to_ascii_lowercase().as_str() { "heavy" => "heavyweapons".to_string(), "demo" => "demoman".to_string(), c => c.to_string() };
+    let script = source_formats::weapon::class_script(&vpk, &file).map_err(|e| e.to_string())?;
+    let get = |k: &str, d: &str| script.iter().find(|n| n.key.eq_ignore_ascii_case(k)).and_then(|n| n.as_str()).unwrap_or(d).to_string();
+    Ok(json!({
+        "generic": get("sound_death", "Player.Death"), "crit": get("sound_crit_death", "TFPlayer.CritDeath"),
+        "melee": get("sound_melee_death", "Player.MeleeDeath"), "explosion": get("sound_explosion_death", "Player.ExplosionDeath"),
+    }))
+}
+
+/// The voice command menus (`scripts/voicecommands.txt`, what Z, X and C open): each menu's items in order, with the concept each speaks,
+/// its label (tf_english) and the gesture the player plays with it (its activity).
+pub fn voice_menus(state: &AppState) -> Result<Value, String> {
+    use source_formats::kv::{self, Node};
+    let vpk = state.vpk()?;
+    let bytes = vpk.read("scripts/voicecommands.txt").map_err(|e| e.to_string())?;
+    let nodes = kv::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())?;
+    let english = source_formats::items::load_english(&vpk);
+    let root = nodes.iter().find(|n| n.key.eq_ignore_ascii_case("voicemenus")).and_then(Node::block).unwrap_or(&[]);
+    let get = |b: &[Node], k: &str| b.iter().find(|n| n.key.eq_ignore_ascii_case(k)).and_then(|n| n.as_str()).unwrap_or("").to_string();
+    let mut menus = Vec::new();
+    for menu in root {
+        let Some(items) = menu.block() else { continue };
+        let list: Vec<Value> = items.iter().filter_map(|i| i.block()).map(|b| {
+            let label = get(b, "menu_label");
+            let shown = english.get(&label.trim_start_matches('#').to_ascii_lowercase()).cloned().unwrap_or_else(|| label.trim_start_matches('#').replace("Voice_Menu_", "").replace('_', " "));
+            json!({ "concept": get(b, "concept"), "label": shown, "activity": get(b, "activity") })
+        }).collect();
+        menus.push(Value::Array(list));
+    }
+    Ok(Value::Array(menus))
 }

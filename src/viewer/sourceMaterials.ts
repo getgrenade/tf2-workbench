@@ -37,6 +37,9 @@ interface DynamicMaterial {
   /** The fire layer of a burning character ($detail with blend mode 6): its texture name and animation; the frames arrive when loaded. */
   detail?: string;
   detailAnim?: FrameAnimation | null;
+  /** A $detail faded over the base (blend mode 3, TCOMBINE_FADE: the Missed Connection's static): its texture name and animation. */
+  fade?: string;
+  fadeAnim?: FrameAnimation | null;
 }
 
 /**
@@ -286,6 +289,9 @@ export class SourceMaterials {
     // a detail layer that colours the base (the burn's mode 6 is a layer of its own)
     const detailMode = num("$detailblendmode", 0);
     const detailMat = m && [0, 1, 8].includes(detailMode) && p["$detail"] ? this.texture(m, "detail") : null;
+    // a detail faded over the base by $detailblendfactor (mode 3): its frames (an animated static), set each frame with the factor its proxies make
+    const fade = m && detailMode === 3 && p["$detail"] ? p["$detail"] : undefined;
+    if (fade) this.loadDetail(fade);
     const [fMin, fMid, fMax] = parseVec(p["$phongfresnelranges"], [0, 0.5, 1]);
     const eyes = m?.shader === "eyerefract"; // eyerefract without eyeball data falls back to this shader
     // Refract bends what is behind it; there is no picture of that to bend here, so it is drawn as the clear, tinted glass it stands for
@@ -369,7 +375,7 @@ export class SourceMaterials {
         uDetailScale: { value: num("$detailscale", 1) },
         uDetailBlend: { value: 0 },
         tDetailMat: { value: detailMat ?? this.white },
-        uDetailMode: { value: detailMat ? detailMode : -1 },
+        uDetailMode: { value: detailMat || fade ? detailMode : -1 },
         uDetailXf: { value: new THREE.Matrix3().set(detailXf?.[0] ?? 1, detailXf?.[1] ?? 0, detailXf?.[2] ?? 0, detailXf?.[3] ?? 0, detailXf?.[4] ?? 1, detailXf?.[5] ?? 0, 0, 0, 1) },
         uDetailAmount: { value: vars["$detailblendfactor"]?.[0] ?? 1 },
         uHasWarp: { value: !!warp },
@@ -473,8 +479,9 @@ export class SourceMaterials {
         bumpFrames.push(t);
       }
     }
-    if (m && (hasTimeProxies(m.proxies) || frames.length > 1 || bumpFrames.length > 1 || detail || fx?.spell)) {
-      this.dynamic.push({ material, data: m, paint, fx, frames, anim, bumpFrames, bumpAnim, detail, detailAnim: detail ? baseTextureAnimation(m.proxies, "$detail") : null });
+    if (m && (hasTimeProxies(m.proxies) || frames.length > 1 || bumpFrames.length > 1 || detail || fade || fx?.spell)) {
+      this.dynamic.push({ material, data: m, paint, fx, frames, anim, bumpFrames, bumpAnim, detail, detailAnim: detail ? baseTextureAnimation(m.proxies, "$detail") : null,
+        fade, fadeAnim: fade ? baseTextureAnimation(m.proxies, "$detail") : null });
     }
     return material;
   }
@@ -498,7 +505,7 @@ export class SourceMaterials {
       }
     }
     this.dynamic = this.dynamic.filter((d) => !d.material.userData.disposed);
-    for (const { material, data, paint, fx, frames, anim, bumpFrames, bumpAnim, detail, detailAnim } of this.dynamic) {
+    for (const { material, data, paint, fx, frames, anim, bumpFrames, bumpAnim, detail, detailAnim, fade, fadeAnim } of this.dynamic) {
       if (anim && frames.length > 1) material.uniforms.tBase.value = frames[animationFrame(anim, time, frames.length)];
       if (bumpAnim && bumpFrames && bumpFrames.length > 1) material.uniforms.tBump.value = bumpFrames[animationFrame(bumpAnim, time, bumpFrames.length)];
       // a spell paint moves through its colour cycle (RemapOverridePaintIndexToRGB)
@@ -531,6 +538,11 @@ export class SourceMaterials {
           u.tDetail.value = layer[detailAnim ? animationFrame(detailAnim, time, layer.length) : 0];
         }
         u.uDetailBlend.value = vars["$detailblendfactor"]?.[0] ?? 0;
+      }
+      if (fade) {
+        const layer = this.detailFrames.get(fade);
+        if (layer?.length) u.tDetailMat.value = layer[fadeAnim ? animationFrame(fadeAnim, time, layer.length) : 0];
+        u.uDetailAmount.value = layer?.length ? vars["$detailblendfactor"]?.[0] ?? 1 : 0;
       }
     }
   }

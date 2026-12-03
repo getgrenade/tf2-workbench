@@ -24,7 +24,11 @@ export class WeaponSounds {
   }
 
   /** Reads its sound script entries and their waves (before the first shot, so it is not late). */
-  async load() {
+  private loading: Promise<void> | null = null;
+  load(): Promise<void> {
+    return (this.loading ??= this.read());
+  }
+  private async read() {
     const names = [...new Set(Object.values(this.sounds))];
     if (!names.length) return;
     this.entries = await soundEntries(names).catch(() => ({}));
@@ -60,15 +64,43 @@ export class WeaponSounds {
       try { this.weaponChannel?.stop(); } catch { /* ended */ }
       this.weaponChannel = source;
     }
+    this.oneShots.add(source);
+    source.onended = () => { this.oneShots.delete(source); };
     source.start();
   }
 
-  /** Keeps a looping sound of the weapon going (`on`) or stops it. */
-  async loop(kind: string, on: boolean) {
-    const playing = this.loops.get(kind);
+  /**
+   * The flamethrower's flame starts (CTFFlameThrower::StartFlame): the pilot light stops; its start sound (SINGLE) plays and fades out
+   * over 3.5 s while the flame's loop (SPECIAL1, BURST when crit) fades in.
+   */
+  startFlame(crit = false) {
+    if (this.loops.has("flame:start") || this.loops.has("flame:loop")) return;
+    void this.loop("special2", false);
+    void this.loop("single_shot", true, { key: "flame:start", repeat: false, from: 1, to: 0, seconds: 3.5 });
+    void this.loop(crit && this.has("burst") ? "burst" : "special1", true, { key: "flame:loop", from: 0, to: 1, seconds: 3.5 });
+  }
+  /**
+   * The flame stops (CTFFlameThrower::StopFlame, then StartPilotLight): its wind-down (SPECIAL3) when it was burning, its start and loop
+   * sounds ended (not left to play out), and the pilot light's loop (SPECIAL2) again.
+   */
+  stopFlame() {
+    const burning = this.loops.has("flame:start") || this.loops.has("flame:loop");
+    if (burning) void this.play("special3");
+    void this.loop("", false, { key: "flame:start" });
+    void this.loop("", false, { key: "flame:loop" });
+    void this.loop("special2", true);
+  }
+
+  /**
+   * Keeps a looping sound of the weapon going (`on`) or stops it. Options: the key it is kept under (its kind), whether it repeats, and
+   * a fade of its volume (`from` to `to` over `seconds`, the game's sound envelope).
+   */
+  async loop(kind: string, on: boolean, opts: { key?: string; repeat?: boolean; from?: number; to?: number; seconds?: number } = {}) {
+    const key = opts.key ?? kind;
+    const playing = this.loops.get(key);
     if (!on || voiceMuted() || this.disposed) {
       if (playing) {
-        this.loops.delete(kind);
+        this.loops.delete(key);
         try { playing.source.stop(); } catch { /* already */ }
       }
       return;
@@ -79,27 +111,41 @@ export class WeaponSounds {
     const a = audioContext();
     const source = a.createBufferSource();
     const gain = a.createGain();
-    gain.gain.value = e.volume ?? 1;
+    const volume = e.volume ?? 1;
+    gain.gain.value = volume * (opts.from ?? 1);
     source.playbackRate.value = rate(e);
-    source.loop = true;
+    source.loop = opts.repeat ?? true;
     source.connect(gain).connect(this.out);
-    this.loops.set(kind, { source, gain });
-    const buffer = await loadVoice(e.waves[0]);
-    if (this.loops.get(kind)?.source !== source) return;
-    if (!buffer) { this.loops.delete(kind); return; }
+    this.loops.set(key, { source, gain });
+    const buffer = await loadVoice(e.waves[Math.floor(Math.random() * e.waves.length)]);
+    if (this.loops.get(key)?.source !== source) return;
+    if (!buffer) { this.loops.delete(key); return; }
     source.buffer = buffer;
+    if (!source.loop) source.onended = () => { if (this.loops.get(key)?.source === source) this.loops.delete(key); };
+    if (opts.seconds && opts.to !== undefined) {
+      gain.gain.setValueAtTime(volume * (opts.from ?? 1), a.currentTime);
+      gain.gain.linearRampToValueAtTime(volume * opts.to, a.currentTime + opts.seconds);
+    }
     source.start();
   }
 
   /** Stops its loops (the weapon put away, Play ended). */
   stopLoops() {
-    for (const kind of [...this.loops.keys()]) void this.loop(kind, false);
+    for (const key of [...this.loops.keys()]) void this.loop("", false, { key });
   }
 
+  /** The one-shot sounds still playing (a rocket's flight or burst, a reload's last clatter). */
+  private readonly oneShots = new Set<AudioBufferSourceNode>();
+
+  /**
+   * The weapon put away: its loops stop (the engine stops a weapon's looping sounds with it), but what it already set off plays on: a
+   * rocket in the air still bursts where it lands, as the sound is the projectile's or the world's, not the weapon's.
+   */
   dispose() {
     this.stopLoops();
     this.disposed = true;
-    this.out.disconnect();
+    if (!this.oneShots.size) { this.out.disconnect(); return; }
+    for (const s of this.oneShots) s.addEventListener("ended", () => { if (!this.oneShots.size) this.out.disconnect(); });
   }
 }
 

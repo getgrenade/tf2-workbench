@@ -68,3 +68,44 @@ fn a_folder_of_addons_mounts_each_and_the_models_folder_mounts_its_addon() {
     assert!(set2.mount_custom(&dir.join("custom/notes"), false).is_err(), "a folder with neither models nor materials");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A single-file VPK (version 1) holding `files`, each kept in the tree as preload data.
+fn single_vpk(files: &[(&str, &str, &str, &[u8])]) -> Vec<u8> {
+    let mut tree = Vec::new();
+    for (ext, dir, name, data) in files {
+        for s in [*ext, *dir, *name] { tree.extend_from_slice(s.as_bytes()); tree.push(0); }
+        tree.extend_from_slice(&0u32.to_le_bytes());
+        tree.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        tree.extend_from_slice(&0x7fffu16.to_le_bytes());
+        tree.extend_from_slice(&0u32.to_le_bytes());
+        tree.extend_from_slice(&0u32.to_le_bytes());
+        tree.extend_from_slice(&0xffffu16.to_le_bytes());
+        tree.extend_from_slice(data);
+        tree.extend_from_slice(&[0, 0, 0]);
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(&0x55aa_1234u32.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(tree.len() as u32).to_le_bytes());
+    out.extend_from_slice(&tree);
+    out
+}
+
+#[test]
+fn the_custom_folders_addon_archives_are_mounted_too() {
+    let dir = temp("vpks");
+    let custom = dir.join("custom");
+    fs::create_dir_all(&custom).unwrap();
+    fs::write(custom.join("my_hats.vpk"), single_vpk(&[("mdl", "models/workshop/hat", "cap", b"IDST")])).unwrap();
+    // (a split one's numbered parts are read through its _dir; an archive of sounds only is not listed)
+    fs::write(custom.join("sounds_dir.vpk"), single_vpk(&[("wav", "sound/x", "a", b"RIFF")])).unwrap();
+    fs::write(custom.join("pack_000.vpk"), b"junk").unwrap();
+    let set = VpkSet::open_dirs(&[]).unwrap();
+    let added = set.mount_custom_vpks(&custom);
+    assert_eq!(added.iter().map(|a| (a.name.as_str(), a.models)).collect::<Vec<_>>(), vec![("my_hats", 1)]);
+    assert_eq!(set.read("models/workshop/hat/cap.mdl").unwrap(), b"IDST");
+    assert_eq!(set.custom_models(), vec![("models/workshop/hat/cap.mdl".to_string(), "my_hats".to_string())]);
+    // read again, it is still one mount
+    assert_eq!(set.mount_custom_vpks(&custom).len(), 1);
+    assert_eq!(set.custom_mounts().len(), 1);
+}

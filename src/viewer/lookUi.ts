@@ -34,7 +34,50 @@ export function createLookEditors(host: HTMLElement, edited: (kind: LookKind, st
 
     const readers: (() => [string, unknown])[] = [];
     const writers: ((state: State) => void)[] = [];
+    /** The controls shown only while another has a value (Selective colour's sliders of the colour picked), and that other's value now. */
+    const conditional: { el: HTMLElement; when: { key: string; value: string } }[] = [];
+    const choiceValue = new Map<string, () => string>();
+    const syncShown = () => { for (const { el, when } of conditional) el.hidden = choiceValue.get(when.key)?.() !== when.value; };
+    const placed = (el: HTMLElement, c: (typeof def.controls)[number]) => { if (c.when) conditional.push({ el, when: c.when }); };
     for (const c of def.controls) {
+      if (c.type === "choice") {
+        if (c.radio) {
+          const row = document.createElement("div");
+          row.className = "checks lookChoice";
+          row.title = c.title;
+          const name = `look-${kind}-${c.key}`;
+          const inputs = c.options.map(([value, text]) => {
+            const label = document.createElement("label");
+            const input = document.createElement("input");
+            input.type = "radio";
+            input.name = name;
+            input.value = value;
+            label.append(input, ` ${text}`);
+            row.append(label);
+            return input;
+          });
+          section.append(row);
+          placed(row, c);
+          const value = () => inputs.find((i) => i.checked)?.value ?? c.options[0][0];
+          choiceValue.set(c.key, value);
+          readers.push(() => [c.key, value()]);
+          writers.push((s) => { for (const i of inputs) i.checked = i.value === s[c.key]; });
+        } else {
+          const label = document.createElement("label");
+          label.className = "lookSelect";
+          label.title = c.title;
+          const select = document.createElement("select");
+          for (const [value, text] of c.options) select.append(new Option(text, value));
+          label.append(`${c.label} `, select);
+          section.append(label);
+          placed(label, c);
+          choiceValue.set(c.key, () => select.value);
+          readers.push(() => [c.key, select.value]);
+          writers.push((s) => { select.value = String(s[c.key]); });
+          select.addEventListener("change", syncShown);
+        }
+        continue;
+      }
       if (c.type === "range") {
         const label = document.createElement("label");
         label.className = "slider";
@@ -48,6 +91,7 @@ export function createLookEditors(host: HTMLElement, edited: (kind: LookKind, st
         const show = () => { out.textContent = `${(+input.value).toFixed(c.digits)}${c.unit ?? ""}`; };
         label.append(`${c.label} `, out, input);
         section.append(label);
+        placed(label, c);
         readers.push(() => [c.key, +input.value]);
         writers.push((s) => { input.value = String(s[c.key]); show(); });
         input.addEventListener("input", show);
@@ -101,11 +145,13 @@ export function createLookEditors(host: HTMLElement, edited: (kind: LookKind, st
     reset.onclick = () => {
       const state = { ...defaultLook(kind), enabled: on.checked } as unknown as State;
       writers.forEach((w) => w(state));
+      syncShown();
       edited(kind, state);
     };
     shows.set(kind, (state) => {
       on.checked = state.enabled;
       writers.forEach((w) => w(state));
+      syncShown();
     });
     host.append(section);
   }

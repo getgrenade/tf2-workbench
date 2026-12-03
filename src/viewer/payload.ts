@@ -306,6 +306,12 @@ export interface ItemInfo {
   poseParams: Record<string, number>;
   /** Models shown with the item: its backpack (`extra_wearable`) and attached parts. */
   extraModels: string[];
+  /** What goes with the weapon on the first-person arms (its extra_wearable_vm and attached models; not the backpack it puts on the player). */
+  vmExtraModels?: string[];
+  /** Another weapon in a different look: the Festive, Botkiller and Australium weapons, the all-class pans (same class and stats). */
+  reskin?: boolean;
+  /** The first-person model when it is not the character's (model_player of a weapon with a model_world: the Hot Hand's c_slapping_glove). */
+  vmModel?: string;
   /** What a Festivizer adds to the weapon (its lights); absent when it can't be festivized. */
   festiveModels?: string[];
   /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
@@ -450,7 +456,9 @@ export function newestFirst(a: ItemInfo, b: ItemInfo): number {
 /** The number added to a cosmetic's for its Pyroland look listed besides it (the Rust side's `PYROLAND_LOOK`). */
 export const PYROLAND_LOOK = 0x4000_0000;
 /** The number an item sorts by: a Pyroland look just after the item it is the look of. */
-const sortId = (i: ItemInfo) => (i.id >= PYROLAND_LOOK ? i.id - PYROLAND_LOOK - 0.5 : i.id);
+/** The number added to a weapon's for its Australium listed besides it (the Rust side's `AUSTRALIUM`). */
+export const AUSTRALIUM = 0x2000_0000;
+const sortId = (i: ItemInfo) => (i.id >= PYROLAND_LOOK ? i.id - PYROLAND_LOOK - 0.5 : i.id >= AUSTRALIUM ? i.id - AUSTRALIUM - 0.25 : i.id);
 
 /** The one material an item is drawn with whatever its model says (`materialOverride`, the Golden Wrench's gold), as a material path; null for most items. */
 export function itemMaterialOverride(item: ItemInfo): string | null {
@@ -470,6 +478,19 @@ export function itemImageFor(item: ItemInfo, style = 0): string | null {
 export type WeaponCategory = "primary" | "secondary" | "melee" | "pda" | "action";
 export function weaponCategory(slot: string): WeaponCategory {
   return slot === "pda" || slot === "pda2" || slot === "building" ? "pda" : (slot as WeaponCategory);
+}
+
+/**
+ * The loadout category an item is listed in for a class, as the game's loadout shows it: the Spy's revolvers (the `secondary` slot) are his
+ * Primary and his sappers (`building`) his Secondary; everyone else's by their slot (see `weaponCategory`).
+ */
+export function loadoutCategory(item: ItemInfo, gameClass: string): WeaponCategory {
+  const slot = slotForClass(item, gameClass);
+  if (gameClass === "spy") {
+    if (slot === "secondary") return "primary" as WeaponCategory;
+    if (slot === "building") return "secondary" as WeaponCategory;
+  }
+  return weaponCategory(slot);
 }
 
 /** The loadout slot of an item for a class (`primary`, `secondary`, `melee`, ...): the per-class override, else its own. */

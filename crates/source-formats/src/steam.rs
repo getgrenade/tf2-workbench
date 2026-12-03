@@ -340,3 +340,58 @@ fn registry_steam_path() -> Option<PathBuf> {
 fn registry_steam_path() -> Option<PathBuf> {
     None
 }
+
+/// Steam's own folder (where its `appcache` is): the registry's SteamPath, else the library TF2 is installed in.
+pub fn steam_root(tf: &Path) -> Option<PathBuf> {
+    registry_steam_path().or_else(|| tf.parent().and_then(Path::parent).and_then(Path::parent).and_then(Path::parent).map(Path::to_path_buf))
+}
+
+/// The app id of an installed game by its install folder's name (`Left 4 Dead 2`): from the libraries' `appmanifest_<id>.acf`, whose
+/// `installdir` names it.
+pub fn app_id_of_install(tf: &Path, install: &str) -> Option<u32> {
+    let library = tf.parent().and_then(Path::parent).and_then(Path::parent).and_then(Path::parent)?;
+    let mut libs = vec![library.to_path_buf()];
+    libs.extend(library_folders(library));
+    if let Some(root) = registry_steam_path() {
+        libs.extend(library_folders(&root));
+        libs.push(root);
+    }
+    for lib in libs {
+        let Ok(entries) = std::fs::read_dir(lib.join("steamapps")) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            let Some(id) = name.strip_prefix("appmanifest_").and_then(|n| n.strip_suffix(".acf")).and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+            let dir = text.lines().find_map(|l| {
+                let parts: Vec<&str> = l.split('"').collect();
+                (parts.len() >= 4 && parts[1].eq_ignore_ascii_case("installdir")).then(|| parts[3].to_string())
+            });
+            if dir.is_some_and(|d| d.eq_ignore_ascii_case(install)) {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+/// A game's icon as Steam keeps it for its library (`appcache/librarycache`): the older `<id>_icon.jpg`, else in the folder of the id the
+/// icon named by its hash (a 40-letter hex name; the library's header and art have names of their own).
+pub fn app_icon(steam_root: &Path, app_id: u32) -> Option<Vec<u8>> {
+    let cache = steam_root.join("appcache/librarycache");
+    if let Ok(b) = std::fs::read(cache.join(format!("{app_id}_icon.jpg"))) {
+        return Some(b);
+    }
+    let mut icons: Vec<(u64, PathBuf)> = std::fs::read_dir(cache.join(app_id.to_string()))
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let stem = p.file_stem()?.to_string_lossy().to_string();
+            let ext = p.extension()?.to_string_lossy().to_ascii_lowercase();
+            (stem.len() == 40 && stem.chars().all(|c| c.is_ascii_hexdigit()) && (ext == "jpg" || ext == "png" || ext == "ico"))
+                .then(|| (e.metadata().map(|m| m.len()).unwrap_or(u64::MAX), p))
+        })
+        .collect();
+    icons.sort();
+    std::fs::read(&icons.first()?.1).ok()
+}

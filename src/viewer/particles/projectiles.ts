@@ -66,10 +66,15 @@ export function stepProjectile(m: ProjectileMotion, profile: ProjectileProfile, 
 }
 
 export interface ProjectileInteractions {hit:(start:THREE.Vector3,end:THREE.Vector3)=>THREE.Vector3|null;/** An arrow's own test: it also leaves the arrow in whatever it strikes (given the flying arrow, to copy). */arrow?:(start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D)=>THREE.Vector3|null;explosion:(position:THREE.Vector3,radius:number)=>void;/** The map's solid world, when one is in the scene: where a box (half-size `radius`) swept from start to end first meets it, with the surface's normal (null: it does not). Its floor and walls are then the projectile's, in place of the scene's floor and bounds. */world?:()=>((start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{point:THREE.Vector3;normal:THREE.Vector3}|null)|null;/** A jar burst at this point; everything within the radius gets wet. */splash?:(position:THREE.Vector3,radius:number)=>void}
-interface Slot { group: THREE.Group; matrix: THREE.Matrix4; motion: ProjectileMotion | null; action: number; stopped: number; model: string; team: number; profile?:ProjectileProfile; pulseAction?:number; pulsed?:boolean; trailStopped?:boolean }
+interface Slot { group: THREE.Group; matrix: THREE.Matrix4; motion: ProjectileMotion | null; action: number; stopped: number; model: string; team: number; profile?:ProjectileProfile; pulseAction?:number; pulsed?:boolean; trailStopped?:boolean; /** why it ended (for the report) */ ended?: string }
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 /** No floor or walls of the scene's own (a map's world takes their place). */
 const OPEN = new THREE.Box3(new THREE.Vector3(-1e9, -1e9, -1e9), new THREE.Vector3(1e9, 1e9, 1e9));
+/** What happens to the projectiles, told for finding out why they do not show (a shot, and how each one ended): see the tab's status. */
+export function projectileReport(text: string) {
+  try { window.dispatchEvent(new CustomEvent("tf2wb-projectile", { detail: text })); } catch { /* no window */ }
+}
+
 export class WeaponProjectiles {
   readonly group = new THREE.Group();
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -102,12 +107,21 @@ export class WeaponProjectiles {
     else m.active=false;
     return true;
   }
-  static async create(profile: WeaponProfile, load: ShellLoader, materials: SourceMaterials, floor: number, register: (sim: NativeSimulation, file: string) => Promise<void>,bounds?:THREE.Box3,interactions?:ProjectileInteractions) {
+  static async create(profile: WeaponProfile, load: ShellLoader, materials: SourceMaterials, floor: number, register: (sim: NativeSimulation, file: string) => Promise<void>,bounds?:THREE.Box3,interactions?:ProjectileInteractions,stage:(what:string)=>void=()=>{}) {
     if (!profile.projectile) return null;
     const result = new WeaponProjectiles(profile.projectile, floor,bounds,interactions);
+    // (each step says what it is doing; a particle system that takes too long is left out, so the projectile still flies)
+    const kind = profile.projectile.kind;
+    const particles = async (label: string, make: () => Promise<void>) => {
+      stage(`making its projectiles (${kind}): ${label}`);
+      const timedOut = await Promise.race([make().then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), 10000))]);
+      if (timedOut) projectileReport(`${kind}: ${label} took over 10 s, left out`);
+    };
     try {
+      stage(`making its projectiles (${kind}): loading its model ${profile.projectile.model || "(none)"}`);
       const template = profile.projectile.model ? await result.model(profile.projectile.model, profile.projectile.team, load, materials) : new THREE.Group();
       if (profile.projectile.kind === "rocket") {
+        stage(`making its projectiles (${kind}): reading its model's attachments`);
         const info = await loadParticleModel(profile.projectile.model), rig = template.userData.rig as Rig;
         const attachment = info.attachments.find(a => a.name.toLowerCase() === "trail");
         if (attachment && rig.boneWorld[attachment.bone]) result.trailAttachment.copy(rig.boneWorld[attachment.bone]).multiply(attachment.local);
@@ -119,29 +133,29 @@ export class WeaponProjectiles {
         result.group.add(group);
         result.slots.push({ group, matrix: new THREE.Matrix4(), motion: null, action: 0, stopped: -Infinity, model: profile.projectile.model, team: profile.projectile.team });
       }
-      if(profile.projectile.spriteTrail) for(const slot of result.slots) await result.addSpriteTrail(slot,profile.projectile.spriteTrail);
+      if(profile.projectile.spriteTrail) { stage(`making its projectiles (${kind}): its sprite trail`); for(const slot of result.slots) await result.addSpriteTrail(slot,profile.projectile.spriteTrail); }
       const system = profile.projectile.trail;
-      if (system) {
+      if (system) await particles(`its trail particles (${system})`, async () => {
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
         const sim = await NativeSimulation.tryCreate(definitions, () => new THREE.Matrix4(), console.error, file, system, () => [], 0, [], profile.weaponClass === "tf_weapon_raygun" ? [...(profile.colors ?? []).slice(3), ...(profile.colors ?? []).slice(0,3)] : profile.colors, count, () => result.slots.map(slot => {
           const row = [...nativeControlPoint(slot.matrix), slot.action]; slot.action = 0; return row;
         }));
         // (without the particle helper the projectile flies without its trail)
         if (sim) await register(sim, file);
-      }
-      for(const name of new Set([profile.projectile.impact,profile.projectile.impactAir].filter((s):s is string=>!!s))) {
+      });
+      for(const name of new Set([profile.projectile.impact,profile.projectile.impactAir].filter((s):s is string=>!!s))) await particles(`its burst particles (${name})`, async () => {
         const file=await particleSystemFile(name), definitions=await loadDefinitions(file);
         const slots=Array.from({length:8},()=>({matrix:new THREE.Matrix4(),action:0}));result.impacts.set(name,slots);
         const sim=await NativeSimulation.tryCreate(definitions,()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],profile.colors,slots.length,
           ()=>slots.map(slot=>{const row=[...nativeControlPoint(slot.matrix),slot.action];slot.action=0;return row;}));
         if(sim) await register(sim,file);
-      }
-      if(profile.projectile.kind==="sticky") {
-        const name=profile.projectile.team ? "stickybomb_pulse_blue" : "stickybomb_pulse_red",file=await particleSystemFile(name);
+      });
+      if(profile.projectile.kind==="sticky") await particles("its pulse particles", async () => {
+        const name=profile.projectile!.team ? "stickybomb_pulse_blue" : "stickybomb_pulse_red",file=await particleSystemFile(name);
         const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],[],count,
           ()=>result.slots.map(slot=>{const row=[...nativeControlPoint(slot.matrix),slot.pulseAction ?? 0];slot.pulseAction=0;return row;}));
         if(sim) await register(sim,file);
-      }
+      });
       return result;
     } catch (error) { result.dispose(); throw error; }
   }
@@ -190,6 +204,9 @@ export class WeaponProjectiles {
     slot.motion = launchProjectile(profile, new THREE.Vector3().setFromMatrixPosition(origin), direction);
     this.trails.get(slot)?.node.particles.splice(0);
     slot.group.visible = true; slot.action = 1; this.sync(slot);
+    let meshes = 0; slot.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes++; });
+    const p = slot.motion.position;
+    projectileReport(`${profile.kind} fired at (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}), speed ${profile.speed}, ${meshes} mesh${meshes === 1 ? "" : "es"}${this.group.parent ? "" : ", not in the scene"}`);
   }
   private sync(slot: Slot) {
     const motion = slot.motion; if (!motion) return;
@@ -213,10 +230,12 @@ export class WeaponProjectiles {
       let remaining = Math.min(dt, .1);
       const world=this.interactions?.world?.() ?? null;
       while (remaining > 1e-8 && motion.active) { const h = Math.min(1 / 120, remaining); const start=this.stepStart.copy(motion.position);const wasSettled=!!motion.settled;
+        const wasActive = motion.active;
         stepProjectile(motion, slot.profile ?? this.profile, h, world ? -1e9 : this.floor,world ? OPEN : this.bounds);
-        if(world && !wasSettled && this.hitWorld(motion,slot.profile ?? this.profile,world,start)) {remaining -= h;continue;}
+        if (wasActive && !motion.active) slot.ended = motion.age >= (slot.profile ?? this.profile).lifetime ? "its lifetime ran out" : world ? "it left the map" : "it met the scene's floor or bounds";
+        if(world && !wasSettled && this.hitWorld(motion,slot.profile ?? this.profile,world,start)) { if (!motion.active) slot.ended = "it hit the map"; remaining -= h;continue;}
         const hit=motion.settled || this.profile.kind==="sticky" ? null : this.profile.kind==="arrow" && this.interactions?.arrow ? this.interactions.arrow(start,motion.position,motion.velocity,slot.group) : this.interactions?.hit(start,motion.position) ?? null;
-        if(hit){motion.position.copy(hit);motion.impactNormal=motion.velocity.clone().negate().normalize();motion.active=false;}
+        if(hit){motion.position.copy(hit);motion.impactNormal=motion.velocity.clone().negate().normalize();motion.active=false;slot.ended="it hit a character or prop";}
         remaining -= h; }
       this.sync(slot);
       if(this.profile.kind==="sticky") {
@@ -246,6 +265,8 @@ export class WeaponProjectiles {
         impact.matrix.makeRotationFromQuaternion(projectileRotation(motion.impactNormal ?? new THREE.Vector3(1,0,0))).setPosition(motion.position);impact.action=1;
       }
     }
+    projectileReport(`${this.profile.kind} ended after ${motion.age.toFixed(2)} s at (${motion.position.x.toFixed(0)}, ${motion.position.y.toFixed(0)}, ${motion.position.z.toFixed(0)}): ${slot.ended ?? (explode ? "detonated" : "removed")}`);
+    slot.ended = undefined;
     slot.group.visible=false;slot.motion=null;slot.action=2;slot.pulseAction=2;slot.stopped=this.time;
   }
   snapshot() {

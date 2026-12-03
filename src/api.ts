@@ -26,6 +26,8 @@ export interface Settings {
   /** Leaving a camera's view puts the viewport back where it was before entering it. */
   restoreViewportOnCameraExit: boolean;
   playHitReactions:boolean;
+  /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
+  playWeaponReports:boolean;
   /** Mouse-wheel zoom multiplier, 0.1–10; 1 retains the original strength. */
   scrollStrength: number;
   /** The camera behind a followed character: distance (character heights), vertical offset (units), horizontal field of view (degrees). */
@@ -135,10 +137,16 @@ export interface ViewmodelInfo {
   hands: string;
   attached: boolean;
   sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd", string>>;
+  /** The Sandman's and the Wrap Assassin's ball: its model on the arms while it has one, the sequences with it in hand, how long a new one takes (s). */
+  ball?: { model: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "throw" | "grab", string>>; recharge: number } | null;
 }
+
+/** What a hit of a weapon does (see the Rust side's `hurt`): its damage per bullet and how the distance changes it. */
+export interface HurtInfo { kind: "bullet" | "melee" | "blast" | "flame" | "sniper" | "arrow" | "none"; damage: number; bullets: number; distanceMod: boolean; noClose: boolean; variance: "" | "rocket" | "pipe" | "scatter"; sniper: boolean }
 
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
+  hurt?: HurtInfo;
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
   sounds?: Record<string, string>;
   itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
@@ -164,6 +172,8 @@ export interface WeaponProfile {
   projectile?: ProjectileProfile | null;
   muzzle: string; brass: string; ejectTimes: number[]; continuous: boolean;
 }
+/** A character's most health in the game (its class's, with what its items add or take away). */
+export const maxHealth = (className: string, items: number[]) => invoke<number>("max_health", { class: className, items });
 export const getWeaponProfile = (itemId: number, className: string, team: number) =>
   invoke<WeaponProfile>("get_weapon_profile", { itemId, class: className, team });
 export const particleSystemFile = (system: string) => invoke<string>("particle_system_file", { system });
@@ -208,7 +218,7 @@ export const npcVoiceLines = (voice: { sounds?: string[]; skip?: string[]; folde
 /** The lip sync of a wave (the game's phoneme data for its voice lines), or null. */
 export const lipSync = (wave: string) => invoke<import("./viewer/faceScene").LipSync | null>("lip_sync", { wave });
 /** A sound script entry: what it plays (paths from `sound/`). */
-export interface SoundEntry { name: string; waves: string[]; /** 0..1 */ volume?: number; /** CHAN_WEAPON, CHAN_STATIC... ("" unknown) */ channel?: string; /** playback rates, low and high */ pitch?: [number, number] }
+export interface SoundEntry { name: string; waves: string[]; /** 0..1 */ volume?: number; /** CHAN_WEAPON, CHAN_STATIC... ("" unknown) */ channel?: string; /** playback rates, low and high */ pitch?: [number, number]; /** dB (SNDLVL_NORM 75 when not given) */ soundlevel?: number }
 /** An animation event of a sequence: seconds after its start, its name (`AE_CL_PLAYSOUND`) and options (the sound, or the particle system and where). */
 export interface AnimEvent { time: number; name: string; options: string }
 /** A sequence's animation events and the sound script entries its sound events play (by lower case name). */
@@ -284,7 +294,15 @@ export const gameIcon = (game: string) => invoke<ArrayBuffer>("game_icon", { gam
 export const addCustomContent = (path: string) => invoke<CustomContent[]>("add_custom_content", { path });
 export const removeCustomContent = (root: string) => invoke<void>("remove_custom_content", { root });
 /** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
-export interface ContentSource { name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean }
+export interface ContentSource {
+  name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean;
+  /** custom (TF2's tf/custom), sfm, gmod, game (another Source game), added (by you), tf2 (the rest of TF2's own folder: on like the game). */
+  kind: "custom" | "sfm" | "gmod" | "game" | "added" | "tf2";
+  /** The Steam app it comes from (its icon). */
+  appId?: number | null;
+}
+/** A Steam game's icon (the library's), as image bytes. */
+export const steamAppIcon = (appId: number) => invoke<ArrayBuffer>("steam_app_icon", { appId });
 export const listContentSources = () => invoke<ContentSource[]>("list_content_sources");
 /** Switches a content source off (now and at the next start) or on again. */
 export const setContentEnabled = (root: string, enabled: boolean) => invoke<void>("set_content_enabled", { root, enabled });
@@ -345,7 +363,7 @@ export const loadMapModel = (path: string) => invoke<ArrayBuffer>("load_map_mode
 /** A map's sounds: its ambient_generics, its soundscape zones and the soundscapes they play (see `workbench_core::map::map_sounds`). */
 export interface MapSoundsJson {
   /** `soundlevel`: dB (0: heard everywhere), from the radius as CAmbientGeneric computes it. */
-  ambients: { origin: [number, number, number]; waves: string[]; radius: number; soundlevel: number; volume: number; pitch: number; everywhere: boolean; silent: boolean; looped: boolean }[];
+  ambients: { origin: [number, number, number]; waves: string[]; radius: number; soundlevel: number; volume: number; pitch: number; everywhere: boolean; silent: boolean; looped: boolean; /** The entity it plays from (SourceEntityName, lower case): it moves with it. */ source?: string | null }[];
   /** `positions`: where its position0..7 name (null: not named or not found). */
   zones: { origin: [number, number, number]; radius: number; soundscape: string; positions?: ([number, number, number] | null)[] }[];
   /** `position`: which of the zone's positions a sound plays at (-1: around the listener); `soundlevel` in dB. */
@@ -354,12 +372,23 @@ export interface MapSoundsJson {
     random: { waves: string[]; time: [number, number]; volume: [number, number]; pitch: [number, number]; position?: number; soundlevel?: number }[];
   }>;
 }
+/** What a character says for a concept (the talker rules' best response to it and the criteria): a scene and its length; null: nothing. */
+export interface SpokenResponse { kind: string; value: string; duration: number; contexts: string[] }
+export const speakConcept = (concept: string, criteria: [string, string][]) => invoke<SpokenResponse | null>("speak_concept", { concept, criteria });
+/** A class's death sound script entries, by how it died. */
+export const classDeathSounds = (cls: string) => invoke<{ generic: string; crit: string; melee: string; explosion: string }>("class_death_sounds", { class: cls });
+/** The voice command menus (Z, X, C): their items' concepts, labels and gestures. */
+export const voiceMenus = () => invoke<{ concept: string; label: string; activity: string }[][]>("voice_menus");
 export const mapSounds = (name: string) => invoke<MapSoundsJson>("map_sounds", { name });
 export const loadMapPropLight = (map: string, path: string, indices: number[], skins: number[]) => invoke<ArrayBuffer>("load_map_prop_light", { map, path, indices, skins });
 /** A map material's shader, parameters and base textures no bigger than `maxSize` (binary; see mapScene.ts). */
 /** `levelCubemap`: the cubemap its `$envmap env_cubemap` reflects (`maps/<map>/c<x>_<y>_<z>`: a prop's nearest). */
 /** A map material and its textures (`compressed`: its DXT ones as the files keep them, for a GPU that takes them). */
-export const loadMapMaterial = (name: string, maxSize: number, levelCubemap?: string, compressed = false) => invoke<ArrayBuffer>("load_map_material", { name, maxSize, levelCubemap: levelCubemap ?? null, compressed });
+export const loadMapMaterial = (name: string, maxSize: number, levelCubemap?: string, compressed = false, pyroland = false) => invoke<ArrayBuffer>("load_map_material", { name, maxSize, levelCubemap: levelCubemap ?? null, compressed, pyroland });
+/** A material as Pyroland shows it (its replacement; itself when it has none): the sky's faces. */
+export const loadPyrolandMaterial = (path: string) => invoke<ArrayBuffer>("load_pyroland_material", { path });
+/** The maps the game makes Pyroland of (cfg/mtp.cfg), lower case without ".bsp". */
+export const pyrolandMaps = () => invoke<string[]>("pyroland_maps");
 /** Which of these map materials reflect "the cubemap of the level" (env_cubemap). */
 export const mapMaterialsReflect = (names: string[]) => invoke<boolean[]>("map_materials_reflect", { names });
 /** Mounts the files a map packs (`tf/maps/<map>.bsp`), for the models only a map has. */

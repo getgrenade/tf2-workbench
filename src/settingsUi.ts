@@ -9,6 +9,7 @@ import { addSystemFonts } from "./systemFonts";
 import { templateSettings, UI_TEMPLATES } from "./uiTemplate";
 import { createHotkeysSection } from "./hotkeysUi";
 import { createRigSettings } from "./rig/rigSettings";
+import { buildContentSources } from "./contentSources";
 
 /** Colours to start from in the interface colour rows (any colour can still be picked). */
 const ACCENT_PRESETS = ["#e08a3c", "#e0b03c", "#58b368", "#38b6c4", "#4f8fe8", "#9b6be0", "#e06a9c", "#e0584c"];
@@ -19,6 +20,7 @@ type BoolKey = { [K in keyof Settings]: Settings[K] extends boolean ? K : never 
 /** The sections of the tab, in the order of its list. */
 const SECTIONS = [
   { id: "general", label: "General" },
+  { id: "content", label: "Game content" },
   { id: "interface", label: "Interface" },
   { id: "viewport", label: "Viewport" },
   { id: "hotkeys", label: "Hotkeys" },
@@ -47,6 +49,7 @@ const TOGGLES: ToggleDef[] = [
   { key: "autoWeaponAnimation", section: "general", label: "Switch animation when picking a weapon", description: "Picking a weapon plays its idle pose (stand_primary, stand_secondary, ...) so the character holds it properly. Off: keep the animation that is selected.", needsRestart: false },
   { key: "autoStockWeapon", section: "general", label: "Hold a weapon for weapon animations", description: "Picking a weapon animation (stand_PRIMARY, run_MELEE_ALLCLASS, a competitive pose) with empty hands holds a weapon that plays it: the class's stock one, or one of its animation set. The next animation picked swaps it or puts it away; a weapon you pick yourself is never touched.", needsRestart: false },
   { key: "hideRobotItems", section: "general", label: "Hide robot-only items", description: "Leaves out of the Cosmetics and Weapons lists the items made for the Mann vs. Machine robots that players can't get (Scoutbot Armor, Scoutbot Hat, the gate bots' lights, the Deflector, the MvM copy of the Gloves of Running Urgently). Worn or held ones stay on.", needsRestart: false },
+  { key: "playWeaponReports", section: "general", label: "Play mode weapon reports", description: "Shows, over the view and in the status line, why a weapon does not fire and what happened to its rockets, grenades and other projectiles. For finding out what is wrong; off hides them.", needsRestart: false },
   { key: "playHitReactions", section: "general", label: "Play mode hit reactions", description: "Explosions gib other characters; bullet hits turn them into ragdolls. Off restores affected characters. Characters reset when a new Play session starts.", needsRestart: false },
   { key: "spellPaints", section: "general", label: "Halloween spell paints", description: "The paint picker also offers the Halloween spells (Die Job, Chromatic Corruption, Putrescent Pigmentation, Spectral Spectrum, Sinister Staining), whose colour moves as in the game. Scenes that already use one still show it.", needsRestart: false },
   { key: "itemTooltips", section: "interface", label: "Item tooltips", description: "Pointing at an item in the browsers shows its name in its quality's colour, level and type, paint and description, as the game's backpack does. Off: the plain hover text. With the Team Fortress 2 style, it is drawn in the game's panel.", needsRestart: false },
@@ -293,6 +296,7 @@ export async function createSettingsUi(root: HTMLElement) {
     interface: () => [group("Size", scaleRow()), group("Style", templateRow(), fontRow()), createThemeSection(), group("Display", ...toggles("interface"))],
     viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 3), scrollRow()), group("Third-person camera", ...behindRows()), group("Maps", ...toggles("viewport").slice(3, 4)), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(4))],
     hotkeys: () => [createHotkeysSection()],
+    content: () => [group("Content sources", buildContentSources())],
     rigs: () => [createRigSettings()],
     storage: () => [cacheGroup()],
   };
@@ -306,6 +310,8 @@ export async function createSettingsUi(root: HTMLElement) {
     active = id;
     try { localStorage.setItem(SECTION_KEY, id); } catch { /* not kept */ }
     for (const [key, b] of buttons) { b.classList.toggle("on", key === id); b.setAttribute("aria-current", key === id ? "page" : "false"); }
+    // (the content sources are read again each time they are shown: mounts change outside the page)
+    if (id === "content") built.delete(id);
     if (!built.has(id)) built.set(id, builders[id]());
     pane.replaceChildren(...built.get(id)!);
   }
@@ -319,6 +325,8 @@ export async function createSettingsUi(root: HTMLElement) {
   }
   show(active);
   refreshNote();
+  // (another part of the app asks for a section: the props panel's Sources… button opens Game content)
+  window.addEventListener("tf2wb-open-settings", (ev) => { const id = (ev as CustomEvent<SectionId>).detail; if (SECTIONS.some((x) => x.id === id)) show(id); });
 }
 
 /** The interface colours: the highlight and the base tone, each a row of presets and a colour picker. They apply as they change. */

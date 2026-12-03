@@ -3,7 +3,7 @@ use crate::{kv, items, VpkSet, binary::Result};
 use std::sync::OnceLock;
 
 // Thin-ICE adapted from Matthew Kwan's public-domain implementation in SDK mathlib/IceKey.cpp.
-fn decrypt(bytes: &mut [u8]) {
+pub fn decrypt(bytes: &mut [u8]) {
     static SBOX: OnceLock<[[u32; 1024]; 4]> = OnceLock::new();
     let sbox = SBOX.get_or_init(|| {
         let mods = [[333,313,505,369],[379,375,319,391],[361,445,451,397],[397,425,395,505]];
@@ -47,12 +47,36 @@ fn decrypt(bytes: &mut [u8]) {
     }
 }
 
+/// A player class's script (`scripts/playerclasses/<file>`, the game's encrypted .ctx or a .txt): its keys (sound_death...).
+pub fn class_script(vpk: &VpkSet, file: &str) -> Result<Vec<kv::Node>> {
+    let path = format!("scripts/playerclasses/{file}");
+    let bytes = match vpk.read_archived(&format!("{path}.txt")) {
+        Ok(b) => b,
+        Err(_) => {
+            let mut b = vpk.read(&format!("{path}.ctx")).map_err(|e| crate::binary::ParseError(e.to_string()))?;
+            decrypt(&mut b);
+            b
+        }
+    };
+    let nodes = kv::parse(items::decode_text(&bytes).trim_end_matches('\0'))?;
+    Ok(nodes.first().and_then(kv::Node::block).unwrap_or(&nodes).to_vec())
+}
+
 pub fn script(vpk: &VpkSet, class: &str) -> Result<Vec<kv::Node>> {
     let path = format!("scripts/{class}");
-    let bytes = match vpk.read(&format!("{path}.txt")) { Ok(b) => b, Err(_) => {
-        let mut b = vpk.read(&format!("{path}.ctx")).map_err(|e| crate::binary::ParseError(e.to_string()))?;
-        decrypt(&mut b); b
-    }};
+    // TF2's own script first (its archives keep the encrypted .ctx, ReadEncryptedKVFile's second choice, and no .txt): a .txt of the same
+    // name in a mounted content source (another game, a Garry's Mod addon) is not the game's weapon and must not stand in for it.
+    let ctx = |b: Vec<u8>| { let mut b = b; decrypt(&mut b); b };
+    let bytes = match vpk.read_archived(&format!("{path}.txt")) {
+        Ok(b) => b,
+        Err(_) => match vpk.read_archived(&format!("{path}.ctx")) {
+            Ok(b) => ctx(b),
+            Err(_) => match vpk.read(&format!("{path}.txt")) {
+                Ok(b) => b,
+                Err(_) => ctx(vpk.read(&format!("{path}.ctx")).map_err(|e| crate::binary::ParseError(e.to_string()))?),
+            },
+        },
+    };
     let nodes = kv::parse(items::decode_text(&bytes).trim_end_matches('\0'))?;
     Ok(nodes.first().and_then(kv::Node::block).unwrap_or(&nodes).to_vec())
 }

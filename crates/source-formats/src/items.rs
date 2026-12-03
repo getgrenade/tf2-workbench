@@ -78,6 +78,9 @@ pub struct Item {
     pub class_slots: BTreeMap<String, String>,
     /// Model used by every class unless `per_class` has an entry.
     pub model: Option<String>,
+    /// The first-person model when it is not the third-person one: model_player for a weapon that has a model_world (the Hot Hand's
+    /// c_slapping_glove on the arms, w_slapping_glove on the character).
+    pub vm_model: Option<String>,
     pub per_class: BTreeMap<String, String>,
     pub image: Option<String>,
     /// `visuals/player_bodygroups` and `additional_hidden_bodygroups`: class bodygroup -> model index
@@ -110,6 +113,10 @@ pub struct Item {
     /// Extra models shown with the item: its `extra_wearable` (a backpack, e.g. the Buff Banner's) and the
     /// `visuals/attached_models` (e.g. the Degreaser's pilot light). Festivizer models are not included.
     pub extra_models: Vec<String>,
+    /// What goes with the weapon on the first-person arms: its `extra_wearable_vm` and its `visuals/attached_models` (an attached
+    /// model shows in both views, kAttachedModelDisplayFlag_MaskAll, unless its model_display_flags say otherwise), but not its
+    /// `extra_wearable`, which the player wears (the Quick-Fix's and the Vaccinator's backpacks, the Thermal Thruster's tank).
+    pub vm_extra_models: Vec<String>,
     /// `visuals/attached_models_festive`: what a Festivizer adds to the weapon (its string of lights), for the weapons that can be festivized.
     pub festive_models: Vec<String>,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
@@ -122,6 +129,13 @@ pub struct Item {
     pub vision_model: Option<String>,
     /// Selectable styles in game order (empty for items without any).
     pub styles: Vec<ItemStyle>,
+    /// What the weapon does: its class and the attributes it shows (`name=value`, sorted); weapons alike in this are one weapon in
+    /// different looks (see `mark_reskins`). Empty for other items.
+    pub stats: String,
+    /// A weapon that is another one in a different look: the same class and stats as an older weapon (or a stock one) for the same
+    /// class and slot (the Festive Rocket Launcher, the Botkillers, the Big Kill, the Australiums, the war-painted weapons), or an
+    /// all-class melee with no stats of its own (the Frying Pan, the Saxxy).
+    pub reskin: bool,
     /// `item_quality` of the definition, lowercase (`unique`, `vintage`, `selfmade`, ...); `unique` when unset.
     pub quality: String,
     /// `item_type_name` token (e.g. `#TF_Wearable_CommunityMedal`), lowercased without the `#`.
@@ -324,6 +338,24 @@ pub fn definition_in(nodes: &[Node], id: u32) -> Result<Vec<Node>> {
 
 fn string_keys(block: Option<&[Node]>) -> Vec<String> {
     block.map(|b| b.iter().map(|n| n.key.to_ascii_lowercase()).collect()).unwrap_or_default()
+}
+
+/// The models that go with an item on the viewmodel: `extra_wearable_vm`, and the attached models shown there (model_display_flags
+/// bit 2, the view model; all when not given).
+fn vm_extra_models(nodes: &[Node]) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(m) = get_str(nodes, "extra_wearable_vm").filter(|m| !m.is_empty()) {
+        out.push(m.replace('\\', "/"));
+    }
+    if let Some(block) = get_block(nodes, "visuals").and_then(|v| get_block(v, "attached_models")) {
+        for n in block {
+            let Some(b) = n.block() else { continue };
+            let flags = get_str(b, "model_display_flags").and_then(|f| f.trim().parse::<i32>().ok()).unwrap_or(3);
+            if flags & 2 == 0 { continue; }
+            if let Some(m) = get_str(b, "model").filter(|m| !m.is_empty()) { out.push(m.replace('\\', "/")); }
+        }
+    }
+    out
 }
 
 /// Models that accompany an item: `extra_wearable` and the entries of `visuals/attached_models`.
@@ -577,6 +609,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .map(|m| m.replace('\\', "/")),
+        vm_model: get_str(nodes, "model_world").filter(|w| !w.trim().is_empty()).and_then(|_| get_str(nodes, "model_player")).map(str::trim).filter(|m| !m.is_empty()).map(|m| m.replace('\\', "/")),
         per_class,
         image: get_str(nodes, "image_inventory").map(str::to_string),
         bodygroups,
@@ -617,6 +650,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         workshop: false,
         added: 0,
         extra_models: extra_models(nodes),
+        vm_extra_models: vm_extra_models(nodes),
         festive_models: festive_models(nodes),
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
@@ -633,6 +667,8 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         particle_suffix: get_str(nodes, "particle_suffix").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default(),
         base_item: get_str(nodes, "baseitem").is_some_and(|s| s.trim() == "1"),
         styles: extra_styles(nodes, parse_styles(nodes, names)),
+        stats: String::new(),
+        reskin: false,
         quality: get_str(nodes, "item_quality").map(str::to_ascii_lowercase).unwrap_or_else(|| "unique".to_string()),
         skin_override: has_attribute_class(nodes, "player_skin_override"),
         material_override: get_block(nodes, "visuals")
@@ -849,6 +885,94 @@ fn add_pyroland_looks(items: &mut Vec<Item>) {
     items.extend(looks);
 }
 
+/// A weapon's class and the attributes it shows, `name=value` sorted (`Item::stats`).
+fn weapon_stats(item_class: &str, nodes: &[Node], hidden: &std::collections::HashSet<String>) -> String {
+    let mut stats: Vec<String> = Vec::new();
+    for block in ["attributes", "static_attrs"] {
+        for n in get_block(nodes, block).unwrap_or(&[]) {
+            let name = n.key.to_ascii_lowercase();
+            // (and what only changes a look: the gold of the Golden Wrench and the Saxxy's kills, a Festive weapon's projectile model, the
+            // Apoco-Fists' gibs, Pyroland's own weapons)
+            if hidden.contains(&name) || matches!(name.as_str(), "turn to gold" | "override projectile type" | "crit kill will gib"
+                | "pyrovision only display only" | "pyrovision opt in display only" | "vision opt in flags") { continue; }
+            let value = n.as_str().map(str::to_string).or_else(|| n.block().and_then(|b| get_str(b, "value")).map(str::to_string)).unwrap_or_default();
+            let mut value = value.trim().to_string();
+            // (a lunchbox's kind: the Fishcake is the Dalokohs Bar, but for the plate it drops; the Festive and Robo Sandviches the Sandvich
+            // (tf_weapon_lunchbox.cpp, lunchbox_weapontypes_t))
+            if name == "lunchbox adds maxhealth bonus" || name == "set_weapon_mode" && item_class == "tf_weapon_lunchbox" {
+                value = match value.as_str() { "7" => "1", "3" | "4" => "0", v => v }.to_string();
+            }
+            stats.push(format!("{name}={value}"));
+        }
+    }
+    stats.sort();
+    // (the Spy's sappers: the stock one is listed as the builder he carries it in)
+    let item_class = if item_class == "tf_weapon_sapper" { "tf_weapon_builder" } else { item_class };
+    format!("{item_class}|{}", stats.join(";"))
+}
+
+/// Marks the reskins (`Item::reskin`): a weapon that is not stock whose stats a stock weapon or an older one has for a class and slot it is
+/// for too, and the all-class melees with no stats of their own (`saxxy`, every class's stock melee).
+fn mark_reskins(weapons: &mut [Item]) {
+    let shares = |a: &Item, b: &Item| {
+        let classes: Vec<&String> = if a.classes.is_empty() { b.classes.iter().collect() } else { a.classes.iter().collect() };
+        classes.iter().any(|c| b.usable_by(c) && a.usable_by(c) && a.slot_for(c) == b.slot_for(c))
+    };
+    let marks: Vec<bool> = weapons.iter().map(|w| {
+        if w.base_item { return false; }
+        if w.id >= AUSTRALIUM && w.id < PYROLAND_LOOK { return true; }
+        if w.item_class == "saxxy" && w.stats == "saxxy|" { return true; }
+        weapons.iter().any(|o| o.id != w.id && o.stats == w.stats && (o.base_item || o.id < w.id) && o.id < AUSTRALIUM && shares(w, o))
+    }).collect();
+    for (w, m) in weapons.iter_mut().zip(marks) { w.reskin = m; }
+}
+
+/// The number added to a weapon's own for its Australium listed besides it (see `split_australiums`).
+pub const AUSTRALIUM: u32 = 0x2000_0000;
+
+/// The definition an item listed here stands for in the schema: an Australium's or a Pyroland look's weapon or cosmetic.
+pub fn schema_id(id: u32) -> u32 {
+    if id >= PYROLAND_LOOK { id - PYROLAND_LOOK } else if id >= AUSTRALIUM { id - AUSTRALIUM } else { id }
+}
+
+/// An Australium weapon is its weapon with the style the `make_australium` recipe gives it (`item style override` 1: the gold skins,
+/// `backpack/weapons/w_models/w_stickybomb_launcher_gold`), not a look of it to pick (its style is `selectable 0`): it is listed as an
+/// item of its own ("Australium Stickybomb Launcher") and the style is taken off the weapon.
+fn split_australiums(weapons: &mut Vec<Item>) {
+    // (the gold picture of the weapon's own model: the Headtaker, the Nine Iron and the Festive weapons have the Eyelander's, the
+    // SMG's from the prefab they share, and have no Australium in the game)
+    let stem = |p: &str| { let p = p.to_ascii_lowercase(); let n = p.rsplit('/').next().unwrap_or("").trim_end_matches(".mdl").to_string(); n.strip_prefix("c_").or(n.strip_prefix("w_")).unwrap_or(&n).to_string() };
+    let mut extra = Vec::new();
+    for w in weapons.iter_mut() {
+        if w.name.to_ascii_lowercase().contains("festive") { continue; }
+        let Some(own) = w.model.as_deref().map(stem) else { continue };
+        let gold = |s: &ItemStyle| s.image.as_deref().is_some_and(|i| i.to_ascii_lowercase().contains("/weapons/") && stem(i) == format!("{own}_gold"));
+        let Some(k) = w.styles.iter().position(gold) else { continue };
+        let style = w.styles.remove(k);
+        // (the weapon's other styles stay its own; one left alone is no choice)
+        if w.styles.len() == 1 { w.styles.clear(); }
+        let mut bodygroups = w.bodygroups.clone();
+        bodygroups.extend(style.bodygroups.clone());
+        extra.push(Item {
+            id: w.id + AUSTRALIUM,
+            base_item: false,
+            name: format!("Australium {}", w.name),
+            // ("Australium Blutsauger", as the game names it: without the definition's "The")
+            display_name: format!("Australium {}", w.display_name.strip_prefix("The ").unwrap_or(&w.display_name)),
+            model: style.model.clone().or_else(|| w.model.clone()),
+            per_class: if style.per_class.is_empty() { w.per_class.clone() } else { style.per_class.clone() },
+            skin_red: style.skin_red.or(w.skin_red),
+            skin_blu: style.skin_blu.or(w.skin_blu),
+            image: style.image.clone(),
+            bodygroups,
+            styles: Vec::new(),
+            quality: "strange".to_string(),
+            ..w.clone()
+        });
+    }
+    weapons.extend(extra);
+}
+
 /// Removes the duplicate entries from the weapon list. The schema carries a stock "template" entry for every basic weapon
 /// (`TF_WEAPON_BAT`, quality `normal`) next to the real one (`Upgradeable TF_WEAPON_BAT`), and the weapon-skin entries
 /// (`pyroland_knife_bluemew`, quality `normal`) reuse the base model. A `normal` entry is dropped when a non-`normal`
@@ -963,7 +1087,7 @@ fn overlay_item(item: &mut Item, own: &[Node], prefabs: &HashMap<String, Vec<Nod
     }
     if has("item_slot") { item.slot = o.slot; }
     if has("used_by_classes") { item.classes = o.classes; item.class_slots = o.class_slots; }
-    if has("model_player") || has("model_world") { item.model = o.model; }
+    if has("model_player") || has("model_world") { item.model = o.model; item.vm_model = o.vm_model; }
     if has("model_player_per_class") { item.per_class = o.per_class; }
     if has("equip_region") || has("equip_regions") { item.equip_regions = o.equip_regions; }
     if has("image_inventory") { item.image = o.image; }
@@ -972,7 +1096,7 @@ fn overlay_item(item: &mut Item, own: &[Node], prefabs: &HashMap<String, Vec<Nod
     if visuals.is_some_and(|v| get_block(v, "styles").is_some()) { item.styles = o.styles; }
     if !o.particles.is_empty() { item.particles = o.particles; }
     if has("attributes") || has("static_attrs") { item.skin_override = o.skin_override; }
-    if !o.extra_models.is_empty() { item.extra_models = o.extra_models; }
+    if !o.extra_models.is_empty() { item.extra_models = o.extra_models; item.vm_extra_models = o.vm_extra_models; }
     if !o.pose_params.is_empty() { item.pose_params = o.pose_params; }
 }
 
@@ -1010,6 +1134,10 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
         .map(|b| b.iter().filter_map(|n| n.block().map(|v| (n.key.to_ascii_lowercase(), v.to_vec()))).collect())
         .unwrap_or_default();
 
+    // the attributes the game does not show (a Strange's counters, a war paint's kit, an Australium's mark): not what a weapon does
+    let hidden_attributes: std::collections::HashSet<String> = get_block(game, "attributes").unwrap_or(&[]).iter().filter_map(Node::block)
+        .filter(|a| get_str(a, "hidden").is_some_and(|h| h.trim() == "1"))
+        .filter_map(|a| get_str(a, "name").map(str::to_ascii_lowercase)).collect();
     let mut items = Vec::new();
     let mut weapons = Vec::new();
     let mut taunts = Vec::new();
@@ -1054,6 +1182,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
             } else if is_held_weapon(&item) || (wearable && has_model && matches!(item.slot.as_str(), "primary" | "secondary" | "melee")) || (item.action_item() && (has_model || !item.extra_models.is_empty()) && is_action_kept(&item)) {
                 // (and the weapons that are worn: the Demoman's shields, the Razorback, the Gunboats, the Booties, the Darwin's Danger
                 // Shield: a weapon of their slot, worn whatever is held; see `Item::worn_weapon`)
+                item.stats = weapon_stats(&item.item_class, &resolved, &hidden_attributes);
                 weapons.push(item);
             } else if item.slot == "taunt" && taunt_item(&mut item, &resolved) {
                 taunts.push(item);
@@ -1087,6 +1216,8 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     }
 
     drop_duplicate_weapons(&mut weapons);
+    split_australiums(&mut weapons);
+    mark_reskins(&mut weapons);
     // (the Engineer's toolbox, the builder he carries a building in, is named "PDA" by the game: it is listed by what it is)
     for w in weapons.iter_mut().filter(|w| w.item_class == "tf_weapon_builder" && w.model.as_deref().is_some_and(|m| m.contains("c_toolbox"))) {
         w.display_name = "Toolbox".to_string();

@@ -26,6 +26,8 @@ pub struct Settings {
     /// keeping the camera's own place (off by default).
     pub restore_viewport_on_camera_exit: bool,
     pub play_hit_reactions: bool,
+    /// Play mode says over the view why a weapon does not fire and what its projectiles did (off by default: for finding faults).
+    pub play_weapon_reports: bool,
     /// Mouse-wheel zoom multiplier (1 preserves the original strength).
     pub scroll_strength: f32,
     /// The camera behind a followed character: how far back (character heights), how much higher than its spine it looks (units), and
@@ -90,6 +92,7 @@ impl Default for Settings {
             orbit_inertia: false,
             restore_viewport_on_camera_exit: false,
             play_hit_reactions: true,
+            play_weapon_reports: false,
             scroll_strength: 1.0,
             behind_distance: 1.8,
             behind_height: 0.0,

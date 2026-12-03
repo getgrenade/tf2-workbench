@@ -235,8 +235,29 @@ pub async fn load_map_model(state: State<'_, AppState>, path: String) -> Result<
 /// A map material: its shader, parameters and base textures no bigger than `max_size`.
 #[tauri::command]
 /// `level_cubemap`: the cubemap its `$envmap env_cubemap` reflects (a prop's nearest).
-pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32, level_cubemap: Option<String>, compressed: Option<bool>) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size, level_cubemap.as_deref(), compressed.unwrap_or(false))?))
+pub async fn load_map_material(state: State<'_, AppState>, name: String, max_size: u32, level_cubemap: Option<String>, compressed: Option<bool>, pyroland: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(workbench_core::map::map_material(&state, &name, max_size, level_cubemap.as_deref(), compressed.unwrap_or(false), pyroland.unwrap_or(false))?))
+}
+
+/// A material as Pyroland shows it (its replacement, see `vmt::pyroland`; itself when it has none): the sky's faces.
+#[tauri::command]
+pub async fn load_pyroland_material(state: State<'_, AppState>, path: String) -> Result<tauri::ipc::Response, String> {
+    let vpk = state.vpk()?;
+    let mat = source_formats::material::load_pyroland(&vpk, &path.to_ascii_lowercase()).map_err(|e| format!("{path}: {e}"))?;
+    Ok(tauri::ipc::Response::new(workbench_core::payload::encode_material(&mat)))
+}
+
+/// The maps whose surfaces Pyrovision changes (the game's cfg/mtp.cfg, VisionFilterShadersMapWhitelist: "ctf_2fort.bsp" 1), lower case
+/// without the extension.
+#[tauri::command]
+pub fn pyroland_maps(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let vpk = state.vpk()?;
+    // (a loose file of the game's own folder, tf/cfg: the archives' search does not index cfg/)
+    let on_disk = vpk.game_root().and_then(|root| std::fs::read(root.join("cfg").join("mtp.cfg")).ok());
+    let Some(bytes) = on_disk.or_else(|| vpk.read("cfg/mtp.cfg").ok()) else { return Err("cfg/mtp.cfg not found in the game folder".into()) };
+    let nodes = source_formats::kv::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())?;
+    let list = nodes.first().and_then(source_formats::kv::Node::block).unwrap_or(&[]);
+    Ok(list.iter().filter(|n| n.as_str().is_some_and(|v| v.trim() != "0")).map(|n| n.key.to_ascii_lowercase().trim_end_matches(".bsp").to_string()).collect())
 }
 
 /// Which of these map materials reflect the cubemap of the level (env_cubemap).
@@ -281,6 +302,8 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     let _ = cubemaps_folder(&app); // the user's cubemaps (a scene can name one before the list is asked for)
     // the addons of the game's own custom folder, and the folders the user mounted earlier
     let _ = vpk.mount_custom(&PathBuf::from(&tf_dir).join("custom"), true);
+    // (and its addon archives, <name>.vpk)
+    vpk.mount_custom_vpks(&PathBuf::from(&tf_dir).join("custom"));
     // and the workshop items Source Filmmaker downloaded (each item a folder of models and materials, like an addon)
     for dir in source_formats::steam::sfm_workshop_dirs(&PathBuf::from(&tf_dir)) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
     // and Garry's Mod's addons and workshop downloads (.gma archives, read in place)
@@ -390,9 +413,61 @@ fn disabled_content_file(app: &tauri::AppHandle) -> Option<PathBuf> {
 fn disabled_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
     disabled_content_file(app).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default().into_iter().map(PathBuf::from).collect()
 }
-/// Takes the switched-off sources away again (after the content is mounted: at the start, and when it is read again).
+/// The sources found by themselves (tf/custom's addons, Source Filmmaker's and Garry's Mod's downloads, the other Source games) that the
+/// user switched on: only Team Fortress 2's own files are read until one is.
+fn enabled_content_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    config_dir(app).ok().map(|d| d.join("enabled_content.json"))
+}
+fn enabled_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    enabled_content_file(app).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default().into_iter().map(PathBuf::from).collect()
+}
+fn write_paths(file: Option<PathBuf>, list: &[PathBuf]) -> Result<(), String> {
+    let file = file.ok_or("no config folder")?;
+    if let Some(dir) = file.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    let text: Vec<String> = list.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    std::fs::write(file, serde_json::to_vec_pretty(&text).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let canon = |p: &std::path::Path| plain_path(&std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())).to_string_lossy().to_ascii_lowercase();
+    canon(a) == canon(b)
+}
+
+/// What a content source is (see ContentSourceDto::kind): `custom`, `sfm`, `gmod`, `game`, `added`, or `tf2` (anything else the game's
+/// folder brings by itself: read like the game's own files).
+fn source_kind(m: &source_formats::vpk::CustomInfo, tf: Option<&std::path::Path>) -> &'static str {
+    if m.name.starts_with(GMOD_LABEL) { return "gmod"; }
+    if m.game { return "game"; }
+    if m.name.starts_with("Source Filmmaker") { return "sfm"; }
+    let lower = |p: &std::path::Path| plain_path(p).to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    if let Some(custom) = tf.map(|t| lower(&t.join("custom"))) {
+        let root = lower(&std::fs::canonicalize(&m.root).unwrap_or_else(|_| m.root.clone()));
+        let custom_canon = tf.and_then(|t| std::fs::canonicalize(t.join("custom")).ok()).map(|p| lower(&p)).unwrap_or_else(|| custom.clone());
+        if root.starts_with(&custom) || root.starts_with(&custom_canon) { return "custom"; }
+    }
+    if !m.auto { return "added"; }
+    "tf2"
+}
+/// Whether a source starts off: everything found besides Team Fortress 2's own (the custom folder's addons, the other games' content).
+fn off_by_default(kind: &str) -> bool { matches!(kind, "custom" | "sfm" | "gmod" | "game") }
+
+/// Every content source found the last time the content was mounted, on or off (the list shows the ones switched off too).
+static FOUND_CONTENT: std::sync::Mutex<Vec<source_formats::vpk::CustomInfo>> = std::sync::Mutex::new(Vec::new());
+
+/// After the content is mounted (at the start, and when it is read again): what was found is kept for the list, then what is off is taken
+/// away: a source found by itself unless switched on, a folder the user added when switched off.
 fn apply_disabled_content(app: &tauri::AppHandle, vpk: &source_formats::VpkSet) {
-    for root in disabled_content(app) { vpk.forget_custom(&root); }
+    let found = vpk.custom_mounts();
+    let (on, off) = (enabled_content(app), disabled_content(app));
+    let tf = vpk.game_root().map(|p| p.to_path_buf());
+    for m in &found {
+        let enabled = if off_by_default(source_kind(m, tf.as_deref())) { on.iter().any(|p| same_path(p, &m.root)) } else { !off.iter().any(|p| same_path(p, &m.root)) };
+        if !enabled { vpk.forget_custom(&m.root); }
+    }
+    if let Ok(mut list) = FOUND_CONTENT.lock() {
+        for m in found {
+            if !list.iter().any(|x| same_path(&x.root, &m.root)) { list.push(m); }
+        }
+    }
 }
 
 fn saved_custom_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
@@ -478,6 +553,7 @@ pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppS
         let before = sum(&vpk);
         if let Some(tf) = vpk.game_root().map(|p| p.to_path_buf()) {
             let _ = vpk.mount_custom(&tf.join("custom"), true);
+            vpk.mount_custom_vpks(&tf.join("custom"));
             for dir in source_formats::steam::sfm_workshop_dirs(&tf) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
             let gmod_dirs = source_formats::steam::gmod_dirs(&tf);
             for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }
@@ -504,17 +580,48 @@ pub async fn add_custom_content(app: tauri::AppHandle, state: State<'_, AppState
 
 /// A content source as the Content sources window lists it: what is mounted (as list_custom_content gives it) and what was switched off.
 #[derive(Serialize)]
-pub struct ContentSourceDto { name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool }
+pub struct ContentSourceDto {
+    name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool,
+    /// What it is: `custom` (TF2's tf/custom folder), `sfm` (Source Filmmaker's workshop), `gmod` (Garry's Mod), `game` (another Source
+    /// game), `added` (a folder you added), `tf2` (anything else of Team Fortress 2's own folder: on like the game's files).
+    kind: String,
+    /// The Steam app it comes from, for its icon (TF2 for tf/custom, Garry's Mod, Source Filmmaker, the game).
+    #[serde(rename = "appId")]
+    app_id: Option<u32>,
+}
 
 /// Everything the program reads besides the game's own files: each mounted folder, addon and Source game, and the ones switched off.
 #[tauri::command]
 pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Vec<ContentSourceDto>, String> {
-    let mut out: Vec<ContentSourceDto> = state.vpk()?.custom_mounts().into_iter().map(custom_dto).map(|c| ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled: true }).collect();
+    let vpk = state.vpk()?;
+    let tf = vpk.game_root().map(|p| p.to_path_buf());
+    let games = tf.as_deref().map(source_formats::steam::source_games).unwrap_or_default();
+    // (what a source is and the app it comes from)
+    let kind_of = |c: &CustomDto| -> (String, Option<u32>) {
+        let root = PathBuf::from(&c.root);
+        let info = source_formats::vpk::CustomInfo { name: c.name.clone(), root: root.clone(), auto: c.auto, files: c.files, models: c.models, game: c.game };
+        let kind = source_kind(&info, tf.as_deref());
+        let app = match kind {
+            "game" | "gmod" => games.iter().find(|g| same_path(&g.dir, &root)).and_then(|g| tf.as_deref().and_then(|t| source_formats::steam::app_id_of_install(t, &g.install))).or(if kind == "gmod" { Some(4000) } else { None }),
+            "sfm" => Some(1840),
+            "custom" | "tf2" => Some(440),
+            _ => None,
+        };
+        (kind.to_string(), app)
+    };
+    let dto = |c: CustomDto, enabled: bool| { let (kind, app_id) = kind_of(&c); ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled, kind, app_id } };
+    let mut out: Vec<ContentSourceDto> = vpk.custom_mounts().into_iter().map(custom_dto).map(|c| dto(c, true)).collect();
+    // (the ones found but switched off: as they were found, with what they would bring)
+    for m in FOUND_CONTENT.lock().map(|l| l.clone()).unwrap_or_default() {
+        let c = custom_dto(m);
+        if out.iter().any(|o| o.root.eq_ignore_ascii_case(&c.root)) { continue; }
+        out.push(dto(c, false));
+    }
     for root in disabled_content(&app) {
         let text = plain_path(&root).to_string_lossy().into_owned();
         if out.iter().any(|c| c.root == text) { continue; }
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| text.clone());
-        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false });
+        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false, kind: "tf2".into(), app_id: Some(440) });
     }
     Ok(out)
 }
@@ -523,13 +630,22 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
 #[tauri::command]
 pub async fn set_content_enabled(app: tauri::AppHandle, state: State<'_, AppState>, root: String, enabled: bool) -> Result<(), String> {
     let path = PathBuf::from(&root);
-    let mut list = disabled_content(&app);
-    list.retain(|p| *p != path);
-    if !enabled { list.push(path.clone()); }
-    let file = disabled_content_file(&app).ok_or("no config folder")?;
-    if let Some(dir) = file.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
-    let text: Vec<String> = list.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-    std::fs::write(file, serde_json::to_vec_pretty(&text).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // (one found by itself is on while listed as switched on; a folder the user added is on unless listed as switched off)
+    let tf = state.vpk().ok().and_then(|v| v.game_root().map(|p| p.to_path_buf()));
+    let auto = FOUND_CONTENT.lock().map(|l| l.iter().find(|m| same_path(&m.root, &path)).map(|m| off_by_default(source_kind(m, tf.as_deref())))).ok().flatten()
+        .or_else(|| state.vpk().ok().and_then(|v| v.custom_mounts().into_iter().find(|m| same_path(&m.root, &path)).map(|m| off_by_default(source_kind(&m, tf.as_deref())))))
+        .unwrap_or(true);
+    if auto {
+        let mut list = enabled_content(&app);
+        list.retain(|p| !same_path(p, &path));
+        if enabled { list.push(path.clone()); }
+        write_paths(enabled_content_file(&app), &list)?;
+    } else {
+        let mut list = disabled_content(&app);
+        list.retain(|p| !same_path(p, &path));
+        if !enabled { list.push(path.clone()); }
+        write_paths(disabled_content_file(&app), &list)?;
+    }
     if !enabled {
         state.vpk()?.forget_custom(&path);
         state.forget_read_files();
@@ -654,6 +770,13 @@ pub fn particle_system_file(state: State<'_,AppState>, system: String) -> Result
 pub async fn get_weapon_profile(app: tauri::AppHandle, item_id: u32, class: String, team: u32) -> Result<serde_json::Value,String> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().weapon_profile(item_id,&class,team)).await.map_err(|e| e.to_string())?
+}
+
+/// A character's most health in the game: its class's and what its items add or take away.
+#[tauri::command]
+pub async fn max_health(app: tauri::AppHandle, class: String, items: Vec<u32>) -> Result<i32,String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().max_health(&class,&items)).await.map_err(|e| e.to_string())?
 }
 
 /// Read the game's own unusual categories and localized names, rather than maintaining a list.
@@ -893,6 +1016,29 @@ pub async fn lip_sync(state: State<'_, AppState>, wave: String) -> Result<serde_
 }
 
 /// A sequence's animation events (the sounds and particle effects of a taunt) and the sound script entries its sound events play.
+#[tauri::command]
+pub async fn speak_concept(state: State<'_, AppState>, concept: String, criteria: Vec<(String, String)>) -> Result<serde_json::Value, String> {
+    workbench_core::voice::speak_concept(&state, &concept, &criteria)
+}
+
+/// A Steam game's icon (its library cache's), for the content sources list.
+#[tauri::command]
+pub async fn steam_app_icon(state: State<'_, AppState>, app_id: u32) -> Result<tauri::ipc::Response, String> {
+    let tf = state.vpk()?.game_root().map(|p| p.to_path_buf()).ok_or("no game folder")?;
+    let root = source_formats::steam::steam_root(&tf).ok_or("no Steam folder")?;
+    source_formats::steam::app_icon(&root, app_id).map(tauri::ipc::Response::new).ok_or_else(|| format!("no icon for app {app_id}"))
+}
+
+#[tauri::command]
+pub async fn voice_menus(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    workbench_core::voice::voice_menus(&state)
+}
+
+#[tauri::command]
+pub async fn class_death_sounds(state: State<'_, AppState>, class: String) -> Result<serde_json::Value, String> {
+    workbench_core::voice::class_death_sounds(&state, &class)
+}
+
 #[tauri::command]
 pub async fn sequence_events(state: State<'_, AppState>, path: String, sequence: usize) -> Result<serde_json::Value, String> {
     workbench_core::voice::sequence_events(&state, &path, sequence)

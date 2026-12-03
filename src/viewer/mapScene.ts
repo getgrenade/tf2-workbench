@@ -1,6 +1,6 @@
 import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
-import { listSequences, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
+import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
 import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
@@ -75,7 +75,7 @@ interface MapJson {
   /** Its fog (env_fog_controller). */
   fog?: MapFog | null;
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
-  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[] }[];
+  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean }[];
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
   /** Where its cubemaps were taken (their pictures: `maps/<map>/c<x>_<y>_<z>`). */
   cubemaps?: V3[];
@@ -114,7 +114,7 @@ function split(buf: ArrayBuffer) {
 
 /** A model the map places: its static number (what its baked light is named by), model, place, turn, skin, size and light. */
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
-export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal) */ door?: boolean }
+export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
 export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
 
@@ -295,6 +295,17 @@ const fragmentShader = /* glsl */ `
   uniform bool uRimMask;
   uniform bool uHalfLambert;
   uniform bool uSelfIllum;
+  // Pyroland (TF2's pyro_vision shader, $EFFECT 1, as its replacements.vmt sets it): the grey of the base texture, made brighter
+  // ($GRAY_POWER) and stretched ($GRAY_STEP), times the light, picked out of its colour bar ($COLORBAR); $DIFFUSE_WHITE the light at
+  // which the bar's end is reached, $DIFFUSE_BASE the light it has without any, $LIGHTMAP_GRADIENTS the steps of the light. (The game's
+  // shader is not in the SDK: this follows its parameters.)
+  uniform bool uPyro;
+  uniform sampler2D tColorbar;
+  uniform float uPyroGrayPower;
+  uniform vec2 uPyroGrayStep;
+  uniform float uPyroWhite;
+  uniform float uPyroBase;
+  uniform float uPyroGradients;
   varying vec4 vUvs;
   #define vUv (vUvs.xy)
   #define vUv2 (vUvs.zw)
@@ -447,6 +458,15 @@ const fragmentShader = /* glsl */ `
 
     // (as the game's shader: lit and self-lit mixed by the mask, per channel)
     if (uSelfIllum) light = mix(light, uSelfIllumTint / max(uExposure, 1e-4), uHasIllum ? texture2D(tIllum, vUv).rgb : vec3(albedo.a));
+    if (uPyro) {
+      float grey = pow(clamp(dot(albedo.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0), uPyroGrayPower);
+      grey = clamp((grey - uPyroGrayStep.x) / max(uPyroGrayStep.y - uPyroGrayStep.x, 1e-4), 0.0, 1.0);
+      // (the surface's colour is the bar's at its grey; it is lit as any other, by the map's baked light and the shadows in it)
+      albedo.rgb = texture2D(tColorbar, vec2(clamp(grey, 0.002, 0.998), 0.5)).rgb;
+      // the light in steps ($LIGHTMAP_GRADIENTS; 255: smooth), never darker than $DIFFUSE_BASE of it
+      if (uPyroGradients > 1.0 && uPyroGradients < 255.0) light = floor(light * uExposure * uPyroGradients + 0.5) / uPyroGradients / max(uExposure, 1e-4);
+      light = max(light, vec3(uPyroBase / max(uExposure, 1e-4)) * 0.5);
+    }
     vec3 color = albedo.rgb * light;
 
     #ifdef PROP
@@ -490,9 +510,11 @@ const fragmentShader = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
+/** A door's sounds (CBaseDoor: noise1 / noise2, startclosesound / closesound, loopmovesound). */
+export interface DoorSoundsJson { moving: string; arrived: string; movingClosed?: string | null; arrivedClosed?: string | null; loop: boolean }
 /** A sliding door of the map (see MapScene.updateDoors): its triangles (map units, where it is closed) move with its group. */
 interface MapDoor {
-  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array;
+  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null; cycle: boolean; closedAt: number; idle: boolean;
   anims: { on: string; target: string; sequence: string }[];
 }
 
@@ -590,6 +612,14 @@ export class MapScene {
    * decoded to RGBA (a quarter to an eighth of the bytes to send and to hold, and no levels to make). Set by the view from its renderer.
    */
   static compressedTextures = false;
+  /** Whether the map is drawn as Pyroland (its materials' replacements, see `setPyroland`). */
+  private pyroland = false;
+  /** Draws the map as Pyroland shows it, or as it is: every material it has made is read again (its textures change). */
+  setPyroland(on: boolean) {
+    if (on === this.pyroland) return;
+    this.pyroland = on;
+    for (const key of this.materials.keys()) void this.fill(key).catch(() => undefined);
+  }
   /** In the viewer's axes, moved so the spawn point is at the origin. */
   readonly group = new THREE.Group();
   readonly name: string;
@@ -842,8 +872,18 @@ export class MapScene {
     }
     this.effects.tick(t, dt, this.shared.uSrcEye.value);
     for (const a of this.animated) {
+      const clip = a.playback.clip ?? a.clip;
+      const before = a.playback.frame() / Math.max(1, clip.fps);
       a.playback.advance(dt);
-      a.rig.poseFromClip(a.playback.clip ?? a.clip, a.playback.frame());
+      // (its sequence's sound events as the animation passes them, where the prop is: C_BaseAnimating::FireEvent's AE_CL_PLAYSOUND)
+      if (a.sounds?.length && this.onDoorSound && clip === a.clip) {
+        const after = a.playback.frame() / Math.max(1, clip.fps);
+        for (const ev of a.sounds) {
+          const passed = after >= before ? ev.time > before && ev.time <= after : ev.time > before || ev.time <= after;
+          if (passed && dt > 0) { const at = a.at(); if (at) void this.onDoorSound(ev.name, at, false); }
+        }
+      }
+      a.rig.poseFromClip(clip, a.playback.frame());
       a.rig.boneWorld.forEach((m, i) => a.bones[i].matrixWorld.copy(m));
     }
   }
@@ -851,7 +891,7 @@ export class MapScene {
   /** The materials that change with the clock: their frames, their proxies. */
   private readonly dynamicMaterials: { material: THREE.ShaderMaterial; frames: THREE.Texture[]; anim: FrameAnimation | null; bumpFrames: THREE.Texture[]; bumpAnim: FrameAnimation | null; timed: boolean; params: Record<string, string>; proxies: ProxyDef[] }[] = [];
   /** The props that play an animation (prop entities whose sequence moves): their bones and clip. */
-  private readonly animated: { rig: Rig; bones: THREE.Bone[]; clip: ClipData; playback: Playback }[] = [];
+  private readonly animated: { rig: Rig; bones: THREE.Bone[]; clip: ClipData; playback: Playback; sounds?: { time: number; name: string }[]; at: () => THREE.Vector3 | null }[] = [];
 
   /** Loads the map: its geometry first (shown at once, grey), then its textures and props (`progress` says how far). */
   async load(progress: (text: string) => void = () => undefined) {
@@ -905,8 +945,12 @@ export class MapScene {
       const group = new THREE.Group();
       group.matrixAutoUpdate = false;
       this.world.add(group);
-      const pos = d.startOpen ? d.distance : 0;
-      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [] };
+      // (from where it stands: a door's closed place; a func_movelinear's start position, between its ends)
+      const closedAt = d.closedAt ?? 0;
+      const pos = d.startOpen ? closedAt + d.distance : 0;
+      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null, cycle: !!d.cycle, closedAt, idle: !!d.idle };
+      // (one that goes back and forth sets off from where it starts at once)
+      if (door.cycle) door.open = !d.startOpen;
       group.matrix.makeTranslation(door.dir.x * pos, door.dir.y * pos, door.dir.z * pos);
       return door;
     });
@@ -1099,6 +1143,13 @@ export class MapScene {
         uRimMask: { value: false },
         uHalfLambert: { value: false },
         uSelfIllum: { value: false },
+        uPyro: { value: false },
+        tColorbar: { value: null },
+        uPyroGrayPower: { value: 1 },
+        uPyroGrayStep: { value: new THREE.Vector2(0, 1) },
+        uPyroWhite: { value: 0.5 },
+        uPyroBase: { value: 0 },
+        uPyroGradients: { value: 255 },
       },
     });
     // (the map is no character: it casts no ground shadow and no light shadow)
@@ -1148,7 +1199,7 @@ export class MapScene {
     const levelCubemap = at ? `maps/${this.name.toLowerCase()}/c${at.map((v) => Math.round(v)).join("_")}` : undefined;
     let buf: ArrayBuffer;
     try {
-      buf = await loadMapMaterial(name, TEXTURE_SIZE, levelCubemap, MapScene.compressedTextures);
+      buf = await loadMapMaterial(name, TEXTURE_SIZE, levelCubemap, MapScene.compressedTextures, this.pyroland);
     } catch {
       // a material the game files do not have: the engine's pink and black checkerboard
       if (this.disposed) return;
@@ -1179,7 +1230,7 @@ export class MapScene {
         faces[Number(env[1])] = tex;
         continue;
       }
-      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2";
+      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2" || t.slot === "colorbar";
       const tex = t.format && t.levels ? this.compressedTexture(buf, blob, t.format, t.width, t.height, t.levels, srgb) : this.dataTexture(buf, blob + t.offset, t.width, t.height, srgb);
       if (t.slot === "texture2") { u.tBase2.value = tex; u.uTexture2.value = true; }
       if (t.slot === "base") { u.tBase.value = tex; u.uHasBase.value = true; }
@@ -1189,6 +1240,7 @@ export class MapScene {
       if (t.slot === "envmask") { u.tEnvMask.value = tex; u.uEnvMask.value = 1; }
       if (t.slot === "exponent") { u.tExponent.value = tex; u.uHasExponent.value = true; }
       if (t.slot === "illum") { u.tIllum.value = tex; u.uHasIllum.value = true; }
+      if (t.slot === "colorbar") { tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; u.tColorbar.value = tex; }
       if (t.slot === "detail") {
         const mode = Number(p["$detailblendmode"] ?? 0);
         if (mode === 0 || mode === 1) {
@@ -1222,7 +1274,16 @@ export class MapScene {
       u.uHasBase.value = true;
     }
     u.uSsbump.value = flag("$ssbump");
-    // a model's phong, rim light and self-illumination
+    // Pyroland's look (pyro_vision), or none
+    u.uPyro.value = json.shader.toLowerCase() === "pyro_vision" && !!u.tColorbar.value;
+    if (u.uPyro.value) {
+      u.uPyroGrayPower.value = Number(p["$gray_power"] ?? 1) || 1;
+      const step = (p["$gray_step"] ?? "").replace(/[[\]]/g, " ").trim().split(/\s+/).map(Number);
+      (u.uPyroGrayStep.value as THREE.Vector2).set(Number.isFinite(step[0]) ? step[0] : 0, Number.isFinite(step[1]) ? step[1] : 1);
+      u.uPyroWhite.value = Number(p["$diffuse_white"] ?? 0.5) || 0.5;
+      u.uPyroBase.value = Number(p["$diffuse_base"] ?? 0) || 0;
+      u.uPyroGradients.value = Number(p["$lightmap_gradients"] ?? 255) || 255;
+    }
     u.uPhong.value = flag("$phong");
     u.uPhongExponent.value = Number(p["$phongexponent"] ?? 5) || 5;
     u.uPhongBoost.value = Number(p["$phongboost"] ?? 1);
@@ -1499,10 +1560,12 @@ export class MapScene {
     }
     const defaults = info.poseParams.map((p) => p.default);
     const clips = new Map<number, ClipData | null>();
+    const seqOf = new Map<number, number>();
     const clipOf = async (n: number) => {
       const want = this.props[n].animation?.toLowerCase();
       const seq = want ? info.sequences.find((q) => q.name.toLowerCase() === want) : info.sequences[0];
       if (!seq) return null;
+      seqOf.set(n, seq.index);
       if (!clips.has(seq.index)) clips.set(seq.index, await bakeClip(path, seq.index, defaults).then((c) => (clipMoves(c) ? c : null)).catch(() => null));
       return clips.get(seq.index) ?? null;
     };
@@ -1578,7 +1641,9 @@ export class MapScene {
         mesh.matrix.copy(MapScene.propMatrix(p));
         mesh.name = path;
         mesh.userData.props = [n];
-        (p.sky && this.skyScale ? this.skybox : this.world).add(mesh);
+        // (one parented to a door or a func_movelinear moves with it: the sawmill's spinning blades on their sliding saws)
+        const mover = p.door != null ? this.doors[p.door] : undefined;
+        (p.sky && this.skyScale ? this.skybox : mover ? mover.group : this.world).add(mesh);
         this.meshesOf.set(key, [...(this.meshesOf.get(key) ?? []), mesh]);
         meshes.push(mesh);
       }
@@ -1590,7 +1655,13 @@ export class MapScene {
         playback.playing = false;
         this.scripted.push({ name: p.name!, playback, clips: scripted });
       }
-      this.animated.push({ rig, bones, clip, playback });
+      // (the sounds its looping sequence plays: its AE_CL_PLAYSOUND events)
+      const seqIndex = scripted ? undefined : seqOf.get(n);
+      const events = seqIndex !== undefined ? await sequenceEvents(path, seqIndex).catch(() => null) : null;
+      const sounds = (events?.events ?? []).filter((ev) => ev.name === "AE_CL_PLAYSOUND" && ev.options.trim()).map((ev) => ({ time: ev.time, name: ev.options.trim() }));
+      const on = p.door != null ? this.doors[p.door] : undefined;
+      const at = () => { const v = new THREE.Vector3(...p.origin); if (on) v.addScaledVector(on.dir, on.pos); return v.applyMatrix4(this.group.matrix); };
+      this.animated.push({ rig, bones, clip, playback, sounds, at });
       rig.poseFromClip(clip, 0);
       rig.boneWorld.forEach((m, i) => bones[i].matrixWorld.copy(m));
       this.propParts.set(n, meshes.map((mesh) => ({ mesh, inst: null, i: 0, collider: null })));
@@ -1795,8 +1866,8 @@ export class MapScene {
       if (tMx < tMy) { ix += stepX; tMx += tDx; } else { iy += stepY; tMy += tDy; }
     }
     // the doors, where they are now (a few triangles each: all of them)
-    let hitTris = tris;
-    for (const door of this.doors) {
+    let hitTris = tris, hitDoor = -1;
+    for (const [doorIndex, door] of this.doors.entries()) {
       const dt = door.tris;
       if (!dt.length) continue;
       const ox = o.x - door.dir.x * door.pos, oy = o.y - door.dir.y * door.pos, oz = o.z - door.dir.z * door.pos;
@@ -1814,7 +1885,7 @@ export class MapScene {
         const w = (d.x * qx + d.y * qy + d.z * qz) * inv;
         if (w < 0 || u + w > 1) continue;
         const dist = (e2x * qx + e2y * qy + e2z * qz) * inv;
-        if (dist > 1e-4 && dist < best) { best = dist; bestTri = k / 9; hitTris = dt as Float32Array<ArrayBuffer>; }
+        if (dist > 1e-4 && dist < best) { best = dist; bestTri = k / 9; hitTris = dt as Float32Array<ArrayBuffer>; hitDoor = doorIndex; }
       }
     }
     if (bestTri < 0) return null;
@@ -1825,7 +1896,7 @@ export class MapScene {
     if (n.dot(d) > 0) n.negate();
     const point = o.addScaledVector(d, best).applyMatrix4(this.group.matrix);
     // (what it is: the map's own triangles know; a door's are of metal, the usual stuff of the game's doors)
-    const surface = hitTris === tris ? this.triSurface[bestTri] : { material: "", model: "" , door: true } as MapSurface;
+    const surface = hitTris === tris ? this.triSurface[bestTri] : { material: "", model: "", door: true, doorIndex: hitDoor } as MapSurface;
     return { point, normal: n.transformDirection(this.group.matrix), distance: best, surface };
   }
 
@@ -1837,8 +1908,11 @@ export class MapScene {
 
   /** A door starts opening or closing: the animations it starts on props (its OnOpen/OnClose outputs). */
   private setDoor(d: MapDoor, open: boolean) {
-    if (d.open === open) return;
+    if (d.open === open && !d.idle) return;
+    d.idle = false;
     d.open = open;
+    // (turned back on its way: its moving sound again, the other way's)
+    if (d.moving) this.doorSound(d, "start");
     for (const a of d.anims) {
       if (a.on !== (open ? "open" : "close")) continue;
       for (const s of this.scripted) {
@@ -1848,6 +1922,33 @@ export class MapScene {
         s.playback.time = 0;
         s.playback.playing = true;
       }
+    }
+  }
+  /**
+   * Plays a door's sounds (the program's: a sound, how loud for where it is in the view, looped; returns its stop), null for none.
+   */
+  onDoorSound: ((name: string, at: THREE.Vector3, loop: boolean) => Promise<{ stop(): void } | null>) | null = null;
+  /**
+   * A door starts moving or arrives (CBaseDoor::StartMovingSound / DoorHitTop / DoorHitBottom): its moving sound (noise1, or
+   * startclosesound as it closes when given) until it arrives, then its arrived one (noise2, or closesound as it closes when given).
+   */
+  private doorSound(d: MapDoor, what: "start" | "arrive") {
+    d.moving = what === "start";
+    d.movingSound?.stop();
+    d.movingSound = null;
+    const s = d.sounds;
+    if (!s || !this.onDoorSound) return;
+    const at = d.center.clone().add(d.dir.clone().multiplyScalar(d.pos)).applyMatrix4(this.group.matrix);
+    // (opening is "going up": its moving sound noise1, its arrival at the top noise2; closing's the closed ones when given)
+    const closing = !d.open;
+    if (what === "start") {
+      const name = closing && s.movingClosed ? s.movingClosed : s.moving;
+      void this.onDoorSound(name, at, s.loop).then((h) => {
+        if (d.moving && !d.movingSound) d.movingSound = h;
+        else h?.stop();
+      });
+    } else {
+      void this.onDoorSound(closing && s.arrivedClosed ? s.arrivedClosed : s.arrived, at, false);
     }
   }
   /** The map has doors (that a trigger opens). */
@@ -1860,7 +1961,7 @@ export class MapScene {
     // (back to the triggers: each is asked again, the doors closed until one is stood in)
     if (mode === "auto") {
       for (const t of this.triggers) t.inside = false;
-      for (const d of this.doors) this.setDoor(d, d.startOpen);
+      for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, d.startOpen);
     }
   }
   /** Where a spawn point of the map is in the view, and the turn a character standing on it has (as the game faces it). */
@@ -1878,6 +1979,29 @@ export class MapScene {
    * Moves the doors on by `dt` seconds: a trigger with someone in it (`points`: where the characters stand, in the view) opens the doors
    * it names, and closes them once it is left (the team a trigger lets through is not asked). Returns whether a door moved.
    */
+  /** How far a door has moved from where it is closed (the view's space: the map's placement applied). */
+  /**
+   * Where a named entity of the map is now, in the view: a door or func_movelinear (its middle, where it has moved to), or a prop entity
+   * (its origin, moved with what it is parented to). Null when no entity has the name.
+   */
+  entityAt(name: string): THREE.Vector3 | null {
+    const want = name.toLowerCase();
+    const door = this.doors.find((d) => d.name === want);
+    if (door) return door.center.clone().addScaledVector(door.dir, door.pos).applyMatrix4(this.group.matrix);
+    const prop = this.props.find((p) => p.name?.toLowerCase() === want);
+    if (!prop) return null;
+    const at = new THREE.Vector3(...prop.origin);
+    const on = prop.door != null ? this.doors[prop.door] : undefined;
+    if (on) at.addScaledVector(on.dir, on.pos);
+    return at.applyMatrix4(this.group.matrix);
+  }
+  doorOffset(index: number): THREE.Vector3 {
+    const d = this.doors[index];
+    if (!d) return new THREE.Vector3();
+    const zero = new THREE.Vector3().applyMatrix4(this.group.matrix);
+    return new THREE.Vector3(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos).applyMatrix4(this.group.matrix).sub(zero);
+  }
+
   /** The doors as what a player runs into: each one's faces (map units, closed) and where it has moved to now (map units). */
   doorSolids(): { tris: Float32Array; offset: () => [number, number, number] }[] {
     return this.doors.map((d) => ({ tris: d.tris, offset: () => [d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos] as [number, number, number] }));
@@ -1886,20 +2010,27 @@ export class MapScene {
   updateDoors(dt: number, points: THREE.Vector3[]): boolean {
     if (!this.doors.length) return false;
     const local = points.map((p) => p.clone().applyMatrix4(this.inverse));
-    if (this.doorMode !== "auto") for (const d of this.doors) this.setDoor(d, this.doorMode === "open");
+    if (this.doorMode !== "auto") for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, this.doorMode === "open");
     else for (const t of this.triggers) {
       // (a character's middle, not its feet: the trigger's box may start just above the floor)
       const inside = local.some((p) => p.x >= t.min.x && p.x <= t.max.x && p.y >= t.min.y && p.y <= t.max.y && p.z + 36 >= t.min.z && p.z + 36 <= t.max.z);
       if (inside === t.inside) continue;
       t.inside = inside;
-      for (const name of inside ? t.open : t.close) for (const d of this.doors) if (nameMatches(d.name, name)) this.setDoor(d, inside);
+      for (const name of inside ? t.open : t.close) for (const d of this.doors) if (!d.cycle && nameMatches(d.name, name)) this.setDoor(d, inside);
     }
     let moved = false;
     for (const d of this.doors) {
-      const target = d.open ? d.distance : 0;
+      if (d.idle) continue;
+      const target = d.open ? d.closedAt + d.distance : d.closedAt;
       if (d.pos === target) continue;
       const step = d.speed * dt;
+      if (!d.moving) this.doorSound(d, "start");
       d.pos = d.pos < target ? Math.min(target, d.pos + step) : Math.max(target, d.pos - step);
+      if (d.pos === target) {
+        this.doorSound(d, "arrive");
+        // (a func_movelinear whose OnFullyOpen closes it and OnFullyClosed opens it: back the other way)
+        if (d.cycle) d.open = !d.open;
+      }
       d.group.matrix.makeTranslation(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos);
       d.group.updateMatrixWorld(true);
       moved = true;
@@ -1909,6 +2040,7 @@ export class MapScene {
 
   dispose() {
     this.disposed = true;
+    for (const d of this.doors) { d.movingSound?.stop(); d.movingSound = null; d.moving = false; }
     this.effects.dispose();
     this.group.removeFromParent();
     this.skybox.removeFromParent();

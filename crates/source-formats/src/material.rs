@@ -199,6 +199,13 @@ pub fn load(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
     Ok(build(vpk, vmt_path, vmt))
 }
 
+/// A material as Pyroland shows it (`vmt::pyroland`; itself when it has no replacement).
+pub fn load_pyroland(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
+    let vmt = vmt::load(vpk, vmt_path)?;
+    let vmt = vmt::pyroland(vpk, vmt_path, &vmt).unwrap_or(vmt);
+    Ok(build(vpk, vmt_path, vmt))
+}
+
 /// A material from the text of its VMT (one being edited in the app) rather than its file; the textures it names are read from the VPKs.
 pub fn from_text(vpk: &VpkSet, vmt_path: &str, text: &str) -> Result<Material> {
     let vmt = vmt::load_text(vpk, text)?;

@@ -245,7 +245,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "exposureMax": map.exposure_max,
         "sky": map.sky,
         "fog": map.fog.map(|(color, start, end, max)| json!({ "color": color, "start": start, "end": end, "max": max })),
-        "doors": map.doors.iter().map(|d| json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+        "doors": map.doors.iter().map(|d| json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>(), "center": d.center, "cycle": d.cycle, "closedAt": d.closed_at, "idle": d.idle, "sounds": d.sounds.as_ref().map(|s| json!({ "moving": s.moving, "arrived": s.arrived, "movingClosed": s.moving_closed, "arrivedClosed": s.arrived_closed, "loop": s.looping })) })).collect::<Vec<_>>(),
         "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close })).collect::<Vec<_>>(),
         "spins": map.spins.iter().map(|s| json!({ "origin": s.origin, "axis": s.axis, "speed": s.speed })).collect::<Vec<_>>(),
         "sprites": map.sprites.iter().map(|s| json!({ "origin": s.origin, "material": s.material, "scale": s.scale, "color": s.color, "alpha": s.alpha, "mode": s.mode, "fx": s.fx, "proxy": s.proxy, "sky": s.sky, "spin": s.spin })).collect::<Vec<_>>(),
@@ -297,9 +297,9 @@ pub fn map_materials_reflect(state: &AppState, names: &[String]) -> Result<Vec<b
 /// A map material for the renderer: a JSON header (shader, parameters, proxies, textures) and the textures' bytes after it. A texture is
 /// RGBA (`offset`), or with `compressed` a DXT one as the file keeps it (`format` dxt1 / dxt3 / dxt5, and `levels`: each level's
 /// `offset` and `size`, the largest first, down to 1 x 1).
-pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool) -> Result<Vec<u8>, String> {
+pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool, pyroland: bool) -> Result<Vec<u8>, String> {
     let vpk = state.vpk()?;
-    let m = source_formats::bsp::map_material_compressed(&vpk, name, max_size.clamp(16, 4096), level_cubemap, compressed)?;
+    let m = source_formats::bsp::map_material_compressed(&vpk, name, max_size.clamp(16, 4096), level_cubemap, compressed, pyroland)?;
     let mut blob = Vec::new();
     let mut put = |bytes: &[u8]| {
         let offset = blob.len();
@@ -537,20 +537,59 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
                 let flags = num(e, "spawnflags", 0.0) as i32;
                 let radius = num(e, "radius", 1250.0);
                 let everywhere = flags & 1 != 0;
-                // (CAmbientGeneric::Spawn: its sound level from its radius, ComputeSoundlevel: 40 dB at the radius; none when heard everywhere)
-                let soundlevel = if radius > 0.0 && !everywhere { (40.0 + 20.0 * (radius / 36.0).log10()).trunc() } else { 0.0 };
+                // (CAmbientGeneric::Spawn: its sound level from its radius, ComputeSoundlevel: 40 dB at the radius; none when heard everywhere.
+                // A sound script's own sound level is what plays, though: UTIL_EmitAmbientSound hands a script name to the sound emitter, which
+                // takes the script's, Activate's SND_CHANGE_VOL | SND_CHANGE_PITCH keeping the entity's volume and pitch)
+                let script = voice.as_ref().and_then(|v| v.sound(message.trim()));
+                let soundlevel = match script {
+                    Some(s) => s.soundlevel,
+                    None if radius > 0.0 && !everywhere => (40.0 + 20.0 * (radius / 36.0).log10()).trunc(),
+                    None => 0.0,
+                };
+                // (SourceEntityName: it plays where that entity is, moving with it: koth_sawmill's blades)
+                let source = e.get("sourceentityname").map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
                 ambients.push(json!({
                     "origin": origin(e), "waves": waves, "radius": radius, "soundlevel": soundlevel, "volume": (num(e, "health", 10.0) / 10.0).clamp(0.0, 1.0),
-                    "pitch": num(e, "pitch", 100.0) / 100.0, "everywhere": everywhere || soundlevel <= 0.0, "silent": flags & 16 != 0, "looped": flags & 32 == 0,
+                    "pitch": num(e, "pitch", 100.0) / 100.0, "everywhere": soundlevel <= 0.0, "silent": flags & 16 != 0, "looped": flags & 32 == 0,
+                    "source": source,
+                }));
+            }
+            // a func_rotating that starts on: its running sound (message) where it turns, as CFuncRotating::RampPitchVol plays it at full
+            // speed: its Volume / 10 (1 when not set), pitch FANPITCHMAX (100, sent as 99), the sound level of its radius flag
+            // (ATTN_TO_SNDLVL: small 60 dB, medium 66, large or none 75)
+            Some("func_rotating") if num(e, "spawnflags", 0.0) as i32 & 1 != 0 => {
+                let Some(message) = e.get("message").filter(|m| !m.trim().is_empty()) else { continue };
+                let waves = waves_of(message);
+                if waves.is_empty() {
+                    continue;
+                }
+                let flags = num(e, "spawnflags", 0.0) as i32;
+                let soundlevel = if flags & 128 != 0 { 60.0 } else if flags & 256 != 0 { 66.0 } else { 75.0 };
+                let volume = { let v = (num(e, "volume", 0.0) / 10.0).clamp(0.0, 1.0); if v == 0.0 { 1.0 } else { v } };
+                ambients.push(json!({
+                    "origin": origin(e), "waves": waves, "radius": 0.0, "soundlevel": soundlevel, "volume": volume, "pitch": 0.99,
+                    "everywhere": false, "silent": false, "looped": true, "source": null,
                 }));
             }
             Some("env_soundscape" | "env_soundscape_triggerable" | "env_soundscape_proxy") => {
-                let Some(scape) = e.get("soundscape").or_else(|| e.get("mainsoundscapename")) else { continue };
+                // (a proxy plays its main env_soundscape's soundscape and positions from its own place and radius: CEnvSoundscapeProxy::
+                // Activate, MainSoundscapeName naming the main entity, not a soundscape)
+                let main = if e.get("classname").map(|c| c.as_str()) == Some("env_soundscape_proxy") {
+                    let Some(target) = e.get("mainsoundscapename").map(|t| t.trim().to_ascii_lowercase()) else { continue };
+                    let Some(m) = ents.iter().find(|m| {
+                        matches!(m.get("classname").map(|c| c.as_str()), Some("env_soundscape" | "env_soundscape_triggerable"))
+                            && m.get("targetname").is_some_and(|t| t.trim().eq_ignore_ascii_case(&target))
+                    }) else { continue };
+                    m
+                } else {
+                    e
+                };
+                let Some(scape) = main.get("soundscape") else { continue };
                 if e.get("startdisabled").is_some_and(|d| d.trim() == "1") {
                     continue;
                 }
                 // (its positions: the places its positional sounds play from, position0..7 naming entities)
-                let positions: Vec<Option<[f32; 3]>> = (0..8).map(|i| e.get(&format!("position{i}")).and_then(|t| named.get(&t.trim().to_ascii_lowercase()).copied())).collect();
+                let positions: Vec<Option<[f32; 3]>> = (0..8).map(|i| main.get(&format!("position{i}")).and_then(|t| named.get(&t.trim().to_ascii_lowercase()).copied())).collect();
                 zones.push(json!({ "origin": origin(e), "radius": num(e, "radius", -1.0), "soundscape": scape.to_ascii_lowercase(), "positions": positions }));
             }
             _ => {}

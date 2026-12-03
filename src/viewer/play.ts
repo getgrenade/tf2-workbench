@@ -1,3 +1,4 @@
+import { hotkeyMatches } from "../hotkeys";
 import * as THREE from "three";
 import { blastPush, newWorldPlayer, tickPlayer, TICK, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
@@ -116,6 +117,10 @@ export interface PlayHost {
   onHealing?: (direction:THREE.Vector3,attack:boolean) => boolean;
   onFiring?: (firing: boolean) => void;
   onAmmo?: (text: string) => void;
+  /** A voice command menu opens (0..2: Z, X, C) or closes (null). */
+  voiceMenu?: (menu: number | null) => void;
+  /** A voice command is picked (its menu and item, from 0: E is 0, 0, "MEDIC!"). */
+  onVoiceCommand?: (menu: number, item: number) => void;
   /**
    * The taunt the character has on (null: none): its scenes' clips, baked as the Animation panel plays them (the same taunt in and out of
    * play mode), and how a moving taunt moves. It plays when its slot is taken out, or with G.
@@ -232,8 +237,38 @@ export class PlayController {
   /** The middle mouse button is held: the mouse pans the camera (following statically) instead of aiming. */
   private middleHeld = false;
   private primaryDown = false;
+  /** The voice command menu open (0..2), or none. */
+  private voiceMenu: number | null = null;
+  /**
+   * The gesture a voice command plays (CTFPlayerAnimState's PLAYERANIMEVENT_VOICE_COMMAND_GESTURE: its activity as the held weapon
+   * translates it, ACT_MP_GESTURE_VC_HANDMOUTH_PRIMARY, else the plain activity).
+   */
+  voiceGesture(activity: string) {
+    const act = activity.toUpperCase();
+    if (!act) return;
+    for (const set of [...this.host.weaponSets(), ""]) {
+      const seqs = this.seqActs.get(set ? `${act}_${set.toUpperCase()}` : act);
+      if (seqs?.length) { this.signal = { seqs: [seqs[0]], at: 0, cycle: 0 }; return; }
+    }
+  }
+  /** Whether the fire button is held. */
+  get primaryHeld(): boolean { return this.primaryDown; }
   private secondaryDown = false;
   private scoped = false;
+  /** When the scope went up, or the last scoped shot was fired (performance.now() ms): the sniper rifle's charge counts from then. */
+  private scopedAt = 0;
+  /**
+   * A sniper rifle's shot (CTFSniperRifle): its charge, TF_WEAPON_SNIPERRIFLE_CHARGE_PER_SEC (50) a second while zoomed, up to 150, the
+   * shot doing at least 50; a headshot crits once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME (0.2 s). The charge starts again.
+   */
+  /** The held weapon's profile (null: none, or not loaded). */
+  heldProfile() { return this.weapon?.profile ?? null; }
+  sniperShot(): { damage: number; headshots: boolean } {
+    if (!this.scoped) return { damage: 50, headshots: false };
+    const seconds = (performance.now() - this.scopedAt) / 1000;
+    this.scopedAt = performance.now();
+    return { damage: Math.min(150, 50 * seconds), headshots: seconds >= 0.2 };
+  }
   private spin: "idle" | "starting" | "ready" = "idle";
   private spinTime = 0;
   private barrelVelocity = 0;
@@ -430,7 +465,9 @@ export class PlayController {
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
-    const mine = /^(Key[WASDQERGKLJVF]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|F[1-9]|Escape)$/.test(code);
+    // (C stays the follow camera's key while that hotkey is C: the third voice menu takes it once it is bound to something else)
+    if (down && hotkeyMatches("view.followMode", ev)) return;
+    const mine = /^(Key[WASDQERGKLJVFZXC]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[0-9]|F[1-9]|Escape)$/.test(code);
     // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
     if (!mine || (down && ev.metaKey)) return;
     ev.preventDefault();
@@ -440,11 +477,26 @@ export class PlayController {
       return;
     }
     if (ev.repeat) return;
+    // the voice command menus, as the game binds them: Z, X and C open them (the same key again closes it), a number picks from the one
+    // open (0 or Escape closes it); E calls for a medic (voicemenu 0 0)
+    const menuKey = ["KeyZ", "KeyX", "KeyC"].indexOf(code);
+    if (menuKey >= 0) {
+      this.voiceMenu = this.voiceMenu === menuKey ? null : menuKey;
+      this.host.voiceMenu?.(this.voiceMenu);
+      return;
+    }
+    if (this.voiceMenu !== null && (code.startsWith("Digit") || code === "Escape")) {
+      const menu = this.voiceMenu, n = code.startsWith("Digit") ? Number(code.slice(5)) : 0;
+      this.voiceMenu = null;
+      this.host.voiceMenu?.(null);
+      if (n >= 1) this.host.onVoiceCommand?.(menu, n - 1);
+      return;
+    }
     this.keys.add(code);
     if (code === "Space") this.jumpQueued = true;
     else if (code === "Escape") this.host.onExit();
     else if (code === "KeyQ") this.cycleWeapon(1);
-    else if (code === "KeyE") this.cycleWeapon(-1);
+    else if (code === "KeyE") this.host.onVoiceCommand?.(0, 0);
     else if (code === "KeyR") this.trigger("reload");
     else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
     else if (code === "KeyF") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
@@ -551,7 +603,7 @@ export class PlayController {
     } }
     if (flags & 2) { this.primaryDown = false; this.host.onFiring?.(false); }
     if (flags & 4) {
-      if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.fight = null; }
+      if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.scopedAt = performance.now(); this.fight = null; }
       if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.airblast();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
       this.secondaryDown = true;
     }

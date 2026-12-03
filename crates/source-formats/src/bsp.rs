@@ -178,6 +178,28 @@ pub struct MapDoor {
     /// The animations it starts on props as it opens or closes (`OnOpen`/`OnClose` outputs to `SetAnimation`): (`open` or `close`, the
     /// prop's name, a pattern maybe ending in `*`, the sequence).
     pub anims: Vec<(String, String, String)>,
+    /// Its sounds (CBaseDoor: noise1 as it moves, noise2 when it arrives, startclosesound / closesound for closing when given;
+    /// DoorSound.DefaultMove / DefaultArrive when not; none when silent, spawnflag 4096), whether its moving sound loops
+    /// (loopmovesound), and where it is (its middle).
+    pub sounds: Option<DoorSounds>,
+    pub center: [f32; 3],
+    /// A func_movelinear whose own outputs send it back the other way at each end (OnFullyOpen → Close, OnFullyClosed → Open), set
+    /// going by another entity's Open (a logic_auto's OnMapSpawn): it moves back and forth for ever (koth_sawmill's saws).
+    pub cycle: bool,
+    /// Where its closed end is from where it stands (map units along `dir`): 0 for a door; a func_movelinear's m_vecPosition1 is its
+    /// origin less movedistance × startposition (CFuncMoveLinear::Spawn), so it starts between its ends.
+    pub closed_at: f32,
+    /// It stays where it is until something opens or closes it (a func_movelinear no input has moved yet); a door goes to its place.
+    pub idle: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct DoorSounds {
+    pub moving: String,
+    pub arrived: String,
+    pub moving_closed: Option<String>,
+    pub arrived_closed: Option<String>,
+    pub looping: bool,
 }
 
 /// Whether an entity's name is what an output targets (a name, or the start of names ending in `*`; lower case).
@@ -1224,11 +1246,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let mut fog = None;
     // the doors (model, name, movedir angles, speed, lip, starts open), the triggers (model, origin, opens, closes), and the doors that
     // something other than a trigger opens
-    let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>)> = Vec::new();
+    let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>, Option<DoorSounds>, [f32; 3])> = Vec::new();
     let mut trigger_ents: Vec<(usize, [f32; 3], Vec<String>, Vec<String>)> = Vec::new();
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
     // the prop entities attached to something (by its name): the ones on a door move with it
     let mut prop_parents: Vec<(usize, String)> = Vec::new();
+    #[allow(clippy::type_complexity)]
+    let mut movers: Vec<(usize, String, [f32; 3], f32, f32, f32, bool, Option<DoorSounds>, [f32; 3])> = Vec::new();
     // the rotating brushes (with their model), the sprites and beams (with what they are attached to, by name)
     let mut spins: Vec<MapSpin> = Vec::new();
     let mut spin_models: Vec<(usize, usize)> = Vec::new();
@@ -1364,7 +1388,40 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                         }
                     }
                 }
-                door_ents.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), num("lip").unwrap_or(0.0), start_open, anims));
+                // (its sounds, CBaseDoor::Precache's defaults for the ones not given; none for a silent one)
+                let snd = |k: &str| e.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let sounds = (num("spawnflags").map_or(0, |f| f as i64) & 4096 == 0).then(|| DoorSounds {
+                    moving: snd("noise1").unwrap_or_else(|| "DoorSound.DefaultMove".into()),
+                    arrived: snd("noise2").unwrap_or_else(|| "DoorSound.DefaultArrive".into()),
+                    moving_closed: snd("startclosesound"),
+                    arrived_closed: snd("closesound"),
+                    looping: num("loopmovesound").is_some_and(|v| v != 0.0),
+                });
+                door_ents.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), num("lip").unwrap_or(0.0), start_open, anims, sounds, origin));
+            }
+            // a func_movelinear (CFuncMoveLinear): along movedir by movedistance at speed, from its start position (startposition, 0..1);
+            // its Open moves it to the far end, Close back; its StartSound / StopSound as a door's moving / arrived sounds
+            ("func_movelinear", Some(n)) => {
+                let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
+                let name = e.get("targetname").map(|n| n.to_ascii_lowercase()).unwrap_or_default();
+                let movedir = e.get("movedir").map(|s| parse3(s)).unwrap_or([0.0; 3]);
+                let distance = num("movedistance").unwrap_or(100.0).max(0.0);
+                let start = num("startposition").unwrap_or(0.0).clamp(0.0, 1.0);
+                // (its outputs naming itself: back at the end it reached)
+                let selfish = |key: &str, input: &str| e.iter().filter(|(k, _)| k.as_str() == key).flat_map(|(_, v)| v.lines()).any(|o| {
+                    let parts: Vec<&str> = o.split([',', '\u{1b}']).collect();
+                    parts.len() >= 2 && !name.is_empty() && name_matches(&name, &parts[0].trim().to_ascii_lowercase()) && parts[1].trim().eq_ignore_ascii_case(input)
+                });
+                let cycle = selfish("onfullyopen", "close") && selfish("onfullyclosed", "open");
+                let snd = |k: &str| e.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let sounds = (snd("startsound").is_some() || snd("stopsound").is_some()).then(|| DoorSounds {
+                    moving: snd("startsound").unwrap_or_default(),
+                    arrived: snd("stopsound").unwrap_or_default(),
+                    moving_closed: None,
+                    arrived_closed: None,
+                    looping: false,
+                });
+                movers.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), distance, start, cycle, sounds, origin));
             }
             ("trigger_multiple" | "trigger_once", Some(n)) => {
                 let open = targets(&["onstarttouch", "ontrigger"], "open");
@@ -1618,7 +1675,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let opened_by_trigger: Vec<&String> = trigger_ents.iter().flat_map(|t| t.2.iter()).collect();
     let mut doors = Vec::new();
     let mut door_of: HashMap<usize, usize> = HashMap::new();
-    for (n, name, movedir, speed, lip, start_open, anims) in &door_ents {
+    for (n, name, movedir, speed, lip, start_open, anims, sounds, origin) in &door_ents {
         let Some((lo, hi)) = model_box(*n) else { continue };
         let (p, y) = (movedir[0].to_radians(), movedir[1].to_radians());
         let dir = [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()];
@@ -1629,7 +1686,24 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             && opened_elsewhere.iter().any(|t| name_matches(name, t))
             && !opened_by_trigger.iter().any(|t| name_matches(name, t));
         door_of.insert(*n, doors.len());
-        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone() });
+        let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
+        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false, closed_at: 0.0, idle: false });
+    }
+    for (n, name, movedir, speed, distance, start, cycle, sounds, origin) in &movers {
+        let Some((lo, hi)) = model_box(*n) else { continue };
+        let (p, y) = (movedir[0].to_radians(), movedir[1].to_radians());
+        let dir = [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()];
+        // (set going by another's Open: it starts moving out at once; else it stays where it starts)
+        let opened = !name.is_empty() && opened_elsewhere.iter().any(|t| name_matches(name, t));
+        let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
+        door_of.insert(*n, doors.len());
+        doors.push(MapDoor {
+            name: name.clone(), dir, distance: *distance, speed: *speed, start_open: *start >= 1.0, anims: Vec::new(), sounds: sounds.clone(), center,
+            cycle: *cycle && opened,
+            closed_at: -distance * start,
+            // (another's Open sends it to its far end at once: InputOpen's MoveTo(m_vecPosition2))
+            idle: !opened,
+        });
     }
     for (n, parent) in prop_parents {
         props[n].door = doors.iter().position(|d: &MapDoor| d.name == parent);
@@ -2346,6 +2420,9 @@ const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$detailtexturetransform", "$phong", "$phongexponent", "$phongboost", "$phongfresnelranges", "$phongtint", "$basemapalphaphongmask",
     "$rimlight", "$rimlightexponent", "$rimlightboost", "$rimmask", "$selfillum", "$halflambert", "$phongalbedotint", "$invertphongmask",
     "$nofog", "$texture2transform",
+    // Pyroland's pyro_vision shader
+    "$effect", "$diffuse_white", "$diffuse_base", "$gray_power", "$gray_step", "$lightmap_gradients", "$vertex_lit", "$stripe_scale", "$stripe_color",
+    "$stripe_lm_scale", "$vertexcolor",
 ];
 
 /// The biggest face of a material's cubemap (reflections are blurry).
@@ -2360,14 +2437,17 @@ pub fn reflects_level_cubemap(vpk: &crate::VpkSet, name: &str) -> bool {
 
 /// A map material, with `level_cubemap` the cubemap its `$envmap env_cubemap` reflects (the one nearest a prop: `maps/<map>/c<x>_<y>_<z>`).
 pub fn map_material(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>) -> std::result::Result<MapMaterial, String> {
-    map_material_compressed(vpk, name, max_size, level_cubemap, false)
+    map_material_compressed(vpk, name, max_size, level_cubemap, false, false)
 }
 
 /// `map_material`, with `compressed`: its DXT textures as the file keeps them (in `compressed`), for a GPU that takes them, instead of
 /// decoded (an animated texture's other frames and the cubemap faces are decoded still).
-pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool) -> std::result::Result<MapMaterial, String> {
+/// `pyroland`: the material as Pyrovision shows it (see `vmt::pyroland`): a `pyro_vision` one keeps its base textures and gains its colour
+/// bar (`colorbar`) and stripes (`stripe`) and their parameters.
+pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, level_cubemap: Option<&str>, compressed: bool, pyroland: bool) -> std::result::Result<MapMaterial, String> {
     let path = format!("materials/{}.vmt", name.trim_start_matches('/').trim_end_matches(".vmt"));
     let vmt = crate::vmt::load(vpk, &path).map_err(|e| e.to_string())?;
+    let vmt = if pyroland { crate::vmt::pyroland(vpk, &path, &vmt).unwrap_or(vmt) } else { vmt };
     let mut textures = Vec::new();
     let mut blocks_out = Vec::new();
     let vtf_of = |tex: &str| {
@@ -2386,6 +2466,9 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         ("exponent", &["$phongexponenttexture"][..]),
         // (a model's self-illumination mask, in place of its base texture's alpha)
         ("illum", &["$selfillummask"][..]),
+        // (Pyroland's: the colour bar its grey is looked up in, and its stripes)
+        ("colorbar", &["$colorbar"][..]),
+        ("stripe", &["$stripetexture"][..]),
     ] {
         let Some(tex) = keys.iter().find_map(|k| vmt.get(k)) else { continue };
         let vtf = vtf_of(tex);
@@ -2551,3 +2634,19 @@ mod shadow_control_tests {
     }
 }
 
+
+#[cfg(test)]
+mod sawmill_probe {
+    #[test]
+    #[ignore]
+    fn sawmill_saws_cycle() {
+        let Ok(path) = std::env::var("SAWMILL_BSP") else { return };
+        let map = super::read(&std::fs::read(path).unwrap()).unwrap();
+        for d in &map.doors { eprintln!("{} dir {:?} dist {} speed {} cycle {} open {}", d.name, d.dir, d.distance, d.speed, d.cycle, d.start_open); }
+        let saws: Vec<_> = map.doors.iter().filter(|d| d.name.starts_with("sawmovelinear")).collect();
+        assert_eq!(saws.len(), 2);
+        assert!(saws.iter().all(|d| d.cycle && !d.idle && d.closed_at == 0.0 && (d.distance - 390.0).abs() < 1e-3));
+        let blades = map.props.iter().filter(|p| p.model.contains("sawblade_moving") && p.door.is_some()).count();
+        assert_eq!(blades, 2);
+    }
+}

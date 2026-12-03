@@ -4,7 +4,7 @@
 export const LOOK_KINDS = [
   "reflection",
   "dof", "motionBlur", "bloom", "distortion", "aberration",
-  "grade", "duotone", "posterise",
+  "grade", "selective", "duotone", "posterise",
   "vignette", "grain", "leaks", "dust",
   "pixelate", "scanlines", "dither",
 ] as const;
@@ -24,6 +24,7 @@ export const POST_KINDS: Record<PostKind, { label: string; max: number }> = {
   distortion: { label: "Lens distortion", max: 1 },
   aberration: { label: "Chromatic aberration", max: 1 },
   grade: { label: "Colour grading", max: 1 },
+  selective: { label: "Selective colour", max: 1 },
   duotone: { label: "Duotone", max: 1 },
   posterise: { label: "Posterise", max: 1 },
   vignette: { label: "Vignette", max: 1 },
@@ -40,7 +41,7 @@ export const POST_KINDS: Record<PostKind, { label: string; max: number }> = {
 export const POST_GROUPS: PostKind[][] = [
   ["shadow", "fog", "rim", "ao", "reflection"],
   ["dof", "motionBlur", "bloom", "distortion", "aberration"],
-  ["grade", "duotone", "posterise"],
+  ["grade", "selective", "duotone", "posterise"],
   ["vignette", "grain", "leaks", "dust"],
   ["pixelate", "scanlines", "dither"],
 ];

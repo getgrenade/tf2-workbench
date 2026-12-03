@@ -11,7 +11,7 @@ import type { WeaponParticleSnapshot } from "./weaponSnapshot";
 import { ParticleDraw } from "./render";
 import { ParticleRopeDraw } from "./rope";
 
-import { WeaponProjectiles,type ProjectileInteractions } from "./projectiles";
+import { WeaponProjectiles,projectileReport,type ProjectileInteractions } from "./projectiles";
 
 type Draw = ParticleDraw | ParticleRopeDraw;
 export type ShellLoader = (path: string) => Promise<{ model: ModelData; materials: Map<string, MaterialData | null> }>;
@@ -49,14 +49,16 @@ export class WeaponEffects {
   private constructor(private actor: Actor, readonly profile: WeaponProfile | null, private modelPath: string,
     private attachments: ParticleModelInfo, private floor: number) { this.group.matrixAutoUpdate = false; this.group.name = "Weapon firing effects"; }
 
-  static async create(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, materials: SourceMaterials, floor: number,bounds?:THREE.Box3,interactions?:ProjectileInteractions): Promise<WeaponEffects> {
+  static async create(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, materials: SourceMaterials, floor: number,bounds?:THREE.Box3,interactions?:ProjectileInteractions,stage:(what:string)=>void=()=>{}): Promise<WeaponEffects> {
     const weapon = actor.particleCosmetic(profile.itemId);
     if (!weapon) throw new Error("Weapon model is not equipped yet");
+    stage(`reading the weapon model's attachments (${weapon.path})`);
     const attachments = await loadParticleModel(weapon.path);
     const effect = new WeaponEffects(actor,profile,weapon.path,attachments,floor);
     try {
       for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
+        stage(`starting its ${anchor} particles (${system})`);
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
         const sim = await NativeSimulation.tryCreate(definitions,()=>effect.fxAttachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
         if (!sim) continue;
@@ -64,12 +66,14 @@ export class WeaponEffects {
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
       }
       if (profile.brass && !profile.continuous && effect.attachment("eject_brass")) {
+        stage(`loading its shell (${profile.brass})`);
         await effect.loadShellTemplate(profile.brass,loadShell,materials);
       }
+      if(profile.projectile) stage(`making its projectiles (${profile.projectile.kind})`);
       effect.projectiles = await WeaponProjectiles.create(profile,loadShell,materials,floor,async (sim,file) => {
         effect.sims.push(sim);
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
-      },bounds,interactions);
+      },bounds,interactions,stage);
       if(effect.projectiles) effect.group.add(effect.projectiles.group);
       if(profile.weaponClass==="tf_weapon_cannon") {
         for(const [system,anchor] of [["loose_cannon_sparks","cannon_fuse"],["loose_cannon_buildup_smoke3","muzzle"]]) {
@@ -238,6 +242,7 @@ export class WeaponEffects {
     // a weapon without a muzzle (the Crusader's Crossbow) fires from the eye: GetProjectileFireSetup( 23.5 forward, 8 right, 3 down )
     const origin=this.attachment("muzzle") ?? (thrown && direction ? this.throwOrigin(direction) : this.profile.projectile?.kind==="arrow" && direction ? this.eyeOrigin(direction,23.5,8,-3) : this.profile.projectile?.kind==="plate" && direction ? this.eyeOrigin(direction,0,0,-8) : null);
     if(origin && this.projectiles) this.projectiles.shot(origin,direction ?? new THREE.Vector3().setFromMatrixColumn(origin,0),charge,this.profile.charge?.seconds,thrown?.delay ?? 0);
+    else if(this.profile.projectile) projectileReport(`${this.profile.projectile.kind}: not fired (${!this.projectiles ? "its projectiles were not made" : "no muzzle attachment on the weapon model"})`);
     if (this.template) for (const delay of this.profile.ejectTimes.length ? this.profile.ejectTimes : [0]) this.pendingShells.push(this.time+delay);
   }
   /** Where a thrown jar starts (CTFJar::TossJarThink): the eye, 16 units ahead, 8 to the right and 6 below. */

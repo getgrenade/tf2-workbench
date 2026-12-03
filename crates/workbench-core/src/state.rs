@@ -158,6 +158,12 @@ impl AppState {
     }
 
     /// Play mode's data of a weapon for a class and team (kept: asked again, it is there at once).
+    /// A character's most health: its class's with what its items add (see [`crate::game::max_health`]).
+    pub fn max_health(&self, class: &str, items: &[u32]) -> Result<i32, String> {
+        let vpk = self.vpk()?;
+        let schema = self.item_schema()?;
+        crate::game::max_health(&vpk, &schema, class, items)
+    }
     pub fn weapon_profile(&self, id: u32, class: &str, team: u32) -> Result<serde_json::Value, String> {
         let key = (id, class.to_string(), team);
         if let Some(v) = self.weapon_profiles.lock().unwrap().get(&key) { return Ok(v.clone()); }
