@@ -40,15 +40,22 @@ export interface CompiledPaintInfo {
   name: string;
   base: number;
   baseName: string;
-  mode: "replace" | "new";
+  /** How it was exported: as a mod (`replace`: .vtf at the template's paths), for the Workshop (.tga named after it), or `new` (older). */
+  mode: "replace" | "workshop" | "new";
   /** The texture path it swapped → its path in the zip's materials (without `materials/` or `.vtf`). */
   textures: Record<string, string>;
+  /** For the Workshop: the texture path it swapped → its .tga beside this file. */
+  files?: Record<string, string>;
 }
 
 /** A compiled war paint's own textures again, from its info and the files it came in (`pkg/...`): texture path → its file. */
 export function compiledTextures(info: CompiledPaintInfo, infoFile: string, files: string[]): Record<string, string> {
   const root = infoFile.slice(0, infoFile.lastIndexOf("/") + 1);
   const out: Record<string, string> = {};
+  for (const [path, at] of Object.entries(info.files ?? {})) {
+    const file = `${root}${at}`.toLowerCase();
+    if (files.includes(file)) out[path] = file;
+  }
   for (const [path, at] of Object.entries(info.textures)) {
     const file = `${root}materials/${at}.vtf`.toLowerCase();
     if (files.includes(file)) out[path] = file;
@@ -293,6 +300,24 @@ export function paintOwnTextures(defs: PaintKitDefs, kit: number, weapon: string
 /** What kind of texture of a paint one is, to match it with the same kind of another paint's: its colour swatches apart from its patterns. */
 function slotOf(t: { path: string; role: TextureRole }): string {
   return t.role === "pattern" ? (/(^|\/)solid_/.test(t.path) ? "colour" : "pattern") : t.role;
+}
+
+/**
+ * What each of a paint's own textures is called when a War Paint of yours goes to the Workshop: its patterns Primary, Secondary,
+ * Tertiary (then Pattern4...), its colour swatches Color, Color2..., its stickers Sticker, Sticker2... (in the order the paint uses them).
+ */
+export function slotLabels(textures: { path: string; role: TextureRole }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const count = new Map<string, number>();
+  const PATTERNS = ["Primary", "Secondary", "Tertiary"];
+  for (const t of textures) {
+    const slot = slotOf(t);
+    const n = (count.get(slot) ?? 0) + 1;
+    count.set(slot, n);
+    const label = slot === "pattern" ? PATTERNS[n - 1] ?? `Pattern${n}` : slot === "colour" ? `Color${n > 1 ? n : ""}` : slot === "sticker" ? `Sticker${n > 1 ? n : ""}` : `${slot.replace(/\W+/g, "")}${n}`;
+    out.set(t.path, label);
+  }
+  return out;
 }
 
 /**

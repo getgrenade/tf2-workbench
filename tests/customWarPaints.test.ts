@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { withStickerShine, buildCustomPaints, carrySwaps, changedDefinitions, compiledTextures, customId, paintOwnTextures, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
+import { slotLabels, withStickerShine, buildCustomPaints, carrySwaps, changedDefinitions, compiledTextures, customId, paintOwnTextures, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
 import { decodeMessage, encodeMessage, headerDefindex, readBlocks, MESSAGE_OF } from "../src/viewer/paintKitProto";
 import { parseLocalization, parsePaintKits, resolvePaintKit } from "../src/viewer/warPaints";
 
@@ -168,4 +168,12 @@ test("war paints are told from decorated weapons: the ones with a paintkit_tool 
   const defs = parsePaintKits(vpd, loc, (id) => (id === 15000 ? "sniperrifle" : undefined));
   assert.equal([...defs.kits.values()].find((k) => k.name === "Night Owl")?.tool, false);
   assert.ok([...defs.kits.values()].some((k) => /Mk\.II$/.test(k.name) && k.tool));
+});
+
+test("a War Paint's textures for the Workshop are named by what they are to the template", () => {
+  const labels = slotLabels([
+    { path: "patterns/solid_a", role: "pattern" }, { path: "patterns/camo/x", role: "pattern" }, { path: "patterns/camo/y", role: "pattern" },
+    { path: "patterns/stickers/s", role: "sticker" }, { path: "patterns/solid_b", role: "pattern" }, { path: "patterns/camo/z", role: "pattern" }, { path: "patterns/camo/w", role: "pattern" },
+  ]);
+  assert.deepEqual(Object.fromEntries(labels), { "patterns/solid_a": "Color", "patterns/camo/x": "Primary", "patterns/camo/y": "Secondary", "patterns/stickers/s": "Sticker", "patterns/solid_b": "Color2", "patterns/camo/z": "Tertiary", "patterns/camo/w": "Pattern4" });
 });

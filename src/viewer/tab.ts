@@ -32,9 +32,9 @@ import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
-import { buildCustomPaints, carrySwaps, compiledTextures, withStickerShine, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
+import { buildCustomPaints, carrySwaps, compiledTextures, slotLabels, withStickerShine, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
 import { readBlocks } from "./paintKitProto";
-import { addPaintCopy, addPaintName, packReadme, slugOf, writeBlocks } from "./warPaintPack";
+import { packReadme, slugOf } from "./warPaintPack";
 import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
 import { askConfirm } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
@@ -1771,6 +1771,10 @@ export function createViewTab(els: Els) {
         const base = all.kits.get(info.base)?.name === info.baseName ? info.base : [...all.kits.values()].find((k) => !all.custom?.has(k.id) && k.name === info.baseName)?.id;
         if (base === undefined) throw new Error(`it was made from ${info.baseName}, which this game does not have`);
         const own = compiledTextures(info, infoFile, files);
+        // (a sticker of it shines by its alpha, as it did)
+        const held = selected?.held ? warPaintWeaponOf(selected.held) : null;
+        const on = held && all.kits.get(base)?.weapons[held] ? held : Object.keys(all.kits.get(base)?.weapons ?? {})[0];
+        if (on) Object.assign(own, withStickerShine(own, paintTextures(all, base, on)));
         await writeJson(folder, "paint.json", { version: 1, name: info.name, kind: "clone", created: Date.now(), base, textures: own } satisfies CustomPaintFile);
         await customPaintsChanged();
         const made = [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0];
@@ -2005,51 +2009,76 @@ export function createViewTab(els: Els) {
     return { width: w, height: h, rgba: new Uint8Array(ctx.getImageData(0, 0, w, h).data.buffer) };
   }
   /**
-   * Compiles a war paint made from another into a zip (asked where) of its files where the game reads them (see warPaintPack.ts): replacing
-   * the paint it is made from, or as a war paint of its own.
+   * Exports a War Paint made from a template (asking where to write its zip):
+   * - for the Workshop: its own textures as .tga named after it (Name_Primary.tga, Name_Sticker.tga: a .tga picked is copied as it is, any
+   *   other picture made one, with its alpha when it has one), and instructions saying which texture of the template each replaces. Valve
+   *   makes the game's files from them;
+   * - as a mod: its own textures as the game's .vtf at the template's own paths, in a folder to put in tf/custom (see warPaintPack.ts).
+   * Both carry workbench_warpaint.json, so importing the zip again gives the War Paint back to edit.
    */
-  async function compileWarPaint(folder: string, mode: "replace" | "new"): Promise<{ path: string; message: string } | null> {
+  async function exportWarPaint(folder: string, how: "workshop" | "mod"): Promise<{ path: string; message: string } | null> {
     const p = (await loadCustomPaints()).find((x) => x.folder === folder);
-    if (!p || p.file.kind !== "clone" || p.file.base === undefined) throw new Error("Only a War Paint made from another can be compiled.");
+    if (!p || p.file.kind !== "clone" || p.file.base === undefined) throw new Error("Only a War Paint made from a template can be exported.");
     const all = await warPaintDefs();
     const base = all.kits.get(p.file.base);
-    if (!base) throw new Error("The paint it is made from is gone.");
-    if (mode === "new" && all.custom?.has(base.id)) throw new Error("A War Paint of its own can only be made from one of the game's paints.");
-    if (!Object.keys(p.file.textures).length) throw new Error("Swap at least one texture first: without any it is the paint it is made from.");
+    if (!base) throw new Error("The template it is made from is gone.");
+    const own = Object.entries(p.file.textures).filter(([, f]) => !f.endsWith("#alpha"));
+    if (!own.length) throw new Error("Swap at least one texture first: without any it is its template.");
     const slug = slugOf(p.file.name);
-    const target = await save({ title: "Compile War Paint", defaultPath: `${slug}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+    const stem = p.file.name.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "") || "WarPaint";
+    const folderName = how === "workshop" ? stem : slug;
+    const target = await save({ title: how === "workshop" ? "Export for Workshop" : "Export as Mod", defaultPath: `${folderName}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
     if (!target) return null;
     const files: [string, Uint8Array][] = [];
-    const retarget = new Map<string, string>();
-    const used = new Set<string>();
-    const outs: Record<string, string> = {};
+    const info: CompiledPaintInfo = { app: "tf2-workbench", kind: "warpaint", version: 1, name: p.file.name, base: base.id, baseName: base.name, mode: how === "workshop" ? "workshop" : "replace", textures: {} };
+    if (how === "workshop") {
+      // (named by what each is to the template, on a weapon it is made for: the held one, else its first)
+      const weapon = (selected?.held && warPaintWeaponOf(selected.held) && base.weapons[warPaintWeaponOf(selected.held)!] ? warPaintWeaponOf(selected.held)! : Object.keys(base.weapons)[0]) ?? "";
+      const known = paintOwnTextures(all, base.id, weapon);
+      const labels = slotLabels(known);
+      const used = new Set<string>();
+      const lines: string[] = [];
+      info.files = {};
+      for (const [path, file] of own) {
+        let name = `${stem}_${labels.get(path) ?? path.split("/").pop()}`;
+        for (let i = 2; used.has(name.toLowerCase()); i++) name = `${stem}_${labels.get(path) ?? path.split("/").pop()}_${i}`;
+        used.add(name.toLowerCase());
+        const tga = /\.tga$/i.test(file) ? new Uint8Array(await readWarpaintFile(folder, file)) : await (async () => { const img = await readSwapRef(`${folder}/${file}`); return encodeTga(img.rgba, img.width, img.height, true); })();
+        files.push([`${folderName}/${name}.tga`, tga]);
+        info.files[path] = `${name}.tga`;
+        const role = known.find((t) => t.path === path)?.role ?? "pattern";
+        lines.push(`${name}.tga`.padEnd(40) + ` replaces  materials/${path}.vtf  (${role === "sticker" ? "sticker; its shine is in its alpha" : role})`);
+      }
+      const text = [
+        `War Paint: ${p.file.name}`,
+        `Template: ${base.name} (paint kit ${base.id})`,
+        "Made with TF2 Workbench.",
+        "",
+        "This War Paint is the template above with these textures in place of the template's own. Every other texture, and how the",
+        "textures are laid out and combined, stays the template's.",
+        "",
+        "TEXTURES",
+        "--------",
+        ...lines,
+        "",
+      ].join("\r\n");
+      files.push([`${folderName}/${stem}_instructions.txt`, new TextEncoder().encode(text)]);
+      files.push([`${folderName}/workbench_warpaint.json`, new TextEncoder().encode(JSON.stringify(info, null, "\t"))]);
+      await writeZipFile(target, files);
+      return { path: target, message: `Exported ${p.file.name} for the Workshop: ${own.length} texture${own.length === 1 ? "" : "s"} as .tga, with ${stem}_instructions.txt saying what each replaces in ${base.name}.` };
+    }
+    // as a mod: the game's .vtf at the template's paths (a sticker's shine from its alpha: its spec map)
+    const used: string[] = [];
     for (const [path, file] of Object.entries(p.file.textures)) {
       const img = powerOfTwo(await readSwapRef(`${folder}/${file}`));
-      let out = path;
-      if (mode === "new") {
-        const leaf = path.split("/").pop()!;
-        out = `patterns/workbench/${slug}/${leaf}`;
-        for (let i = 2; used.has(out); i++) out = `patterns/workbench/${slug}/${leaf}_${i}`;
-        retarget.set(path, out);
-      }
-      used.add(out);
-      outs[path] = out;
-      files.push([`${slug}/materials/${out}.vtf`, new Uint8Array(await encodeWarpaintVtf(img.width, img.height, img.rgba))]);
+      used.push(path);
+      if (!file.endsWith("#alpha")) info.textures[path] = path;
+      files.push([`${slug}/materials/${path}.vtf`, new Uint8Array(await encodeWarpaintVtf(img.width, img.height, img.rgba))]);
     }
-    let kit: number | undefined;
-    if (mode === "new") {
-      const game = await warPaintGameFiles();
-      const added = addPaintCopy(readBlocks(game.vpd), base.id, retarget);
-      kit = added.kit;
-      files.push([`${slug}/scripts/protodefs/proto_defs.vpd`, writeBlocks(added.blocks)]);
-      files.push([`${slug}/resource/tf_proto_obj_defs_english.txt`, addPaintName(new Uint8Array(await readGameFile("resource/tf_proto_obj_defs_english.txt")), kit, p.file.name)]);
-    }
-    // (what it was made of, for importing the zip again to edit it)
-    const info: CompiledPaintInfo = { app: "tf2-workbench", kind: "warpaint", version: 1, name: p.file.name, base: base.id, baseName: base.name, mode, textures: outs };
     files.push([`${slug}/workbench_warpaint.json`, new TextEncoder().encode(JSON.stringify(info, null, "\t"))]);
-    files.push([`${slug}/README.txt`, new TextEncoder().encode(packReadme({ name: p.file.name, base: base.name, mode, slug, textures: [...used], kit }))]);
+    files.push([`${slug}/README.txt`, new TextEncoder().encode(packReadme({ name: p.file.name, base: base.name, mode: "replace", slug, textures: used }))]);
     await writeZipFile(target, files);
-    return { path: target, message: mode === "replace" ? `Compiled ${p.file.name}: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` : `Compiled ${p.file.name} as War Paint ${kit}: see its README for the plugin the game needs to read it.` };
+    return { path: target, message: `Exported ${p.file.name} as a mod: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` };
   }
   /** The compiler's War paint side (warPaintCompilerUi.ts): your own war paints. (A function: the compiler is made before this part.) */
   function warPaintCompilerHost(): WarPaintCompilerHost { return {
@@ -2099,7 +2128,7 @@ export function createViewTab(els: Els) {
       const f = await open({ multiple: false, directory: false, title: "A texture", filters: [{ name: "Image", extensions: REPLACEMENT_EXTENSIONS }] });
       return typeof f === "string" ? f : null;
     },
-    compile: compileWarPaint,
+    exportPaint: exportWarPaint,
     reveal: (path) => void revealFile(path),
     preview: previewWarPaint,
     weapons: paintableWeapons,
