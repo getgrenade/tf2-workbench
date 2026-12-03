@@ -121,7 +121,7 @@ import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
-import { PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
+import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
 import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
@@ -1365,7 +1365,13 @@ export function createViewTab(els: Els) {
     const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
     // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
     const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }) : [];
-    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...cigaretteEffects(e.actor.conditions),
+    // a carried flag's papers (CCaptureFlag::ManageTrailEffects: its flag_paper at the flag's origin, the class's flag attachment, while the
+    // carrier runs at 20% of his top speed or more)
+    const flagPapers = e.wornWeapons.filter((w) => itemUsableBy(w, gameClassOf(e.cls))).flatMap((w) => {
+      const paper = objectiveFlag(w)?.paper;
+      return paper ? [{ item: null, system: e.team === 1 ? paper.blu : paper.red, attachment: "flag", file: paper.file, moving: 0.2 * (CLASS_SPEED[gameClassOf(e.cls)] ?? 300) }] : [];
+    });
+    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...flagPapers, ...cigaretteEffects(e.actor.conditions),
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
       ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
     const chosen = e.unusuals;
@@ -1567,16 +1573,18 @@ export function createViewTab(els: Els) {
         // skin (the team's plus TF_FLAG_NUMBEROFSKINS, 3), playing its `idle` sequence; a map's own flag is read from the map, mounted
         const flag = objectiveFlag(it);
         if (flag?.map) await mountMap(flag.map).catch(() => undefined);
+        // (a team whose flag is a model of its own: BLU's penguin)
+        const flagPath = team === 1 && flag?.blu ? flag.blu : path;
         const classInfo = await loadParticleModel(modelPath(e)).catch(() => null);
         const at = classInfo?.attachments.find((a) => a.name.toLowerCase() === "flag");
         const before = list.length;
-        const idle = await flagIdleClip(path);
+        const idle = await flagIdleClip(flagPath);
         // its skins as styles (the first, the default, the team's picked-up one when it has them), once its model is read
         if (!it.styles.length) {
-          const data = models.get(path) ?? await loadModel(path).then(parsePayload).then((d) => { models.set(path, d); return d; }).catch(() => null);
+          const data = models.get(flagPath) ?? await loadModel(flagPath).then(parsePayload).then((d) => { models.set(flagPath, d); return d; }).catch(() => null);
           if (data) it.styles = flagStyles(data.skinCount);
         }
-        await add(path, null, itemSkinFor(it, team, style) ?? team + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
+        await add(flagPath, null, itemSkinFor(it, team, style) ?? team + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
         if (list.length > before && at) list[list.length - 1].followAttachment = { bone: at.bone, local: at.local };
         continue;
       }
@@ -6907,7 +6915,12 @@ export function createViewTab(els: Els) {
     const cls = gameClassOf(e.cls);
     if (!w || !itemUsableBy(w, cls)) return null;
     if (w.slot === "taunt") return "taunt";
-    return loadoutCategory(w, cls);
+    return playCategory(w, cls);
+  };
+  /** Play mode's slot of a weapon: its loadout category, the PASS Time JACK's the action slot it is in the game (listed under Objective). */
+  const playCategory = (w: ItemInfo, cls: string): PlaySlot | null => {
+    const c = loadoutCategory(w, cls);
+    return c === "objective" ? (w.slot === OBJECTIVE_SLOT ? null : "action") : c;
   };
 
   const weaponProfiles = new Map<string,Promise<WeaponProfile>>();
@@ -6927,7 +6940,8 @@ export function createViewTab(els: Els) {
     const bySlot = new Map<PlaySlot, ItemInfo[]>();
     for (const w of db.weapons) {
       if (!itemUsableBy(w, cls)) continue;
-      const slot = loadoutCategory(w, cls);
+      const slot = playCategory(w, cls);
+      if (!slot) continue;
       bySlot.set(slot, [...(bySlot.get(slot) ?? []), w]);
     }
     const defaults = new Map<PlaySlot, ItemInfo>();

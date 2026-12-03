@@ -9,24 +9,38 @@ import type { ItemInfo, ItemStyleInfo } from "./payload";
 export const OBJECTIVE_SLOT = "objective";
 
 /** One flag: its model, the map it is packed in (none: in the game's files), the group it is listed under. */
-interface Flag { name: string; model: string; map?: string; group: string }
+interface Flag {
+  name: string; model: string; map?: string; group: string;
+  /** BLU's own model, when its team's flag is another (Penguin Peak's). */
+  blu?: string;
+  /**
+   * The particles it leaves while carried at a run (the item_teamflag's `flag_paper`, RED's and BLU's, and the PCF that has them): none when
+   * the map's `trail_effect` leaves them out (0 none, 3 the colour trail alone) or in Mann vs. Machine (ManageTrailEffects: not in PVE).
+   */
+  paper?: { red: string; blu: string; file: string };
+}
+
+
+
+/** TF_FLAG_EFFECT, the papers a flag leaves by default, from particles/flag_particles.pcf. */
+const PAPERS = { red: "player_intel_papertrail", blu: "player_intel_papertrail", file: "particles/flag_particles.pcf" };
 
 /** Read from the maps' item_teamflag entities (`flag_model`), in the groups of the wiki's list of flags. */
 const FLAGS: Flag[] = [
-  { name: "Intelligence", model: "models/flag/briefcase.mdl", group: "Default flags" },
-  { name: "Flag", model: "models/flag/flag.mdl", group: "Default flags" },
-  { name: "Invasion Intelligence", model: "models/flag/inv_briefcase.mdl", map: "ctf_2fort_invasion", group: "2Fort Invasion" },
-  { name: "Present Briefcase", model: "models/flag/briefcase_present01.mdl", map: "ctf_snowfall_final", group: "Snowfall" },
-  { name: "Present", model: "models/props_doublecross_snowy/flag_present.mdl", map: "ctf_doublecross_snowy", group: "Doublefrost" },
+  { name: "Intelligence", model: "models/flag/briefcase.mdl", group: "Default flags", paper: PAPERS },
+  { name: "Flag", model: "models/flag/flag.mdl", group: "Default flags", paper: PAPERS },
+  { name: "Invasion Intelligence", model: "models/flag/inv_briefcase.mdl", map: "ctf_2fort_invasion", group: "2Fort Invasion", paper: { red: "alien_intel_trail_mineral", blu: "alien_intel_trail_chem", file: "particles/invasion_2fort_fx.pcf" } },
+  { name: "Present Briefcase", model: "models/flag/briefcase_present01.mdl", map: "ctf_snowfall_final", group: "Snowfall", paper: PAPERS },
+  { name: "Present", model: "models/props_doublecross_snowy/flag_present.mdl", map: "ctf_doublecross_snowy", group: "Doublefrost", paper: PAPERS },
   { name: "Briefcase Barrel", model: "models/props_crasher/briefcase_barrel_large_back.mdl", map: "ctf_crasher", group: "Crasher" },
-  { name: "Coal", model: "models/props_hearth/coal_flag/coal_flag.mdl", map: "ctf_helltrain_event", group: "Helltrain" },
-  { name: "Penguin (RED)", model: "models/flag/penguin_flag_hat.mdl", map: "ctf_penguin_peak", group: "Penguin Peak" },
-  { name: "Penguin (BLU)", model: "models/flag/penguin_flag_keypad.mdl", map: "ctf_penguin_peak", group: "Penguin Peak" },
-  { name: "Duffel Bag", model: "models/flag/flag_duffelbag.mdl", map: "ctf_doublecross_event", group: "Devilcross" },
-  { name: "Megalocase", model: "models/props_pressure/flag/megalocase.mdl", map: "ctf_pressure", group: "Pressure" },
-  { name: "Treasure Chest", model: "models/props_medieval/treasure_chest01.mdl", map: "ctf_medi_evil", group: "Medi-Evil" },
-  { name: "Australium", model: "models/props_doomsday/australium_container.mdl", group: "Other" },
-  { name: "Ticket Case", model: "models/flag/ticket_case.mdl", group: "Other" },
+  { name: "Coal", model: "models/props_hearth/coal_flag/coal_flag.mdl", map: "ctf_helltrain_event", group: "Helltrain", paper: { red: "player_intel_trail_hearth_red", blu: "player_intel_trail_hearth_blu", file: "particles/map_hearth_event.pcf" } },
+  // (each team's flag_model is its own penguin: RED's in a hat, BLU's with the radio and keypad)
+  { name: "Penguin", model: "models/flag/penguin_flag_hat.mdl", blu: "models/flag/penguin_flag_keypad.mdl", map: "ctf_penguin_peak", group: "Penguin Peak" },
+  { name: "Duffel Bag", model: "models/flag/flag_duffelbag.mdl", map: "ctf_doublecross_event", group: "Devilcross", paper: { red: "duffelbag_trail_parent", blu: "duffelbag_trail_parent", file: "particles/doublecross_event_fx.pcf" } },
+  { name: "Megalocase", model: "models/props_pressure/flag/megalocase.mdl", map: "ctf_pressure", group: "Pressure", paper: { red: "player_intel_papertrail_pressure", blu: "player_intel_papertrail_pressure", file: "particles/papertrail_pressure.pcf" } },
+  { name: "Treasure Chest", model: "models/props_medieval/treasure_chest01.mdl", map: "ctf_medi_evil", group: "Medi-Evil", paper: PAPERS },
+  { name: "Australium", model: "models/props_doomsday/australium_container.mdl", group: "Other", paper: { red: "player_australium_socktrail", blu: "player_australium_socktrail", file: "particles/flag_particles.pcf" } },
+  { name: "Ticket Case", model: "models/flag/ticket_case.mdl", group: "Other", paper: PAPERS },
   { name: "Bomb (Mann vs. Machine)", model: "models/props_td/atom_bomb.mdl", group: "Other" },
 ];
 
@@ -40,9 +54,9 @@ export const OBJECTIVE_ITEMS: ItemInfo[] = FLAGS.map((f, i) => ({
 }));
 
 /** The flag of an item of the Objective tab (its map, its group), or undefined. */
-export function objectiveFlag(item: ItemInfo): { map?: string; group: string } | undefined {
+export function objectiveFlag(item: ItemInfo): { map?: string; group: string; blu?: string; paper?: Flag["paper"] } | undefined {
   const f = item.slot === OBJECTIVE_SLOT ? FLAGS[item.id - FIRST_ID] : undefined;
-  return f ? { map: f.map, group: f.group } : undefined;
+  return f ? { map: f.map, group: f.group, blu: f.blu, paper: f.paper } : undefined;
 }
 
 /** What each of a flag's six skins is (the entity's m_nSkin: the team, 0 RED 1 BLU 2 neutral, plus TF_FLAG_NUMBEROFSKINS once picked up). */

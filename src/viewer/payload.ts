@@ -485,7 +485,9 @@ export function itemImageFor(item: ItemInfo, style = 0): string | null {
  * The browser category of a loadout slot: the PDAs, sappers, toolboxes and the disguise kit are all "pda" (the PDA tab); the action
  * items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the Grappling Hook) "action".
  */
-export type WeaponCategory = "primary" | "secondary" | "melee" | "pda" | "action";
+/** The PASS Time JACK's item id (TF_WEAPON_PASSTIME_GUN). */
+export const PASS_TIME_JACK = 1155;
+export type WeaponCategory = "primary" | "secondary" | "melee" | "pda" | "action" | "objective";
 export function weaponCategory(slot: string): WeaponCategory {
   return slot === "pda" || slot === "pda2" || slot === "building" ? "pda" : (slot as WeaponCategory);
 }
@@ -495,6 +497,8 @@ export function weaponCategory(slot: string): WeaponCategory {
  * Primary and his sappers (`building`) his Secondary; everyone else's by their slot (see `weaponCategory`).
  */
 export function loadoutCategory(item: ItemInfo, gameClass: string): WeaponCategory {
+  // the PASS Time JACK (an action item in the game's loadout) is with the flags, in the Objective tab
+  if (item.id === PASS_TIME_JACK) return "objective";
   const slot = slotForClass(item, gameClass);
   if (gameClass === "spy") {
     if (slot === "secondary") return "primary" as WeaponCategory;

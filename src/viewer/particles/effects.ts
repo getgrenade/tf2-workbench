@@ -50,6 +50,12 @@ export class ActorEffects {
   /** Held: the effect does not run with the clock (a picture is being taken of it as it is), though it is still drawn. */
   hold = false;
 
+  /** The systems emitted only while the character moves fast enough (CCaptureFlag::ManageTrailEffects: 20% of the carrier's top speed). */
+  private readonly moving: { sim: NativeSimulation; speed: number; on: boolean }[] = [];
+  private readonly lastAt = new THREE.Vector3();
+  private hasLast = false;
+  private speed = 0;
+
   /**
    * `seed` tells the particles' chances apart: two effects made with the same seed and run the same time look the same (the fallback
    * simulator's; the native one has chances of its own).
@@ -67,12 +73,12 @@ export class ActorEffects {
       effect.world = !(settings.arctic && !settings.tauntEffect) && !actor.rootOverride;
       effect.updateFrame();
       // what plays: the hat effect (on the hat picked), the taunt effect, and the effect each worn item always shows (on that item)
-      const lanes: { kind: "hat" | "taunt"; item: number | null; selected: number | undefined; system?: string; attachment?: string; colors?: number[]; preset: UnusualId | null; chosen: boolean; weapon?: boolean }[] = [
+      const lanes: { kind: "hat" | "taunt"; item: number | null; selected: number | undefined; system?: string; attachment?: string; colors?: number[]; preset: UnusualId | null; chosen: boolean; weapon?: boolean; file?: string; moving?: number }[] = [
         { kind: "hat", item: settings.hatItem, selected: settings.hatEffect, preset: settings.silver ? "silver" : null, chosen: true },
         { kind: "taunt", item: null, selected: settings.tauntEffect, preset: settings.arctic ? "arctic" : null, chosen: true },
         // the held weapon's unusual effect: at its unusual_0 attachment, the system named for the weapon (weapon_unusual_hot_medigun)
         ...(weapon ? [{ kind: "hat" as const, item: weapon, selected: settings.weaponEffect, preset: null, chosen: false, weapon: true }] : []),
-        ...own.map((x) => ({ kind: "hat" as const, item: x.item, selected: x.effect, system: x.system, attachment: x.attachment, colors: x.colors, preset: null, chosen: false })),
+        ...own.map((x) => ({ kind: "hat" as const, item: x.item, selected: x.effect, system: x.system, attachment: x.attachment, colors: x.colors, preset: null, chosen: false, file: x.file, moving: x.moving })),
       ];
       // one effect that cannot be shown (a system the compatibility simulator lacks an operator for, without the native helper) is
       // reported and left out: the others still play
@@ -89,7 +95,7 @@ export class ActorEffects {
         // or by the name of its system
         const config = lane.weapon ? catalog.find((e) => e.id === selected && e.kind === "weapon")
           : selected ? catalog.find((e) => e.id === selected && (!lane.chosen || e.kind === kind))
-          : lane.system ? catalog.find((e) => e.system === lane.system) : UNUSUALS[id!];
+          : lane.system ? catalog.find((e) => e.system === lane.system) ?? (lane.file ? { system: lane.system, file: lane.file, attachment: lane.attachment ?? "", root_bone: false, refire: 0 } : undefined) : UNUSUALS[id!];
         if (!config?.file) throw new Error(`Particle definition not installed for ${kind} effect ${selected !== undefined ? `#${selected}` : lane.system ?? id}`);
         const attachmentName = lane.attachment ?? ("attachment" in config ? config.attachment : "unusual");
         // an effect an item always shows plays where CEconEntity::UpdateSingleParticleSystem puts it: at the attachment named, else following the
@@ -135,6 +141,8 @@ export class ActorEffects {
         if (!native) validateDefinitions(definitions, root);
         const sim = native ?? new ParticleSimulation(definitions.get(root)!, definitions, queries, ((selected ?? ("id" in config ? config.id : id === "silver" ? 273 : 3141)) + seed) >>> 0);
         effect.simulations.push(sim);
+        // (emitted while the character runs, as a carried flag's papers: it starts stopped, see step)
+        if (lane.moving !== undefined && sim instanceof NativeSimulation) { sim.emission(2); effect.moving.push({ sim, speed: lane.moving, on: false }); }
         await effect.addDraws(sim);
       } catch (err) { failures.push(err); }
       if (failures.length && !effect.simulations.length) throw failures[0];
@@ -178,6 +186,19 @@ export class ActorEffects {
     if (this.disposed) return;
     this.updateFrame();
     this.attach();
+    if (this.moving.length && dt > 0) {
+      // how fast the character goes over the ground (its placement in the world, Source units), smoothed over a few frames
+      const at = new THREE.Vector3().setFromMatrixPosition(this.toWorld);
+      if (this.hasLast) {
+        const now = Math.hypot(at.x - this.lastAt.x, at.y - this.lastAt.y) / dt;
+        this.speed += (now - this.speed) * Math.min(1, dt * 10);
+      }
+      this.lastAt.copy(at); this.hasLast = true;
+      for (const m of this.moving) {
+        const on = this.speed >= m.speed;
+        if (on !== m.on) { m.on = on; m.sim.emission(on ? 3 : 2); }
+      }
+    }
     if (!this.hold) {
       this.accumulated += Math.min(dt, 0.1);
       this.clock += Math.min(dt, 0.1);
