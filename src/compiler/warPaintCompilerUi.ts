@@ -129,6 +129,8 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   const element = h("div", { className: "cmpWarPaint" });
   let active = false;
   let paints: WorkshopPaint[] = [];
+  /** Whether Your War Paints is unfolded (remembered). */
+  let listOpen = (() => { try { return localStorage.getItem("tf2workbench.warPaintListOpen") !== "0"; } catch { return true; } })();
   let weaponList: { id: number; key: string; name: string; classes: string[] }[] = [];
   /** The weapons the paint being made is made for (null: any). */
   let draftWeapons: { base: number; keys: string[] } | null = null;
@@ -216,11 +218,21 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     importBtn.onclick = () => void run(async () => { const said = await host.importFiles(); await reload(); if (said) say(said); });
     const newBtn = h("button", { className: "primary", textContent: "New War Paint", title: "A War Paint of your own: a paint of the game's, with textures of your own", disabled: busy || !weapon });
     newBtn.onclick = () => startDraft();
-    // (its title with what adds to it, then what is in it)
-    return h("div", { className: "cmpSection" },
-      h("div", { className: "wpSectionHead" }, h("div", { className: "cmpHead", textContent: "Your War Paints" }), h("div", { className: "wpButtons" }, importBtn, newBtn)),
-      h("div", { className: "dim hint", textContent: "They are at the top of the War Paint list (Workshop) when you paint a weapon. A zip exported here can be imported again to edit it." }),
-      rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet: import one, or make one." }));
+    // a box of their own, outlined as the workshop's items are (Community quality), that folds away: its title with what adds to it,
+    // then what is in it
+    for (const b of [importBtn, newBtn]) {
+      const run = b.onclick;
+      // (a button in the box's title does its own thing, not fold the box)
+      b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); run?.call(b, ev); };
+    }
+    const box = h("details", { className: "wpBox", open: listOpen });
+    box.ontoggle = () => { listOpen = box.open; try { localStorage.setItem("tf2workbench.warPaintListOpen", listOpen ? "1" : "0"); } catch { /* not kept */ } };
+    box.append(
+      h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Your War Paints" }), h("span", { className: "wpBoxCount", textContent: String(paints.length) }), h("span", { className: "wpButtons" }, importBtn, newBtn)),
+      h("div", { className: "wpBoxBody" },
+        h("div", { className: "dim hint", textContent: "They are at the top of the War Paint list (Workshop) when you paint a weapon. A zip exported here can be imported again to edit it." }),
+        rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet: import one, or make one." })));
+    return box;
   }
 
   function editorView(d: Draft): HTMLElement {
