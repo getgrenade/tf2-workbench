@@ -302,6 +302,8 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     let _ = cubemaps_folder(&app); // the user's cubemaps (a scene can name one before the list is asked for)
     // the addons of the game's own custom folder, and the folders the user mounted earlier
     let _ = vpk.mount_custom(&PathBuf::from(&tf_dir).join("custom"), true);
+    // (and its addon archives, <name>.vpk)
+    vpk.mount_custom_vpks(&PathBuf::from(&tf_dir).join("custom"));
     // and the workshop items Source Filmmaker downloaded (each item a folder of models and materials, like an addon)
     for dir in source_formats::steam::sfm_workshop_dirs(&PathBuf::from(&tf_dir)) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
     // and Garry's Mod's addons and workshop downloads (.gma archives, read in place)
@@ -551,6 +553,7 @@ pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppS
         let before = sum(&vpk);
         if let Some(tf) = vpk.game_root().map(|p| p.to_path_buf()) {
             let _ = vpk.mount_custom(&tf.join("custom"), true);
+            vpk.mount_custom_vpks(&tf.join("custom"));
             for dir in source_formats::steam::sfm_workshop_dirs(&tf) { let _ = vpk.mount_custom_as(&dir, true, Some("Source Filmmaker workshop")); }
             let gmod_dirs = source_formats::steam::gmod_dirs(&tf);
             for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }

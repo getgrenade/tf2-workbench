@@ -1952,6 +1952,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .vmRow .vmFov { flex: 1 1 140px; display: flex; align-items: center; gap: var(--ui-2); }
 .vmRow .vmFov input { flex: 1; }
 .vmRow .vmArms select { max-width: 190px; }
+.vmRow .vmArmsAny { display: flex; align-items: center; gap: var(--ui-2); }
+.vmRow .vmArmsAny[hidden] { display: none; }
+.vmRow .vmArmsAny input { width: 220px; }
 
 /* loading indicator: the TF logo turning in the highlight colour, over an icon still loading or over the view while models load */
 .tfSpin { position: absolute; left: 50%; top: 50%; width: min(56px, 46%); aspect-ratio: 1; translate: -50% -50%; background: var(--accent); opacity: .85; -webkit-mask: url("./assets/tflogo.webp") center / contain no-repeat; mask: url("./assets/tflogo.webp") center / contain no-repeat; animation: tfSpin 1.6s linear infinite; pointer-events: none; z-index: 3; }

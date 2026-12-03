@@ -3,7 +3,7 @@
  * the button) puts one in front of the camera, and dragging one onto the view puts it where it is dropped.
  */
 import { open } from "@tauri-apps/plugin-dialog";
-import { addCustomContent, gameIcon, listCustomContent, listModels, refreshCustomContent, removeCustomContent, type CustomContent } from "../api";
+import { addCustomContent, gameIcon, listContentSources, listCustomContent, listModels, refreshCustomContent, removeCustomContent, type CustomContent } from "../api";
 import { icon as svgIcon } from "../icons";
 import { openMenu, type MenuItem } from "../viewer/popMenu";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
@@ -31,7 +31,7 @@ const MAX_TILES = 360;
 export function createPropPanel(root: HTMLElement, host: PropHost) {
   root.innerHTML = `<div class="propBar">
   <input class="text propSearch" placeholder="Search props…" spellcheck="false" />
-  <select class="propScope" title="Only the game's prop folders, or every model there is (characters, weapons, cosmetics, effects…)"><option value="props">Props</option><option value="all">All models</option></select>
+  <select class="propScope" title="Only the game's prop folders, every model there is (characters, weapons, cosmetics, effects…), or every model of the game's custom folder (its addon folders and .vpk files)"><option value="props">Props</option><option value="all">All models</option><option value="custom">Custom folder</option></select>
   <button class="propGame" title="Which game's props to list, or which folder of loose files (an addon, a map's content)"></button>
   <button class="propRefresh" title="Look for newly downloaded or built props (Source Filmmaker's workshop, Garry's Mod's addons, tf/custom, your folders). This is also done when you come back to the window">↻</button>
   <button class="propFolderAdd" title="Add a folder of loose files with models and materials in it (an addon, a folder of props you made); its models are listed under its name. You can also drop the folder here">+ Folder</button>
@@ -62,8 +62,18 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   /** Every model listed, or only the prop folders'. */
   const scope = root.querySelector<HTMLSelectElement>(".propScope")!;
   let everything = false;
-  try { everything = localStorage.getItem("tf2workbench.propScope") === "all"; } catch { /* the default */ }
-  scope.value = everything ? "all" : "props";
+  /** Only the custom folder's (tf/custom: its addon folders and .vpk files), every model of them. */
+  let customOnly = false;
+  try { const saved = localStorage.getItem("tf2workbench.propScope"); everything = saved === "all" || saved === "custom"; customOnly = saved === "custom"; } catch { /* the default */ }
+  scope.value = customOnly ? "custom" : everything ? "all" : "props";
+  /** The names of the custom folder's sources (mounted under `custom:<name>`), and how many of them are switched off. */
+  let customNames = new Set<string>();
+  let customOff = 0;
+  /** The catalogue for the scope: the custom folder's models alone, or the game's and the mounted ones'. */
+  const catalogue = (list: Awaited<ReturnType<typeof listModels>>) => {
+    const found = parsePropPaths(list, everything);
+    return customOnly ? found.filter((e) => e.game.startsWith("custom:") && customNames.has(e.game.slice(7))) : found;
+  };
   const syncScope = () => { search.placeholder = everything ? "Search models…" : "Search props…"; };
   syncScope();
   /** The game's file list as it was read, for the catalogue to be made again when the scope changes. */
@@ -191,6 +201,8 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     status = "";
     const noun = everything ? "model" : "prop";
     count.textContent = said + (found.length > shown.length ? `Showing ${shown.length} of ${found.length}: narrow the search or open a folder for the rest` : `${found.length} ${noun}${found.length === 1 ? "" : "s"}`);
+    // (the custom folder's addons start off: say where they are switched on)
+    if (customOnly && customOff && !found.length) count.textContent = `The custom folder's ${customOff} addon${customOff === 1 ? " is" : "s are"} switched off: turn ${customOff === 1 ? "it" : "them"} on in Settings → Content sources`;
     if (picked && !found.includes(picked)) pick(null);
   }
 
@@ -350,12 +362,13 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   }
   add.onclick = () => { if (picked) host.add(picked.path); };
   scope.onchange = () => {
-    everything = scope.value === "all";
+    everything = scope.value !== "props";
+    customOnly = scope.value === "custom";
     try { localStorage.setItem("tf2workbench.propScope", scope.value); } catch { /* not remembered */ }
     syncScope();
     if (!loaded) return;
     const keep = folder;
-    all = parsePropPaths(files, everything);
+    all = catalogue(files);
     fillGames();
     entries = game === "*" ? all : all.filter((e) => gameMatches(e.game, game));
     // (the folder looked at stays, when it is still there)
@@ -367,13 +380,15 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   function load() {
     if (loaded) return;
     count.textContent = tries ? "Waiting for the game to be indexed…" : "Loading…";
-    void Promise.all([listModels(), listCustomContent().catch(() => [] as CustomContent[])]).then(([list, custom]) => {
+    void Promise.all([listModels(), listCustomContent().catch(() => [] as CustomContent[]), listContentSources().catch(() => [])]).then(([list, custom, sources]) => {
       mounts = new Map(custom.map((c) => [c.name, c]));
-      const found = parsePropPaths(list, everything);
-      if (!found.length) throw new Error("no props yet");
+      const ofCustom = sources.filter((s) => s.kind === "custom");
+      customNames = new Set(ofCustom.map((s) => s.name));
+      customOff = ofCustom.filter((s) => !s.enabled).length;
+      if (!parsePropPaths(list, everything).length) throw new Error("no props yet");
       loaded = true;
       files = list;
-      all = found;
+      all = catalogue(list);
       fillGames();
       chooseGame();
     }).catch(() => {
