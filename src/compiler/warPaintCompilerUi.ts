@@ -37,6 +37,11 @@ export interface WarPaintCompilerHost {
   /** Puts a war paint on the held weapon. */
   equip(kit: number): void;
   pickImage(): Promise<string | null>;
+  /**
+   * A small picture of a texture, as an image URL (null when it can't be read): one a paint paints with (`kit`'s own when it has one at
+   * that path, else the game's), a made war paint's own (its folder and file), or a picture just picked.
+   */
+  thumbnail(src: { kit: number; path: string } | { folder: string; file: string } | { picked: string }): Promise<string | null>;
   /** Compiles a made war paint into a zip (asking where); resolves with what was written, or null when not. */
   compile(folder: string, mode: "replace" | "new"): Promise<{ path: string; message: string } | null>;
   reveal?(path: string): void;
@@ -64,6 +69,23 @@ interface Draft {
 }
 
 export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
+  /** The pictures of the textures, by what they are of (read once each). */
+  const thumbs = new Map<string, Promise<string | null>>();
+  const thumbOf = (src: Parameters<WarPaintCompilerHost["thumbnail"]>[0]) => {
+    const key = JSON.stringify(src);
+    let p = thumbs.get(key);
+    if (!p) { p = host.thumbnail(src).catch(() => null); thumbs.set(key, p); }
+    return p;
+  };
+  /** A texture's picture in a box (a checkerboard behind what is see-through), filled in once it has been read. */
+  const thumb = (src: Parameters<WarPaintCompilerHost["thumbnail"]>[0], title: string) => {
+    const box = h("div", { className: "wpThumb", title });
+    void thumbOf(src).then((url) => {
+      if (url) box.append(h("img", { src: url, alt: "", draggable: false }));
+      else box.classList.add("missing");
+    });
+    return box;
+  };
   const element = h("div", { className: "cmpWarPaint" });
   let active = false;
   let paints: WorkshopPaint[] = [];
@@ -152,11 +174,17 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     for (const t of d.textures ?? []) {
       const picked = d.swaps.get(t.path);
       const shown = picked === undefined ? d.own[t.path]?.split("/").pop() ?? null : picked === null ? null : picked.split(/[\\/]/).pop()!;
+      // its picture: what the paint will use (the picture just picked, its own kept one, or the paint's), marked when it is not the paint's
+      const pending = picked !== undefined && (picked !== null || !!d.own[t.path]);
+      const src = picked ? { picked } : picked === undefined && d.own[t.path] && d.folder ? { folder: d.folder, file: d.own[t.path] } : { kit: d.base!, path: t.path };
+      const pic = thumb(src, shown ? `${shown} in place of ${t.path}` : t.path);
+      if (shown) pic.append(h("span", { className: "wpMark", textContent: pending ? "Swapped · not saved" : "Replaced", title: pending ? "Swapped: save to keep it" : "Its texture is your own" }));
+      else if (pending) pic.append(h("span", { className: "wpMark reverted", textContent: "Reverted · not saved" }));
       const swap = h("button", { textContent: "Swap…", title: "A picture of your own (.png, .jpg, .tga, .vtf) in its place" });
       swap.onclick = async () => { const f = await host.pickImage(); if (f) { d.swaps.set(t.path, f); render(); } };
       const revert = h("button", { textContent: "Revert", title: "Back to the paint's own", disabled: !shown });
       revert.onclick = () => { d.swaps.set(t.path, null); render(); };
-      rows.push(h("div", { className: "wpTex" + (shown ? " swapped" : "") },
+      rows.push(h("div", { className: "wpTex" + (shown ? " swapped" : "") }, pic,
         h("div", { className: "wpTexWhat" }, h("span", { className: "dim", textContent: ROLE[t.role] }), h("span", { className: "wpTexPath", textContent: t.path, title: t.path })),
         h("span", { className: "wpTexNow" + (shown ? "" : " dim"), textContent: shown ?? "the paint's own" }), swap, revert));
     }

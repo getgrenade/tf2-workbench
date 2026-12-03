@@ -1781,9 +1781,17 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpRowText { display: flex; flex-direction: column; min-width: 0; }
 .wpRowName, .wpTexPath, .wpTexNow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wpRowText .dim, .wpTexWhat .dim { font-size: var(--ui-fs-small); }
-.wpTex { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 90px) auto auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.wpTex { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(0, 90px) auto auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
 .wpTex.swapped { border-color: var(--ui-accent-line); }
 .wpTexWhat { display: flex; flex-direction: column; min-width: 0; }
+.wpThumb { position: relative; width: 64px; height: 64px; border-radius: var(--ui-radius); overflow: hidden; border: 1px solid var(--ui-line);
+  background: repeating-conic-gradient(#3a3a3e 0% 25%, #2a2a2e 0% 50%) 0 0 / 12px 12px; }
+.wpThumb img { width: 100%; height: 100%; object-fit: cover; display: block; image-rendering: auto; }
+.wpThumb.missing::after { content: "?"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
+.wpMark { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 3px; font-size: 9px; line-height: 1.3; text-align: center; color: #fff;
+  background: color-mix(in srgb, var(--accent, #e08a3c) 85%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wpMark.reverted { background: rgba(0, 0, 0, 0.7); }
+.wpTex.swapped .wpThumb { border-color: var(--ui-accent-line); box-shadow: 0 0 0 1px var(--ui-accent-line); }
 .wpButtons { display: flex; justify-content: flex-end; gap: 4px; }
 .wpButtons button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 /* the Weapons panel's Festivized switch, under the slot buttons */

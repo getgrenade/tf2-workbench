@@ -1923,6 +1923,28 @@ export function createViewTab(els: Els) {
     },
     compile: compileWarPaint,
     reveal: (path) => void revealFile(path),
+    thumbnail: async (src) => {
+      let img: { width: number; height: number; rgba: Uint8Array } | null = null;
+      const own = async (folder: string, file: string) => decodeReplacement(await readWarpaintFile(folder, file, /\.vtf$/i.test(file)), file);
+      if ("picked" in src) img = await decodeReplacement(await readTextureFile(src.picked), src.picked);
+      else if ("folder" in src) img = await own(src.folder, src.file);
+      else {
+        // (a paint of your own paints with its own texture there: that one; else the game's)
+        const mine = (await warPaintDefs()).textures?.get(src.kit);
+        const ref = mine?.get(src.path) ?? mine?.get(`*${src.path.split("/").pop()}`);
+        img = ref ? await own(ref.slice(0, ref.indexOf("/")), ref.slice(ref.indexOf("/") + 1)) : parseTextureFrames(await loadTextureFrames(src.path, 1))[0] ?? null;
+      }
+      if (!img || !img.width || !img.height) return null;
+      // (small: 128 across its longer side, for a 64 pixel box on any screen)
+      const scale = Math.min(1, 128 / Math.max(img.width, img.height));
+      const from = new OffscreenCanvas(img.width, img.height);
+      from.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.rgba.subarray(0, img.width * img.height * 4)), img.width, img.height), 0, 0);
+      const to = new OffscreenCanvas(Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale)));
+      const ctx = to.getContext("2d")!;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(from, 0, 0, to.width, to.height);
+      return URL.createObjectURL(await to.convertToBlob({ type: "image/png" }));
+    },
   }; }
   /** What the held weapon's skin is made from now (null: none to show). */
   function warPaintKey(e: Entity): string | null {
