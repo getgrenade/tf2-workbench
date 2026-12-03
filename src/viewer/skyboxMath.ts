@@ -1,7 +1,7 @@
 /**
  * Skyboxes of the game: `materials/skybox/<name>{ft,bk,lf,rt,up,dn}.vmt`, six pictures of the sky seen from inside a box around the camera
  * (the `sky` shader draws them at infinity, so they turn with the view and never move with it). The shader multiplies the texture by the
- * material colour (1) and puts the VMT's `$basetexturetransform` on the coordinates of each face; the textures of most skies are cut off
+ * material's `$color` (1 unless it says; see `tintPicture`) and puts the VMT's `$basetexturetransform` on the coordinates of each face; the textures of most skies are cut off
  * at the horizon and are stretched twice as tall by that transform, with the last row repeating below (a clamped texture).
  *
  * This file is the geometry: which direction each face is in, where a direction hits a face, and how the six faces become the
@@ -104,6 +104,23 @@ export function cubeFaceDirection(index: number, s: number, t: number): [number,
 
 /** A direction of the viewer (x side, y up, z forward) in Source's (x forward, y left, z up). */
 export const viewerToSource = (v: V3): [number, number, number] => [v[2], v[0], v[1]];
+
+/**
+ * A face's pixels (sRGB) times its material's `$color`, as the `sky` shader draws them (sky_dx9.cpp / sky_hdr_dx9.cpp: the texture read
+ * as linear, `color.rgb *= InputScale.rgb`, written as sRGB). A map can darken a sky this way: pd_snowville_event's own sky_stormfront_02
+ * is the lavender sky_stormfront_01 times [0.02 0.1 0.15], a night. Returns the pixels as they were when the colour is 1.
+ */
+export function tintPicture(rgba: Uint8Array | Uint8ClampedArray, color: readonly number[]): Uint8Array | Uint8ClampedArray {
+  if (color.length < 3 || (color[0] === 1 && color[1] === 1 && color[2] === 1)) return rgba;
+  const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+  const lut = [0, 1, 2].map((k) => Uint8Array.from({ length: 256 }, (_, i) => Math.round(255 * toSrgb(Math.min(1, toLinear(i / 255) * Math.max(0, color[k]))))));
+  const out = new Uint8ClampedArray(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    out[i] = lut[0][rgba[i]]; out[i + 1] = lut[1][rgba[i + 1]]; out[i + 2] = lut[2][rgba[i + 2]]; out[i + 3] = rgba[i + 3];
+  }
+  return out;
+}
 
 /** The colour of a picture at a point of its face (0..1), bilinear; the result is written to `out` as 0..255. */
 function sample(p: SkyPicture, u: number, v: number, out: number[]) {

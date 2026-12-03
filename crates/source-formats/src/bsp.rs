@@ -409,6 +409,13 @@ pub struct Map {
     pub vis_groups: Vec<Vec<u32>>,
 }
 
+impl Map {
+    /// Whether a point is in its 3D skybox: in the area its sky_camera is in (as its props, sprites and beams are marked `sky`).
+    pub fn in_skybox(&self, p: [f32; 3]) -> bool {
+        self.sky_camera.is_some_and(|c| self.light.area_at(c.origin).is_some_and(|a| self.light.area_at(p) == Some(a)))
+    }
+}
+
 /// What the light of a map is made of, to ask it where things stand: its BSP tree (which leaf a point is in), its brushes (whether a
 /// ray to the sun is blocked or reaches the sky) and the ambient light samples of its leaves.
 pub struct MapLight {
@@ -2658,7 +2665,7 @@ pub fn nearest_cubemap(cubemaps: &[[i32; 3]], at: [f32; 3]) -> Option<usize> {
 /// The parameters of a map material the viewer reads.
 const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$translucent", "$alphatest", "$alphatestreference", "$additive", "$nocull", "$color", "$color2", "$fogcolor", "$basetexturetransform",
-    "$basetexturetransform2", "$selfillum", "$alpha", "$vertexalpha", "$blendmodulatetexture", "$surfaceprop", "$ssbump", "$envmap",
+    "$basetexturetransform2", "$selfillum", "$alpha", "$vertexalpha", "$maskedblending", "$surfaceprop", "$ssbump", "$envmap",
     "$envmaptint", "$basealphaenvmapmask", "$normalmapalphaenvmapmask", "$envmapcontrast", "$envmapsaturation", "$fresnelreflection",
     "$bumptransform", "$nodiffusebumplighting", "$selfillumtint", "$detailscale", "$detailblendfactor", "$detailblendmode", "$decal",
     "$detailtexturetransform", "$phong", "$phongexponent", "$phongboost", "$phongfresnelranges", "$phongtint", "$basemapalphaphongmask",
@@ -2705,6 +2712,8 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         ("texture2", &["$texture2"][..]),
         ("bump", &["$bumpmap", "$normalmap"][..]),
         ("bump2", &["$bumpmap2"][..]),
+        // (WorldVertexTransition's: the range of its blend, in red and green)
+        ("blendmod", &["$blendmodulatetexture"][..]),
         ("envmask", &["$envmapmask"][..]),
         ("detail", &["$detail"][..]),
         ("exponent", &["$phongexponenttexture"][..]),

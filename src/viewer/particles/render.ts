@@ -108,9 +108,12 @@ export class ParticleDraw {
           float c = cos(appearance.y), s = sin(appearance.y);
           vec2 offset = mat2(c, s, -s, c) * position.xy * appearance.x;
           vec3 viewMotion = (modelViewMatrix * vec4(particleMotion.xyz, 0.)).xyz;
+          // (the sizes laid out in view space are in the system's units too: times the scale of what holds it, as the positions are; a
+          // map's 3D skybox is drawn that many times bigger, its particles with it, as the game's skybox view draws its whole scene)
+          float unit = length(modelViewMatrix[0].xyz);
           if (rendererType == 1.) {
             vec2 side = length(viewMotion.xy) > .00001 ? normalize(vec2(-viewMotion.y, viewMotion.x)) : vec2(1., 0.);
-            center.xy += side * position.x * appearance.x;
+            center.xy += side * position.x * appearance.x * unit;
             center.xyz -= viewMotion * (position.y * .5 + .5);
           }
           else if (orientation == 1.) {
@@ -126,7 +129,7 @@ export class ParticleDraw {
             // Source spritecard_vsxx.fxc rotates the rolled billboard about view Y.
             // Keep the depth displacement: yaw makes the flat card turn edge-on.
             float cy = cos(appearance.z), sy = sin(appearance.z);
-            center.xyz += vec3(offset.x * cy, offset.y, -offset.x * sy);
+            center.xyz += vec3(offset.x * cy, offset.y, -offset.x * sy) * unit;
           }
           gl_Position = projectionMatrix * center;
         }`,

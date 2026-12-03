@@ -12003,7 +12003,7 @@ export function createViewTab(els: Els) {
       v.mapParticles?.dispose();
       v.mapParticles = null;
       if (map.particles.length) {
-        const mp = new MapParticles(map.particleParent);
+        const mp = new MapParticles(map.particleParent, map.skyParticleParent);
         v.mapParticles = mp;
         void mp.load(map.particles, null).catch((err) => console.warn("map particles", err));
       }

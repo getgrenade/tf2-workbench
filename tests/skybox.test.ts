@@ -1,7 +1,7 @@
 // Run with: node --test "tests/*.test.ts"
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyTransform, buildCubeFace, cubeFaceDirection, parseTextureTransform, skyDirection, skyLookup, SKY_FACES, viewerToSource, type SkyFace, type SkyPicture } from "../src/viewer/skyboxMath.ts";
+import { applyTransform, buildCubeFace, cubeFaceDirection, parseTextureTransform, skyDirection, skyLookup, SKY_FACES, tintPicture, viewerToSource, type SkyFace, type SkyPicture } from "../src/viewer/skyboxMath.ts";
 
 const norm = (d: number[]) => { const l = Math.hypot(...d); return d.map((x) => x / l); };
 const close = (a: number[], b: number[]) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
@@ -56,4 +56,12 @@ test("a sky of one colour per face gives faces of those colours, and a clamped t
   const f2 = buildCubeFace(p2, 8, 4);
   const lowRow = f2[(7 * 8 + 4) * 4];
   assert.equal(lowRow, 200, "below the horizon the last row repeats");
+});
+
+test("a sky's $color multiplies its pixels in linear light, as the sky shader does", () => {
+  const px = new Uint8Array([200, 195, 220, 255, 0, 255, 128, 7]);
+  assert.equal(tintPicture(px, [1, 1, 1]), px, "a colour of 1 leaves them");
+  // (pd_snowville_event's night: the lavender sky_stormfront_01 times [0.02 0.1 0.15])
+  assert.deepEqual([...tintPicture(px, [0.02, 0.1, 0.15])], [28, 66, 92, 255, 0, 89, 50, 7]);
+  assert.deepEqual([...tintPicture(px, [0.5, 0.5, 0.5]).slice(4, 8)], [0, 188, 92, 7], "half the light, not half the value");
 });

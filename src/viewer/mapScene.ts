@@ -166,6 +166,7 @@ const vertexShader = /* glsl */ `
   #include <skinning_pars_vertex>
   // the base texture's uv and the second's, together (the GPU passes only so many values on)
   varying vec4 vUvs;
+  varying vec2 vBaseUv;
   varying vec2 vBumpUv;
   // the map's axes (z up), for the ambient cube and the cubemap
   varying vec3 vSrcNormal;
@@ -203,6 +204,7 @@ const vertexShader = /* glsl */ `
       srcPos = (uViewToSrc * modelMatrix * vec4(transformed, 1.0)).xyz;
     #endif
     vUvs = vec4((uTexTransform * vec3(uv, 1.0)).xy, (uTexTransform2 * vec3(uv, 1.0)).xy);
+    vBaseUv = uv;
     vBumpUv = (uBumpTransform * vec3(uv, 1.0)).xy;
     vSrcNormal = normalize(src * objectNormal);
     vSrcPos = srcPos;
@@ -252,6 +254,11 @@ const fragmentShader = /* glsl */ `
   // what it is without a base texture: white (the game's), black with an envmap, grey while loading or when its texture is missing
   uniform float uBlank;
   uniform bool uHasBase2;
+  // the second texture's blend made sharper by $blendmodulatetexture (green the middle of the blend, red its half width), at the base
+  // texture's coordinates untransformed; $maskedblending: its green is the blend (lightmappedgeneric_ps2_3_x.h FANCY_BLENDING)
+  uniform sampler2D tBlendMod;
+  uniform bool uHasBlendMod;
+  uniform bool uMaskedBlending;
   // UnlitTwoTexture: tBase2 is its second texture, multiplied in (not blended by the vertex alpha)
   uniform bool uTexture2;
   // $nofog: the fog leaves it alone
@@ -327,6 +334,7 @@ const fragmentShader = /* glsl */ `
   varying vec4 vUvs;
   #define vUv (vUvs.xy)
   #define vUv2 (vUvs.zw)
+  varying vec2 vBaseUv;
   varying vec2 vBumpUv;
   varying vec3 vSrcNormal;
   varying vec3 vSrcPos;
@@ -376,7 +384,17 @@ const fragmentShader = /* glsl */ `
     #endif
     float b = 0.0;
     #ifndef PROP
-      b = clamp(vBlend, 0.0, 1.0);
+      b = uMaskedBlending ? 0.5 : clamp(vBlend, 0.0, 1.0);
+      if (uHasBase2 && uHasBlendMod && !uSelfIllum) {
+        vec4 modt = texture2D(tBlendMod, vBaseUv);
+        if (uMaskedBlending) b = modt.g;
+        else {
+          // (HLSL's smoothstep, which an empty range turns into a step)
+          float lo = clamp(modt.g - modt.r, 0.0, 1.0), hi = clamp(modt.g + modt.r, 0.0, 1.0);
+          float t = clamp((b - lo) / max(hi - lo, 1e-6), 0.0, 1.0);
+          b = t * t * (3.0 - 2.0 * t);
+        }
+      }
     #endif
     vec4 albedo = uHasBase ? texture2D(tBase, vUv) : vec4(vec3(uBlank), 1.0);
     if (uTexture2) albedo *= texture2D(tBase2, vUv2);
@@ -699,9 +717,10 @@ export class MapScene {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private disposed = false;
   private readonly world = new THREE.Group();
-  /** The map's particle systems that play from the start, and the group in the map's units their particles go in. */
+  /** The map's particle systems that play from the start, and the groups their particles go in: the map's units, its 3D skybox's (none without one). */
   particles: MapParticleJson[] = [];
   get particleParent(): THREE.Object3D { return this.world; }
+  get skyParticleParent(): THREE.Object3D | null { return this.skyScale ? this.skybox : null; }
   /** Shared by every material: the exposure, the lightmap, the eye, the characters' shadow. */
   private readonly shared = {
     uExposure: { value: 1 },
@@ -1296,6 +1315,9 @@ export class MapScene {
         uHasBase: { value: false },
         uBlank: { value: 0.6 },
         uHasBase2: { value: false },
+        tBlendMod: { value: null },
+        uHasBlendMod: { value: false },
+        uMaskedBlending: { value: false },
         uTexture2: { value: false },
         uNoFog: { value: false },
         uHasBump: { value: false },
@@ -1425,6 +1447,7 @@ export class MapScene {
       if (t.slot === "base2") { u.tBase2.value = tex; u.uHasBase2.value = true; }
       if (t.slot === "bump") { u.tBump.value = tex; u.uHasBump.value = true; }
       if (t.slot === "bump2") { u.tBump2.value = tex; u.uHasBump2.value = true; }
+      if (t.slot === "blendmod") { u.tBlendMod.value = tex; u.uHasBlendMod.value = true; }
       if (t.slot === "envmask") { u.tEnvMask.value = tex; u.uEnvMask.value = 1; }
       if (t.slot === "exponent") { u.tExponent.value = tex; u.uHasExponent.value = true; }
       if (t.slot === "illum") { u.tIllum.value = tex; u.uHasIllum.value = true; }
@@ -1462,6 +1485,7 @@ export class MapScene {
       u.uHasBase.value = true;
     }
     u.uSsbump.value = flag("$ssbump");
+    u.uMaskedBlending.value = flag("$maskedblending");
     // Pyroland's look (pyro_vision), or none
     u.uPyro.value = json.shader.toLowerCase() === "pyro_vision" && !!u.tColorbar.value;
     if (u.uPyro.value) {
