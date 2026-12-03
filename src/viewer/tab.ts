@@ -1889,6 +1889,57 @@ export function createViewTab(els: Els) {
       void refreshWarPaint(e);
     })();
   }
+  /** The weapons war paints are made for, one of each (its stock item: the lowest numbered), with the classes that hold it. */
+  async function paintableWeapons(): Promise<{ id: number; key: string; name: string; classes: string[] }[]> {
+    const db = await loadItemDb();
+    const one = new Map<string, ItemInfo>();
+    for (const w of db.weapons) {
+      const key = warPaintWeaponOf(w);
+      if (!key) continue;
+      const was = one.get(key);
+      if (!was || w.id < was.id) one.set(key, w);
+    }
+    return [...one].map(([key, w]) => ({ id: w.id, key, name: w.displayName, classes: CLASSES.map(([, , c]) => c).filter((c) => itemUsableBy(w, c)) })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  /** Gives the selected character a weapon to hold: as its class when it can, else as the first class that can (switching class). */
+  async function holdForPreview(id: number) {
+    const e = selected;
+    if (!e || isBuildingCls(e.cls)) return;
+    const item = (await loadItemDb()).weapons.find((w) => w.id === id);
+    if (!item || e.held?.id === id) return;
+    if (itemUsableBy(item, gameClassOf(e.cls))) { weapons.load(item); weaponPicked(item, true); return; }
+    const next = CLASSES.find(([, , c]) => itemUsableBy(item, c));
+    if (!next) return;
+    // (the class picked takes it out: the weapon remembered for a class is what it holds when switched to)
+    heldById.set(item.id, item);
+    (e.heldByClass ??= new Map()).set(next[2], item.id);
+    e.autoHeld = false;
+    pick(next[1]);
+  }
+  /** The view before the compiler's War paint side took it into the character's eyes, to come back to. */
+  let warPaintViewReturn: { view: ReturnType<Viewer["viewState"]>; follow: { actor: Actor; mode: FollowMode } | null } | null = null;
+  /** The War paint side looks through the selected character's eyes (on), or the view goes back to what it was (off). */
+  function warPaintView(on: boolean) {
+    const v = viewer;
+    if (!v) return;
+    if (on) {
+      const e = selected;
+      if (!e || isBuildingCls(e.cls)) return;
+      if (!warPaintViewReturn) {
+        const before = v.following;
+        warPaintViewReturn = { view: v.viewState(), follow: before ? { actor: before.actor, mode: before.mode } : null };
+      }
+      if (v.following?.actor !== e.actor || v.following.mode !== "first") v.focusActor(e.actor, "first");
+      syncFollowChip();
+      return;
+    }
+    const back = warPaintViewReturn;
+    warPaintViewReturn = null;
+    if (!back) return;
+    if (back.follow && entities.some((x) => x.actor === back.follow!.actor)) v.focusActor(back.follow.actor, back.follow.mode);
+    else { v.stopFollowing(); v.glideBack(back.view); }
+    syncFollowChip();
+  }
   /** Puts a war paint on the selected character's held weapon (its wear and seed as they were). */
   function equipWarPaint(kit: number, look?: { wear: number; seed?: string }) {
     endWarPaintPreview();
@@ -2034,6 +2085,10 @@ export function createViewTab(els: Els) {
     compile: compileWarPaint,
     reveal: (path) => void revealFile(path),
     preview: previewWarPaint,
+    weapons: paintableWeapons,
+    previewOn: holdForPreview,
+    view: warPaintView,
+    kitWeapons: async (kit) => Object.keys((await warPaintDefs()).kits.get(kit)?.weapons ?? {}),
     team: () => (selected ? selected.team : null),
     setTeam: async (team) => { if (selected) await setTeam(selected, team); },
     thumbnail: async (src) => {
@@ -2655,6 +2710,8 @@ export function createViewTab(els: Els) {
     const names = taunt ? [taunt] : settings().autoWeaponAnimation ? weaponIdleSequences(weapon, cls) : null;
     anim.applyHeld(e.actor, e.anim, names, { r_arm: 0, r_hand_grip: 0, ...weapon.poseParams });
   }
+  /** What picking a weapon in the Weapons panel does (the held one changed by hand): also what the compiler's "Preview on" does. */
+  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => void = () => {};
   const weapons = createWeaponsUi(els.weapons, {
     gameClass: () => gameClassOf(selected?.cls ?? ""),
     inspect: (weapon) => void inspectItem(weapon, true),
@@ -2688,7 +2745,7 @@ export function createViewTab(els: Els) {
       e.wornWeapons = weapons.getWorn();
       void applyLoadout(e, e.applied);
     },
-    changed: (weapon, picked) => {
+    changed: (weaponPicked = (weapon, picked) => {
       const e = selected;
       if (!picked || !e) return; // class switches reapply the loadout through the cosmetics browser
       e.autoHeld = false; // a weapon picked (or put away) by hand: the stock stand-in of a sequence is over
@@ -2715,7 +2772,7 @@ export function createViewTab(els: Els) {
         // the taunt was put away (not swapped for a weapon, which plays its own idle): the animation from before it comes back
         if (wasTaunt && !weapon && before) void loaded.then(() => restoreAnimation(e, before));
       }
-    },
+    }),
   });
   /** The characters a cosmetic pick goes to: the selected ones (never a building: it wears nothing). */
   const cosmeticTargets = () => {

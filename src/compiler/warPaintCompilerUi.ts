@@ -39,6 +39,14 @@ export interface WarPaintCompilerHost {
   remove(folder: string): Promise<boolean>;
   /** Puts a war paint on the held weapon. */
   equip(kit: number, look?: { wear: number; seed?: string }): void;
+  /** The weapons war paints are made for (one item of each, with the classes that hold it). */
+  weapons(): Promise<{ id: number; key: string; name: string; classes: string[] }[]>;
+  /** Gives the selected character that weapon to hold (switching to a class that holds it when its own can't). */
+  previewOn(id: number): Promise<void>;
+  /** The weapons a paint is made for (their war paint keys). */
+  kitWeapons(kit: number): Promise<string[]>;
+  /** Looks through the selected character's eyes (on), or puts the view back as it was before (off). */
+  view(on: boolean): void;
   /** The selected character's team (0 RED, 1 BLU), and a switch of it: a paint with team textures shows the team's. */
   team(): number | null;
   setTeam(team: number): Promise<void>;
@@ -102,6 +110,9 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   const element = h("div", { className: "cmpWarPaint" });
   let active = false;
   let paints: WorkshopPaint[] = [];
+  let weaponList: { id: number; key: string; name: string; classes: string[] }[] = [];
+  /** The weapons the paint being made is made for (null: any). */
+  let draftWeapons: { base: number; keys: string[] } | null = null;
   let bases: { id: number; name: string; imported: boolean }[] = [];
   let basesFor = "";
   let draft: Draft | null = null;
@@ -135,6 +146,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   }
 
   async function reload() {
+    if (!weaponList.length) weaponList = await host.weapons().catch(() => []);
     paints = await host.list();
     // (the war paints were read again: the preview is shown anew)
     previewKey = "reload";
@@ -311,11 +323,32 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       compileable ? null : h("div", { className: "dim hint", textContent: "An imported war paint is used as it came; your textures are kept over its own. To compile one, make a new war paint from it." }));
   }
 
+  /** "Preview on": the weapon the character holds (switching to it, and to a class that holds it, when another is picked). */
+  function previewOnRow(): HTMLElement {
+    const weapon = host.weapon();
+    const d = draft;
+    if (d?.base !== null && d && draftWeapons?.base !== d.base) {
+      const base = d.base!;
+      draftWeapons = { base, keys: [] };
+      void host.kitWeapons(base).then((keys) => { if (draftWeapons?.base === base) { draftWeapons.keys = keys; render(); } });
+    }
+    const made = d?.base !== null && d && draftWeapons?.base === d.base && draftWeapons.keys.length ? new Set(draftWeapons.keys) : null;
+    const select = h("select", { title: "The weapon to see the war paint on: picking one takes it out (on a class that holds it, switching class when the character's own can't)" });
+    if (!weapon) select.append(h("option", { value: "", textContent: "Choose a weapon…", selected: true }));
+    for (const w of weaponList) {
+      const fits = !made || made.has(w.key);
+      select.append(h("option", { value: String(w.id), textContent: `${w.name}${w.classes.length === 1 ? ` (${w.classes[0][0].toUpperCase()}${w.classes[0].slice(1)})` : ""}${fits ? "" : " (not made for it)"}`, disabled: !fits, selected: weapon?.key === w.key }));
+    }
+    select.onchange = () => { if (select.value) void host.previewOn(Number(select.value)); };
+    return h("div", { className: "cmpRow" }, h("label", { textContent: "Preview on" }), select);
+  }
+
   function render() {
     if (!active) return;
     const weapon = host.weapon();
     const parts: (HTMLElement | null)[] = [
-      h("div", { className: "dim hint", textContent: weapon ? `Held weapon: ${weapon.name}` : "Hold a weapon that can be painted (pick one in the Weapons panel) to make, preview and equip war paints." }),
+      previewOnRow(),
+      weapon ? null : h("div", { className: "dim hint", textContent: "Pick a weapon to make, preview and equip war paints on." }),
       draft ? editorView(draft) : listView(),
       status ? h("div", { className: "cmpStatus" + (statusError ? " err" : ""), textContent: status }) : null,
       draft ? listView() : null,
@@ -326,10 +359,10 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
 
   return {
     element,
-    async show() { active = true; render(); await reload().catch((err) => say(String(err), true)); },
-    hide() { active = false; syncPreview(); },
+    async show() { active = true; host.view(true); render(); await reload().catch((err) => say(String(err), true)); },
+    hide() { active = false; syncPreview(); host.view(false); },
     /** The selected character or its weapon changed. */
-    refresh() { if (active) { basesFor = ""; if (draft) draft.textures = null; void reload().catch((err) => say(String(err), true)); } },
+    refresh() { if (active) { host.view(true); basesFor = ""; if (draft) draft.textures = null; void reload().catch((err) => say(String(err), true)); } },
     render,
   };
 }
