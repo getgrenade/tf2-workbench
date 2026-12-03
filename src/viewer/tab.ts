@@ -2022,7 +2022,10 @@ export function createViewTab(els: Els) {
       // (small: 128 across its longer side, for a 64 pixel box on any screen)
       const scale = Math.min(1, 128 / Math.max(img.width, img.height));
       const from = new OffscreenCanvas(img.width, img.height);
-      from.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.rgba.subarray(0, img.width * img.height * 4)), img.width, img.height), 0, 0);
+      // (its colour alone: a war paint texture's alpha is data for the compositor, a mask or a shine, not see-through)
+      const pixels = new Uint8ClampedArray(img.rgba.subarray(0, img.width * img.height * 4));
+      for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+      from.getContext("2d")!.putImageData(new ImageData(pixels, img.width, img.height), 0, 0);
       const to = new OffscreenCanvas(Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale)));
       const ctx = to.getContext("2d")!;
       ctx.imageSmoothingQuality = "high";
