@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildCustomPaints, changedDefinitions, customId, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
+import { buildCustomPaints, changedDefinitions, compiledTextures, customId, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
 import { decodeMessage, encodeMessage, headerDefindex, readBlocks, MESSAGE_OF } from "../src/viewer/paintKitProto";
 import { parseLocalization, parsePaintKits, resolvePaintKit } from "../src/viewer/warPaints";
 
@@ -112,4 +112,27 @@ test("a copy of a paint under its own name, with a texture swapped (TF2_TF_DIR)"
   assert.deepEqual(all.kits.get(id)!.weapons, s.kit.weapons);
   assert.equal(all.textures!.get(id)!.get(first.path), "wp-copy/tex/1.png");
   assert.equal(all.custom!.get(id)!.kind, "clone");
+});
+
+test("a compiled war paint's zip gives back its own textures: each swapped path, from where the zip has it", () => {
+  const info = { app: "tf2-workbench" as const, kind: "warpaint" as const, version: 1 as const, name: "Mine", base: 400, baseName: "Night Owl", mode: "new" as const,
+    textures: { "patterns/workshop/owl": "patterns/workbench/mine/owl", "patterns/gone": "patterns/workbench/mine/gone" } };
+  assert.deepEqual(compiledTextures(info, "pkg/mine/workbench_warpaint.json", ["pkg/mine/materials/patterns/workbench/mine/owl.vtf", "pkg/mine/readme.txt"]),
+    { "patterns/workshop/owl": "pkg/mine/materials/patterns/workbench/mine/owl.vtf" });
+});
+
+test("an imported paint edited: its name, and your textures over its own (TF2_TF_DIR)", (t) => {
+  if (!have()) return t.skip("no TF2_TF_DIR");
+  const { vpd, loc, blocks, defs } = load();
+  const s = stockPaint(blocks, defs);
+  const op = structuredClone(s.op); (op.header as { defindex: number }).defindex = 777001;
+  const def = structuredClone(s.def); (def.header as { defindex: number }).defindex = 777002; (def.operation_template as { defindex: number }).defindex = 777001;
+  const read = readImport([{ name: "a.json", text: JSON.stringify(op) }, { name: "b.json", text: JSON.stringify(def) }], blocks, loc);
+  const build = buildCustomPaints([{ folder: "wp-ed", file: { version: 1, name: "Renamed", rename: "Renamed", kind: "import", created: 0, names: read.names,
+    textures: { "patterns/a": "pkg/materials/patterns/a.vtf", "patterns/b": "pkg/materials/patterns/b.vtf" }, swaps: { "patterns/b": "tex/1.png" } }, defs: read.defs }], loc);
+  const all = parsePaintKits(vpd, loc, () => undefined, { blocks: build.blocks, names: build.names });
+  build.finish(all);
+  const [id] = [...all.custom!.keys()];
+  assert.equal(all.kits.get(id)!.name, "Renamed");
+  assert.deepEqual(Object.fromEntries(all.textures!.get(id)!), { "patterns/a": "wp-ed/pkg/materials/patterns/a.vtf", "patterns/b": "wp-ed/tex/1.png" });
 });

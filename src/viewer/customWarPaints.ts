@@ -24,6 +24,36 @@ export interface CustomPaintFile {
   textures: Record<string, string>;
   /** An import: the names of its paint kits, by their defindex in its files. */
   names?: Record<string, string>;
+  /** An import edited: textures of your own over its own (texture path → its file), and its name (one paint kit's) changed. */
+  swaps?: Record<string, string>;
+  rename?: string;
+}
+
+/**
+ * What the compiler writes into a compiled war paint's zip (`workbench_warpaint.json`), so that importing the zip again gives back the war
+ * paint as it was made, to edit: its name, what it was made from, and where each texture it swapped went in the zip.
+ */
+export interface CompiledPaintInfo {
+  app: "tf2-workbench";
+  kind: "warpaint";
+  version: 1;
+  name: string;
+  base: number;
+  baseName: string;
+  mode: "replace" | "new";
+  /** The texture path it swapped → its path in the zip's materials (without `materials/` or `.vtf`). */
+  textures: Record<string, string>;
+}
+
+/** A compiled war paint's own textures again, from its info and the files it came in (`pkg/...`): texture path → its file. */
+export function compiledTextures(info: CompiledPaintInfo, infoFile: string, files: string[]): Record<string, string> {
+  const root = infoFile.slice(0, infoFile.lastIndexOf("/") + 1);
+  const out: Record<string, string> = {};
+  for (const [path, at] of Object.entries(info.textures)) {
+    const file = `${root}materials/${at}.vtf`.toLowerCase();
+    if (files.includes(file)) out[path] = file;
+  }
+  return out;
 }
 
 /** A definition of an import, as `defs.json` keeps them. */
@@ -128,6 +158,8 @@ export function buildCustomPaints(paints: CustomPaint[], localization = new Map<
       if (id !== null && !own.has(`${d.kind}:${id}`)) own.set(`${d.kind}:${id}`, customId(p.folder, d.kind === "definition" ? id : `${d.kind}:${id}`, taken));
     }
     const kits: number[] = [];
+    // (an import of one paint kit takes the name it was given when edited)
+    const single = p.defs.filter((d) => d.kind === "definition").length === 1;
     for (const d of p.defs) {
       const id = defindexOf(d.value);
       if (id === null) continue;
@@ -143,7 +175,7 @@ export function buildCustomPaints(paints: CustomPaint[], localization = new Map<
         // (its name: as the import named it, else the game's for its token, its own in the file, the import's)
         const header = isObject(d.value.header) && typeof d.value.header.name === "string" ? d.value.header.name : "";
         const token = typeof d.value.loc_desctoken === "string" ? localization.get(d.value.loc_desctoken.replace(/^#/, "")) : undefined;
-        names.set(kit, p.file.names?.[String(id)] || token || header || p.file.name);
+        names.set(kit, (single && p.file.rename) || p.file.names?.[String(id)] || token || header || p.file.name);
       }
     }
     kitsOf.set(p.folder, kits);
@@ -154,7 +186,7 @@ export function buildCustomPaints(paints: CustomPaint[], localization = new Map<
     finish(defs) {
       defs.textures ??= new Map();
       defs.custom ??= new Map();
-      const where = (p: CustomPaint) => new Map(Object.entries(p.file.textures).map(([k, f]) => [k, `${p.folder}/${f}`]));
+      const where = (p: CustomPaint) => new Map(Object.entries({ ...p.file.textures, ...(p.file.swaps ?? {}) }).map(([k, f]) => [k, `${p.folder}/${f}`]));
       for (const p of paints) {
         if (p.file.kind === "import") {
           const textures = where(p);

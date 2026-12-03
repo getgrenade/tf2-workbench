@@ -60,6 +60,8 @@ const ROLE: Record<TextureRole, string> = { pattern: "Pattern", sticker: "Sticke
 /** What is being made or changed: a war paint of your own. */
 interface Draft {
   folder?: string;
+  /** An imported war paint being edited (its textures swapped over its own; it is not compiled), or one made here. */
+  kind: "import" | "clone";
   name: string;
   base: number | null;
   /** Its own textures so far (path → its file), and the pictures picked since it was last kept (path → a picture, null: the paint's own). */
@@ -117,8 +119,8 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   function startDraft(paint?: WorkshopPaint) {
     const weapon = host.weapon();
     draft = paint
-      ? { folder: paint.folder, name: paint.name, base: paint.base ?? null, own: { ...paint.textures }, swaps: new Map(), textures: null }
-      : { name: "", base: null, own: {}, swaps: new Map(), textures: null };
+      ? { folder: paint.folder, kind: paint.kind, name: paint.name, base: (paint.kind === "import" ? paint.kit : paint.base) ?? null, own: { ...paint.textures }, swaps: new Map(), textures: null }
+      : { kind: "clone", name: "", base: null, own: {}, swaps: new Map(), textures: null };
     lastBuilt = "";
     status = "";
     if (draft.base !== null && weapon) void host.textures(draft.base, weapon.key).then((t) => { if (draft) { draft.textures = t; render(); } });
@@ -131,8 +133,9 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       const sub = p.kind === "import" ? `Imported${p.count > 1 ? ` · ${p.count} war paints` : ""}` : `Made from ${p.baseName ?? "a paint that is gone"}`;
       const equip = h("button", { textContent: "Equip", title: weapon ? (p.fits ? `Paint the ${weapon.name} with it` : `Not made for the ${weapon.name}`) : "Hold a weapon that can be painted", disabled: !weapon || !p.fits || p.kit === null });
       equip.onclick = () => { if (p.kit !== null) { host.equip(p.kit); say(`${p.name} is on the ${weapon?.name ?? "weapon"}.`); } };
-      const edit = p.kind === "clone" ? h("button", { textContent: "Edit", title: "Change its name and textures, or compile it" }) : null;
-      if (edit) edit.onclick = () => startDraft(p);
+      const edit = h("button", { textContent: "Edit", title: p.kind === "clone" ? "Change its name and textures, or compile it" : "Change its name, and swap its textures for your own", disabled: p.kind === "import" && !p.fits });
+      if (p.kind === "import" && !p.fits) edit.title = weapon ? `Hold a weapon it is made for to edit it (not the ${weapon.name})` : "Hold a weapon it is made for to edit it";
+      edit.onclick = () => startDraft(p);
       const remove = h("button", { textContent: "Delete", title: "Forget it" });
       remove.onclick = () => void run(async () => { if (await host.remove(p.folder)) { if (draft?.folder === p.folder) draft = null; await reload(); say(`Deleted ${p.name}.`); } });
       return h("div", { className: "wpRow" + (draft?.folder === p.folder ? " on" : "") },
@@ -145,7 +148,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     newBtn.onclick = () => startDraft();
     return h("div", { className: "cmpSection" },
       h("div", { className: "cmpHead", textContent: "Your war paints" }),
-      h("div", { className: "dim hint", textContent: "They are at the top of the war paint list (Workshop) when you paint a weapon." }),
+      h("div", { className: "dim hint", textContent: "They are at the top of the war paint list (Workshop) when you paint a weapon. A zip compiled here can be imported again to edit it." }),
       rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet: import one, or make one." }),
       h("div", { className: "row2 wpButtons" }, importBtn, newBtn));
   }
@@ -160,7 +163,8 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     for (const b of bases) (b.imported ? imported : game).append(h("option", { value: String(b.id), textContent: b.name, selected: b.id === d.base }));
     if (imported.children.length) base.append(imported);
     base.append(game);
-    if (d.folder && d.base !== null && !bases.some((b) => b.id === d.base)) base.append(h("option", { value: String(d.base), textContent: paints.find((p) => p.folder === d.folder)?.baseName ?? "(not made for the held weapon)", selected: true }));
+    if (d.kind === "import") base.replaceChildren(h("option", { value: String(d.base ?? ""), textContent: "Imported: its own textures, with yours over them", selected: true }));
+    else if (d.folder && d.base !== null && !bases.some((b) => b.id === d.base)) base.append(h("option", { value: String(d.base), textContent: paints.find((p) => p.folder === d.folder)?.baseName ?? "(not made for the held weapon)", selected: true }));
     base.onchange = () => {
       d.base = base.value ? Number(base.value) : null;
       d.textures = null;
@@ -182,11 +186,11 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       else if (pending) pic.append(h("span", { className: "wpMark reverted", textContent: "Reverted · not saved" }));
       const swap = h("button", { textContent: "Swap…", title: "A picture of your own (.png, .jpg, .tga, .vtf) in its place" });
       swap.onclick = async () => { const f = await host.pickImage(); if (f) { d.swaps.set(t.path, f); render(); } };
-      const revert = h("button", { textContent: "Revert", title: "Back to the paint's own", disabled: !shown });
+      const revert = h("button", { textContent: "Revert", title: d.kind === "import" ? "Back to its own" : "Back to the paint's own", disabled: !shown });
       revert.onclick = () => { d.swaps.set(t.path, null); render(); };
       rows.push(h("div", { className: "wpTex" + (shown ? " swapped" : "") }, pic,
         h("div", { className: "wpTexWhat" }, h("span", { className: "dim", textContent: ROLE[t.role] }), h("span", { className: "wpTexPath", textContent: t.path, title: t.path })),
-        h("span", { className: "wpTexNow" + (shown ? "" : " dim"), textContent: shown ?? "the paint's own" }), swap, revert));
+        h("span", { className: "wpTexNow" + (shown ? "" : " dim"), textContent: shown ?? (d.kind === "import" ? "its own" : "the paint's own") }), swap, revert));
     }
     if (d.textures && !d.textures.length) rows.push(h("div", { className: "dim hint", textContent: "This paint uses no textures on the held weapon." }));
     const unsaved = !d.folder || d.swaps.size > 0 || d.name.trim() !== (paints.find((p) => p.folder === d.folder)?.name ?? "");
@@ -203,6 +207,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       say(`Saved ${d.name}${p?.fits ? ": it is on the held weapon" : ""}.`);
     });
     const close = h("button", { textContent: "Close", title: "Back to the list (what is not saved is lost)" });
+    const compileable = d.kind === "clone";
     close.onclick = () => { draft = null; status = ""; render(); };
     const baseImported = d.base !== null && bases.find((b) => b.id === d.base)?.imported;
     const mode = h("select", { title: "What the zip does in the game" });
@@ -222,14 +227,15 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     return h("div", { className: "cmpSection" },
       h("div", { className: "cmpHead", textContent: d.folder ? `Edit ${paints.find((p) => p.folder === d.folder)?.name ?? d.name}` : "New war paint" }),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Name" }), name),
-      h("div", { className: "cmpRow" }, h("label", { textContent: "Made from" }), base),
+      h("div", { className: "cmpRow" }, h("label", { textContent: d.kind === "import" ? "Paint" : "Made from" }), base),
       h("div", { className: "cmpHead", textContent: "Textures" }),
       h("div", { className: "wpTexList" }, ...rows),
       h("div", { className: "row2 wpButtons" }, close, saveBtn),
-      h("div", { className: "cmpHead", textContent: "Compile" }),
-      h("div", { className: "cmpRow" }, h("label", { textContent: "As" }), mode),
-      h("div", { className: "dim hint", textContent: modeHint }),
-      h("div", { className: "row2 wpButtons" }, reveal, compileBtn));
+      compileable ? h("div", { className: "cmpHead", textContent: "Compile" }) : null,
+      compileable ? h("div", { className: "cmpRow" }, h("label", { textContent: "As" }), mode) : null,
+      compileable ? h("div", { className: "dim hint", textContent: modeHint }) : null,
+      compileable ? h("div", { className: "row2 wpButtons" }, reveal, compileBtn) : null,
+      compileable ? null : h("div", { className: "dim hint", textContent: "An imported war paint is used as it came; your textures are kept over its own. To compile one, make a new war paint from it." }));
   }
 
   function render() {
