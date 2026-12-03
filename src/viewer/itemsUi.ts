@@ -1,4 +1,5 @@
 import { openMenu, type MenuItem } from "./popMenu";
+import { spinWhile } from "../loadingSpinner";
 import { editedItems, EDITED_TITLE } from "./editedItems";
 import { isRobotOnlyItem } from "./robotItems";
 import { loadItemDb, reloadItemDb } from "./itemCatalog";
@@ -228,7 +229,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
       const image = itemImageFor(e.item, e.style);
       if (image) {
         const icon = card.querySelector<HTMLElement>(".equipIcon")!;
-        void itemIcon(image).then((url) => {
+        void spinWhile(icon, itemIcon(image)).then((url) => {
           if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`;
         });
       }
@@ -553,7 +554,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
           iconObserver?.unobserve(tile);
           const image = tile.dataset.image;
           if (!image) continue;
-          void itemIcon(image).then((url) => {
+          void spinWhile(tile, itemIcon(image)).then((url) => {
             if (url && tile.isConnected) setTileImage(tile, url);
           });
         }

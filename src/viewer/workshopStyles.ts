@@ -4,6 +4,7 @@
  * and by links set by hand in the Styles panel of an item (remembered). An item that is a style of another leaves the catalog and is
  * one of that item's styles instead.
  */
+import { spinWhile } from "../loadingSpinner";
 import { itemIcon } from "./itemIcons";
 import type { ItemDb, ItemInfo, ItemStyleInfo } from "./payload";
 
@@ -136,7 +137,7 @@ export function openItemStyles(host: ItemStylesHost, name: string, at: { x: numb
   const mine = () => (links[key()] ??= []);
   const icon = (el: HTMLElement, item: ItemInfo) => {
     if (!item.image) return;
-    void itemIcon(item.image).then((url) => { if (url && el.isConnected) el.style.backgroundImage = `url(${url})`; });
+    void spinWhile(el, itemIcon(item.image)).then((url) => { if (url && el.isConnected) el.style.backgroundImage = `url(${url})`; });
   };
 
   function render() {

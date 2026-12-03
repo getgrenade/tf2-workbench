@@ -10,6 +10,7 @@ import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { acceptedPath } from "../filePaths";
 import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, parsePropPaths, propGames, SFM_LABEL, subfolders, type GameFamily, type PropEntry } from "./propList";
 import { propThumbnail } from "./propThumbs";
+import { spinWhile } from "../loadingSpinner";
 
 /** What a dragged tile carries: the model's path, for the view to read on drop. */
 export const PROP_DRAG_TYPE = "application/x-workbench-prop";
@@ -154,7 +155,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
         if (!s.isIntersecting || el.drawn || !el.entry) continue;
         el.drawn = true;
         const img = el.querySelector("img")!;
-        void propThumbnail(el.entry.path, () => el.isConnected && el.dataset.visible === "1").then((url) => {
+        void spinWhile(el, propThumbnail(el.entry.path, () => el.isConnected && el.dataset.visible === "1")).then((url) => {
           if (url) img.src = url; else if (el.isConnected) el.classList.add("noThumb");
           if (!url) el.drawn = false;
         });
