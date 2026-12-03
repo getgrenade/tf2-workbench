@@ -1112,10 +1112,17 @@ export class PlayController {
     const bridge = !moving && !this.noclip ? this.host.world?.() ?? null : null;
     const moved = !!bridge && this.worldStep(bridge, keys, run, dt);
     if (!bridge) { this.worldPlayer = null; this.host.actor.liveDuck = null; }
-    if (!moved && !moving && !this.noclip) stepMotion(m, keys, dt, run, 1,
-      // the Scout jumps a second time in the air
-      { airJumps: this.host.gameClass === "scout" ? 1 : 0 },
-    );
+    if (!moved && !moving && !this.noclip) {
+      stepMotion(m, keys, dt, run, 1,
+        // the Scout jumps a second time in the air
+        { airJumps: this.host.gameClass === "scout" ? 1 : 0 },
+      );
+      // (no map: the steps on the floor, timed the same way as on a map, by the frame's time instead of ticks)
+      this.stepOn(grounded(m), Math.hypot(m.vx, m.vz), m.crouching, run, dt * 1000, () => {
+        const feet = new THREE.Vector3(o.x + m.x, (this.floorY ?? 0) + m.h, o.z + m.z);
+        return { from: feet.clone().setY(feet.y + 8), to: feet.clone().setY(feet.y - 32) };
+      });
+    }
     this.jumpQueued = moved && this.jumpLeft;
     // the jump the movement made (the game's PLAYERANIMEVENT_JUMP), or the Scout's air dash (PLAYERANIMEVENT_DOUBLEJUMP)
     if (moved ? (this.worldPlayer?.p.airJumps ?? 0) > airDashes : !wasGround && m.airJumps < airJumpsLeft) this.jumpEvent = "double";
@@ -1178,20 +1185,22 @@ export class PlayController {
    * 100 ms more crouched; the feet take turns.
    */
   private stepSound(bridge: WorldBridge, p: WorldPlayer, maxSpeed: number) {
-    if (this.stepTime > 0) this.stepTime = Math.max(0, this.stepTime - TICK * 1000);
-    if (this.stepTime > 0 || !p.onGround) return;
-    const speed = Math.hypot(p.vel[0], p.vel[1]);
-    const velWalk = maxSpeed * (p.ducked ? 0.25 : 0.3), velRun = maxSpeed * (p.ducked ? 0.3 : 0.8);
+    this.stepOn(p.onGround, Math.hypot(p.vel[0], p.vel[1]), p.ducked, maxSpeed, TICK * 1000, () => {
+      const at = p.pos;
+      const from = bridge.fromMap([at[0], at[1], at[2] + 8]), to = bridge.fromMap([at[0], at[1], at[2] - 32]);
+      return { from: new THREE.Vector3(from.x, from.y, from.z), to: new THREE.Vector3(to.x, to.y, to.z) };
+    });
+  }
+  /** A footstep when it is time for one (see stepSound): `elapsed` ms since the last call, `where` the ray down to what the feet stand on. */
+  private stepOn(onGround: boolean, speed: number, ducked: boolean, maxSpeed: number, elapsed: number, where: () => { from: THREE.Vector3; to: THREE.Vector3 }) {
+    if (this.stepTime > 0) this.stepTime = Math.max(0, this.stepTime - elapsed);
+    if (this.stepTime > 0 || !onGround) return;
+    const velWalk = maxSpeed * (ducked ? 0.25 : 0.3), velRun = maxSpeed * (ducked ? 0.3 : 0.8);
     if (speed <= 0 || speed < velWalk) return;
     const walking = speed < velRun;
-    this.stepTime = (walking ? 400 : 300) + (p.ducked ? 100 : 0);
+    this.stepTime = (walking ? 400 : 300) + (ducked ? 100 : 0);
     this.stepRight = !this.stepRight;
-    const at = p.pos;
-    const from = bridge.fromMap([at[0], at[1], at[2] + 8]), to = bridge.fromMap([at[0], at[1], at[2] - 32]);
-    this.host.onFootstep?.({
-      right: this.stepRight, walking, ducked: p.ducked,
-      from: new THREE.Vector3(from.x, from.y, from.z), to: new THREE.Vector3(to.x, to.y, to.z),
-    });
+    this.host.onFootstep?.({ right: this.stepRight, walking, ducked, ...where() });
   }
 
   /**
