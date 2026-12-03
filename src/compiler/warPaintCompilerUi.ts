@@ -32,7 +32,9 @@ export interface WarPaintCompilerHost {
   /** Imports war paints from files (asking which); resolves with what came in, to say. */
   importFiles(): Promise<string | null>;
   /** Keeps a made war paint (new when it has no folder): its name, the paint it is made from, its swaps (a picture's path, null: back to the paint's own). */
-  save(draft: { folder?: string; name: string; base: number; swaps: Map<string, string | null> }): Promise<{ folder: string; kit: number | null }>;
+  save(draft: { folder?: string; name: string; base: number; own: Record<string, string>; swaps: Map<string, string | null> }): Promise<{ folder: string; kit: number | null }>;
+  /** Where swaps go when the paint it is made from changes: old texture path → new one (see carrySwaps). */
+  carry(from: { path: string; role: TextureRole }[], to: { path: string; role: TextureRole }[], swapped: string[]): Map<string, string>;
   remove(folder: string): Promise<boolean>;
   /** Puts a war paint on the held weapon. */
   equip(kit: number): void;
@@ -177,7 +179,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const weapon = host.weapon();
     const name = h("input", { className: "text", type: "text", value: d.name, placeholder: "its name", spellcheck: false, maxLength: 60 });
     name.oninput = () => { d.name = name.value; syncSave(); };
-    const base = h("select", { disabled: !!d.folder, title: d.folder ? "What it is made from stays: make a new war paint to start from another" : "The paint whose look it has (its patterns, stickers and how they are laid out)" });
+    const base = h("select", { disabled: d.kind === "import", title: "The paint whose look it has (its patterns, stickers and how they are laid out). Choosing another keeps your textures: each goes to the new paint's texture of the same kind (its first pattern to the other's first pattern)" });
     base.append(h("option", { value: "", textContent: weapon ? "Choose a paint…" : "Hold a weapon that can be painted" }));
     const game = h("optgroup", { label: "Team Fortress 2" }), imported = h("optgroup", { label: "Workshop" });
     for (const b of bases) (b.imported ? imported : game).append(h("option", { value: String(b.id), textContent: b.name, selected: b.id === d.base }));
@@ -186,12 +188,30 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     if (d.kind === "import") base.replaceChildren(h("option", { value: String(d.base ?? ""), textContent: "Imported: its own textures, with yours over them", selected: true }));
     else if (d.folder && d.base !== null && !bases.some((b) => b.id === d.base)) base.append(h("option", { value: String(d.base), textContent: paints.find((p) => p.folder === d.folder)?.baseName ?? "(not made for the held weapon)", selected: true }));
     base.onchange = () => {
+      const before = d.textures ?? [];
       d.base = base.value ? Number(base.value) : null;
-      d.textures = null;
-      d.swaps.clear();
       if (!d.name.trim() && d.base !== null) d.name = `${bases.find((b) => b.id === d.base)?.name ?? "War paint"} (mine)`;
+      if (d.base === null || !weapon) { d.textures = null; render(); return; }
+      const next = d.base;
+      void host.textures(next, weapon.key).then((t) => {
+        if (draft !== d || d.base !== next) return;
+        // your textures go with you: each to the new paint's texture of the same kind
+        const swapped = [...new Set([...Object.keys(d.own).filter((p) => d.swaps.get(p) !== null), ...[...d.swaps].filter(([, v]) => v !== null).map(([k]) => k)])];
+        const moved = host.carry(before, t, swapped);
+        const own: Record<string, string> = {};
+        for (const [p, f] of Object.entries(d.own)) { const to = moved.get(p); if (to && d.swaps.get(p) !== null) own[to] = f; }
+        const swaps = new Map<string, string | null>();
+        for (const [p, v] of d.swaps) { const to = moved.get(p); if (v !== null && to) swaps.set(to, v); }
+        const lost = swapped.length - moved.size;
+        d.own = own;
+        d.swaps = swaps;
+        d.textures = t;
+        status = lost > 0 ? `${lost} of your textures had nowhere to go: the new paint has fewer of that kind.` : "";
+        statusError = false;
+        render();
+      });
+      d.textures = null;
       render();
-      if (d.base !== null && weapon) void host.textures(d.base, weapon.key).then((t) => { if (draft === d) { d.textures = t; render(); } });
     };
     const rows: HTMLElement[] = [];
     if (d.base !== null && !d.textures) rows.push(h("div", { className: "dim hint", textContent: weapon ? "Reading its textures…" : "Hold a weapon it is made for to see its textures." }));
@@ -213,12 +233,13 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
         h("span", { className: "wpTexNow" + (shown ? "" : " dim"), textContent: shown ?? (d.kind === "import" ? "its own" : "the paint's own") }), swap, revert));
     }
     if (d.textures && !d.textures.length) rows.push(h("div", { className: "dim hint", textContent: "This paint uses no textures on the held weapon." }));
-    const unsaved = !d.folder || d.swaps.size > 0 || d.name.trim() !== (paints.find((p) => p.folder === d.folder)?.name ?? "");
+    const saved = paints.find((p) => p.folder === d.folder);
+    const unsaved = !d.folder || d.swaps.size > 0 || d.name.trim() !== (saved?.name ?? "") || (d.kind === "clone" && d.base !== (saved?.base ?? null)) || JSON.stringify(d.own) !== JSON.stringify(saved?.textures ?? {});
     const saveBtn = h("button", { className: "primary", textContent: d.folder ? "Save" : "Add to your war paints", disabled: busy });
     const syncSave = () => { saveBtn.disabled = busy || !d.name.trim() || d.base === null; };
     syncSave();
     saveBtn.onclick = () => void run(async () => {
-      const kept = await host.save({ folder: d.folder, name: d.name.trim(), base: d.base!, swaps: d.swaps });
+      const kept = await host.save({ folder: d.folder, name: d.name.trim(), base: d.base!, own: d.own, swaps: d.swaps });
       d.folder = kept.folder;
       await reload();
       const p = paints.find((x) => x.folder === kept.folder);

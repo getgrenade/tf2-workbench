@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildCustomPaints, changedDefinitions, compiledTextures, customId, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
+import { buildCustomPaints, carrySwaps, changedDefinitions, compiledTextures, customId, paintOwnTextures, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
 import { decodeMessage, encodeMessage, headerDefindex, readBlocks, MESSAGE_OF } from "../src/viewer/paintKitProto";
 import { parseLocalization, parsePaintKits, resolvePaintKit } from "../src/viewer/warPaints";
 
@@ -135,4 +135,21 @@ test("an imported paint edited: its name, and your textures over its own (TF2_TF
   const [id] = [...all.custom!.keys()];
   assert.equal(all.kits.get(id)!.name, "Renamed");
   assert.deepEqual(Object.fromEntries(all.textures!.get(id)!), { "patterns/a": "wp-ed/pkg/materials/patterns/a.vtf", "patterns/b": "wp-ed/tex/1.png" });
+});
+
+test("a paint's own textures leave out the weapon's and the wear's every paint has (TF2_TF_DIR)", (t) => {
+  if (!have()) return t.skip("no TF2_TF_DIR");
+  const { defs } = load();
+  const owl = [...defs.kits.values()].find((k) => /Night Owl/.test(k.name) && k.weapons.rocketlauncher)!;
+  const own = paintOwnTextures(defs, owl.id, "rocketlauncher").map((x) => x.path);
+  assert.ok(own.includes("patterns/camo/geometric"));
+  assert.ok(own.includes("patterns/solid_charcoal"));
+  for (const p of own) assert.ok(!p.startsWith("models/") && !/paint_(scratches|dirt|blood)|blank_white/.test(p), p);
+});
+
+test("swaps carry over to another paint: the same texture stays, others go to the same kind at the same place", () => {
+  const from = [{ path: "patterns/solid_a", role: "pattern" as const }, { path: "patterns/camo/x", role: "pattern" as const }, { path: "patterns/camo/y", role: "pattern" as const }, { path: "patterns/stickers/s", role: "sticker" as const }];
+  const to = [{ path: "patterns/solid_b", role: "pattern" as const }, { path: "patterns/flowers/z", role: "pattern" as const }, { path: "patterns/stickers/s", role: "sticker" as const }];
+  const moved = carrySwaps(from, to, ["patterns/camo/x", "patterns/camo/y", "patterns/solid_a", "patterns/stickers/s"]);
+  assert.deepEqual(Object.fromEntries(moved), { "patterns/stickers/s": "patterns/stickers/s", "patterns/camo/x": "patterns/flowers/z", "patterns/solid_a": "patterns/solid_b" });
 });

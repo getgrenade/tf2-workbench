@@ -32,7 +32,7 @@ import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
-import { buildCustomPaints, compiledTextures, packageTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
+import { buildCustomPaints, carrySwaps, compiledTextures, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
 import { readBlocks } from "./paintKitProto";
 import { addPaintCopy, addPaintName, packReadme, slugOf, writeBlocks } from "./warPaintPack";
 import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
@@ -1880,12 +1880,13 @@ export function createViewTab(els: Els) {
     void warPaintUi.refresh();
   }
   /** Keeps a war paint made from another (new when it has no folder): its name, what it is made from, and the pictures swapped in. */
-  async function saveWarPaint(draft: { folder?: string; name: string; base: number; swaps: Map<string, string | null> }): Promise<{ folder: string; kit: number | null }> {
+  async function saveWarPaint(draft: { folder?: string; name: string; base: number; own?: Record<string, string>; swaps: Map<string, string | null> }): Promise<{ folder: string; kit: number | null }> {
     const folder = draft.folder ?? newPaintFolder();
     const before = draft.folder ? (await loadCustomPaints()).find((p) => p.folder === draft.folder)?.file : undefined;
     // (an import keeps its own textures; yours go over them, and reverting one brings its own back)
     const imported = before?.kind === "import";
-    const textures = { ...((imported ? before.swaps : before?.textures) ?? {}) };
+    // (its own textures as the compiler has them now: moved to another paint's textures when what it is made from changed)
+    const textures = { ...(draft.own ?? (imported ? before.swaps : before?.textures) ?? {}) };
     let n = Date.now();
     for (const [path, file] of draft.swaps) {
       if (file === null) { delete textures[path]; continue; }
@@ -1896,7 +1897,7 @@ export function createViewTab(els: Els) {
       textures[path] = name;
     }
     if (imported) await writeJson(folder, "paint.json", { ...before, name: draft.name, rename: draft.name, swaps: textures } satisfies CustomPaintFile);
-    else await writeJson(folder, "paint.json", { version: 1, name: draft.name, kind: "clone", created: before?.created ?? Date.now(), base: before?.base ?? draft.base, textures } satisfies CustomPaintFile);
+    else await writeJson(folder, "paint.json", { version: 1, name: draft.name, kind: "clone", created: before?.created ?? Date.now(), base: draft.base, textures } satisfies CustomPaintFile);
     await customPaintsChanged();
     return { folder, kit: [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0] ?? null };
   }
@@ -1985,7 +1986,8 @@ export function createViewTab(els: Els) {
       const all = await warPaintDefs();
       return [...all.kits.values()].filter((k) => k.weapons[weapon] && k.id !== PREVIEW_KIT && all.custom?.get(k.id)?.kind !== "clone").map((k) => ({ id: k.id, name: k.name, imported: all.custom?.has(k.id) ?? false })).sort((a, b) => a.name.localeCompare(b.name));
     },
-    textures: async (kit, weapon) => paintTextures(await warPaintDefs(), kit, weapon),
+    textures: async (kit, weapon) => paintOwnTextures(await warPaintDefs(), kit, weapon),
+    carry: carrySwaps,
     importFiles: importWarPaints,
     save: saveWarPaint,
     remove: async (folder) => {

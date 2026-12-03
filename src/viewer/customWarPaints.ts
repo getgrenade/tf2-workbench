@@ -243,6 +243,61 @@ export function paintTextures(defs: PaintKitDefs, kit: number, weapon: string): 
   return [...found].map(([path, role]) => ({ path, role }));
 }
 
+/** The textures nearly every paint of a weapon paints with (its wear's scratches, dirt and blood), by the definitions and the weapon. */
+const commonCache = new WeakMap<PaintKitDefs, Map<string, Set<string>>>();
+function commonTextures(defs: PaintKitDefs, weapon: string): Set<string> {
+  let byWeapon = commonCache.get(defs);
+  if (!byWeapon) commonCache.set(defs, (byWeapon = new Map()));
+  let out = byWeapon.get(weapon);
+  if (out) return out;
+  const count = new Map<string, number>();
+  let n = 0;
+  for (const k of defs.kits.values()) {
+    if (!k.weapons[weapon] || defs.custom?.has(k.id) || k.id >= 3e9) continue;
+    n++;
+    for (const t of paintTextures(defs, k.id, weapon)) count.set(t.path, (count.get(t.path) ?? 0) + 1);
+  }
+  out = new Set([...count].filter(([, c]) => n >= 4 && c >= n * 0.9).map(([p]) => p));
+  byWeapon.set(weapon, out);
+  return out;
+}
+
+/**
+ * The textures that are a paint's own on a weapon: the ones a war paint of yours can swap. Not the weapon's (its ambient occlusion, its
+ * albedo, its wear blend and the masks of its parts, all under `models/`), nor those of the wear that every paint has (the scratches, the
+ * dirt, the blood).
+ */
+export function paintOwnTextures(defs: PaintKitDefs, kit: number, weapon: string): { path: string; role: TextureRole }[] {
+  const common = commonTextures(defs, weapon);
+  return paintTextures(defs, kit, weapon).filter((t) => t.role !== "mask" && !t.path.startsWith("models/") && !common.has(t.path));
+}
+
+/** What kind of texture of a paint one is, to match it with the same kind of another paint's: its colour swatches apart from its patterns. */
+function slotOf(t: { path: string; role: TextureRole }): string {
+  return t.role === "pattern" ? (/(^|\/)solid_/.test(t.path) ? "colour" : "pattern") : t.role;
+}
+
+/**
+ * Where swaps go when a war paint is made from another paint instead: a texture the new paint has too stays; any other goes to the new
+ * paint's texture of the same kind at the same place among them (its first pattern to the other's first pattern, and so on).
+ */
+export function carrySwaps(from: { path: string; role: TextureRole }[], to: { path: string; role: TextureRole }[], swapped: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const p of swapped) if (to.some((t) => t.path === p)) { out.set(p, p); taken.add(p); }
+  for (const p of swapped) {
+    if (out.has(p)) continue;
+    const old = from.find((t) => t.path === p);
+    if (!old) continue;
+    const slot = slotOf(old);
+    const index = from.filter((t) => slotOf(t) === slot).indexOf(old);
+    const choices = to.filter((t) => slotOf(t) === slot && !taken.has(t.path));
+    const target = choices[Math.min(index, choices.length - 1)];
+    if (target) { out.set(p, target.path); taken.add(target.path); }
+  }
+  return out;
+}
+
 /**
  * The definitions of an import's files: its JSON files (each a definition) and its `proto_defs.vpd`s (what of each differs from the game's
  * `stock` one), with names for its paint kits (`localization`: its own tf_proto_obj_defs file, then the game's).
