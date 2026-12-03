@@ -411,11 +411,11 @@ export const deleteLightSetup = (name: string) => invoke<void>("delete_light_set
 export const openLightSetupsFolder = () => invoke<string>("open_light_setups_folder");
 
 /**
- * Poses evaluated live (play mode): each request is [sequence, cycle, layers, arm base], the layers being [sequence, cycle, weight]
- * triples of additive sequences played over it, and the arm base a sequence (or -1) whose pose the left arm is taken from; `params` are
- * the encoded pose parameters. Returns, per request, the local bone positions (bones * 3 floats) then rotations (bones * 4 floats).
+ * Poses evaluated live (play mode): each request is [sequence, cycle, layers], the layers being [sequence, cycle, weight] triples of
+ * sequences accumulated over it in order (those being faded out of, then the gestures); `params` are the encoded pose parameters.
+ * Returns, per request, the local bone positions (bones * 3 floats) then rotations (bones * 4 floats).
  */
-export type PoseRequest = [number, number, [number, number, number][], number];
+export type PoseRequest = [number, number, [number, number, number][]];
 export const evalPoses = (path: string, requests: PoseRequest[], params: number[]) =>
   invoke<ArrayBuffer>("eval_poses", { path, requests, params });
 

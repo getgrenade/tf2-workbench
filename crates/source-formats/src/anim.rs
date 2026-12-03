@@ -774,31 +774,6 @@ impl AnimSet {
         self.groups[0].bones.iter().map(|b| b.parent).collect()
     }
 
-    /// Gives the left arm of `pose` (everything below the collar bone) the orientation it has in `from`, in model space, keeping its own
-    /// shoulder: a gesture's arm animation is authored over the standing pose, so a crouching character takes the arm's world pose
-    /// from a standing one and the arm points where it does when standing instead of following the crouched shoulder down.
-    pub fn copy_left_arm(&self, pose: &mut Pose, from: &Pose) {
-        let names = self.bone_names();
-        let parents = self.bone_parents();
-        let Some(root) = names.iter().position(|n| n.eq_ignore_ascii_case("bip_collar_L")) else {
-            return;
-        };
-        let target = world_transforms(&parents, from).1;
-        let mut world = world_transforms(&parents, pose).1;
-        for i in 0..parents.len() {
-            let mut p = i as i32;
-            while p >= 0 && p as usize != root {
-                p = parents[p as usize];
-            }
-            if p < 0 || i == root {
-                continue;
-            }
-            let parent = parents[i] as usize;
-            pose.quat[i] = q_mul(q_conj(world[parent]), target[i]);
-            world[i] = target[i];
-        }
-    }
-
     /// Model-space positions of every bone for a local pose.
     pub fn world_positions(&self, pose: &Pose) -> Vec<[f32; 3]> {
         world_transforms(&self.bone_parents(), pose).0

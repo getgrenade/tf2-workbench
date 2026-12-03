@@ -144,7 +144,7 @@ import { createBackdropPicker } from "./backdropPicker";
 import { colourBackdrop } from "./backdropPresets";
 import { loadBackdropPictures, type Backdrop } from "./promo";
 import { DEFAULT_AO, parseAo, type AoState } from "./aoMath";
-import { binding, displayBinding, hotkeyMatches, redoMatches } from "../hotkeys";
+import { binding, displayBinding, hotkeyMatches, redoMatches, type HotkeyId } from "../hotkeys";
 import { buildPsd } from "./layerExport";
 import { PART_LABEL, PART_SUFFIX, parseLightsFile, parsePostFile, partFilter, partPath, type ScenePart } from "./sceneParts";
 import { LOOK_KINDS, defaultLook, parseLook, type LookKind, type LookStates } from "./look";
@@ -5399,7 +5399,7 @@ export function createViewTab(els: Els) {
       renderEntities();
     },
     lookThrough: (id) => lookThroughCamera(id),
-    // the follow label: follows the character (the way the last one was followed) or lets go; the hotkey (C) switches the way
+    // the follow label: follows the character (the way the last one was followed) or lets go; the follow hotkey switches the way
     cycleFollow: (id) => {
       const e = entities.find((x) => x.id === id);
       if (!e || !viewer) return;
@@ -6303,11 +6303,16 @@ export function createViewTab(els: Els) {
   }
 
   PLAY_DAMAGE_ACTIONS.slice(2).forEach(addDamageAction);
-  // (and the keys with no button: the weapons, inspect, taunt, noclip, the view, the class)
+  const hotkeyTags: { kbd: HTMLElement; id: HotkeyId }[] = [];
+  // (and the keys with no button: the weapons, the voice menus, inspect, taunt, noclip, the view, the class)
   for (const k of PLAY_KEYS) {
     const tag = document.createElement("span");
     tag.className = "playKey";
-    tag.innerHTML = `<kbd>${k.key}</kbd>`;
+    const kbd = document.createElement("kbd");
+    kbd.textContent = k.key;
+    // (a rebindable hotkey shows its binding: see syncHud)
+    if (k.hotkey) hotkeyTags.push({ kbd, id: k.hotkey });
+    tag.appendChild(kbd);
     tag.append(k.label);
     actionBar.appendChild(tag);
   }
@@ -6994,8 +6999,9 @@ export function createViewTab(els: Els) {
     hudGame.classList.toggle("on", gaming);
     hudGame.title = gaming
       ? "Leave play mode (Esc)"
-      : "Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, C follow camera static / behind, 1 ragdoll, 2 explode, 3-6 gestures, 8 reset damage, 9 damage on/off, mouse wheel or Q switch weapons, E calls for a medic, Z / X (and C once the follow camera has another key) open the voice menus";
+      : `Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, ${displayBinding(binding("view.followMode"))} follow camera static / behind / first person, ${displayBinding(binding("view.stopFollow"))} stops following, 1-4, mouse wheel or Q switch weapons, K kill, J explode, L reset damage, 9 damage on/off, G taunts, F inspects, V noclip, F1-F9 change class, E calls for a medic, Z / X / C open the voice menus`;
     hudGame.disabled = !actor || posing || !actor.playback.clip;
+    for (const t of hotkeyTags) { const text = displayBinding(binding(t.id)); if (t.kbd.textContent !== text) t.kbd.textContent = text; }
   }
   hudFly.onclick = () => {
     if (!viewer || play?.active) return;
@@ -7053,7 +7059,7 @@ export function createViewTab(els: Els) {
     viewer.focusActor(selected.actor);
     ev.preventDefault();
   });
-  // C: the followed character's camera: static, third person, first person (following no one: the selected character, static)
+  // T: the followed character's camera: static, third person, first person (following no one: the selected character, static)
   window.addEventListener("keydown", ev => {
     const target = ev.target as HTMLElement | null;
     // (in play mode the play button keeps the focus: it does not stop the key)
@@ -7068,7 +7074,7 @@ export function createViewTab(els: Els) {
     else return;
     ev.preventDefault();
   });
-  // Alt + C (play mode only): lets go of the character the camera follows
+  // Alt + T (play mode only): lets go of the character the camera follows
   window.addEventListener("keydown", ev => {
     if (!hotkeyMatches("view.stopFollow", ev) || ev.repeat || !play?.active || !viewer?.following) return;
     viewer.stopFollowing();
@@ -8033,6 +8039,9 @@ export function createViewTab(els: Els) {
     close.textContent = "0. Cancel";
     close.style.opacity = "0.7";
     el.append(close);
+    // (at the left of the 3D view, halfway down, as the game's)
+    const view = viewer?.renderer.domElement.getBoundingClientRect();
+    if (view) { el.style.left = `${view.left + 24}px`; el.style.top = `${view.top + view.height / 2}px`; }
     el.hidden = false;
   }
   /** A class's death sounds, by class. */

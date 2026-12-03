@@ -87,11 +87,11 @@ test("the torso twists first, then the feet turn under it", async () => {
   assert.ok(Math.abs(m.feetYaw - m.yaw) < 1e-6, "moving points the feet where the player looks");
 });
 
-test("attacks, reloads and gestures are found by weapon set and stance", async () => {
+test("attacks and reloads are found by weapon set and stance", async () => {
   const { findAction } = await import("../src/viewer/playLogic.ts");
   const names = new Map([
     ["attackstand_primary", 1], ["attackcrouch_primary", 2], ["reloadstand_primary", 3], ["reloadstand_primary_loop", 4], ["reloadstand_primary_end", 5],
-    ["reloadairwalk_primary", 6], ["gesture_primary_go", 7], ["gesture_melee_help", 8], ["attackstand_melee", 9],
+    ["reloadairwalk_primary", 6], ["attackstand_melee", 9],
   ]);
   assert.deepEqual(findAction(names, "attack", ["primary"], false, false), [1]);
   assert.deepEqual(findAction(names, "attack", ["primary"], true, false), [2]);
@@ -99,9 +99,6 @@ test("attacks, reloads and gestures are found by weapon set and stance", async (
   assert.deepEqual(findAction(names, "reload", ["primary"], false, false), [3, 4, 5], "start, loop and end");
   assert.deepEqual(findAction(names, "reload", ["primary"], false, true), [6]);
   assert.deepEqual(findAction(names, "reload", ["primary"], true, false), [3, 4, 5], "no crouch reload: the standing one");
-  assert.deepEqual(findAction(names, "go", ["primary"], false, false), [7]);
-  assert.deepEqual(findAction(names, "help", ["primary"], false, false), [8], "any weapon set will do");
-  assert.deepEqual(findAction(names, "cheer", ["primary"], false, false), []);
 });
 
 test("melee attacks recognize class naming forms and never fall back to gunfire", async () => {

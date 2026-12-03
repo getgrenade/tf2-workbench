@@ -1580,11 +1580,10 @@ pub fn open_light_setups_folder(app: tauri::AppHandle) -> Result<String, String>
     Ok(dir.to_string_lossy().into_owned())
 }
 
-/// Evaluates poses live (for play mode): each request is `[sequence, cycle, layers, arm base]`, the layers being `[sequence, cycle, weight]`
-/// triples of additive sequences played over the first (the landing, an attack, a gesture); with an `arm base` sequence (or -1) the left arm comes from the same layers played over that
-/// sequence instead (the standing pose, for gestures made while crouching); the reply is, per request, the local bone positions (`bones * 3` f32)
-/// followed by the rotations (`bones * 4` f32, x y z w), all little endian. `params` are the encoded (0..1) pose parameters.
-/// (The feet stay planted under the aim by the sequences' own IK locks.)
+/// Evaluates poses live (for play mode): each request is `[sequence, cycle, layers]`, the layers being `[sequence, cycle, weight]` triples
+/// accumulated over the first in order (the sequences being faded out of, then the gestures: an attack, the landing), the IK solved once
+/// all are on; the reply is, per request, the local bone positions (`bones * 3` f32) followed by the rotations (`bones * 4` f32, x y z w),
+/// all little endian. `params` are the encoded (0..1) pose parameters.
 #[tauri::command]
 pub async fn eval_poses(
     state: State<'_, AppState>,

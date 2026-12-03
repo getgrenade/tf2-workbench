@@ -42,9 +42,8 @@ pub fn bake_sequence(state: &AppState, path: &str, sequence: usize, params: &[f3
     Ok(payload::encode_clip(&clip))
 }
 
-/// One request of [`eval_poses`]: sequence, cycle, the layers over it (sequence, cycle, weight) and the sequence the left arm is taken
-/// from (or -1).
-pub type PoseRequest = (i64, f32, Vec<(i64, f32, f32)>, i64);
+/// One request of [`eval_poses`]: sequence, cycle and the layers accumulated over it (sequence, cycle, weight).
+pub type PoseRequest = (i64, f32, Vec<(i64, f32, f32)>);
 
 /// Poses evaluated live (play mode): the reply is, per request, the local bone positions (`bones * 3` f32) followed by the rotations
 /// (`bones * 4` f32, x y z w), all little endian. `params` are the encoded (0..1) pose parameters.
@@ -52,18 +51,14 @@ pub fn eval_poses(state: &AppState, path: &str, requests: Vec<PoseRequest>, para
     let set = state.anim_set(path)?;
     let nb = set.num_bones();
     let mut out: Vec<u8> = Vec::with_capacity(requests.len() * nb * 7 * 4);
-    for (seq, cycle, layers, arm_base) in requests {
+    for (seq, cycle, layers) in requests {
         if seq < 0 || seq as usize >= set.num_sequences() {
             return Err(format!("sequence {seq} out of range ({})", set.num_sequences()));
         }
         let seq = seq as usize;
         let layers: Vec<(usize, f32, f32)> =
             layers.into_iter().filter(|(s, _, _)| *s >= 0 && (*s as usize) < set.num_sequences()).map(|(s, c, w)| (s as usize, c, w)).collect();
-        let mut pose = set.evaluate_layered(seq, cycle, &layers, params);
-        if arm_base >= 0 && (arm_base as usize) < set.num_sequences() {
-            let standing = set.evaluate_layered(arm_base as usize, 0.0, &layers, params);
-            set.copy_left_arm(&mut pose, &standing);
-        }
+        let pose = set.evaluate_layered(seq, cycle, &layers, params);
         for p in &pose.pos {
             for v in p {
                 out.extend_from_slice(&v.to_le_bytes());
