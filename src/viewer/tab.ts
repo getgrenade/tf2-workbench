@@ -2034,6 +2034,8 @@ export function createViewTab(els: Els) {
     compile: compileWarPaint,
     reveal: (path) => void revealFile(path),
     preview: previewWarPaint,
+    team: () => (selected ? selected.team : null),
+    setTeam: async (team) => { if (selected) await setTeam(selected, team); },
     thumbnail: async (src) => {
       let img: { width: number; height: number; rgba: Uint8Array } | null = null;
       const own = async (folder: string, file: string) => decodeReplacement(await readWarpaintFile(folder, file, /\.vtf$/i.test(file)), file);

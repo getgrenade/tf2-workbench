@@ -39,6 +39,9 @@ export interface WarPaintCompilerHost {
   remove(folder: string): Promise<boolean>;
   /** Puts a war paint on the held weapon. */
   equip(kit: number, look?: { wear: number; seed?: string }): void;
+  /** The selected character's team (0 RED, 1 BLU), and a switch of it: a paint with team textures shows the team's. */
+  team(): number | null;
+  setTeam(team: number): Promise<void>;
   pickImage(): Promise<string | null>;
   /**
    * A small picture of a texture, as an image URL (null when it can't be read): one a paint paints with (`kit`'s own when it has one at
@@ -266,9 +269,17 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     seedBox.onchange = () => { const digits = seedBox.value.replace(/\D/g, ""); seed = digits || undefined; render(); };
     const roll = h("button", { textContent: "Random", title: "A random seed", disabled: !live });
     roll.onclick = () => { seed = randomSeed(); render(); };
+    // the team: the character's, which the paint shows (its BLU textures, for a paint that has them)
+    const team = host.team();
+    const teamBtn = (value: number, text: string) => {
+      const b = h("button", { textContent: text, className: "wpTeam" + (team === value ? " on" : "") + (value ? " blu" : " red"), title: `Put the character on ${text}`, disabled: team === null });
+      b.onclick = () => { if (team !== value) void host.setTeam(value).then(() => render()); };
+      return b;
+    };
+    const teams = h("div", { className: "wpTeams", role: "group" }, teamBtn(0, "RED"), teamBtn(1, "BLU"));
     const previewRow = h("div", { className: "wpPreviewRow" },
       h("label", { className: "cmpCheck", title: weapon ? `Paint the ${weapon.name} with it as you change it (saved or not)` : "Hold a weapon it is made for" }, liveBox, " Show on the held weapon"),
-      h("div", { className: "wpPreviewControls" }, wearSel, seedBox, roll));
+      h("div", { className: "wpPreviewControls" }, teams, wearSel, seedBox, roll));
     close.onclick = () => { draft = null; status = ""; render(); };
     const baseImported = d.base !== null && bases.find((b) => b.id === d.base)?.imported;
     const mode = h("select", { title: "What the zip does in the game" });

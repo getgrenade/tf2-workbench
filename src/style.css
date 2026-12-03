@@ -1796,6 +1796,12 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpPreviewRow select { min-width: 0; }
 .wpPreviewRow { flex-wrap: wrap; }
 .wpPreviewControls { display: flex; gap: 4px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+.wpTeams { display: flex; }
+.wpTeam { padding: 0 8px; }
+.wpTeams .wpTeam:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.wpTeams .wpTeam:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
+.wpTeam.on.red { background: color-mix(in srgb, #b8383b 55%, transparent); border-color: #b8383b; color: #fff; }
+.wpTeam.on.blu { background: color-mix(in srgb, #5885a2 55%, transparent); border-color: #5885a2; color: #fff; }
 .wpPreviewControls .wpSeed { width: 150px; min-width: 0; font-variant-numeric: tabular-nums; }
 .wpButtons { display: flex; justify-content: flex-end; gap: 4px; }
 .wpButtons button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
