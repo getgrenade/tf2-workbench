@@ -29,6 +29,7 @@ export const HOTKEYS = [
   { id: "view.followMode", label: "Follow: static / third / first person", group: "Selection and view", hint: "Third person in play mode only.", default: "KeyC", kind: "key" },
   { id: "view.stopFollow", label: "Stop following (play mode)", group: "Selection and view", hint: "", default: "Alt+KeyC", kind: "key" },
   { id: "view.focusAll", label: "Frame everything", group: "Selection and view", hint: "", default: "KeyA", kind: "key" },
+  { id: "view.fly", label: "Fly mode", group: "Selection and view", hint: "The same key (or Esc) leaves it.", default: "KeyZ", kind: "key" },
   { id: "view.fullscreen", label: "Hide the panels", group: "Selection and view", hint: "", default: "Tab", kind: "key" },
   { id: "play.toggle", label: "Play / pause", group: "Selection and view", hint: "", default: "Space", kind: "key" },
   { id: "play.toggleAll", label: "Play / pause everyone", group: "Selection and view", hint: "", default: "Ctrl+Space", kind: "key" },

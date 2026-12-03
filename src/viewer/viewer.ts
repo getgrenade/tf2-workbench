@@ -4769,7 +4769,7 @@ void main() {
 
   /**
    * Flies the camera as the game's noclip does: W / A / S / D along where it looks and across, Q / E straight down and up, the mouse
-   * aims (the pointer is locked to the view), Shift faster, Ctrl slower, the wheel sets the speed; Esc (or the pointer let go) ends it,
+   * aims (the pointer is locked to the view), Shift faster, Ctrl slower, the wheel sets the speed; Esc, the fly key (or the pointer let go) ends it,
    * the view then orbits about a point ahead of the camera. `onExit` is called when it ends.
    */
   startFly(onExit?: () => void): boolean {
@@ -4795,7 +4795,7 @@ void main() {
       // the flight takes every key: no tool, gizmo or hotkey acts while flying
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      if (ev.type === "keydown" && ev.code === "Escape") { this.stopFly(); return; }
+      if (ev.type === "keydown" && (ev.code === "Escape" || (!ev.repeat && hotkeyMatches("view.fly", ev)))) { this.stopFly(); return; }
       if (ev.type === "keydown") keys.add(ev.code); else keys.delete(ev.code);
     };
     const onWheel = (ev: WheelEvent) => {

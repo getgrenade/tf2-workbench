@@ -25,6 +25,8 @@ export interface MapSettings {
   exposure: number;
   /** The map's own fog, none, or `customFog`. */
   fog: "map" | "off" | "custom";
+  /** The map's own: which of its fog controllers, by name (null: the one the game starts with). */
+  fogController: string | null;
   customFog: { color: string; start: number; end: number; max: number } | null;
   /** The doors: opened by the triggers the characters stand in, or held open or closed. */
   doors: "auto" | "open" | "closed";
@@ -35,13 +37,16 @@ export interface MapSettings {
   pyrolandForce: boolean;
 }
 
-export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", customFog: null, doors: "auto", pyroland: false, pyrolandForce: false };
+export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", fogController: null, customFog: null, doors: "auto", pyroland: false, pyrolandForce: false };
 
 /** What the panel shows of the map in the scene (null: none). */
 export interface MapPanelInfo {
   name: string;
   /** Its own fog (null: none). */
   fog: MapFog | null;
+  /** Its fog controllers (their names; "" for one without) and which one the game starts with. */
+  fogControllers: string[];
+  fogStart: number | null;
   hasDoors: boolean;
   spawns: MapSpawn[];
   /** Whether the game makes Pyroland of this map (cfg/mtp.cfg). */
@@ -225,6 +230,28 @@ export function createMapPanel(host: {
     if (v === "custom" && !s.customFog) s.customFog = customFogOf(host.info()?.fog ?? null);
     s.fog = v;
   });
+  // the map's own: which of its fog controllers (maps switch the players between them by where they are: indoors, outdoors ...)
+  const controllerSelect = make("select");
+  controllerSelect.title = "Which of the map's fogs: maps switch the players between them by where they are (indoors, outdoors, an underworld ...). The game starts with the first";
+  controllerSelect.onchange = () => change((s) => (s.fogController = controllerSelect.value || null), true);
+  const controllerRow = row("Fog of", "Which of the map's fog controllers", controllerSelect);
+  let controllerKey = "";
+  updaters.push(() => {
+    const info = host.info();
+    const names = info?.fogControllers ?? [];
+    const key = names.join("|") + "|" + info?.fogStart;
+    if (key !== controllerKey) {
+      controllerKey = key;
+      const label = (n: string, i: number) => n || `Fog ${i + 1}`;
+      const start = info?.fogStart ?? null;
+      controllerSelect.replaceChildren(
+        new Option(start !== null ? `Game start (${label(names[start], start)})` : "Game start", ""),
+        ...names.map((n, i) => new Option(label(n, i), n || `#${i}`)),
+      );
+    }
+    controllerSelect.value = host.get().fogController ?? "";
+    if (controllerSelect.selectedIndex < 0) controllerSelect.value = "";
+  });
   const fogOf = (s: MapSettings) => s.customFog ?? customFogOf(host.info()?.fog ?? null);
   const fogColour = make("input");
   fogColour.type = "color";
@@ -278,7 +305,7 @@ export function createMapPanel(host: {
     head,
     ...lightRows, exposureRow, brightnessRow,
     make("div", "mapGap"),
-    fogMode, ...fogRows, doorsRow,
+    fogMode, controllerRow, ...fogRows, doorsRow,
     make("div", "mapGap"),
     pyroRow, pyroNoteRow, forceRow,
     spawnGap, spawnRow, spawnButtonsRow,
@@ -298,6 +325,7 @@ export function createMapPanel(host: {
     exposureRow.hidden = s.world !== "baked";
     brightnessRow.hidden = s.world !== "unlit";
     for (const r of fogRows) r.hidden = s.fog !== "custom";
+    controllerRow.hidden = s.fog !== "map" || info.fogControllers.length < 2;
     doorsRow.hidden = !info.hasDoors;
     // (an unsupported map: a note, and the choice to force it)
     pyroNoteRow.hidden = forceRow.hidden = info.pyrolandSupported || !s.pyroland;
@@ -338,6 +366,7 @@ export function parseMapSettings(raw: unknown): Partial<MapSettings> | undefined
   if (exposure !== undefined) out.exposure = exposure;
   const fog = one(r.fog, ["map", "off", "custom"] as const);
   if (fog) out.fog = fog;
+  if (typeof r.fogController === "string" && r.fogController) out.fogController = r.fogController.slice(0, 200);
   const f = r.customFog as Record<string, unknown> | null | undefined;
   if (f && typeof f === "object" && typeof f.color === "string" && /^#[0-9a-f]{6}$/i.test(f.color)) {
     const start = num(f.start, 0, 1e6), end = num(f.end, 0, 1e6), max = num(f.max, 0, 1);

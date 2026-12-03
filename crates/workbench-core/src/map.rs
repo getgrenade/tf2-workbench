@@ -159,6 +159,15 @@ fn map_particles(ents: &[std::collections::HashMap<String, String>]) -> Vec<Valu
     out
 }
 
+/// A fog for the viewer. The game makes the fogs of its official maps (Valve's and the community ones it ships) radial whatever the
+/// map says (CFogSystem::LevelInitPostEntity and CSkyCamera::Activate, `IsOfficialMap`).
+fn fog_json(f: &source_formats::bsp::EntityFog, official: bool) -> Value {
+    json!({
+        "color": f.color, "start": f.start, "end": f.end, "max": f.max, "radial": f.radial || official,
+        "blend": f.blend.map(|(color2, dir)| json!({ "color": color2, "dir": dir })),
+    })
+}
+
 fn push_f32(blob: &mut Vec<u8>, v: &[f32]) -> usize {
     let at = blob.len();
     for x in v {
@@ -192,6 +201,8 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         Some(source_formats::phy::triangles(&phy)).filter(|t| !t.is_empty())
     };
     let map = source_formats::bsp::read_with(&bytes, &illum, &collision).map_err(|e| e.to_string())?;
+    // (the game's own maps, in its maps folder, stand for its official ones: their fogs are radial, see fog_json)
+    let official = !name.contains('/');
     let mut blob = Vec::new();
     let meshes: Vec<_> = map
         .meshes
@@ -208,7 +219,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
             for i in &m.indices {
                 blob.extend_from_slice(&i.to_le_bytes());
             }
-            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin })
+            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "texSize": m.tex_size })
         })
         .collect();
     let lightmap = blob.len();
@@ -244,13 +255,15 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "shadow": map.shadow.map(|s| json!({ "dir": s.dir, "color": s.color, "distance": s.distance })),
         "exposureMax": map.exposure_max,
         "sky": map.sky,
-        "fog": map.fog.map(|(color, start, end, max)| json!({ "color": color, "start": start, "end": end, "max": max })),
+        "fog": map.fog.map(|f| fog_json(&f, official)),
+        "fogControllers": map.fog_controllers.iter().map(|(name, f)| json!({ "name": name, "fog": f.map(|f| fog_json(&f, official)) })).collect::<Vec<_>>(),
+        "fogStart": map.fog_start,
         "doors": map.doors.iter().map(|d| json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>(), "center": d.center, "cycle": d.cycle, "closedAt": d.closed_at, "idle": d.idle, "sounds": d.sounds.as_ref().map(|s| json!({ "moving": s.moving, "arrived": s.arrived, "movingClosed": s.moving_closed, "arrivedClosed": s.arrived_closed, "loop": s.looping })) })).collect::<Vec<_>>(),
         "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close })).collect::<Vec<_>>(),
         "spins": map.spins.iter().map(|s| json!({ "origin": s.origin, "axis": s.axis, "speed": s.speed })).collect::<Vec<_>>(),
         "sprites": map.sprites.iter().map(|s| json!({ "origin": s.origin, "material": s.material, "scale": s.scale, "color": s.color, "alpha": s.alpha, "mode": s.mode, "fx": s.fx, "proxy": s.proxy, "sky": s.sky, "spin": s.spin })).collect::<Vec<_>>(),
         "beams": map.beams.iter().map(|b| json!({ "origin": b.origin, "dir": b.dir, "width": b.width, "length": b.length, "color": b.color, "sky": b.sky, "spin": b.spin })).collect::<Vec<_>>(),
-        "skyCamera": map.sky_camera.map(|c| json!({ "origin": c.origin, "scale": c.scale, "fog": c.fog.map(|(color, start, end, max)| json!({ "color": color, "start": start, "end": end, "max": max })) })),
+        "skyCamera": map.sky_camera.map(|c| json!({ "origin": c.origin, "scale": c.scale, "fog": c.fog.map(|f| fog_json(&f, official)) })),
         "bounds": map.bounds,
     }))
     .map_err(|e| e.to_string())?;
@@ -321,7 +334,7 @@ pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: 
         textures.push(json!({ "slot": slot, "width": b.width, "height": b.height, "format": format, "levels": levels }));
     }
     let proxies: Vec<_> = m.proxies.iter().map(|p| json!({ "name": p.name, "params": p.params })).collect();
-    let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies })).map_err(|e| e.to_string())?;
+    let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies, "mapping": m.mapping })).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(8 + header.len() + blob.len());
     out.extend_from_slice(&(header.len() as u32).to_le_bytes());
     out.extend_from_slice(&header);

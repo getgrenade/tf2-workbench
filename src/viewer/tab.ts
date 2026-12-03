@@ -4853,7 +4853,7 @@ export function createViewTab(els: Els) {
         editHistory.push({ label: "Map settings", undo: () => setMapSettings(before), redo: () => setMapSettings(after) });
       }
     },
-    info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns, pyrolandSupported: pyrolandSupported(worldMap.name) } : null),
+    info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, fogControllers: worldMap.fogControllers.map((c) => c.name), fogStart: worldMap.fogStart, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns, pyrolandSupported: pyrolandSupported(worldMap.name) } : null),
     viewSpawn: (n) => viewSpawn(n),
     moveToSpawn: (n) => moveToSpawn(n),
     canMove: () => entities.some((e) => multi.has(e.id)),
@@ -4894,7 +4894,9 @@ export function createViewTab(els: Els) {
       v?.setSkyExposure(map.skyExposure);
       const f = s.customFog;
       const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255) as [number, number, number];
-      map.setFogOverride(s.fog === "map" ? undefined : s.fog === "off" || !f ? null : { color: rgb(f.color), start: f.start, end: Math.max(f.end, f.start + 1), max: f.max });
+      // (the map's own: the fog controller picked, by its name or "#<number>" for one without)
+      const picked = s.fogController === null ? -1 : map.fogControllers.findIndex((c, i) => (c.name || `#${i}`) === s.fogController);
+      map.setFogOverride(s.fog === "map" ? undefined : s.fog === "off" || !f ? null : { color: rgb(f.color), start: f.start, end: Math.max(f.end, f.start + 1), max: f.max }, picked >= 0 ? picked : undefined);
       map.setDoorMode(s.doors);
     }
     // Pyroland: on a map the game supports, or forced on another
@@ -6950,7 +6952,10 @@ export function createViewTab(els: Els) {
     const flying = !!viewer?.flying;
     hudFly.classList.toggle("on", flying);
     hudFly.disabled = gaming;
-    hudFly.title = flying ? "Leave fly mode (Esc)" : "Fly mode: fly the camera like noclip in the game. WASD moves, the mouse aims, Q / E down / up, Shift faster, Ctrl slower, the wheel sets the speed, Esc exits";
+    const flyKey = displayBinding(binding("view.fly"));
+    hudFly.title = flying ? `Leave fly mode (Esc${flyKey ? ` or ${flyKey}` : ""})` : `Fly mode${flyKey ? ` (${flyKey})` : ""}: fly the camera like noclip in the game. WASD moves, the mouse aims, Q / E down / up, Shift faster, Ctrl slower, the wheel sets the speed, Esc${flyKey ? ` or ${flyKey}` : ""} exits`;
+    const flyKbd = flyHint.querySelector("kbd");
+    if (flyKbd) flyKbd.textContent = flyKey ? `Esc / ${flyKey}` : "Esc";
     flyHint.hidden = !flying;
     if (state === hudState) return;
     hudState = state;
@@ -7043,6 +7048,14 @@ export function createViewTab(els: Els) {
     if (!hotkeyMatches("view.stopFollow", ev) || ev.repeat || !play?.active || !viewer?.following) return;
     viewer.stopFollowing();
     ev.preventDefault();
+  });
+  // Z: fly mode (the flight itself takes the key to leave it)
+  window.addEventListener("keydown", ev => {
+    const target = ev.target as HTMLElement | null;
+    if (!hotkeyMatches("view.fly", ev) || ev.repeat || ev.defaultPrevented || target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    if (document.getElementById("view")?.hidden || play?.active || viewer?.flying || hudFly.disabled) return;
+    ev.preventDefault();
+    hudFly.click();
   });
   // A: the camera back on all the characters (when the pointer is over the view)
   window.addEventListener("keydown", ev => {

@@ -95,8 +95,13 @@ pub struct MapMesh {
     /// xyz per vertex, in the map's units and axes (Z up).
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
-    /// The texture coordinates, in texels divided by the texture's size (the size the map gives it).
+    /// The texture coordinates, in texels divided by the texture's size (the size the map gives it, `tex_size`).
     pub uvs: Vec<f32>,
+    /// The size the map gives a brush face's texture (its texdata): what `uvs` were divided by. It is the size of the material's preview
+    /// image when the map was compiled (its %tooltexture, or 128 without one: utilmatlib GetMaterialDimensions), while the game maps the
+    /// texture by its material's own (IMaterial::GetMappingWidth): the renderer scales the uvs by the two. None: uvs of their own (the
+    /// overlays', the sky's).
+    pub tex_size: Option<[f32; 2]>,
     /// Where in the lightmap atlas the vertex is (0..1); (-1, -1) for a face without a lightmap (fullbright).
     pub lightmap_uvs: Vec<f32>,
     /// How much of a blend material's second texture shows (a displacement's painted alpha, 0..1); 0 elsewhere.
@@ -225,19 +230,54 @@ pub struct MapTrigger {
 pub struct SkyCamera {
     pub origin: [f32; 3],
     pub scale: f32,
-    /// Its fog (`fogenable`): colour (0..1, gamma), where it starts and ends (in the map's units, seen from the eye) and how thick it gets.
-    pub fog: Option<([f32; 3], f32, f32, f32)>,
+    /// Its fog (`fogenable`), in the skybox's own units.
+    pub fog: Option<EntityFog>,
 }
 
-/// The fog an entity sets (`env_fog_controller`, `sky_camera`), when it turns it on: colour (0..1, gamma), start, end, most thickness.
-fn entity_fog(e: &HashMap<String, String>) -> Option<([f32; 3], f32, f32, f32)> {
+/// The fog an entity sets (`env_fog_controller`, `sky_camera`) when it turns it on.
+#[derive(Clone, Copy, Debug)]
+pub struct EntityFog {
+    /// Colour (0..1, gamma).
+    pub color: [f32; 3],
+    /// With `fogblend`: the second colour and the direction (Source axes) the first one is seen in; the game blends them by where the eye
+    /// looks (viewrender.cpp GetFogColor: `0.5 * dot(forward, dir) + 0.5` of the first). None: the first colour alone.
+    pub blend: Option<([f32; 3], [f32; 3])>,
+    /// `fogradial`: by the distance from the eye rather than the depth.
+    pub radial: bool,
+    pub start: f32,
+    pub end: f32,
+    /// How thick it gets at most.
+    pub max: f32,
+}
+
+/// The fog of an entity (`env_fog_controller`, `sky_camera`), when it turns it on.
+fn entity_fog(e: &HashMap<String, String>, angles: [f32; 3]) -> Option<EntityFog> {
     if !e.get("fogenable").is_some_and(|v| v.trim() == "1") {
         return None;
     }
     let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
-    let c: Vec<f32> = e.get("fogcolor").map(|c| c.split_whitespace().filter_map(|v| v.parse().ok()).collect()).unwrap_or_default();
-    let color = if c.len() >= 3 { [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0] } else { [1.0; 3] };
-    Some((color, num("fogstart").unwrap_or(500.0), num("fogend").unwrap_or(2000.0), num("fogmaxdensity").filter(|d| *d > 0.0).unwrap_or(1.0).min(1.0)))
+    let colour = |k: &str| -> Option<[f32; 3]> {
+        let c: Vec<f32> = e.get(k)?.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        (c.len() >= 3).then(|| [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0])
+    };
+    let flag = |k: &str| e.get(k).is_some_and(|v| v.trim() == "1");
+    // (`use_angles`: the direction is the entity's backwards, as its Activate sets it; else `fogdir`)
+    let dir = if flag("use_angles") {
+        let (p, y) = (angles[0].to_radians(), angles[1].to_radians());
+        [-p.cos() * y.cos(), -p.cos() * y.sin(), p.sin()]
+    } else {
+        parse3(e.get("fogdir").map(String::as_str).unwrap_or("1 0 0"))
+    };
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    let blend = (flag("fogblend") && len > 1e-6).then(|| (colour("fogcolor2").unwrap_or([0.0; 3]), [dir[0] / len, dir[1] / len, dir[2] / len]));
+    Some(EntityFog {
+        color: colour("fogcolor").unwrap_or([1.0; 3]),
+        blend,
+        radial: flag("fogradial"),
+        start: num("fogstart").unwrap_or(500.0),
+        end: num("fogend").unwrap_or(2000.0),
+        max: num("fogmaxdensity").filter(|d| *d > 0.0).unwrap_or(1.0).min(1.0),
+    })
 }
 
 /// A model the map places: a static prop or a prop entity.
@@ -326,8 +366,14 @@ pub struct Map {
     pub light: MapLight,
     /// Its 3D skybox, when it has one (the meshes and props with `sky` set).
     pub sky_camera: Option<SkyCamera>,
-    /// Its fog (`env_fog_controller`, the first one on): colour (0..1, gamma), start, end (map units) and how thick it gets at most.
-    pub fog: Option<([f32; 3], f32, f32, f32)>,
+    /// Its fog: the `env_fog_controller` the game starts the players with (the last one marked Master, else the first; none when that
+    /// one is off).
+    pub fog: Option<EntityFog>,
+    /// All its `env_fog_controller`s, in the file's order: name (`targetname`) and fog (none: off). The map's own logic may switch the
+    /// players between them (SetFogController, by the areas they walk into).
+    pub fog_controllers: Vec<(String, Option<EntityFog>)>,
+    /// Which of them `fog` is.
+    pub fog_start: Option<usize>,
     /// Its sliding doors and the triggers that open them.
     pub doors: Vec<MapDoor>,
     pub triggers: Vec<MapTrigger>,
@@ -1243,7 +1289,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     let mut solid_entity_models: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
     let mut sun = None;
     let mut sky_camera = None;
-    let mut fog = None;
+    let mut fog_controllers: Vec<(String, Option<EntityFog>)> = Vec::new();
+    let mut fog_start: Option<usize> = None;
     // the doors (model, name, movedir angles, speed, lip, starts open), the triggers (model, origin, opens, closes), and the doors that
     // something other than a trigger opens
     let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>, Option<DoorSounds>, [f32; 3])> = Vec::new();
@@ -1292,9 +1339,17 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             "worldspawn" => sky = e.get("skyname").filter(|s| !s.is_empty()).cloned(),
             "sky_camera" => {
                 let scale = e.get("scale").and_then(|v| v.trim().parse::<f32>().ok()).filter(|s| *s > 0.0).unwrap_or(16.0);
-                sky_camera = Some(SkyCamera { origin, scale, fog: entity_fog(e) });
+                sky_camera = Some(SkyCamera { origin, scale, fog: entity_fog(e, angles) });
             }
-            "env_fog_controller" => fog = fog.or_else(|| entity_fog(e)),
+            // (CFogSystem::LevelInitPostEntity: the first controller, each later one marked Master (spawnflags 1) taking its place: the
+            // last Master wins)
+            "env_fog_controller" => {
+                let master = e.get("spawnflags").and_then(|v| v.trim().parse::<u32>().ok()).is_some_and(|f| f & 1 != 0);
+                if fog_start.is_none() || master {
+                    fog_start = Some(fog_controllers.len());
+                }
+                fog_controllers.push((e.get("targetname").cloned().unwrap_or_default(), entity_fog(e, angles)));
+            }
             "light_environment" => {
                 // the direction the light comes from: its angles, with "pitch" in place of theirs when given
                 let pitch = e.get("pitch").and_then(|p| p.parse::<f32>().ok()).unwrap_or(angles[0]);
@@ -1740,9 +1795,9 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             // the sky's faces show the sky (as the game draws its sky brushes), whatever their material
             let sky_face = t.flags & (SURF_SKY | SURF_SKY2D) != 0;
             let Some((material, tw, th)) = (if sky_face { Some((SKY_MATERIAL.to_string(), 1.0, 1.0)) } else { texdata_of(t.texdata) }) else { continue };
-            if material.starts_with("tools/") {
-                continue;
-            }
+            // (no filter by name: the tool materials that should not show have their faces flagged by the compiler from their
+            // %compile keys, nodraw, trigger, skip, hint, sky, above; the others are drawn like any, toolsblack's black silhouettes of
+            // the 3D skyboxes say)
             let water = t.flags & SURF_WARP != 0;
             // (a face of the 3D skybox, the world's or a brush entity's there: the point just in front of its middle, where it is placed, is
             // in the skybox's area)
@@ -1756,6 +1811,9 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 }
             };
             let mesh = by_material.entry((material.clone(), sky, door, tint, spin)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, ..Default::default() });
+            if !sky_face {
+                mesh.tex_size = Some([tw, th]);
+            }
             let uv = |p: [f32; 3]| -> [f32; 2] {
                 [(dot(p, [t.texture[0][0], t.texture[0][1], t.texture[0][2]]) + t.texture[0][3]) / tw, (dot(p, [t.texture[1][0], t.texture[1][1], t.texture[1][2]]) + t.texture[1][3]) / th]
             };
@@ -1905,9 +1963,11 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         let origin = vec3(o, 328);
         let normal = normalize(vec3(o, 340));
         let sky = in_sky(origin);
-        // the basis: U from the points' third components, V = normal x U (the engine's unpacking)
+        // the basis: U from the points' third components, V = normal x U, turned round when the fourth point's third component is 1
+        // (vbsp's packing, overlay.cpp: set when the mapper's basis was left-handed, normal x U against V; else the overlay is mirrored)
         let bu = normalize([pts[0][2], pts[1][2], pts[2][2]]);
         let bv = cross(normal, bu);
+        let bv = if pts[3][2] == 1.0 { bv.map(|c| -c) } else { bv };
         let corners: Vec<[f32; 3]> = pts.iter().map(|q| {
             let p = [origin[0] + bu[0] * q[0] + bv[0] * q[1], origin[1] + bu[1] * q[0] + bv[1] * q[1], origin[2] + bu[2] * q[0] + bv[2] * q[1]];
             [p[0] + normal[0] * 0.25, p[1] + normal[1] * 0.25, p[2] + normal[2] * 0.25]
@@ -2046,7 +2106,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         let distance = control.and_then(|c| c.get("distance")).and_then(|d| d.trim().parse().ok()).filter(|d: &f32| *d > 0.0).unwrap_or(75.0);
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog, doors, triggers, spins, sprites, beams })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, spins, sprites, beams })
 }
 
 /// A displacement of the world: its flat quad (from the corner its grid starts at: the grid's y runs toward the second, x toward the
@@ -2401,6 +2461,9 @@ pub struct MapMaterial {
     pub compressed: Vec<(String, crate::vtf::Blocks)>,
     /// Its proxies (an animated texture, a scrolling one: the renderer runs them on its clock).
     pub proxies: Vec<crate::vmt::Proxy>,
+    /// The size the game maps its texture coordinates by (IMaterial::GetMappingWidth / Height): its representative texture's, the
+    /// first of $basetexture, $envmapmask, $bumpmap, $dudvmap and $normalmap it has (CMaterial::FindRepresentativeTexture), at full size.
+    pub mapping: Option<[u32; 2]>,
 }
 
 /// The most frames of an animated map texture kept.
@@ -2519,7 +2582,13 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
             if let Some(value) = vmt.get(&v) { params.insert(v, value.to_string()); }
         }
     }
-    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, compressed: blocks_out, proxies: vmt.proxies.clone() })
+    // (only the header of the texture's file is needed, the first that reads)
+    let mapping = ["$basetexture", "$envmapmask", "$bumpmap", "$dudvmap", "$normalmap"].iter().find_map(|k| {
+        let bytes = vpk.read(&vtf_of(vmt.get(k)?)).ok()?;
+        let info = crate::vtf::info(&bytes).ok()?;
+        Some([info.width, info.height]).filter(|[w, h]| *w > 0 && *h > 0)
+    });
+    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, compressed: blocks_out, proxies: vmt.proxies.clone(), mapping })
 }
 
 #[cfg(test)]

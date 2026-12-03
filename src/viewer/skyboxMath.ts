@@ -14,17 +14,18 @@ export const SKY_FACES: readonly SkyFace[] = ["ft", "bk", "lf", "rt", "up", "dn"
 type V3 = readonly [number, number, number];
 
 /**
- * The faces as seen from inside the box: the direction of the face, and where the right and the top of its picture point. The
- * pictures fit each other like this (the edges of the faces of a sky with distinct sides match exactly): the right edge of ft meets the
- * left edge of lf, lf meets bk, bk meets rt and rt meets ft; the top of up is next to lf, its right to ft, its bottom to rt and its left to bk.
+ * The faces as seen from inside the box: the direction of the face, and where the right and the top of its picture point. These are
+ * the engine's: rt +x, lf -x, bk +y, ft -y (the SDK's vtf.h CUBEMAP_FACE_* and vbsp's default cubemap, which copies the sky's faces
+ * into them), with the pictures laid on as its sky drawing does (Quake's st_to_vec, which Source keeps). The right edge of ft meets
+ * the left edge of lf, lf meets bk, bk meets rt and rt meets ft; the top of up is next to lf, its right to ft, its bottom to rt and its left to bk.
  */
 const FRAMES: Record<SkyFace, { n: V3; right: V3; up: V3 }> = {
-  ft: { n: [-1, 0, 0], right: [0, 1, 0], up: [0, 0, 1] },
-  lf: { n: [0, 1, 0], right: [1, 0, 0], up: [0, 0, 1] },
-  bk: { n: [1, 0, 0], right: [0, -1, 0], up: [0, 0, 1] },
-  rt: { n: [0, -1, 0], right: [-1, 0, 0], up: [0, 0, 1] },
-  up: { n: [0, 0, 1], right: [-1, 0, 0], up: [0, 1, 0] },
-  dn: { n: [0, 0, -1], right: [-1, 0, 0], up: [0, -1, 0] },
+  rt: { n: [1, 0, 0], right: [0, -1, 0], up: [0, 0, 1] },
+  lf: { n: [-1, 0, 0], right: [0, 1, 0], up: [0, 0, 1] },
+  bk: { n: [0, 1, 0], right: [1, 0, 0], up: [0, 0, 1] },
+  ft: { n: [0, -1, 0], right: [-1, 0, 0], up: [0, 0, 1] },
+  up: { n: [0, 0, 1], right: [0, -1, 0], up: [-1, 0, 0] },
+  dn: { n: [0, 0, -1], right: [0, -1, 0], up: [1, 0, 0] },
 };
 
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -32,7 +33,7 @@ const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 /** The face a direction looks at, and where on its picture (u right, v down, both 0..1). */
 export function skyLookup(d: V3): { face: SkyFace; u: number; v: number } {
   const [x, y, z] = d, ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
-  const face: SkyFace = ax >= ay && ax >= az ? (x > 0 ? "bk" : "ft") : ay >= az ? (y > 0 ? "lf" : "rt") : z > 0 ? "up" : "dn";
+  const face: SkyFace = ax >= ay && ax >= az ? (x > 0 ? "rt" : "lf") : ay >= az ? (y > 0 ? "bk" : "ft") : z > 0 ? "up" : "dn";
   const f = FRAMES[face];
   const m = Math.max(Math.abs(dot(d, f.n)), 1e-12);
   return { face, u: 0.5 + 0.5 * dot(d, f.right) / m, v: 0.5 - 0.5 * dot(d, f.up) / m };

@@ -60,7 +60,7 @@ type V3 = [number, number, number];
 
 interface MapJson {
   name: string;
-  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null }[];
+  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; texSize?: [number, number] | null }[];
   props: MapProp[];
   spawns: MapSpawn[];
   lightmap: { width: number; height: number; pages: number; offset: number; range: number; average: number };
@@ -72,8 +72,11 @@ interface MapJson {
   sky: string | null;
   /** Its 3D skybox (the meshes and props marked sky): where its camera stands, how much bigger it shows, its fog (colour 0..1, gamma). */
   skyCamera?: { origin: V3; scale: number; fog: MapFog | null } | null;
-  /** Its fog (env_fog_controller). */
+  /** Its fog (the env_fog_controller the game starts the players with). */
   fog?: MapFog | null;
+  /** All its env_fog_controllers (name, fog: null when off); its logic may switch the players between them. `fogStart`: which is `fog`. */
+  fogControllers?: { name: string; fog: MapFog | null }[];
+  fogStart?: number | null;
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
   doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean }[];
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
@@ -90,8 +93,12 @@ interface MapJson {
   bounds: [number, number, number, number, number, number];
 }
 
-/** A fog of the game: its colour (0..1, gamma), where it starts and ends (map units of depth from the eye), how thick it gets at most. */
-export interface MapFog { color: V3; start: number; end: number; max: number }
+/**
+ * A fog of the game: its colour (0..1, gamma), where it starts and ends (map units from the eye), how thick it gets at most; `radial`: by
+ * the distance from the eye rather than the depth; `blend`: a second colour, the first being seen toward `dir` (Source axes) and the second
+ * away from it (viewrender.cpp GetFogColor: blended in gamma by `0.5 * dot(forward, dir) + 0.5`).
+ */
+export interface MapFog { color: V3; start: number; end: number; max: number; radial?: boolean; blend?: { color: V3; dir: V3 } | null }
 
 interface MaterialJson {
   shader: string;
@@ -99,6 +106,8 @@ interface MaterialJson {
   /** RGBA at `offset`; or DXT blocks (`format`), a level each in `levels` (the largest first, down to 1 x 1). */
   textures: { slot: string; width: number; height: number; offset: number; format?: "dxt1" | "dxt3" | "dxt5"; levels?: { offset: number; size: number }[] }[];
   proxies?: ProxyDef[];
+  /** The size the game maps its texture coordinates by (its representative texture's, at full size; see MapMesh.tex_size). */
+  mapping?: [number, number] | null;
 }
 
 const DXT_FORMATS = { dxt1: THREE.RGBA_S3TC_DXT1_Format, dxt3: THREE.RGBA_S3TC_DXT3_Format, dxt5: THREE.RGBA_S3TC_DXT5_Format } as const;
@@ -161,6 +170,8 @@ const vertexShader = /* glsl */ `
   varying vec3 vWorld;
   varying vec3 vWorldNormal;
   varying float vFogDepth;
+  // radial fog: by the distance from the eye (CalcRadialFog), not the depth
+  uniform bool uFogRadial;
   void main() {
     vec3 objectNormal = vec3(normal);
     vec3 transformed = vec3(position);
@@ -211,7 +222,7 @@ const vertexShader = /* glsl */ `
     #endif
     vec4 world = m * vec4(transformed, 1.0);
     vWorld = world.xyz;
-    vFogDepth = -(viewMatrix * world).z;
+    vFogDepth = uFogRadial ? distance(world.xyz, cameraPosition) : -(viewMatrix * world).z;
     vWorldNormal = normalize(mat3(m) * objectNormal);
     gl_Position = projectionMatrix * viewMatrix * world;
   }`;
@@ -689,6 +700,7 @@ export class MapScene {
     uViewToSrc: { value: new THREE.Matrix4() },
     uFog: { value: new THREE.Vector4(0, 1, 0, 0) },
     uFogColor: { value: new THREE.Vector3() },
+    uFogRadial: { value: false },
     uWorldLight: { value: 0 },
     uUnlitBrightness: { value: 1 },
     uSceneAmbient: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) },
@@ -736,16 +748,33 @@ export class MapScene {
   /** The fog the map's file gives (env_fog_controller; null: none), and its 3D skybox's. */
   private mapFogs: { fog: MapFog | null; sky: MapFog | null } = { fog: null, sky: null };
   get mapFog(): MapFog | null { return this.mapFogs.fog; }
-  /** The fog drawn: `fog` in place of the map's (its 3D skybox's fog goes with it: off when it is off), or undefined: the map's own. */
-  setFogOverride(fog: MapFog | null | undefined) {
-    this.fog = fog === undefined ? this.mapFogs.fog : fog;
-    this.skyFog = fog === undefined ? this.mapFogs.sky : fog && (this.mapFogs.sky ? { ...this.mapFogs.sky, color: fog.color } : fog);
+  /** Its fog controllers (see MapJson.fogControllers) and which one the game starts with. */
+  fogControllers: { name: string; fog: MapFog | null }[] = [];
+  fogStart: number | null = null;
+  /**
+   * The fog drawn: `fog` in place of the map's (its 3D skybox's fog goes with it: off when it is off), or undefined: the map's own, that of
+   * its fog controller `controller` when given (as the game's SetFogController switches a player to it; the skybox keeps its own).
+   */
+  setFogOverride(fog: MapFog | null | undefined, controller?: number) {
+    const own = controller !== undefined && this.fogControllers[controller] ? this.fogControllers[controller].fog : this.mapFogs.fog;
+    this.fog = fog === undefined ? own : fog;
+    this.skyFog = fog === undefined ? this.mapFogs.sky : fog && (this.mapFogs.sky ? { ...this.mapFogs.sky, color: fog.color, blend: null } : fog);
     this.setFog(this.fog);
   }
-  /** Sets the fog uniforms to a fog (null: none). */
-  private setFog(fog: MapFog | null) {
-    this.shared.uFog.value.set(fog?.start ?? 0, fog?.end ?? 1, fog?.max ?? 0, fog ? 1 : 0);
-    if (fog) this.shared.uFogColor.value.set(...(fog.color.map((c) => Math.pow(c, 2.2)) as V3));
+  /** Where the eye looks, in the map's axes (what a blended fog's colour follows). */
+  private readonly eyeForward = new THREE.Vector3(1, 0, 0);
+  /**
+   * Sets the fog uniforms to a fog (null: none). `scale`: map units to the view's (the 3D skybox is drawn that much bigger, and the game
+   * measures its fog in the skybox's own units).
+   */
+  private setFog(fog: MapFog | null, scale = 1) {
+    this.shared.uFog.value.set((fog?.start ?? 0) * scale, (fog?.end ?? 1) * scale, fog?.max ?? 0, fog ? 1 : 0);
+    this.shared.uFogRadial.value = !!fog?.radial;
+    if (!fog) return;
+    const b = fog.blend;
+    const k = b ? 0.5 * (this.eyeForward.x * b.dir[0] + this.eyeForward.y * b.dir[1] + this.eyeForward.z * b.dir[2]) + 0.5 : 1;
+    const c = fog.color.map((v, i) => (b ? v * k + b.color[i] * (1 - k) : v));
+    this.shared.uFogColor.value.set(...(c.map((v) => Math.pow(v, 2.2)) as V3));
   }
   private readonly skyInverse = new THREE.Matrix4();
   private readonly beforeSky = { eye: new THREE.Vector3(), viewToSrc: new THREE.Matrix4(), shadow: false };
@@ -765,7 +794,7 @@ export class MapScene {
           u.uSrcEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.skyInverse);
           u.uViewToSrc.value.copy(this.skyInverse);
           u.uShadowOn.value = false;
-          this.setFog(this.skyFog);
+          this.setFog(this.skyFog, this.skyScale);
         } else {
           u.uSrcEye.value.copy(this.beforeSky.eye);
           u.uViewToSrc.value.copy(this.beforeSky.viewToSrc);
@@ -791,6 +820,8 @@ export class MapScene {
   /** Before the map is drawn: where the eye is, in the map's axes (for the reflections). */
   setEye(camera: THREE.Camera) {
     this.shared.uSrcEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.inverse);
+    camera.getWorldDirection(this.eyeForward).transformDirection(this.inverse);
+    if (this.fog?.blend) this.setFog(this.fog);
   }
 
   /** A point of the view in the map's own units and axes (z up). */
@@ -921,6 +952,8 @@ export class MapScene {
     this.shared.uViewToSrc.value.copy(this.inverse);
     this.fog = json.fog ?? null;
     this.mapFogs.fog = this.fog;
+    this.fogControllers = json.fogControllers ?? [];
+    this.fogStart = json.fogStart ?? null;
     this.setFog(this.fog);
     const sc = json.skyCamera;
     if (sc && sc.scale > 0) {
@@ -974,6 +1007,7 @@ export class MapScene {
       const mesh = new THREE.Mesh(geo, this.material(m.material, "w"));
       MapScene.tint(mesh, m.tint);
       mesh.name = m.material;
+      if (m.texSize) mesh.userData.texSize = m.texSize;
       this.meshesOf.set(`w:${m.material}`, [...(this.meshesOf.get(`w:${m.material}`) ?? []), mesh]);
       mesh.matrixAutoUpdate = false;
       if (m.sky) {
@@ -1356,7 +1390,19 @@ export class MapScene {
       m.polygonOffsetUnits = -2;
       m.userData.renderOrder = 0.5;
     }
-    for (const mesh of this.meshesOf.get(key) ?? []) mesh.renderOrder = m.userData.renderOrder ?? 0;
+    for (const mesh of this.meshesOf.get(key) ?? []) {
+      mesh.renderOrder = m.userData.renderOrder ?? 0;
+      // a brush face's uvs were divided by the size the map gives its texture (its material's preview image when it was compiled): the
+      // game maps them by the material's own texture (IMaterial::GetMappingWidth), so they are scaled by the two, once
+      const size = mesh.userData.texSize as [number, number] | undefined, mapping = json.mapping;
+      if (size && mapping && !mesh.userData.uvMapped && (size[0] !== mapping[0] || size[1] !== mapping[1])) {
+        mesh.userData.uvMapped = true;
+        const uv = ((mesh as THREE.Mesh).geometry as THREE.BufferGeometry).getAttribute("uv") as THREE.BufferAttribute;
+        const a = uv.array as Float32Array, ku = size[0] / mapping[0], kv = size[1] / mapping[1];
+        for (let i = 0; i < a.length; i += 2) { a[i] *= ku; a[i + 1] *= kv; }
+        uv.needsUpdate = true;
+      }
+    }
     // its animated textures and scrolling ones run on the clock (see tick)
     const proxies = json.proxies ?? [];
     const anim = baseTextureAnimation(proxies), bumpAnim = baseTextureAnimation(proxies, "$bumpmap");
