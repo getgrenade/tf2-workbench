@@ -2676,8 +2676,6 @@ const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$stripe_lm_scale", "$vertexcolor",
 ];
 
-/// The biggest face of a material's cubemap (reflections are blurry).
-const CUBE_FACE: u32 = 128;
 
 /// Whether a map material reflects "the cubemap of the level" (`$envmap env_cubemap`): the engine gives a model's the cubemap nearest
 /// where it stands (the map's own faces have a patch material naming theirs).
@@ -2753,8 +2751,9 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         for path in [base, hdr] {
             let Ok(bytes) = vpk.read(&path) else { continue };
             let Ok(info) = crate::vtf::info(&bytes) else { continue };
+            // (as big as its other textures may be, as the game loads it: a map can draw its sky with one, cp_holyhell's dome)
             let mut mip = 0;
-            while (info.width >> mip) > CUBE_FACE && mip + 1 < info.mip_count {
+            while (info.width >> mip) > max_size && mip + 1 < info.mip_count {
                 mip += 1;
             }
             if let Ok(faces) = crate::vtf::decode_faces(&bytes, mip) {

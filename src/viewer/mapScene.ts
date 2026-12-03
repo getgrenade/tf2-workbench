@@ -263,6 +263,8 @@ const fragmentShader = /* glsl */ `
   uniform bool uTexture2;
   // $nofog: the fog leaves it alone
   uniform bool uNoFog;
+  // $additive: fogged toward black, as the game fogs what it adds to the frame (DefaultFog's FogToBlack: fog colour added would brighten it)
+  uniform bool uFogToBlack;
   uniform bool uHasBump;
   uniform bool uHasBump2;
   uniform bool uSsbump;
@@ -545,7 +547,7 @@ const fragmentShader = /* glsl */ `
     if (uFog.w > 0.5 && !uNoFog) {
       float range = max(uFog.y - uFog.x, 1.0);
       float fog = clamp(min(uFog.z, vFogDepth / range - uFog.x / range), 0.0, 1.0);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor, fog * fog);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogToBlack ? vec3(0.0) : uFogColor, fog * fog);
     }
     #include <colorspace_fragment>
   }`;
@@ -817,6 +819,9 @@ export class MapScene {
     this.shared.uFogColor.value.set(...(c.map((v) => Math.pow(v, 2.2)) as V3));
   }
   private readonly skyInverse = new THREE.Matrix4();
+  /** The sky_camera's origin (map units), and where the eye is in the skybox (see MapEffects.tick). */
+  private readonly skyOrigin = new THREE.Vector3();
+  private readonly skyEye = new THREE.Vector3();
   private readonly beforeSky = { eye: new THREE.Vector3(), viewToSrc: new THREE.Matrix4(), shadow: false };
   /** What the viewer draws the skybox by (null: the map has none). `drawing` is told when its pass starts (with the camera) and ends. */
   get skyboxDraw(): { object: THREE.Object3D; scale: number; drawing(camera: THREE.Camera | null): void } | null {
@@ -1051,7 +1056,8 @@ export class MapScene {
         if (u.uTexture2.value) set("$texture2transform", "uTexTransform2");
       }
     }
-    this.effects.tick(t, dt, this.shared.uSrcEye.value);
+    const eye = this.shared.uSrcEye.value as THREE.Vector3;
+    this.effects.tick(t, dt, eye, this.skyScale ? this.skyEye.copy(eye).divideScalar(this.skyScale).add(this.skyOrigin) : null);
     for (const a of this.animated) {
       const clip = a.playback.clip ?? a.clip;
       const before = a.playback.frame() / Math.max(1, clip.fps);
@@ -1117,6 +1123,7 @@ export class MapScene {
     const sc = json.skyCamera;
     if (sc && sc.scale > 0) {
       this.skyScale = sc.scale;
+      this.skyOrigin.set(sc.origin[0], sc.origin[1], sc.origin[2]);
       this.skyFog = sc.fog;
       this.mapFogs.sky = sc.fog;
       this.skybox.matrix.copy(this.group.matrix).multiply(new THREE.Matrix4().makeScale(sc.scale, sc.scale, sc.scale)).multiply(new THREE.Matrix4().makeTranslation(-sc.origin[0], -sc.origin[1], -sc.origin[2]));
@@ -1320,6 +1327,7 @@ export class MapScene {
         uMaskedBlending: { value: false },
         uTexture2: { value: false },
         uNoFog: { value: false },
+        uFogToBlack: { value: false },
         uHasBump: { value: false },
         uHasBump2: { value: false },
         uSsbump: { value: false },
@@ -1513,6 +1521,7 @@ export class MapScene {
     u.uTexTransform.value = textureTransform(p["$basetexturetransform"]);
     u.uTexTransform2.value = u.uTexture2.value ? textureTransform(p["$texture2transform"]) : textureTransform(p["$basetexturetransform2"] ?? p["$basetexturetransform"]);
     u.uNoFog.value = flag("$nofog");
+    u.uFogToBlack.value = flag("$additive");
     u.uBumpTransform.value = textureTransform(p["$bumptransform"] ?? p["$basetexturetransform"]);
     const shader = json.shader.toLowerCase();
     // no base texture: the game's white, black with an envmap (BindStandardTexture TEXTURE_WHITE / TEXTURE_BLACK); one it names but
