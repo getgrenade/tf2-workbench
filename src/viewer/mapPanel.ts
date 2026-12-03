@@ -37,9 +37,11 @@ export interface MapSettings {
   pyrolandForce: boolean;
   /** Props fade out with distance where the map says they do, as in the game (off: every prop drawn, however far). */
   propFade: boolean;
+  /** Props drawn only where the map's visibility (its PVS, compiled by vvis) says the view can see them, as in the game (off: all of them). */
+  propVis: boolean;
 }
 
-export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", fogController: null, customFog: null, doors: "auto", pyroland: false, pyrolandForce: false, propFade: true };
+export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", fogController: null, customFog: null, doors: "auto", pyroland: false, pyrolandForce: false, propFade: true, propVis: true };
 
 /** What the panel shows of the map in the scene (null: none). */
 export interface MapPanelInfo {
@@ -274,6 +276,8 @@ export function createMapPanel(host: {
   // --- prop fades -------------------------------------------------------------------------------------------------------------
   const propFadeRow = chips("Prop fade", "Props the map sets a fade distance on fade out far from the view and are not drawn past it, as in the game (it saves drawing them)", [["on", "On", "As the game: props fade out past the distance the map sets for them"], ["off", "Off", "Every prop drawn, however far"]], (s) => (s.propFade ? "on" : "off"), (s, v) => (s.propFade = v === "on"));
 
+  const propVisRow = chips("Prop visibility", "Props are drawn only where the map's visibility data (its PVS) says the view can see them, as in the game: the ones behind walls, in rooms that cannot be seen from here, are not drawn (from outside the map, all of them are)", [["on", "PVS", "As the game: only props in the parts of the map visible from the view"], ["off", "All", "Every prop drawn, wherever the view is"]], (s) => (s.propVis ? "on" : "off"), (s, v) => (s.propVis = v === "on"));
+
   // --- Pyroland ---------------------------------------------------------------------------------------------------------------
   const pyroRow = chips("Pyroland", "The map as Pyrovision shows it (the Pyro's view: pastel colours, its own sky), as the game draws it with the Pyrovision Goggles", [["off", "Off", "The map as everyone sees it"], ["on", "On", "The map as Pyrovision shows it"]], (s) => (s.pyroland ? "on" : "off"), (s, v) => (s.pyroland = v === "on"));
   const forceBox = make("input");
@@ -310,7 +314,7 @@ export function createMapPanel(host: {
     head,
     ...lightRows, exposureRow, brightnessRow,
     make("div", "mapGap"),
-    fogMode, controllerRow, ...fogRows, doorsRow, propFadeRow,
+    fogMode, controllerRow, ...fogRows, doorsRow, propFadeRow, propVisRow,
     make("div", "mapGap"),
     pyroRow, pyroNoteRow, forceRow,
     spawnGap, spawnRow, spawnButtonsRow,
@@ -382,5 +386,6 @@ export function parseMapSettings(raw: unknown): Partial<MapSettings> | undefined
   if (typeof r.pyroland === "boolean") out.pyroland = r.pyroland;
   if (typeof r.pyrolandForce === "boolean") out.pyrolandForce = r.pyrolandForce;
   if (typeof r.propFade === "boolean") out.propFade = r.propFade;
+  if (typeof r.propVis === "boolean") out.propVis = r.propVis;
   return Object.keys(out).length ? out : undefined;
 }

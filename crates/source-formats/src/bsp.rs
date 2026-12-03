@@ -43,6 +43,7 @@ fn bad(what: &str) -> BspError {
 
 const LUMP_ENTITIES: usize = 0;
 const LUMP_PLANES: usize = 1;
+const LUMP_VISIBILITY: usize = 4;
 const LUMP_NODES: usize = 5;
 const LUMP_LEAFS: usize = 10;
 const LUMP_LEAF_BRUSHES: usize = 17;
@@ -412,6 +413,9 @@ pub struct MapLight {
     /// position (0..1 in its leaf), cube
     samples: Vec<([f32; 3], [[f32; 3]; 6])>,
     lights: Vec<WorldLight>,
+    /// The potentially visible set (vvis): how many clusters, and per cluster a row of bits of those seen from it, decompressed.
+    clusters: usize,
+    pvs: Vec<u8>,
     pub sun: Option<MapSun>,
     /// The solid displacements (the terrain, which blocks light as brushes do): their bounds and triangles.
     disps: Vec<([f32; 3], [f32; 3], Vec<[[f32; 3]; 3]>)>,
@@ -546,6 +550,8 @@ const CUBE_AXES: [[f32; 3]; 6] = [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 
 #[derive(Clone, Copy)]
 struct Leaf {
     contents: i32,
+    /// Its visibility cluster (-1: solid, or no visibility compiled).
+    cluster: i16,
     area: u16,
     mins: [f32; 3],
     maxs: [f32; 3],
@@ -553,6 +559,45 @@ struct Leaf {
     brush_count: usize,
     first_sample: usize,
     sample_count: usize,
+}
+
+/// See [`MapLight::vis`].
+pub struct MapVis {
+    pub planes: Vec<f32>,
+    pub nodes: Vec<i32>,
+    pub head: i32,
+    pub leaf_clusters: Vec<i32>,
+    pub clusters: usize,
+    pub row: usize,
+    pub pvs: Vec<u8>,
+}
+
+/// The visibility lump: the cluster count, then per cluster the offsets of its PVS and PAS; each a row of bits run-length coded (a zero
+/// byte, then how many zero bytes it stands for: CM_DecompressVis). Returns the count and the rows decompressed.
+fn decompress_pvs(vis: &[u8]) -> (usize, Vec<u8>) {
+    let Some(count) = i32_at(vis, 0).filter(|&c| c > 0 && (c as usize) < 65536) else { return (0, Vec::new()) };
+    let count = count as usize;
+    let row = count.div_ceil(8);
+    let mut out = vec![0u8; count * row];
+    for c in 0..count {
+        let Some(mut at) = i32_at(vis, 4 + c * 8).filter(|&o| o > 0).map(|o| o as usize) else { continue };
+        let dst = &mut out[c * row..(c + 1) * row];
+        let mut i = 0;
+        while i < row {
+            let Some(&b) = vis.get(at) else { break };
+            at += 1;
+            if b != 0 {
+                dst[i] = b;
+                i += 1;
+            } else {
+                let n = vis.get(at).copied().unwrap_or(0) as usize;
+                at += 1;
+                if n == 0 { break; }
+                i += n;
+            }
+        }
+    }
+    (count, out)
 }
 
 /// What a player collides with (MASK_PLAYERSOLID): solid, window, grate, moveable, player clip and monster.
@@ -635,6 +680,32 @@ impl MapLight {
             node = if dot(n, p) - d >= 0.0 { children[0] } else { children[1] };
         }
         None
+    }
+
+    /// What the viewer needs to tell what the game draws from where (Map_VisSetup): the tree (its planes, normal and distance; its nodes,
+    /// plane and children; its head), each leaf's cluster, and the PVS, `row` bytes a cluster. None without visibility (a map compiled
+    /// without vvis: the game draws all of it).
+    pub fn vis(&self) -> Option<MapVis> {
+        if self.clusters == 0 {
+            return None;
+        }
+        Some(MapVis {
+            planes: self.planes.iter().flat_map(|(n, d)| [n[0], n[1], n[2], *d]).collect(),
+            nodes: self.nodes.iter().flat_map(|(plane, c)| [*plane as i32, c[0], c[1]]).collect(),
+            head: self.head,
+            leaf_clusters: self.leaves.iter().map(|l| l.cluster as i32).collect(),
+            clusters: self.clusters,
+            row: self.clusters.div_ceil(8),
+            pvs: self.pvs.clone(),
+        })
+    }
+
+    /// The clusters of some leaves (a static prop's), each once.
+    pub fn clusters_of(&self, leaves: &[u16]) -> Vec<u32> {
+        let mut out: Vec<u32> = leaves.iter().filter_map(|&l| self.leaves.get(l as usize)).filter(|l| l.cluster >= 0).map(|l| l.cluster as u32).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The area (the part of the map portals split off) a point is in.
@@ -993,6 +1064,7 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32], disps: Vec<(
             let s16 = |at: usize| i16_at(l, at).unwrap_or(0) as f32;
             Leaf {
                 contents: i32_at(l, 0).unwrap_or(0),
+                cluster: i16_at(l, 4).unwrap_or(-1),
                 area: u16_at(l, 6).unwrap_or(0) & 0x1ff,
                 mins: [s16(8), s16(10), s16(12)],
                 maxs: [s16(14), s16(16), s16(18)],
@@ -1062,7 +1134,8 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32], disps: Vec<(
         .collect();
     // the sun: the map's sky light (its colour as the compile made it), else light_environment's
     let sun = lights.iter().find(|l| l.kind == EMIT_SKYLIGHT).map(|l| MapSun { dir: normalize(l.normal.map(|v| -v)), color: l.intensity }).or(sun);
-    MapLight { planes, nodes, head, leaves, leaf_brushes, brushes, sides, samples, lights, sun, disps, solid_models: Vec::new(), entity_tris: Vec::new(), props: Occluders::default() }
+    let (clusters, pvs) = decompress_pvs(&bsp.lump(LUMP_VISIBILITY).data);
+    MapLight { planes, nodes, head, leaves, clusters, pvs, leaf_brushes, brushes, sides, samples, lights, sun, disps, solid_models: Vec::new(), entity_tris: Vec::new(), props: Occluders::default() }
 }
 
 /// A light's reach as the engine sets it when it loads the map (ComputeLightRadius): its own, else where it falls below the least light

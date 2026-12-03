@@ -91,6 +91,8 @@ interface MapJson {
   particles?: MapParticleJson[];
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
+  /** Its PVS (see MapVis in bsp.rs): offsets into the blob of the tree's planes (4 f32 each) and nodes (3 i32), the leaves' clusters (i32), the rows. */
+  vis?: { planes: number; planeCount: number; nodes: number; nodeCount: number; head: number; leaves: number; leafCount: number; clusters: number; row: number; pvs: number } | null;
 }
 
 /**
@@ -125,7 +127,7 @@ function split(buf: ArrayBuffer) {
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
 export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
 
 /** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
 const CUBE_SUFFIX = /#c(\d+)$/;
@@ -835,15 +837,32 @@ export class MapScene {
   }
 
   /** The props that fade with distance: their meshes, which instance each is, its middle (map units) and its fade distances squared. */
-  private readonly fading: { inst: THREE.InstancedMesh; attr: THREE.InstancedBufferAttribute; items: { i: number; center: THREE.Vector3; min2: number; max2: number }[] }[] = [];
+  private readonly fading: { inst: THREE.InstancedMesh; attr: THREE.InstancedBufferAttribute; items: { i: number; center: THREE.Vector3; min2: number; max2: number; clusters: Uint32Array | null }[] }[] = [];
   /** Whether props fade with distance as the game's do (off: all of them drawn, as the game's level overviews show them). */
   private propFade = true;
   setPropFade(on: boolean) { this.propFade = on; }
+  /** The map's PVS (none: compiled without vvis, all of it drawn), and whether the props are drawn by it. */
+  private vis: { planes: Float32Array; nodes: Int32Array; head: number; leaves: Int32Array; row: number; pvs: Uint8Array } | null = null;
+  private propVis = true;
+  setPropVis(on: boolean) { this.propVis = on; }
+
+  /** The cluster a point (map units) is in (CM_PointLeafnum, then its leaf's cluster): -1 in a solid leaf or out of the map. */
+  private clusterAt(p: THREE.Vector3): number {
+    const v = this.vis;
+    if (!v) return -1;
+    let node = v.head;
+    for (let guard = 0; node >= 0 && guard < 4096; guard++) {
+      const plane = v.nodes[node * 3], o = plane * 4;
+      node = p.x * v.planes[o] + p.y * v.planes[o + 1] + p.z * v.planes[o + 2] - v.planes[o + 3] >= 0 ? v.nodes[node * 3 + 1] : v.nodes[node * 3 + 2];
+    }
+    return node < 0 ? v.leaves[-1 - node] ?? -1 : -1;
+  }
 
   /**
    * As the game fades a prop (cdll_util.cpp ComputeDistanceFade): whole while the eye is nearer its middle than its fade's start, not
    * drawn at all past its end, in between by the square of the distance; a narrower view than 90 degrees (zoomed) brings it nearer, as
-   * the game's GetFOVDistanceAdjustFactor does. A mesh none of whose props shows is not drawn.
+   * the game's GetFOVDistanceAdjustFactor does. And a static prop none of whose leaves' clusters is in the PVS of the eye's cluster is
+   * not drawn (as the game draws only the leaves it marks visible). A mesh none of whose props shows is not drawn.
    */
   private updateFades(camera: THREE.Camera) {
     const eye = this.shared.uSrcEye.value as THREE.Vector3;
@@ -851,11 +870,19 @@ export class MapScene {
     // (the game's FOV is across a 4:3 picture)
     const fov = view.isPerspectiveCamera ? 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) * 4 / 3) : Math.PI / 2;
     const k = Math.min(1, fov / (Math.PI / 2)), k2 = k * k;
+    // the clusters seen from the eye's (Map_VisSetup: from a solid leaf, or outside the map, all of it)
+    const cluster = this.propVis ? this.clusterAt(eye) : -1;
+    const v = this.vis, row = cluster >= 0 && v ? cluster * v.row : -1;
     for (const f of this.fading) {
       let any = false, changed = false;
       for (const it of f.items) {
         let a = 1;
-        if (this.propFade) {
+        if (row >= 0 && it.clusters) {
+          let seen = false;
+          for (const c of it.clusters) if (v!.pvs[row + (c >> 3)] & (1 << (c & 7))) { seen = true; break; }
+          if (!seen) a = 0;
+        }
+        if (a > 0 && this.propFade && it.max2 !== Infinity) {
           const d2 = eye.distanceToSquared(it.center) * k2;
           a = d2 <= it.min2 ? 1 : d2 >= it.max2 ? 0 : (it.max2 - d2) / (it.max2 - it.min2);
         }
@@ -994,6 +1021,11 @@ export class MapScene {
     this.group.matrixWorldNeedsUpdate = true;
     this.inverse.copy(this.group.matrix).invert();
     this.shared.uViewToSrc.value.copy(this.inverse);
+    if (json.vis) {
+      const v = json.vis;
+      this.vis = { planes: new Float32Array(buf.slice(blob + v.planes, blob + v.planes + v.planeCount * 16)), nodes: new Int32Array(buf.slice(blob + v.nodes, blob + v.nodes + v.nodeCount * 12)),
+        head: v.head, leaves: new Int32Array(buf.slice(blob + v.leaves, blob + v.leaves + v.leafCount * 4)), row: v.row, pvs: new Uint8Array(buf.slice(blob + v.pvs, blob + v.pvs + v.clusters * v.row)) };
+    }
     this.fog = json.fog ?? null;
     this.mapFogs.fog = this.fog;
     this.fogControllers = json.fogControllers ?? [];
@@ -1606,10 +1638,12 @@ export class MapScene {
           inst.name = path;
           inst.matrixAutoUpdate = false;
           inst.userData.props = placed;
-          // the ones that fade with distance (not the 3D skybox's: seen from its own camera)
+          // the ones that fade with distance, and the static ones (in the leaves the map lists for them: drawn when one is in the PVS)
+          // (not the 3D skybox's: seen from its own camera)
           const fades = sky ? [] : placed.flatMap((n, i) => {
-            const f = props[n].fade;
-            return f ? [{ i, center: modelCenter.clone().applyMatrix4(MapScene.propMatrix(props[n])), min2: f[0] * f[0], max2: f[1] * f[1] }] : [];
+            const f = props[n].fade, c = props[n].clusters;
+            if (!f && !c?.length) return [];
+            return [{ i, center: modelCenter.clone().applyMatrix4(MapScene.propMatrix(props[n])), min2: f ? f[0] * f[0] : Infinity, max2: f ? f[1] * f[1] : Infinity, clusters: c?.length ? Uint32Array.from(c) : null }];
           });
           if (fades.length) this.fading.push({ inst, attr: keyDirAttr, items: fades });
           const door = placed.length === 1 && props[placed[0]].door != null ? this.doors[props[placed[0]].door!] : undefined;

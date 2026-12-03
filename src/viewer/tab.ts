@@ -4899,6 +4899,7 @@ export function createViewTab(els: Els) {
       map.setFogOverride(s.fog === "map" ? undefined : s.fog === "off" || !f ? null : { color: rgb(f.color), start: f.start, end: Math.max(f.end, f.start + 1), max: f.max }, picked >= 0 ? picked : undefined);
       map.setDoorMode(s.doors);
       map.setPropFade(s.propFade);
+      map.setPropVis(s.propVis);
     }
     // Pyroland: on a map the game supports, or forced on another
     if (map) learnPyrolandMaps();

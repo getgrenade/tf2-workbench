@@ -224,7 +224,18 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         .collect();
     let lightmap = blob.len();
     blob.extend_from_slice(&map.lightmap);
-    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "fade": p.fade, "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
+    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "fade": p.fade, "clusters": (!p.leaves.is_empty()).then(|| map.light.clusters_of(&p.leaves)), "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
+    // what the game draws from where (its PVS): the tree, the leaves' clusters and the rows of the PVS (little-endian f32 / i32 / bytes)
+    let vis = map.light.vis().map(|v| {
+        let planes = push_f32(&mut blob, &v.planes);
+        let nodes = blob.len();
+        for x in &v.nodes { blob.extend_from_slice(&x.to_le_bytes()); }
+        let leaves = blob.len();
+        for x in &v.leaf_clusters { blob.extend_from_slice(&x.to_le_bytes()); }
+        let pvs = blob.len();
+        blob.extend_from_slice(&v.pvs);
+        json!({ "planes": planes, "planeCount": v.planes.len() / 4, "nodes": nodes, "nodeCount": v.nodes.len() / 3, "head": v.head, "leaves": leaves, "leafCount": v.leaf_clusters.len(), "clusters": v.clusters, "row": v.row, "pvs": pvs })
+    });
     // the average light of the lit faces (linear), to set the exposure by, as the game's auto exposure does
     let page = (map.lightmap_width * map.lightmap_height * 4) as usize;
     let (mut sum, mut n) = (0.0f64, 0usize);
@@ -265,6 +276,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "beams": map.beams.iter().map(|b| json!({ "origin": b.origin, "dir": b.dir, "width": b.width, "length": b.length, "color": b.color, "sky": b.sky, "spin": b.spin })).collect::<Vec<_>>(),
         "skyCamera": map.sky_camera.map(|c| json!({ "origin": c.origin, "scale": c.scale, "fog": c.fog.map(|f| fog_json(&f, official)) })),
         "bounds": map.bounds,
+        "vis": vis,
     }))
     .map_err(|e| e.to_string())?;
     *LIGHT.lock().unwrap() = Some((name.to_string(), Arc::new(map.light)));
