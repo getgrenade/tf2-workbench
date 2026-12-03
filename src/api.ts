@@ -336,9 +336,15 @@ export const loadMapModel = (path: string) => invoke<ArrayBuffer>("load_map_mode
 /** The light a map baked into its static props of a model (`indices`: their numbers): RGBA per vertex of the model's meshes, all zero for none. */
 /** A map's sounds: its ambient_generics, its soundscape zones and the soundscapes they play (see `workbench_core::map::map_sounds`). */
 export interface MapSoundsJson {
-  ambients: { origin: [number, number, number]; waves: string[]; radius: number; volume: number; pitch: number; everywhere: boolean; silent: boolean; looped: boolean }[];
-  zones: { origin: [number, number, number]; radius: number; soundscape: string }[];
-  soundscapes: Record<string, { looping: { wave: string; volume: number; pitch: number }[]; random: { waves: string[]; time: [number, number]; volume: [number, number]; pitch: [number, number] }[] }>;
+  /** `soundlevel`: dB (0: heard everywhere), from the radius as CAmbientGeneric computes it. */
+  ambients: { origin: [number, number, number]; waves: string[]; radius: number; soundlevel: number; volume: number; pitch: number; everywhere: boolean; silent: boolean; looped: boolean }[];
+  /** `positions`: where its position0..7 name (null: not named or not found). */
+  zones: { origin: [number, number, number]; radius: number; soundscape: string; positions?: ([number, number, number] | null)[] }[];
+  /** `position`: which of the zone's positions a sound plays at (-1: around the listener); `soundlevel` in dB. */
+  soundscapes: Record<string, {
+    looping: { wave: string; volume: number; pitch: number; position?: number; soundlevel?: number }[];
+    random: { waves: string[]; time: [number, number]; volume: [number, number]; pitch: [number, number]; position?: number; soundlevel?: number }[];
+  }>;
 }
 export const mapSounds = (name: string) => invoke<MapSoundsJson>("map_sounds", { name });
 export const loadMapPropLight = (map: string, path: string, indices: number[], skins: number[]) => invoke<ArrayBuffer>("load_map_prop_light", { map, path, indices, skins });

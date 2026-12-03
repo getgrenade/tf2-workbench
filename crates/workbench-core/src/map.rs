@@ -436,6 +436,13 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
         let v: Vec<f32> = e.get("origin").map(|o| o.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
         if v.len() >= 3 { [v[0], v[1], v[2]] } else { [0.0; 3] }
     };
+    // (where named entities are: a soundscape's position0..7 name them)
+    let mut named: std::collections::HashMap<String, [f32; 3]> = std::collections::HashMap::new();
+    for e in &ents {
+        if let Some(t) = e.get("targetname") {
+            named.entry(t.to_ascii_lowercase()).or_insert_with(|| origin(e));
+        }
+    }
     let mut ambients = Vec::new();
     let mut zones = Vec::new();
     for e in &ents {
@@ -447,9 +454,13 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
                     continue;
                 }
                 let flags = num(e, "spawnflags", 0.0) as i32;
+                let radius = num(e, "radius", 1250.0);
+                let everywhere = flags & 1 != 0;
+                // (CAmbientGeneric::Spawn: its sound level from its radius, ComputeSoundlevel: 40 dB at the radius; none when heard everywhere)
+                let soundlevel = if radius > 0.0 && !everywhere { (40.0 + 20.0 * (radius / 36.0).log10()).trunc() } else { 0.0 };
                 ambients.push(json!({
-                    "origin": origin(e), "waves": waves, "radius": num(e, "radius", 1250.0), "volume": (num(e, "health", 10.0) / 10.0).clamp(0.0, 1.0),
-                    "pitch": num(e, "pitch", 100.0) / 100.0, "everywhere": flags & 1 != 0, "silent": flags & 16 != 0, "looped": flags & 32 == 0,
+                    "origin": origin(e), "waves": waves, "radius": radius, "soundlevel": soundlevel, "volume": (num(e, "health", 10.0) / 10.0).clamp(0.0, 1.0),
+                    "pitch": num(e, "pitch", 100.0) / 100.0, "everywhere": everywhere || soundlevel <= 0.0, "silent": flags & 16 != 0, "looped": flags & 32 == 0,
                 }));
             }
             Some("env_soundscape" | "env_soundscape_triggerable" | "env_soundscape_proxy") => {
@@ -457,7 +468,9 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
                 if e.get("startdisabled").is_some_and(|d| d.trim() == "1") {
                     continue;
                 }
-                zones.push(json!({ "origin": origin(e), "radius": num(e, "radius", -1.0), "soundscape": scape.to_ascii_lowercase() }));
+                // (its positions: the places its positional sounds play from, position0..7 naming entities)
+                let positions: Vec<Option<[f32; 3]>> = (0..8).map(|i| e.get(&format!("position{i}")).and_then(|t| named.get(&t.trim().to_ascii_lowercase()).copied())).collect();
+                zones.push(json!({ "origin": origin(e), "radius": num(e, "radius", -1.0), "soundscape": scape.to_ascii_lowercase(), "positions": positions }));
             }
             _ => {}
         }
@@ -490,8 +503,32 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
         }
     };
     // a soundscape, flattened: its looping and random sounds (a played soundscape's, at its volume, as well)
+    /// A sound level as the scripts write it (SNDLVL_75dB, SNDLVL_NORM, a number): in dB, 0 for none (heard everywhere).
+    fn soundlevel(s: &str) -> Option<f32> {
+        let t = s.trim().to_ascii_uppercase();
+        if let Ok(n) = t.parse::<f32>() {
+            return Some(n);
+        }
+        let named = match t.as_str() {
+            "SNDLVL_NONE" => Some(0.0),
+            "SNDLVL_IDLE" => Some(60.0),
+            "SNDLVL_TALKING" => Some(80.0),
+            "SNDLVL_STATIC" => Some(66.0),
+            "SNDLVL_NORM" => Some(75.0),
+            "SNDLVL_GUNFIRE" => Some(140.0),
+            _ => None,
+        };
+        named.or_else(|| t.strip_prefix("SNDLVL_").and_then(|r| r.trim_end_matches("DB").parse().ok()))
+    }
+    /// The positions a played soundscape's sounds take (C_SoundscapeSystem: positionoverride puts every positional sound at one, and
+    /// ambientpositionoverride puts the ones with none there too).
+    #[derive(Clone, Copy)]
+    struct Place {
+        overall: Option<i64>,
+        ambient: Option<i64>,
+    }
     fn flatten(
-        name: &str, scale: f32, depth: u32, defs: &std::collections::HashMap<String, Vec<Node>>, waves_of: &dyn Fn(&str) -> Vec<String>,
+        name: &str, scale: f32, depth: u32, place: Place, defs: &std::collections::HashMap<String, Vec<Node>>, waves_of: &dyn Fn(&str) -> Vec<String>,
         range: &dyn Fn(Option<&str>, [f32; 2]) -> [f32; 2], looping: &mut Vec<Value>, random: &mut Vec<Value>,
     ) {
         let Some(body) = defs.get(&name.to_ascii_lowercase()) else { return };
@@ -503,11 +540,19 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
             let Some(b) = n.block() else { continue };
             let volume = range(get(b, "volume").as_deref(), [1.0, 1.0]).map(|v| v * scale);
             let pitch = range(get(b, "pitch").as_deref(), [100.0, 100.0]).map(|p| p / 100.0);
+            // (where it plays: a position of the soundscape's entity, or around the listener; and how it fades with the distance)
+            let own = get(b, "position").and_then(|p| p.trim().parse::<i64>().ok());
+            let position = match own {
+                Some(p) => place.overall.unwrap_or(p),
+                None => place.ambient.unwrap_or(-1),
+            };
+            // (ATTN_NORM's level, 75 dB, unless the sound says)
+            let level = get(b, "soundlevel").and_then(|l| soundlevel(&l)).unwrap_or(75.0);
             match n.key.to_ascii_lowercase().as_str() {
                 "playlooping" => {
                     let waves: Vec<String> = get(b, "wave").map(|w| waves_of(&w)).or_else(|| get(b, "soundname").map(|w| waves_of(&w))).unwrap_or_default();
                     if let Some(wave) = waves.first() {
-                        looping.push(json!({ "wave": wave, "volume": volume[0], "pitch": pitch[0] }));
+                        looping.push(json!({ "wave": wave, "volume": volume[0], "pitch": pitch[0], "position": position, "soundlevel": level }));
                     }
                 }
                 "playrandom" => {
@@ -521,12 +566,14 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
                         waves.extend(waves_of(&w));
                     }
                     if !waves.is_empty() {
-                        random.push(json!({ "waves": waves, "time": range(get(b, "time").as_deref(), [10.0, 20.0]), "volume": volume, "pitch": pitch }));
+                        random.push(json!({ "waves": waves, "time": range(get(b, "time").as_deref(), [10.0, 20.0]), "volume": volume, "pitch": pitch, "position": position, "soundlevel": level }));
                     }
                 }
                 "playsoundscape" => {
                     if let Some(inner) = get(b, "name") {
-                        flatten(&inner, volume[0], depth + 1, defs, waves_of, range, looping, random);
+                        let int = |k: &str| get(b, k).and_then(|p| p.trim().parse::<i64>().ok());
+                        let inner_place = Place { overall: int("positionoverride").or(place.overall), ambient: int("ambientpositionoverride").or(place.ambient) };
+                        flatten(&inner, volume[0], depth + 1, inner_place, defs, waves_of, range, looping, random);
                     }
                 }
                 _ => {}
@@ -540,7 +587,7 @@ pub fn map_sounds(state: &AppState, name: &str) -> Result<Value, String> {
             continue;
         }
         let (mut looping, mut random) = (Vec::new(), Vec::new());
-        flatten(&name, 1.0, 0, &defs, &waves_of, &range, &mut looping, &mut random);
+        flatten(&name, 1.0, 0, Place { overall: None, ambient: None }, &defs, &waves_of, &range, &mut looping, &mut random);
         soundscapes.insert(name, json!({ "looping": looping, "random": random }));
     }
     Ok(json!({ "ambients": ambients, "zones": zones, "soundscapes": soundscapes }))

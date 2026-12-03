@@ -15,11 +15,50 @@ const MASTER = 0.6;
 const ZONE_EVERY = 500;
 const FADE = 1.5;
 
+/**
+ * How loud a sound of a sound level (dB) is at a distance (units), as the engine has it (snd_dma.cpp SND_GetGainFromMult, with
+ * snd_refdist 36, snd_refdb 60, snd_gain_max 1, snd_gain_min 0.01): 1/distance from where it is as loud as it is, then compressed near
+ * the sound, and fading to nothing past the distance it reaches 0.01 at. A level of 0 is heard everywhere at full.
+ */
+export function soundGain(soundlevel: number, distance: number): number {
+  if (soundlevel <= 0) return 1;
+  const distMult = Math.pow(10, 60 / 20) / Math.pow(10, soundlevel / 20) / 36;
+  const relative = distance * distMult;
+  let gain = relative > 0.1 ? 1 / relative : 10;
+  if (gain > 0.5) {
+    // (SND_GAIN_COMP_THRESH 0.5; the compression eases off above 90 dB, to 0.8 at 140)
+    const level = Math.trunc(20 * Math.log10(Math.pow(10, 60 / 20) / (distMult * 36)));
+    const power = level > 90 ? 2.5 + ((Math.min(level, 140) - 90) / 50) * (0.8 - 2.5) : 2.5;
+    const y = -1 / (Math.pow(0.5, power) * (0.5 - 1));
+    gain = 1 - 1 / (y * Math.pow(gain, power));
+  }
+  if (gain < 0.01) {
+    gain = 0.01 * (2 - relative * 0.01);
+    if (gain <= 0) gain = 0.001;
+  }
+  return gain;
+}
+/** What a wall between the listener and a sound takes off it (snd_obscured_gain_dB, -2.7 dB). */
+const OBSCURED = Math.pow(10, -2.7 / 20);
+
+/** A sound playing at a place of the map: its gain set every frame from how far it is from the listener. */
+interface Placed {
+  at: THREE.Vector3;
+  soundlevel: number;
+  volume: number;
+  gain: GainNode;
+  panner: PannerNode;
+  /** Whether a wall stands between it and the listener (looked at now and then), and the part of that heard now. */
+  blocked: boolean;
+  obscure: number;
+}
+
 interface Layer {
   gain: GainNode;
   sources: AudioBufferSourceNode[];
   timers: number[];
   alive: boolean;
+  placed: Placed[];
 }
 
 export class MapSounds {
@@ -28,9 +67,16 @@ export class MapSounds {
   private started = false;
   private disposed = false;
   private readonly ambientSources: AudioBufferSourceNode[] = [];
+  /** The sounds that have a place (the ambient_generics, a soundscape's positional ones). */
+  private placed: Placed[] = [];
+  private placedAsked = 0;
+  /** Map units to the view's (the map's scale). */
+  private unit = 1;
   private zone: string | null = null;
   private layer: Layer | null = null;
   private zoneAsked = 0;
+  private lastFrame = 0;
+  private zonePositions = "";
 
   /**
    * `toView`: a point of the map (its units, z up) in the view; `blocked`: whether the map's walls stand between two points of the view.
@@ -40,6 +86,7 @@ export class MapSounds {
     private readonly toView: (p: V3) => THREE.Vector3,
     private readonly blocked: (from: THREE.Vector3, to: THREE.Vector3) => boolean,
   ) {
+    this.unit = Math.max(1e-6, toView([1, 0, 0]).distanceTo(toView([0, 0, 0])));
     void fetchMapSounds(name)
       .then((d) => { if (!this.disposed) this.data = d; })
       .catch(() => undefined);
@@ -76,25 +123,58 @@ export class MapSounds {
       l.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
     }
     const now = performance.now();
+    // the sounds with a place: as loud as the engine has them at the distance (and a little less behind a wall)
+    const traceWalls = now - this.placedAsked > ZONE_EVERY;
+    if (traceWalls) this.placedAsked = now;
+    const dt = Math.min(0.1, this.lastFrame ? (now - this.lastFrame) / 1000 : 0);
+    this.lastFrame = now;
+    for (const s of this.placed) {
+      if (traceWalls) s.blocked = this.blocked(p, s.at);
+      // (the engine eases the obscured gain in and out over about a second)
+      s.obscure += ((s.blocked ? OBSCURED : 1) - s.obscure) * Math.min(1, dt * 2);
+      s.gain.gain.value = s.volume * soundGain(s.soundlevel, p.distanceTo(s.at) / this.unit) * s.obscure;
+    }
     if (now - this.zoneAsked > ZONE_EVERY) {
       this.zoneAsked = now;
       const zone = this.zoneAt(p);
-      if (zone !== null && zone !== this.zone) this.playSoundscape(zone);
+      if (zone >= 0 && zone !== this.current) {
+        this.current = zone;
+        const z = this.data!.zones[zone];
+        // (a soundscape of the same name at another place: its positional sounds move there)
+        const where = JSON.stringify(z.positions ?? []);
+        if (z.soundscape !== this.zone || where !== this.zonePositions) {
+          this.zonePositions = where;
+          this.playSoundscape(z.soundscape, z.positions ?? []);
+        }
+      }
     }
   }
 
-  /** The soundscape of the area at `p`: the nearest zone that reaches it and that it sees (else the nearest that reaches it). */
-  private zoneAt(p: THREE.Vector3): string | null {
-    let best: { d: number; name: string } | null = null;
-    let fallback: { d: number; name: string } | null = null;
-    for (const z of this.data?.zones ?? []) {
+  /** The env_soundscape whose sounds play (its index in the zones), and whether the listener is still in its reach. */
+  private current = -1;
+  /**
+   * The soundscape of the area at `p`, as CEnvSoundscape::UpdateForPlayer picks it: the one playing stays while the listener is in its
+   * radius (a radius of 0 or less reaches everywhere) unless a nearer one that sees the listener (no brush between) reaches him; out of
+   * its reach, any that reaches and sees him takes over; none: the one playing goes on.
+   */
+  private zoneAt(p: THREE.Vector3): number {
+    const zones = this.data?.zones ?? [];
+    const reaches = (z: (typeof zones)[number], d: number) => z.radius <= 0 || d <= z.radius * this.unit;
+    let pick = this.current;
+    let inRange = false, distance = 0;
+    if (pick >= 0 && zones[pick]) {
+      distance = this.toView(zones[pick].origin).distanceTo(p);
+      inRange = reaches(zones[pick], distance);
+    }
+    zones.forEach((z, i) => {
+      if (i === pick) return;
       const at = this.toView(z.origin);
       const d = at.distanceTo(p);
-      if (z.radius >= 0 && d > z.radius) continue;
-      if (!fallback || d < fallback.d) fallback = { d, name: z.soundscape };
-      if ((!best || d < best.d) && !this.blocked(p, at)) best = { d, name: z.soundscape };
-    }
-    return (best ?? fallback)?.name ?? null;
+      if ((inRange && d > distance) || !reaches(z, d)) return;
+      if (this.blocked(at, p)) return;
+      pick = i; inRange = true; distance = d;
+    });
+    return pick;
   }
 
   /** The ambient_generics: each looping where it is (or everywhere), fading out by its radius. */
@@ -112,20 +192,8 @@ export class MapSounds {
         const gain = ctx.createGain();
         gain.gain.value = a.volume;
         src.connect(gain);
-        if (a.everywhere) gain.connect(this.master);
-        else {
-          const panner = ctx.createPanner();
-          panner.panningModel = "equalpower";
-          panner.distanceModel = "linear";
-          panner.refDistance = Math.min(64, a.radius * 0.1);
-          panner.maxDistance = Math.max(a.radius, 1);
-          panner.rolloffFactor = 1;
-          const at = this.toView(a.origin);
-          if (panner.positionX) { panner.positionX.value = at.x; panner.positionY.value = at.y; panner.positionZ.value = at.z; }
-          else panner.setPosition(at.x, at.y, at.z);
-          gain.connect(panner);
-          panner.connect(this.master);
-        }
+        if (a.everywhere || !(a.soundlevel > 0)) gain.connect(this.master);
+        else this.place(gain, this.toView(a.origin), a.soundlevel ?? 0, a.volume, this.master);
         // (each starts at a place of its own: the same wave in two places does not play in step)
         src.start(0, Math.random() * buffer.duration);
         this.ambientSources.push(src);
@@ -133,8 +201,30 @@ export class MapSounds {
     }
   }
 
-  /** Changes the area's sounds to a soundscape's, fading the old ones out. */
-  private playSoundscape(name: string) {
+  /** A sound at a place of the view: turned toward it, its loudness set every frame by its sound level (see update). */
+  private place(gain: GainNode, at: THREE.Vector3, soundlevel: number, volume: number, out: AudioNode): Placed {
+    const ctx = audioContext();
+    const panner = ctx.createPanner();
+    panner.panningModel = "equalpower";
+    // (the direction only: the distance is the engine's, in the gain)
+    panner.distanceModel = "linear";
+    panner.rolloffFactor = 0;
+    if (panner.positionX) { panner.positionX.value = at.x; panner.positionY.value = at.y; panner.positionZ.value = at.z; }
+    else panner.setPosition(at.x, at.y, at.z);
+    gain.connect(panner);
+    panner.connect(out);
+    const placed: Placed = { at, soundlevel, volume, gain, panner, blocked: false, obscure: 1 };
+    gain.gain.value = 0;
+    this.placed.push(placed);
+    return placed;
+  }
+  private unplace(p: Placed) {
+    this.placed = this.placed.filter((x) => x !== p);
+    p.panner.disconnect();
+  }
+
+  /** Changes the area's sounds to a soundscape's, fading the old ones out; `positions`: where its env_soundscape's positional sounds play. */
+  private playSoundscape(name: string, positions: ([number, number, number] | null)[] = []) {
     const ctx = audioContext();
     this.zone = name;
     if (this.layer) this.endLayer(this.layer);
@@ -144,8 +234,10 @@ export class MapSounds {
     gain.gain.value = 0;
     gain.gain.setTargetAtTime(1, ctx.currentTime, FADE / 3);
     gain.connect(this.master);
-    const layer: Layer = { gain, sources: [], timers: [], alive: true };
+    const layer: Layer = { gain, sources: [], timers: [], alive: true, placed: [] };
     this.layer = layer;
+    // (a sound at one of the soundscape's positions: there, by its sound level; one at none, or at a position not given: around the listener)
+    const where = (i: number | undefined) => (i !== undefined && i >= 0 && positions[i] ? this.toView(positions[i]!) : null);
     for (const l of scape.looping) {
       void loadVoice(l.wave).then((buffer) => {
         if (!buffer || !layer.alive) return;
@@ -155,7 +247,10 @@ export class MapSounds {
         src.playbackRate.value = l.pitch;
         const g = ctx.createGain();
         g.gain.value = l.volume;
-        src.connect(g).connect(gain);
+        src.connect(g);
+        const at = where(l.position);
+        if (at && (l.soundlevel ?? 75) > 0) layer.placed.push(this.place(g, at, l.soundlevel ?? 75, l.volume, gain));
+        else g.connect(gain);
         src.start(0, Math.random() * buffer.duration);
         layer.sources.push(src);
       });
@@ -173,14 +268,24 @@ export class MapSounds {
             src.buffer = buffer;
             src.playbackRate.value = between(r.pitch);
             const g = ctx.createGain();
-            g.gain.value = between(r.volume);
-            // (somewhere around the listener, as the game places them)
-            const pan = ctx.createStereoPanner();
-            pan.pan.value = Math.random() * 1.6 - 0.8;
-            src.connect(g).connect(pan).connect(gain);
+            const volume = between(r.volume);
+            g.gain.value = volume;
+            src.connect(g);
+            const at = where(r.position);
+            let placed: Placed | null = null;
+            if (at && (r.soundlevel ?? 75) > 0) layer.placed.push(placed = this.place(g, at, r.soundlevel ?? 75, volume, gain));
+            else {
+              // (somewhere around the listener, as the game places them)
+              const pan = ctx.createStereoPanner();
+              pan.pan.value = Math.random() * 1.6 - 0.8;
+              g.connect(pan).connect(gain);
+            }
             src.start();
             layer.sources.push(src);
-            src.onended = () => { layer.sources = layer.sources.filter((s) => s !== src); };
+            src.onended = () => {
+              layer.sources = layer.sources.filter((s) => s !== src);
+              if (placed) { this.unplace(placed); layer.placed = layer.placed.filter((x) => x !== placed); }
+            };
           });
           next();
         }, between(r.time) * 1000));
@@ -194,7 +299,11 @@ export class MapSounds {
     layer.alive = false;
     for (const t of layer.timers) clearTimeout(t);
     layer.gain.gain.setTargetAtTime(0, ctx.currentTime, FADE / 3);
-    const stop = () => { for (const s of layer.sources) { try { s.stop(); } catch { /* already ended */ } } layer.gain.disconnect(); };
+    const stop = () => {
+      for (const s of layer.sources) { try { s.stop(); } catch { /* already ended */ } }
+      for (const p of layer.placed) this.unplace(p);
+      layer.gain.disconnect();
+    };
     window.setTimeout(stop, FADE * 1000 + 200);
   }
 
