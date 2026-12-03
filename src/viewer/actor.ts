@@ -972,6 +972,17 @@ export class Actor {
     this.changed = true;
   }
 
+  /** Takes another character's conditions, cloak and Ubercharge materials (the viewmodel takes its player's). */
+  mirrorConditions(from: Actor) {
+    const same = (Object.keys(from.conditions) as (keyof Conditions)[]).every((k) => from.conditions[k] === this.conditions[k])
+      && from.cloakAmount === this.cloakAmount && from.uberData[0] === this.uberData[0] && from.uberData[1] === this.uberData[1];
+    if (same) return;
+    this.conditions = { ...from.conditions };
+    this.cloakAmount = from.cloakAmount;
+    this.uberData = [from.uberData[0], from.uberData[1]];
+    this.applyConditions();
+  }
+
   setUberMaterials(red: MaterialData | null, blue: MaterialData | null) {
     this.uberData = [red, blue];
     this.applyConditions();
@@ -1617,10 +1628,27 @@ export class Actor {
   }
 
   /** Parenting previews to the actor makes scene isolation and screenshot visibility apply to effects too. */
+  /**
+   * The particle effects on the character that the player does not see from his own eyes (an unusual effect, the cigarette smoke, the
+   * fire and drips on his body; marked hideFirstPerson): under a group of their own, hidden in first person. (Its matrix stays the identity,
+   * so what is under it is placed as under the model's group.)
+   */
+  private fpParticles: THREE.Group | null = null;
+  private particleParent(group: THREE.Group): THREE.Object3D {
+    if (!group.userData.hideFirstPerson) return this.modelGroup!;
+    if (!this.fpParticles || this.fpParticles.parent !== this.modelGroup) {
+      this.fpParticles = new THREE.Group();
+      this.fpParticles.name = "Effects hidden in first person";
+      this.fpParticles.visible = !this.firstPersonHidden;
+      this.modelGroup!.add(this.fpParticles);
+    }
+    return this.fpParticles;
+  }
   attachParticles(group: THREE.Group) {
     if (!this.modelGroup) return;
     group.userData.particles = true;
-    if (group.parent !== this.modelGroup) this.modelGroup.add(group);
+    const parent = this.particleParent(group);
+    if (group.parent !== parent) parent.add(group);
     group.matrix.copy(this.modelGroup.matrix).invert().multiply(this.particleRootFrame());
     group.matrixWorldNeedsUpdate = true;
   }
@@ -1629,7 +1657,8 @@ export class Actor {
   attachWorldParticles(group: THREE.Group) {
     if (!this.modelGroup) return;
     group.userData.particles = true;
-    if (group.parent !== this.modelGroup) this.modelGroup.add(group);
+    const parent = this.particleParent(group);
+    if (group.parent !== parent) parent.add(group);
     this.modelGroup.updateWorldMatrix(true, false);
     group.matrix.copy(this.modelGroup.matrixWorld).invert().multiply(SOURCE_TO_VIEWER);
     group.matrixWorldNeedsUpdate = true;
@@ -2012,6 +2041,7 @@ export class Actor {
     // the smoke; they hang under the model's group. A taunt's invisibility hides it all.)
     if (this.modelGroup) this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
     for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden && (g !== this.classGroup || this.shownRegions.size > 0);
+    if (this.fpParticles) this.fpParticles.visible = !this.firstPersonHidden;
     if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver;
     this.changed = true;
   }

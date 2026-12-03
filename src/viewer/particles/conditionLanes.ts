@@ -35,6 +35,8 @@ export class ConditionLane {
   private constructor(readonly system: string, private readonly sim: NativeSimulation, private readonly draws: (ParticleDraw | ParticleRopeDraw)[]) {
     this.group.matrixAutoUpdate = false;
     this.group.name = `Condition ${system}`;
+    // (seen from the player's eyes only the crit boost's sparks show, and on the viewmodel's weapon: the rest is on his body)
+    this.group.userData.hideFirstPerson = !system.startsWith("critgun_");
     this.group.visible = false;
     for (const draw of draws) this.group.add(draw.mesh);
   }

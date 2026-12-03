@@ -1,4 +1,5 @@
 import { Precipitation, type WeatherState } from "./weather";
+import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
 import { impactDecalsOf, playSoundEntry, surfaceOf } from "./surfaces";
@@ -821,6 +822,7 @@ void main() {
         ...this.lookUniforms,
         uLookRes: { value: this.lookRes },
         tBloom: { value: null },
+        ...overlayUniforms,
       },
       vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
       // While a character is flashing, a ring around its silhouette (taken from the mask target) is mixed over the picture.
@@ -840,10 +842,11 @@ uniform float uAoBleed;
 ${AO_APPLY_GLSL}
 ${FOG_GLSL}
 ${LOOK_GLSL}
+${OVERLAY_GLSL}
 varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
-  vec3 c = lookScene(tScene, vUv).rgb;
+  vec3 c = lookScene(tScene, overlayUv(vUv)).rgb;
   c = aoApply(c, su);
   vec3 fogOver;
   float fogA = fogLayers(su, fogOver) * (1.0 - fogFree(su));
@@ -869,6 +872,7 @@ void main() {
     }
     c = mix(c, uOutlineColor, clamp(n * (1.0 - m) * uSelOutline, 0.0, 1.0));
   }
+  c = overlayColor(c, vUv);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += lookDither(vUv);
@@ -1304,13 +1308,32 @@ void main() {
     mesh.onBeforeRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onBeforeRender"]>) { before.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 0.1); };
     mesh.onAfterRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onAfterRender"]>) { after.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 1); };
   }
+  /** The screen overlay of the player seen from his eyes (Ubercharge, Jarate, fire), and the clock its proxies run on. */
+  private readonly screenOverlay = new ScreenOverlay();
+  private overlayClock = 0;
+  private updateScreenOverlay(dt: number) {
+    this.overlayClock += dt;
+    const fp = this.cameras.active ? null : this.firstPersonActor;
+    // BurnLevel (CProxyBurnLevel): in over 0.3 s, out until the flames end (TF_BURNING_FLAME_LIFE); full while switched on by hand
+    let burn = 1;
+    const left = fp ? this.conditionTimers.get(fp)?.get("burning") : undefined;
+    if (left !== undefined) {
+      const life = CONDITION_SECONDS.burning ?? 10, t = life - left;
+      burn = t < 0.3 ? t / 0.3 : Math.max(0, Math.min(1, 1 - (t - 0.3) / (life - 0.3)));
+    }
+    this.screenOverlay.update(fp ? fp.conditions : null, fp?.particleTeam ?? 0, burn, this.overlayClock);
+  }
   private updateViewmodel(dt: number) {
+    this.updateScreenOverlay(dt);
     const a = this.vmActor;
     const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
     a.setFirstPersonHidden(!shown);
     if (!shown) return;
+    // the player's conditions on his first-person arms and weapon too (the Ubercharge material, Jarate's yellow, the crit glow, the fire,
+    // the cloak), as the viewmodel's materials take them from the player in the game
+    a.mirrorConditions(this.firstPersonActor!);
     // in front of everything, as the game draws it (the viewmodel's own depth range, 0 to 0.1: a wall it reaches into does not cover it)
     for (const m of a.meshes(true)) this.inViewmodelDepth(m);
     this.camera.updateMatrixWorld(true);
@@ -1568,7 +1591,20 @@ void main() {
         if (model) wants.push({ system: spec.system, key: path!, target: () => ({ actor, cp: () => new THREE.Matrix4(), boxes: () => nativeHitboxes(actor, model) }) });
       } else if (held && weaponModel) {
         const boxes = cosmeticHitboxes(actor, held.itemId, held.path, weaponModel);
-        wants.push({ system: spec.system, key: held.path, target: () => ({ actor, cp: () => actor.particleCosmeticRootFrame(held.itemId, held.path) ?? new THREE.Matrix4(), boxes }) });
+        // (seen from his eyes the effect is on the viewmodel's weapon, UpdateCritBoostEffect's GetViewModel(0) for the local player)
+        const vm = () => (this.viewmodelShown && this.firstPersonActor === actor && this.vmActor?.heldWeapon ? this.vmActor : null);
+        let vmBoxes: (() => number[][]) | null = null, vmFor: string | null = null;
+        const vmWeapon = () => {
+          const v = vm(), w = v?.heldWeapon;
+          if (!v || !w) return null;
+          if (vmFor !== w.path) { vmFor = w.path; vmBoxes = cosmeticHitboxes(v, w.itemId, w.path, weaponModel); }
+          return { v, w };
+        };
+        wants.push({ system: spec.system, key: held.path, target: () => ({
+          actor,
+          cp: () => { const x = vmWeapon(); return (x ? x.v.particleCosmeticRootFrame(x.w.itemId, x.w.path) : actor.particleCosmeticRootFrame(held.itemId, held.path)) ?? new THREE.Matrix4(); },
+          boxes: () => (vmWeapon() && vmBoxes ? vmBoxes() : boxes()),
+        }) });
       }
     }
     return wants;
