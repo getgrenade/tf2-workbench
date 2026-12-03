@@ -1767,19 +1767,25 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .warPaintRow select { min-width: 0; width: 100%; }
 .warPaintSeed { display: flex; gap: 4px; min-width: 0; }
 .warPaintSeed input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
-/* the custom war paints' buttons (import, copy, edit, delete) */
-.warPaintCustom { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.warPaintCustom button[hidden] { display: none; }
-/* the dialog that makes a copy of a war paint with textures of your own (warPaintCopyDialog.ts) */
-.uiModal.wpCopy { width: min(560px, calc(100vw - 32px)); }
-.wpCopy p.dim { color: var(--dim); font-size: var(--ui-fs-small); }
-.wpCopyList { display: flex; flex-direction: column; gap: 4px; max-height: min(50vh, 420px); overflow: auto; }
-.wpCopyRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 120px) auto auto; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--ui-line, rgba(255, 255, 255, 0.08)); border-radius: var(--ui-radius, 4px); }
-.wpCopyRow.swapped { border-color: var(--ui-accent-line); }
-.wpCopyWhat { display: flex; flex-direction: column; min-width: 0; }
-.wpCopyRole { font-size: var(--ui-fs-small); color: var(--dim); }
-.wpCopyPath, .wpCopyNow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wpCopyNow.dim { color: var(--dim); }
+/* the compiler's War paint side (warPaintCompilerUi.ts) */
+.cmpWarPaint { display: flex; flex-direction: column; gap: 8px; }
+.cmpWarPaint .cmpSection { display: flex; flex-direction: column; gap: 6px; }
+.cmpWarPaint .cmpHead { margin-top: 4px; font-size: var(--ui-fs-small); font-weight: 600; color: var(--ui-text); text-transform: uppercase; letter-spacing: .04em; }
+.cmpWarPaint .cmpRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 6px; }
+.cmpWarPaint .cmpRow select, .cmpWarPaint .cmpRow input { min-width: 0; width: 100%; }
+.cmpWarPaint .cmpStatus { padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); white-space: pre-line; }
+.cmpWarPaint .cmpStatus.err { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
+.wpList, .wpTexList { display: flex; flex-direction: column; gap: 4px; }
+.wpRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.wpRow.on { border-color: var(--ui-accent-line); }
+.wpRowText { display: flex; flex-direction: column; min-width: 0; }
+.wpRowName, .wpTexPath, .wpTexNow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wpRowText .dim, .wpTexWhat .dim { font-size: var(--ui-fs-small); }
+.wpTex { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 90px) auto auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.wpTex.swapped { border-color: var(--ui-accent-line); }
+.wpTexWhat { display: flex; flex-direction: column; min-width: 0; }
+.wpButtons { display: flex; justify-content: flex-end; gap: 4px; }
+.wpButtons button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 /* the Weapons panel's Festivized switch, under the slot buttons */
 #weaponFestive { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; cursor: pointer; }
 #weaponFestive[hidden] { display: none; }

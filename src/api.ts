@@ -349,6 +349,24 @@ export const writeWarpaintFile = (id: string, name: string, bytes: Uint8Array) =
 export const readWarpaintFile = (id: string, name: string, decode = false) => invoke<ArrayBuffer>("read_warpaint_file", { id, name, decode });
 export const listWarpaints = () => invoke<string[]>("list_warpaints");
 export const removeWarpaint = (id: string) => invoke<void>("remove_warpaint", { id });
+/** A picture (RGBA8) as a war paint texture `.vtf` (DXT with its mip maps). */
+export const encodeWarpaintVtf = (width: number, height: number, rgba: Uint8Array) => {
+  const body = new Uint8Array(8 + rgba.length);
+  new DataView(body.buffer).setUint32(0, width, true);
+  new DataView(body.buffer).setUint32(4, height, true);
+  body.set(rgba, 8);
+  return invoke<ArrayBuffer>("encode_warpaint_vtf", body);
+};
+/** Writes a zip of files (name → bytes) to a path. */
+export const writeZipFile = (path: string, files: [name: string, bytes: Uint8Array][]) => {
+  const enc = new TextEncoder();
+  const parts = files.map(([n, b]) => [enc.encode(n), b] as const);
+  const body = new Uint8Array(parts.reduce((s, [n, b]) => s + 8 + n.length + b.length, 0));
+  const dv = new DataView(body.buffer);
+  let at = 0;
+  for (const [n, b] of parts) { dv.setUint32(at, n.length, true); body.set(n, at + 4); at += 4 + n.length; dv.setUint32(at, b.length, true); body.set(b, at + 4); at += 4 + b.length; }
+  return invoke<void>("write_zip_file", body, { headers: { path: encodeURIComponent(path) } });
+};
 export const removePromo = (id: string) => invoke<void>("remove_promo", { id });
 /** Deletes a kept board's images that are not in `keep` (the files its board.json names); resolves to how many were deleted. */
 export const prunePromo = (id: string, keep: string[]) => invoke<number>("prune_promo", { id, keep });

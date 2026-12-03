@@ -233,6 +233,33 @@ export function defindexesIn(value: unknown, into = new Set<number>()): Set<numb
   return into;
 }
 
+/**
+ * A copy of a definition (of `kind`) with the defindexes `map` has (by `<kind>:<defindex>`: an operation and a paint kit may share a number)
+ * replaced by their new ones: its own (its header's, and its prefabs'), and the operations and item definitions it names.
+ */
+export function remapRefs<T>(value: T, kind: DefKind, map: Map<string, number> | ((key: string) => number | undefined)): T {
+  const lookup = typeof map === "function" ? map : (key: string) => map.get(key);
+  const kindOf = (key: string, inHeader: boolean): DefKind | null =>
+    key === "operation_template" ? "operation" : key === "item_definition_template" ? "itemDefinition" : key === "header" || (inHeader && key === "prefabs") ? kind : null;
+  const walk = (v: unknown, as: DefKind | null, inHeader: boolean): unknown => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, as, inHeader));
+    if (!isObject(v)) return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => {
+      if (k === "defindex" && typeof x === "number" && as) return [k, lookup(`${as}:${x}`) ?? x];
+      const next = kindOf(k, inHeader);
+      return [k, walk(x, next, inHeader || k === "header")];
+    }));
+  };
+  return walk(value, null, false) as T;
+}
+
+/** The definitions a definition (of `kind`) names, by `<kind>:<defindex>` (its own too, and its prefabs). */
+export function refsIn(value: unknown, kind: DefKind): Set<string> {
+  const out = new Set<string>();
+  remapRefs(value, kind, (key) => { out.add(key); return undefined; });
+  return out;
+}
+
 /** A copy of a definition with each defindex `map` has replaced by its new one. */
 export function remapDefindexes<T>(value: T, map: Map<number, number>): T {
   if (Array.isArray(value)) return value.map((v) => remapDefindexes(v, map)) as T;

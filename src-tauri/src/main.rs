@@ -114,6 +114,8 @@ fn main() {
             commands::read_warpaint_file,
             commands::list_warpaints,
             commands::remove_warpaint,
+            commands::encode_warpaint_vtf,
+            commands::write_zip_file,
             commands::read_promo_file,
             commands::list_promos,
             commands::remove_promo,

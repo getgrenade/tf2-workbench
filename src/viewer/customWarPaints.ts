@@ -8,7 +8,7 @@
  *
  * Either way its textures are its own: a paint kit of it is painted with them in place of the game's at the same paths.
  */
-import { decodeMessage, DEF_TYPES, defindexesIn, encodeMessage, headerDefindex, MESSAGE_OF, readBlocks, readJsonDefinitions, remapDefindexes, shapeOf, type DefKind, type Json } from "./paintKitProto";
+import { decodeMessage, DEF_TYPES, encodeMessage, headerDefindex, MESSAGE_OF, readBlocks, readJsonDefinitions, refsIn, remapRefs, shapeOf, type DefKind, type Json } from "./paintKitProto";
 import { resolvePaintKit, type PaintKitDefs, type StageNode } from "./warPaints";
 
 /** `paint.json`: what a custom war paint is. */
@@ -67,8 +67,8 @@ export function packageTextures(files: string[]): Record<string, string> {
 export function changedDefinitions(stock: Map<number, Uint8Array[]>, theirs: Map<number, Uint8Array[]>): CustomDefinition[] {
   const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
   const changed: CustomDefinition[] = [];
-  const changedIds = new Set<number>();
-  const unchanged = new Map<number, { kind: DefKind; bytes: Uint8Array }>();
+  const changedIds = new Set<string>();
+  const unchanged = new Map<string, { kind: DefKind; bytes: Uint8Array }>();
   for (const [kind, type] of Object.entries(DEF_TYPES) as [DefKind, number][]) {
     const mine = new Map<number, Uint8Array>();
     for (const m of stock.get(type) ?? []) { const id = headerDefindex(m); if (id !== null) mine.set(id, m); }
@@ -76,23 +76,21 @@ export function changedDefinitions(stock: Map<number, Uint8Array[]>, theirs: Map
       const id = headerDefindex(m);
       if (id === null) continue;
       const before = mine.get(id);
-      if (before && same(before, m)) { unchanged.set(id, { kind, bytes: m }); continue; }
+      if (before && same(before, m)) { unchanged.set(`${kind}:${id}`, { kind, bytes: m }); continue; }
       changed.push({ kind, value: decodeMessage(MESSAGE_OF[kind], m) });
-      changedIds.add(id);
+      changedIds.add(`${kind}:${id}`);
     }
   }
   if (!changedIds.size) return changed;
   // (the definitions that name a changed one, over and over until none more: a paint kit of a changed operation is changed too)
-  const decoded = new Map<number, CustomDefinition>();
+  const refs = new Map<string, { def: CustomDefinition; refs: Set<string> }>();
   for (let grew = true; grew;) {
     grew = false;
-    for (const [id, { kind, bytes }] of unchanged) {
-      if (changedIds.has(id)) continue;
-      const def = decoded.get(id) ?? { kind, value: decodeMessage(MESSAGE_OF[kind], bytes) };
-      decoded.set(id, def);
-      const refs = defindexesIn(def.value);
-      refs.delete(id);
-      if ([...refs].some((r) => changedIds.has(r))) { changed.push(def); changedIds.add(id); grew = true; }
+    for (const [key, { kind, bytes }] of unchanged) {
+      if (changedIds.has(key)) continue;
+      let r = refs.get(key);
+      if (!r) { const def = { kind, value: decodeMessage(MESSAGE_OF[kind], bytes) }; r = { def, refs: refsIn(def.value, kind) }; r.refs.delete(key); refs.set(key, r); }
+      if ([...r.refs].some((x) => changedIds.has(x))) { changed.push(r.def); changedIds.add(key); grew = true; }
     }
   }
   return changed;
@@ -123,24 +121,29 @@ export function buildCustomPaints(paints: CustomPaint[], localization = new Map<
   const taken = new Set<number>();
   const kitsOf = new Map<string, number[]>();
   for (const p of paints.filter((p) => p.file.kind === "import")) {
-    const own = new Map<number, number>();
-    for (const d of p.defs) { const id = defindexOf(d.value); if (id !== null && !own.has(id)) own.set(id, customId(p.folder, id, taken)); }
+    // (by kind and defindex: an operation and a paint kit may share a number; the paint kit's keeps the plain id scenes saved)
+    const own = new Map<string, number>();
+    for (const d of p.defs) {
+      const id = defindexOf(d.value);
+      if (id !== null && !own.has(`${d.kind}:${id}`)) own.set(`${d.kind}:${id}`, customId(p.folder, d.kind === "definition" ? id : `${d.kind}:${id}`, taken));
+    }
     const kits: number[] = [];
     for (const d of p.defs) {
       const id = defindexOf(d.value);
       if (id === null) continue;
-      const value = remapDefindexes(d.value, own);
+      const value = remapRefs(d.value, d.kind, own);
       try {
         const bytes = encodeMessage(MESSAGE_OF[d.kind], value);
         const type = DEF_TYPES[d.kind];
         blocks.set(type, [...(blocks.get(type) ?? []), bytes]);
       } catch { continue; }
       if (d.kind === "definition") {
-        kits.push(own.get(id)!);
+        const kit = own.get(`definition:${id}`)!;
+        kits.push(kit);
         // (its name: as the import named it, else the game's for its token, its own in the file, the import's)
         const header = isObject(d.value.header) && typeof d.value.header.name === "string" ? d.value.header.name : "";
         const token = typeof d.value.loc_desctoken === "string" ? localization.get(d.value.loc_desctoken.replace(/^#/, "")) : undefined;
-        names.set(own.get(id)!, p.file.names?.[String(id)] || token || header || p.file.name);
+        names.set(kit, p.file.names?.[String(id)] || token || header || p.file.name);
       }
     }
     kitsOf.set(p.folder, kits);

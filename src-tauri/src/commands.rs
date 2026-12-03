@@ -1459,6 +1459,41 @@ pub async fn read_warpaint_file(app: tauri::AppHandle, id: String, name: String,
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// A war paint's texture as the game keeps it: a `.vtf` of the picture (raw body: width u32, height u32, then RGBA8), DXT1 (DXT5 when the
+/// picture has see-through parts) with all its mip maps, as the game's own pattern textures are.
+#[tauri::command]
+pub fn encode_warpaint_vtf(request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("expected a raw body".into()) };
+    let num = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or("a truncated picture");
+    let (w, h) = (num(0)?, num(4)?);
+    let rgba = bytes.get(8..8 + w * h * 4).ok_or("a truncated picture")?;
+    if w == 0 || h == 0 || w > 4096 || h > 4096 { return Err(format!("a picture of {w}x{h}")); }
+    let alpha = rgba.chunks_exact(4).any(|p| p[3] < 255);
+    let src = source_formats::vtf_write::Source { width: w, height: h, rgba };
+    Ok(tauri::ipc::Response::new(source_formats::vtf_write::encode(&src, source_formats::vtf_write::Kind::Color, alpha)))
+}
+
+/// Writes a zip (the `path` header) of files (raw body: per file its name's length u32, its name, its length u32, its bytes).
+#[tauri::command]
+pub fn write_zip_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("expected a raw body".into()) };
+    let path = request.headers().get("path").and_then(|v| v.to_str().ok()).map(percent_decode).ok_or("missing path header")?;
+    let mut zip = source_formats::zipw::ZipBuilder::new();
+    let mut at = 0usize;
+    let num = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or("a truncated file list");
+    while at < bytes.len() {
+        let n = num(at)?;
+        let name = std::str::from_utf8(bytes.get(at + 4..at + 4 + n).ok_or("a truncated file list")?).map_err(|e| e.to_string())?.to_string();
+        at += 4 + n;
+        let len = num(at)?;
+        let data = bytes.get(at + 4..at + 4 + len).ok_or("a truncated file list")?.to_vec();
+        at += 4 + len;
+        if name.split('/').any(|p| p.is_empty() || p == "..") { return Err(format!("a bad file name in the zip: {name}")); }
+        zip.add(&name, data);
+    }
+    zip.write(std::path::Path::new(&path)).map_err(|e| format!("{path}: {e}"))
+}
+
 /// The custom war paints kept (the folders with a `paint.json`).
 #[tauri::command]
 pub fn list_warpaints(app: tauri::AppHandle) -> Result<Vec<String>, String> {
