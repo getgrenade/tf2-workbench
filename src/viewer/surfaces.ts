@@ -100,3 +100,23 @@ export function stepVolume(material: string, walking: boolean): number {
     default: return walking ? 0.2 : 0.5;
   }
 }
+
+/**
+ * The step sound a footstep set of a worn item plays instead (CTFPlayer::GetOverrideStepSound): the soccer cleats (1) and the octopus (9) on
+ * the default, dirt and concrete steps; the robots' and the chest's (2 to 8) on every step. Any other step stays as it is.
+ */
+export function overrideStepSound(base: string, set: number): string {
+  const surface = /^(default|dirt|concrete)\.step(left|right)$/i.exec(base);
+  switch (set) {
+    case 1: return surface ? `${surface[1].toLowerCase() === "dirt" ? "cleats_dirt" : "cleats_conc"}.Step${surface[2].toLowerCase() === "left" ? "Left" : "Right"}` : base;
+    case 9: return surface ? "Octopus.StepCommon" : base;
+    case 2: return "MVM.GiantHeavyStep";
+    case 3: return "MVM.GiantSoldierStep";
+    case 4: return "MVM.GiantDemomanStep";
+    case 5: return "MVM.GiantScoutStep";
+    case 6: return "MVM.GiantPyroStep";
+    case 7: return "MVM.SentryBusterStep";
+    case 8: return "Chest.Step";
+    default: return base;
+  }
+}

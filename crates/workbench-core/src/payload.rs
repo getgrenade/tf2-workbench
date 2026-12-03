@@ -544,6 +544,10 @@ struct ItemJson<'a> {
     /// The particle effects the item always shows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     particles: Vec<ParticleJson<'a>>,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    footsteps: i32,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    jingle: i32,
     medal: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     halloween: bool,
@@ -666,6 +670,8 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         skin_override: i.skin_override,
         material_override: i.material_override.as_deref(),
         particles: i.particles.iter().map(|p| ParticleJson { effect: p.effect, system: p.system.as_deref(), attachment: p.attachment.as_deref() }).collect(),
+        footsteps: i.footsteps,
+        jingle: i.jingle,
         medal: i.is_medal(),
         halloween: i.halloween,
         pyroland: i.pyroland,
@@ -707,3 +713,5 @@ pub fn encode_items(db: &source_formats::items::ItemDb) -> Vec<u8> {
         .collect();
     serde_json::to_vec(&ItemDbJson { items, weapons, taunts, paints, equip_conflicts: &db.equip_conflicts, paintkit_weapons: &db.paintkit_weapons, paintkit_grades: &db.paintkit_grades, paintkit_collections: &db.paintkit_collections }).expect("items json")
 }
+
+fn is_zero_i32(v: &i32) -> bool { *v == 0 }

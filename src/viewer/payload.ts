@@ -356,6 +356,10 @@ export interface ItemInfo {
    * numbered), or a particle system by name, at an attachment of the item's model.
    */
   particles?: { effect?: number; system?: string; attachment?: string }[];
+  /** `override footstep sound set` (CTFPlayer::GetOverrideStepSound): 1 soccer cleats, 9 the octopus' squelch. */
+  footsteps?: number;
+  /** `add jingle to footsteps` (CTFPlayer::OnEmitFootstepSound): 1 `xmas.jingle`, more `xmas.jingle_higher`. */
+  jingle?: number;
   /** Medals and badges (thousands of tournament / community medals); hidden by default in the browser. */
   medal: boolean;
   /** Worn only at Halloween or a full moon. */

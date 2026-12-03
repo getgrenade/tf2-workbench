@@ -1,7 +1,7 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { playSoundEntry, startSoundEntry, stepVolume, surfaceOf } from "./surfaces";
+import { overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
@@ -91,7 +91,7 @@ import { createWeatherUi } from "./weatherUi";
 import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
-import { MapScene } from "./mapScene";
+import { MapScene, type MapSurface } from "./mapScene";
 import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
@@ -7316,15 +7316,26 @@ export function createViewTab(els: Els) {
         if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
       onFootstep: (step) => {
-        // (what the feet stand on: its surface's step sounds, as loud as its game material says)
+        // (what the feet stand on: its surface's step sounds, as loud as its game material says; with no map, the floor is the default surface)
         const map = worldMap;
-        if (!map) return;
-        const dir = step.to.clone().sub(step.from);
-        const hit = map.raycast(step.from, dir.clone().normalize(), dir.length());
-        if (!hit) return;
-        void surfaceOf(hit.surface).then((info) => {
+        let surface: MapSurface | undefined;
+        if (map) {
+          const dir = step.to.clone().sub(step.from);
+          const hit = map.raycast(step.from, dir.clone().normalize(), dir.length());
+          if (!hit) return;
+          surface = hit.surface;
+        }
+        // what is worn changes the steps (CALL_ATTRIB_HOOK_INT over everything equipped): a footstep set takes the step's place
+        // (GetOverrideStepSound: the Ball-Kicking Boots' cleats, the Sprinting Cephalopod's squelch), and jingles are added to it
+        // (OnEmitFootstepSound: the bells, 0.3 as loud for the player himself, none while cloaked)
+        const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item), ...e.wornWeapons, ...(e.held && !e.weaponHidden ? [e.held] : [])];
+        const set = worn.reduce((n, it) => it.footsteps || n, 0);
+        const jingle = worn.reduce((n, it) => n + (it.jingle ?? 0), 0);
+        const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
+        void surfaceOf(surface).then((info) => {
           const volume = stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
-          void playSoundEntry(step.right ? info.stepRight : info.stepLeft, volume);
+          void playSoundEntry(overrideStepSound(step.right ? info.stepRight : info.stepLeft, set), volume);
+          if (jingle > 0 && !cloaked) void playSoundEntry(jingle === 1 ? "xmas.jingle" : "xmas.jingle_higher", 0.3 * volume);
         });
       },
       onWeaponSound: (kind,on) => {
