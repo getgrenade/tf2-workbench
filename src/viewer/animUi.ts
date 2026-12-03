@@ -100,6 +100,11 @@ export interface AnimState {
   seqName: string;
   /** The latest bake (resolves when its clip is playing, or was superseded); for whoever has to wait for the pose. */
   pending?: Promise<void>;
+  /**
+   * Tabs of its own for the list in place of Gameplay / Taunt / Pose (the first-person hands': one per loadout slot), in order, with the
+   * tab of each sequence. A tab no sequence is in is not shown.
+   */
+  tabs?: { list: readonly (readonly [string, string])[]; of: (s: AnimInfo["sequences"][number]) => string };
 }
 
 export const newAnimState = (): AnimState => ({ modelPath: "", info: null, seq: BIND_POSE, encoded: [], token: 0, seqName: "" });
@@ -143,29 +148,48 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   type AnimTab = "animation" | "taunt" | "pose";
   const tabOf = (s: { name: string; unofficial?: boolean; special?: string }): AnimTab =>
     s.unofficial || s.special || /^(competitive_|selectionmenu_)/i.test(s.name) ? "pose" : /taunt|secondrate_sorcery/i.test(s.name) ? "taunt" : "animation";
-  let tab: AnimTab = "animation";
-  try { const saved = localStorage.getItem("tf2workbench.animTab"); if (saved === "taunt" || saved === "pose") tab = saved; } catch { /* the first */ }
+  let gameTab: AnimTab = "animation";
+  try { const saved = localStorage.getItem("tf2workbench.animTab"); if (saved === "taunt" || saved === "pose") gameTab = saved; } catch { /* the first */ }
+  /** The tab picked among a state's own tabs (the hands' slots). */
+  let ownTab = "";
+  const GAME_TABS = [["animation", "Gameplay"], ["taunt", "Taunt"], ["pose", "Pose"]] as const;
+  /** The tab a sequence is in, for the state shown. */
+  const tabFor = (s: AnimInfo["sequences"][number]): string => (cur.tabs ? cur.tabs.of(s) : tabOf(s));
+  const tabNow = () => (cur.tabs ? ownTab : gameTab);
+  const setTab = (id: string) => {
+    if (cur.tabs) { ownTab = id; return; }
+    gameTab = id as AnimTab;
+    try { localStorage.setItem("tf2workbench.animTab", id); } catch { /* not kept */ }
+  };
   const tabBar = document.createElement("div");
   tabBar.className = "slotBtns animTabs";
-  const tabButtons = ([["animation", "Gameplay"], ["taunt", "Taunt"], ["pose", "Pose"]] as const).map(([id, label]) => {
-    const b = document.createElement("button");
-    b.textContent = label;
-    b.onclick = () => {
-      tab = id;
-      try { localStorage.setItem("tf2workbench.animTab", id); } catch { /* not kept */ }
-      markTabs();
-      fillList();
-    };
-    tabBar.append(b);
-    return [id, b] as const;
-  });
-  const markTabs = () => { for (const [id, b] of tabButtons) b.classList.toggle("on", id === tab); };
+  /** The tab buttons for the state shown: its own tabs that have sequences in them, or Gameplay / Taunt / Pose. */
+  const markTabs = () => {
+    let list: readonly (readonly [string, string])[] = GAME_TABS;
+    if (cur.tabs) {
+      const has = new Set(cur.info?.sequences.filter((q) => !hiddenInList(q)).map(tabFor));
+      list = cur.tabs.list.filter(([id]) => has.has(id));
+      if (!list.some(([id]) => id === ownTab)) ownTab = list[0]?.[0] ?? "";
+    }
+    const key = list.map(([id]) => id).join();
+    if (tabBar.dataset.key !== key) {
+      tabBar.dataset.key = key;
+      tabBar.replaceChildren(...list.map(([id, label]) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.dataset.tab = id;
+        b.onclick = () => { setTab(id); markTabs(); fillList(); };
+        return b;
+      }));
+    }
+    for (const b of tabBar.querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tabNow());
+  };
   /** The tab of what the character shown plays (a pose: the Pose tab), so it is picked in the list. */
   const showPlayingTab = () => {
     const playing = cur.info?.sequences.find((s) => s.index === cur.seq);
-    if (playing && tabOf(playing) !== tab) { tab = tabOf(playing); markTabs(); }
+    if (playing && tabFor(playing) !== tabNow()) setTab(tabFor(playing));
+    markTabs();
   };
-  markTabs();
   els.list.before(tabBar);
 
   function bake(actor: Actor, state: AnimState, keepTime: boolean): Promise<void> {
@@ -208,26 +232,33 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     return poseToClip(lineupPose(entry, names, sampleClip(base, 0)).pose);
   }
 
+  /** Sequences the list leaves out (the one playing always stays in). */
+  function hiddenInList(s: AnimInfo["sequences"][number]): boolean {
+    if (s.index === cur.seq) return false;
+    // (the Yeti Smash's: its taunt plays them, they are not picked)
+    if (isTauntOnlySequence(s.name)) return true;
+    // `layer_*` sequences are the overlay copies of the full-body ones (taunt03 / layer_taunt03): hidden as clutter.
+    if (s.name.toLowerCase().startsWith("layer_")) return true;
+    // (and an unofficial pose set's layer copy)
+    if (s.unofficial && s.name.endsWith(" (layer)")) return true;
+    // (and a pose set whose poses are listed one by one, for their weapons: the long, unedited whole of it)
+    if (s.unofficial && s.hidden) return true;
+    // the junk
+    return els.junk.checked && isJunkSequence(s.name);
+  }
+
   function fillList() {
     const { info, seq } = cur;
     els.list.innerHTML = "";
     if (!info) return;
     const q = els.search.value.trim().toLowerCase();
-    if (tab === "animation") els.list.add(new Option("(bind pose)", String(BIND_POSE)));
+    markTabs();
+    if (!cur.tabs && gameTab === "animation") els.list.add(new Option("(bind pose)", String(BIND_POSE)));
     for (const s of info.sequences) {
-      // (each tab its own: the game's animations, the taunts, the poses)
-      if (tabOf(s) !== tab) continue;
-      // (the Yeti Smash's: its taunt plays them, they are not picked)
-      if (isTauntOnlySequence(s.name) && s.index !== seq) continue;
-      // `layer_*` sequences are the overlay copies of the full-body ones (taunt03 / layer_taunt03): hidden as clutter.
-      if (s.name.toLowerCase().startsWith("layer_") && s.index !== seq) continue;
-      // (and an unofficial pose set's layer copy)
-      if (s.unofficial && s.name.endsWith(" (layer)") && s.index !== seq) continue;
-      // (and a pose set whose poses are listed one by one, for their weapons: the long, unedited whole of it)
-      if (s.unofficial && s.hidden) continue;
+      // (each tab its own: the game's animations, the taunts, the poses; or the hands' of each slot)
+      if (tabFor(s) !== tabNow()) continue;
+      if (hiddenInList(s)) continue;
       if (q && !s.name.toLowerCase().includes(q)) continue;
-      // the junk is left out, but the sequence that is playing stays in the list
-      if (els.junk.checked && s.index !== seq && isJunkSequence(s.name)) continue;
       // (a still pose, one of an unofficial set's listed on its own, needs no frame count)
       const label = s.unofficial && s.frames === 1 ? s.name : `${s.name}${s.looping ? " ↻" : ""}  ·  ${s.frames}f`;
       const option = new Option(label, String(s.index));
@@ -239,7 +270,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     }
     const idx = [...els.list.options].findIndex((o) => Number(o.value) === seq);
     // (what plays, in another tab, is not picked here)
-    els.list.selectedIndex = idx >= 0 ? idx : tab === "animation" && seq === BIND_POSE ? 0 : -1;
+    els.list.selectedIndex = idx >= 0 ? idx : !cur.tabs && gameTab === "animation" && seq === BIND_POSE ? 0 : -1;
   }
 
   function buildParams() {
@@ -273,9 +304,9 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   function select(actor: Actor, state: AnimState, index: number, keepTime = false) {
     state.seq = index;
     if (state === cur) {
-      const before = tab;
+      const before = tabNow();
       showPlayingTab();
-      if (tab !== before) fillList();
+      if (tabNow() !== before) fillList();
       const i = [...els.list.options].findIndex((o) => Number(o.value) === index);
       if (i >= 0) els.list.selectedIndex = i;
     }

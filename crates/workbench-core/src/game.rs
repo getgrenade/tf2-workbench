@@ -617,6 +617,10 @@ mod viewmodel_tests {
         for k in ["idle", "draw", "fire", "reload"] { assert!(vm["sequences"][k].is_string(), "{k}: {vm}"); }
         let p = weapon_profile(&vpk, 0, "scout", 0).unwrap(); // the Bat swings
         assert!(p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
+        // the all-class melee is each class's melee weapon, with its own all-class animations (the Frying Pan, on the Soldier)
+        let p = weapon_profile(&vpk, 264, "soldier", 0).unwrap();
+        assert_eq!(p["weaponClass"], "tf_weapon_shovel");
+        assert_eq!(p["viewmodel"]["sequences"]["fire"], "melee_allclass_swing", "{}", p["viewmodel"]);
         eprintln!("{}", p["viewmodel"]);
     }
 }
