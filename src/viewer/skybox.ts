@@ -1,8 +1,8 @@
 /** The skyboxes of the installed game: their names, and the cube texture of one (see skyboxMath.ts for how the faces fit together). */
 import * as THREE from "three";
 import { loadMaterial, loadPyrolandMaterial, searchPaths } from "../api";
-import { parseMaterial } from "./payload";
-import { buildCubeFace, parseTextureTransform, SKY_FACES, type SkyFace, type SkyPicture } from "./skyboxMath";
+import { parseColor, parseMaterial } from "./payload";
+import { buildCubeFace, parseTextureTransform, SKY_FACES, tintPicture, type SkyFace, type SkyPicture } from "./skyboxMath";
 
 export { DEFAULT_SKY, parseSky, type SkyState } from "./skyState";
 
@@ -37,7 +37,8 @@ async function loadPicture(name: string, face: SkyFace, pyroland = false): Promi
   const material = parseMaterial(await (pyroland ? loadPyrolandMaterial(path) : loadMaterial(path)));
   const base = material.textures.base;
   if (!base) throw new Error(`${name}${face}: no texture (${material.errors.join("; ") || "unknown"})`);
-  return { width: base.width, height: base.height, rgba: base.rgba, transform: parseTextureTransform(material.params["$basetexturetransform"]), clampS: base.clampS === true, clampT: base.clampT === true };
+  const rgba = tintPicture(base.rgba, parseColor(material.params["$color"], [1, 1, 1]));
+  return { width: base.width, height: base.height, rgba, transform: parseTextureTransform(material.params["$basetexturetransform"]), clampS: base.clampS === true, clampT: base.clampT === true };
 }
 
 const pictureSets = new Map<string, Promise<Record<SkyFace, SkyPicture>>>();

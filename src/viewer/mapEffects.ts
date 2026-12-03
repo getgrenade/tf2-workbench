@@ -334,8 +334,12 @@ export class MapEffects {
   private readonly dirNow = new THREE.Vector3();
   private readonly toEye = new THREE.Vector3();
 
-  /** Every frame: the brushes turned to the time `t` (seconds), the glows and beams faded for the eye (`eye`: map units; dt seconds). */
-  tick(t: number, dt: number, eye: THREE.Vector3) {
+  /**
+   * Every frame: the brushes turned to the time `t` (seconds), the glows and beams faded for the eye (`eye`: map units; dt seconds). Those
+   * of the 3D skybox for its own eye (`skyEye`: where the eye is in the skybox, sky_camera's origin + eye / scale, CSkyboxView::Setup), as
+   * the game draws them in its skybox view.
+   */
+  tick(t: number, dt: number, eye: THREE.Vector3, skyEye: THREE.Vector3 | null) {
     for (const s of this.spins) {
       const q = new THREE.Matrix4().makeRotationAxis(s.axis, THREE.MathUtils.degToRad(s.speed * t));
       s.group.matrix.makeTranslation(s.origin.x, s.origin.y, s.origin.z).multiply(q).multiply(new THREE.Matrix4().makeTranslation(-s.origin.x, -s.origin.y, -s.origin.z));
@@ -354,6 +358,7 @@ export class MapEffects {
     const started = performance.now();
     for (let k = 0; k < Math.min(still ? 1 : VISIBILITY_PER_FRAME, this.glows.length) && performance.now() - started < VISIBILITY_BUDGET; k++) {
       const g = this.glows[this.next++ % this.glows.length];
+      // (the skybox's: not asked, its brushes and props are not among what the map's rays meet; the map drawn over it hides it where it does)
       if (g.sky) { g.target = 1; continue; }
       place(g.origin, g.spin, this.at);
       const d = this.at.distanceTo(eye);
@@ -366,8 +371,8 @@ export class MapEffects {
       g.visible += (g.target - g.visible) * step;
       if (!(g.mode === GLOW || g.mode === WORLD_GLOW)) continue;
       // (StandardGlowBlend: seen, and full within 1200 units, fading beyond)
-      const d = place(g.origin, g.spin, this.at).distanceTo(eye);
-      const fade = g.fx === NO_DISSIPATION || g.sky ? 1 : Math.min(1, (GLOW_DISTANCE * GLOW_DISTANCE) / Math.max(d * d, 1));
+      const d = place(g.origin, g.spin, this.at).distanceTo(g.sky && skyEye ? skyEye : eye);
+      const fade = g.fx === NO_DISSIPATION ? 1 : Math.min(1, (GLOW_DISTANCE * GLOW_DISTANCE) / Math.max(d * d, 1));
       const blend = g.visible * fade * (g.fx === NO_DISSIPATION ? g.alpha : 1);
       (g.material.uniforms.uColor.value as THREE.Vector3).copy(g.color).multiplyScalar(blend);
       g.mesh.visible = blend > 0.001;
@@ -378,7 +383,7 @@ export class MapEffects {
       const s = b.spin == null ? null : this.spins[b.spin];
       if (s) this.dirNow.transformDirection(s.group.matrix);
       // how near the eye is to its line: it fades out as the eye comes into it (DrawBeamWithHalo)
-      this.toEye.copy(eye).sub(start);
+      this.toEye.copy(b.sky && skyEye ? skyEye : eye).sub(start);
       const along = this.toEye.dot(this.dirNow);
       const distToLine = Math.sqrt(Math.max(0, this.toEye.lengthSq() - along * along));
       const threshold = b.width * 4;

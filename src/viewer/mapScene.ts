@@ -10,7 +10,7 @@ import { bakeClip } from "./animUi";
 import { buildGeometry } from "./geometryCache";
 import { rigLightingGLSL } from "./lightingShader";
 import { MapEffects, type MapBeamJson, type MapSpinJson, type MapSpriteJson } from "./mapEffects";
-import { parseAnimInfo, parsePayload, type ClipData, type ModelData } from "./payload";
+import { parseAnimInfo, parsePayload, resolvePhongTint, type ClipData, type ModelData } from "./payload";
 import { animationFrame, baseTextureAnimation, evaluateMaterialVars, hasTimeProxies, textureTransform as proxyTransform, type FrameAnimation, type ProxyDef } from "./proxies";
 
 /**
@@ -113,8 +113,9 @@ export interface MapFog { color: V3; start: number; end: number; max: number; ra
 interface MaterialJson {
   shader: string;
   params: Record<string, string>;
-  /** RGBA at `offset`; or DXT blocks (`format`), a level each in `levels` (the largest first, down to 1 x 1). */
-  textures: { slot: string; width: number; height: number; offset: number; format?: "dxt1" | "dxt3" | "dxt5"; levels?: { offset: number; size: number }[] }[];
+  /** RGBA at `offset` (half floats with `hdr`: an HDR cubemap's faces); or DXT blocks (`format`), a level each in `levels` (the
+   *  largest first, down to 1 x 1). */
+  textures: { slot: string; width: number; height: number; offset: number; hdr?: boolean; format?: "dxt1" | "dxt3" | "dxt5"; levels?: { offset: number; size: number }[] }[];
   proxies?: ProxyDef[];
   /** The size the game maps its texture coordinates by (its representative texture's, at full size; see MapMesh.tex_size). */
   mapping?: [number, number] | null;
@@ -174,6 +175,7 @@ const vertexShader = /* glsl */ `
   #include <skinning_pars_vertex>
   // the base texture's uv and the second's, together (the GPU passes only so many values on)
   varying vec4 vUvs;
+  varying vec2 vBaseUv;
   varying vec2 vBumpUv;
   // the map's axes (z up), for the ambient cube and the cubemap
   varying vec3 vSrcNormal;
@@ -211,6 +213,7 @@ const vertexShader = /* glsl */ `
       srcPos = (uViewToSrc * modelMatrix * vec4(transformed, 1.0)).xyz;
     #endif
     vUvs = vec4((uTexTransform * vec3(uv, 1.0)).xy, (uTexTransform2 * vec3(uv, 1.0)).xy);
+    vBaseUv = uv;
     vBumpUv = (uBumpTransform * vec3(uv, 1.0)).xy;
     vSrcNormal = normalize(src * objectNormal);
     vSrcPos = srcPos;
@@ -260,16 +263,24 @@ const fragmentShader = /* glsl */ `
   // what it is without a base texture: white (the game's), black with an envmap, grey while loading or when its texture is missing
   uniform float uBlank;
   uniform bool uHasBase2;
+  // the second texture's blend made sharper by $blendmodulatetexture (green the middle of the blend, red its half width), at the base
+  // texture's coordinates untransformed; $maskedblending: its green is the blend (lightmappedgeneric_ps2_3_x.h FANCY_BLENDING)
+  uniform sampler2D tBlendMod;
+  uniform bool uHasBlendMod;
+  uniform bool uMaskedBlending;
   // UnlitTwoTexture: tBase2 is its second texture, multiplied in (not blended by the vertex alpha)
   uniform bool uTexture2;
   // $nofog: the fog leaves it alone
   uniform bool uNoFog;
+  // $additive: fogged toward black, as the game fogs what it adds to the frame (DefaultFog's FogToBlack: fog colour added would brighten it)
+  uniform bool uFogToBlack;
   uniform bool uHasBump;
   uniform bool uHasBump2;
   uniform bool uSsbump;
   uniform bool uHasEnv;
   uniform int uEnvMask;
   uniform vec3 uEnvTint;
+  uniform bool uEnvHdr;
   uniform float uFresnel;
   uniform bool uUnlit;
   // how the map is lit: 0 by its baked light (as the game), 1 unlit: by the scene's own lights (its ambient and main light times uUnlitBrightness)
@@ -304,7 +315,11 @@ const fragmentShader = /* glsl */ `
   uniform float uPhongExponent;
   uniform float uPhongBoost;
   uniform vec3 uPhongFresnel;
+  // (its red below 0: the highlight tinted by the base texture as the exponent map's green says, $phongalbedotint; skin_ps20b.fxc)
   uniform vec3 uPhongTint;
+  // $lightwarptexture (with phong): the light of its lights looked up in it (DiffuseTerm, common_vertexlitgeneric_dx9.h)
+  uniform sampler2D tLightWarp;
+  uniform bool uHasLightWarp;
   uniform int uPhongMask;
   uniform bool uInvertPhongMask;
   uniform sampler2D tExponent;
@@ -335,6 +350,7 @@ const fragmentShader = /* glsl */ `
   varying vec4 vUvs;
   #define vUv (vUvs.xy)
   #define vUv2 (vUvs.zw)
+  varying vec2 vBaseUv;
   varying vec2 vBumpUv;
   varying vec3 vSrcNormal;
   varying vec3 vSrcPos;
@@ -384,9 +400,20 @@ const fragmentShader = /* glsl */ `
     #endif
     float b = 0.0;
     #ifndef PROP
-      b = clamp(vBlend, 0.0, 1.0);
+      b = uMaskedBlending ? 0.5 : clamp(vBlend, 0.0, 1.0);
+      if (uHasBase2 && uHasBlendMod && !uSelfIllum) {
+        vec4 modt = texture2D(tBlendMod, vBaseUv);
+        if (uMaskedBlending) b = modt.g;
+        else {
+          // (HLSL's smoothstep, which an empty range turns into a step)
+          float lo = clamp(modt.g - modt.r, 0.0, 1.0), hi = clamp(modt.g + modt.r, 0.0, 1.0);
+          float t = clamp((b - lo) / max(hi - lo, 1e-6), 0.0, 1.0);
+          b = t * t * (3.0 - 2.0 * t);
+        }
+      }
     #endif
     vec4 albedo = uHasBase ? texture2D(tBase, vUv) : vec4(vec3(uBlank), 1.0);
+    vec3 baseColor = albedo.rgb;
     if (uTexture2) albedo *= texture2D(tBase2, vUv2);
     else if (uHasBase2) albedo = mix(albedo, texture2D(tBase2, vUv2), b);
     albedo.rgb *= uColor * uTint;
@@ -445,8 +472,10 @@ const fragmentShader = /* glsl */ `
           light = vStatic;
         #else
           float nl = dot(N, vKeyDir);
-          nl = uHalfLambert ? pow(nl * 0.5 + 0.5, 2.0) : max(nl, 0.0);
-          light = ambientCube(N) + vKeyColor.rgb * nl;
+          nl = uHalfLambert ? clamp(nl * 0.5 + 0.5, 0.0, 1.0) : clamp(nl, 0.0, 1.0);
+          // (half lambert squared, unless warped)
+          vec3 diffuse = uHasLightWarp ? 2.0 * texture2D(tLightWarp, vec2(nl, 0.5)).rgb : vec3(uHalfLambert ? nl * nl : nl);
+          light = ambientCube(N) + vKeyColor.rgb * diffuse;
         #endif
       #else
         if (vLm.x < 0.0) light = vec3(1.0);
@@ -511,7 +540,8 @@ const fragmentShader = /* glsl */ `
         float fresnel = mix(uPhongFresnel.y, f > 0.0 ? uPhongFresnel.z : uPhongFresnel.x, 2.0 * abs(f));
         vec3 R = reflect(-V, N);
         float spec = pow(clamp(dot(R, vKeyDir), 0.0, 1.0), exponent) * clamp(dot(N, vKeyDir), 0.0, 1.0);
-        color += vKeyColor.rgb * spec * uPhongBoost * fresnel * mask * uPhongTint;
+        vec3 tint = uPhongTint.r < 0.0 ? mix(vec3(1.0), baseColor, expTexel.g) : uPhongTint;
+        color += vKeyColor.rgb * spec * uPhongBoost * fresnel * mask * tint;
       }
       // the rim light: the light behind it, at its edges, from above
       // (only with phong, as the game's shader does: a prop whose material asks for it without phong has none)
@@ -526,8 +556,14 @@ const fragmentShader = /* glsl */ `
     if (uHasEnv) {
       vec3 R = reflect(-V, N);
       float mask = uEnvMask == 1 ? texture2D(tEnvMask, vUv).r : uEnvMask == 2 ? 1.0 - albedo.a : uEnvMask == 3 ? bumpTexel.a : 1.0;
+      // (the skin shader's: the base texture's alpha, or with $normalmapalphaenvmapmask its phong mask; $invertphongmask turns either)
+      if (uEnvMask >= 4) {
+        mask = uEnvMask == 4 && uPhongMask == 2 ? bumpTexel.a : albedo.a;
+        if (uInvertPhongMask) mask = 1.0 - mask;
+      }
       float fresnel = mix(1.0, pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0), clamp(uFresnel, 0.0, 1.0));
-      color += textureCube(tCube, R).rgb * uEnvTint * mask * fresnel / max(uExposure, 1e-4);
+      // (an HDR cubemap holds light, exposed as the scene's is; an LDR one the picture as it shows)
+      color += textureCube(tCube, R).rgb * uEnvTint * mask * fresnel / (uEnvHdr ? 1.0 : max(uExposure, 1e-4));
     }
 
     gl_FragColor = vec4(color * uExposure, albedo.a * uAlpha);
@@ -535,7 +571,7 @@ const fragmentShader = /* glsl */ `
     if (uFog.w > 0.5 && !uNoFog) {
       float range = max(uFog.y - uFog.x, 1.0);
       float fog = clamp(min(uFog.z, vFogDepth / range - uFog.x / range), 0.0, 1.0);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogColor, fog * fog);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogToBlack ? vec3(0.0) : uFogColor, fog * fog);
     }
     #include <colorspace_fragment>
   }`;
@@ -657,6 +693,15 @@ export class MapScene {
   sky: string | null = null;
   /** The size of the map (its diagonal, in units). */
   extent = 0;
+  /** The world's bounds in the map's units (min xyz, max xyz: its brushes and displacements, not those of its 3D skybox). */
+  private sourceBounds: number[] | null = null;
+  /** The world's bounds in the view (null: not loaded yet). */
+  viewBounds(): THREE.Box3 | null {
+    const b = this.sourceBounds;
+    if (!b || b.every((v) => v === 0)) return null;
+    this.group.updateMatrixWorld(true);
+    return new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])).applyMatrix4(this.group.matrixWorld);
+  }
   /** The tonemap scale (see the exposure constants), and the limits it keeps to. */
   private tonemap = 1;
   private tonemapRange: [number, number] = [...DEFAULT_EXPOSURE];
@@ -698,9 +743,10 @@ export class MapScene {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private disposed = false;
   private readonly world = new THREE.Group();
-  /** The map's particle systems that play from the start, and the group in the map's units their particles go in. */
+  /** The map's particle systems that play from the start, and the groups their particles go in: the map's units, its 3D skybox's (none without one). */
   particles: MapParticleJson[] = [];
   get particleParent(): THREE.Object3D { return this.world; }
+  get skyParticleParent(): THREE.Object3D | null { return this.skyScale ? this.skybox : null; }
   /** Shared by every material: the exposure, the lightmap, the eye, the characters' shadow. */
   private readonly shared = {
     uExposure: { value: 1 },
@@ -783,11 +829,12 @@ export class MapScene {
   /** Where the eye looks, in the map's axes (what a blended fog's colour follows). */
   private readonly eyeForward = new THREE.Vector3(1, 0, 0);
   /**
-   * Sets the fog uniforms to a fog (null: none). `scale`: map units to the view's (the 3D skybox is drawn that much bigger, and the game
-   * measures its fog in the skybox's own units).
+   * Sets the fog uniforms to a fog (null: none), its distances in map units. (The 3D skybox's too: the game divides the sky_camera's by its
+   * scale to fog the skybox in its own units, CSkyboxView::Enable3dSkyboxFog, which is the sky_camera's figure in the map's units; the
+   * viewer draws the skybox that much bigger around the same eye, so its fog is measured in the map's units already.)
    */
-  private setFog(fog: MapFog | null, scale = 1) {
-    this.shared.uFog.value.set((fog?.start ?? 0) * scale, (fog?.end ?? 1) * scale, fog?.max ?? 0, fog ? 1 : 0);
+  private setFog(fog: MapFog | null) {
+    this.shared.uFog.value.set(fog?.start ?? 0, fog?.end ?? 1, fog?.max ?? 0, fog ? 1 : 0);
     this.shared.uFogRadial.value = !!fog?.radial;
     if (!fog) return;
     const b = fog.blend;
@@ -796,6 +843,9 @@ export class MapScene {
     this.shared.uFogColor.value.set(...(c.map((v) => Math.pow(v, 2.2)) as V3));
   }
   private readonly skyInverse = new THREE.Matrix4();
+  /** The sky_camera's origin (map units), and where the eye is in the skybox (see MapEffects.tick). */
+  private readonly skyOrigin = new THREE.Vector3();
+  private readonly skyEye = new THREE.Vector3();
   private readonly beforeSky = { eye: new THREE.Vector3(), viewToSrc: new THREE.Matrix4(), shadow: false };
   /** What the viewer draws the skybox by (null: the map has none). `drawing` is told when its pass starts (with the camera) and ends. */
   get skyboxDraw(): { object: THREE.Object3D; scale: number; drawing(camera: THREE.Camera | null): void } | null {
@@ -813,7 +863,7 @@ export class MapScene {
           u.uSrcEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.skyInverse);
           u.uViewToSrc.value.copy(this.skyInverse);
           u.uShadowOn.value = false;
-          this.setFog(this.skyFog, this.skyScale);
+          this.setFog(this.skyFog);
         } else {
           u.uSrcEye.value.copy(this.beforeSky.eye);
           u.uViewToSrc.value.copy(this.beforeSky.viewToSrc);
@@ -1030,7 +1080,8 @@ export class MapScene {
         if (u.uTexture2.value) set("$texture2transform", "uTexTransform2");
       }
     }
-    this.effects.tick(t, dt, this.shared.uSrcEye.value);
+    const eye = this.shared.uSrcEye.value as THREE.Vector3;
+    this.effects.tick(t, dt, eye, this.skyScale ? this.skyEye.copy(eye).divideScalar(this.skyScale).add(this.skyOrigin) : null);
     for (const a of this.animated) {
       const clip = a.playback.clip ?? a.clip;
       const before = a.playback.frame() / Math.max(1, clip.fps);
@@ -1063,6 +1114,7 @@ export class MapScene {
     this.sky = json.sky;
     const b = json.bounds;
     this.extent = Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+    this.sourceBounds = [...b];
     const lm = json.lightmap;
     const [lo, hi] = [json.exposureMin ?? DEFAULT_EXPOSURE[0], json.exposureMax ?? DEFAULT_EXPOSURE[1]];
     const auto = lm.average > 0 ? EXPOSURE_TARGET / (TYPICAL_ALBEDO * lm.average) : 1;
@@ -1095,6 +1147,7 @@ export class MapScene {
     const sc = json.skyCamera;
     if (sc && sc.scale > 0) {
       this.skyScale = sc.scale;
+      this.skyOrigin.set(sc.origin[0], sc.origin[1], sc.origin[2]);
       this.skyFog = sc.fog;
       this.mapFogs.sky = sc.fog;
       this.skybox.matrix.copy(this.group.matrix).multiply(new THREE.Matrix4().makeScale(sc.scale, sc.scale, sc.scale)).multiply(new THREE.Matrix4().makeTranslation(-sc.origin[0], -sc.origin[1], -sc.origin[2]));
@@ -1294,14 +1347,19 @@ export class MapScene {
         uHasBase: { value: false },
         uBlank: { value: 0.6 },
         uHasBase2: { value: false },
+        tBlendMod: { value: null },
+        uHasBlendMod: { value: false },
+        uMaskedBlending: { value: false },
         uTexture2: { value: false },
         uNoFog: { value: false },
+        uFogToBlack: { value: false },
         uHasBump: { value: false },
         uHasBump2: { value: false },
         uSsbump: { value: false },
         uHasEnv: { value: false },
         uEnvMask: { value: 0 },
         uEnvTint: { value: new THREE.Vector3(1, 1, 1) },
+        uEnvHdr: { value: false },
         uFresnel: { value: 0 },
         uUnlit: { value: false },
         uAlphaTest: { value: 0 },
@@ -1315,6 +1373,8 @@ export class MapScene {
         uPhongBoost: { value: 1 },
         uPhongFresnel: { value: new THREE.Vector3(0, 0.5, 1) },
         uPhongTint: { value: new THREE.Vector3(1, 1, 1) },
+        tLightWarp: { value: null },
+        uHasLightWarp: { value: false },
         uPhongMask: { value: 0 },
         uInvertPhongMask: { value: false },
         tExponent: { value: null },
@@ -1411,8 +1471,11 @@ export class MapScene {
       }
       const env = /^env(\d)$/.exec(t.slot);
       if (env) {
-        const tex = new THREE.DataTexture(new Uint8Array(buf, blob + t.offset, t.width * t.height * 4).slice(), t.width, t.height, THREE.RGBAFormat);
-        tex.colorSpace = THREE.SRGBColorSpace;
+        const tex = t.hdr
+          ? new THREE.DataTexture(new Uint16Array(buf.slice(blob + t.offset, blob + t.offset + t.width * t.height * 8)), t.width, t.height, THREE.RGBAFormat, THREE.HalfFloatType)
+          : new THREE.DataTexture(new Uint8Array(buf, blob + t.offset, t.width * t.height * 4).slice(), t.width, t.height, THREE.RGBAFormat);
+        tex.colorSpace = t.hdr ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
+        u.uEnvHdr.value = !!t.hdr;
         faces[Number(env[1])] = tex;
         continue;
       }
@@ -1423,8 +1486,10 @@ export class MapScene {
       if (t.slot === "base2") { u.tBase2.value = tex; u.uHasBase2.value = true; }
       if (t.slot === "bump") { u.tBump.value = tex; u.uHasBump.value = true; }
       if (t.slot === "bump2") { u.tBump2.value = tex; u.uHasBump2.value = true; }
+      if (t.slot === "blendmod") { u.tBlendMod.value = tex; u.uHasBlendMod.value = true; }
       if (t.slot === "envmask") { u.tEnvMask.value = tex; u.uEnvMask.value = 1; }
       if (t.slot === "exponent") { u.tExponent.value = tex; u.uHasExponent.value = true; }
+      if (t.slot === "lightwarp") { tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; u.tLightWarp.value = tex; u.uHasLightWarp.value = flag("$phong"); }
       if (t.slot === "illum") { u.tIllum.value = tex; u.uHasIllum.value = true; }
       if (t.slot === "colorbar") { tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; u.tColorbar.value = tex; }
       if (t.slot === "detail") {
@@ -1439,9 +1504,13 @@ export class MapScene {
         }
       }
     }
+    // a prop's phong material drawn by the Skin shader (WantsSkinShader, vertexlitgeneric_dx9_helper.cpp: with a lightwarp, the base
+    // texture's alpha as its phong mask, or a bump map): half-lambert, and its envmap masked as skin_ps20b.fxc masks it
+    const skin = (key[0] === "p" || key[0] === "s") && flag("$phong") && (u.uHasLightWarp.value || flag("$basemapalphaphongmask") || u.uHasBump.value);
     if (faces.length === 6 && faces.every(Boolean)) {
       const cube = new THREE.CubeTexture(faces);
-      cube.colorSpace = THREE.SRGBColorSpace;
+      cube.colorSpace = faces[0].colorSpace;
+      cube.type = faces[0].type;
       cube.flipY = false;
       cube.generateMipmaps = true;
       cube.minFilter = THREE.LinearMipmapLinearFilter;
@@ -1451,7 +1520,8 @@ export class MapScene {
       u.tCube.value = cube;
       u.uHasEnv.value = true;
       (u.uEnvTint.value as THREE.Vector3).set(...vmtColor(p["$envmaptint"], [1, 1, 1]));
-      if (!u.uEnvMask.value) u.uEnvMask.value = flag("$basealphaenvmapmask") ? 2 : flag("$normalmapalphaenvmapmask") && u.uHasBump.value ? 3 : 0;
+      if (skin) u.uEnvMask.value = flag("$normalmapalphaenvmapmask") ? 4 : 5;
+      else if (!u.uEnvMask.value) u.uEnvMask.value = flag("$basealphaenvmapmask") ? 2 : flag("$normalmapalphaenvmapmask") && u.uHasBump.value ? 3 : 0;
       u.uFresnel.value = p["$fresnelreflection"] !== undefined ? 1 - Number(p["$fresnelreflection"]) : 0;
     }
     // a colour texture the material names that did not load: the checkerboard too (water has none of its own: it is its fog colour)
@@ -1460,6 +1530,7 @@ export class MapScene {
       u.uHasBase.value = true;
     }
     u.uSsbump.value = flag("$ssbump");
+    u.uMaskedBlending.value = flag("$maskedblending");
     // Pyroland's look (pyro_vision), or none
     u.uPyro.value = json.shader.toLowerCase() === "pyro_vision" && !!u.tColorbar.value;
     if (u.uPyro.value) {
@@ -1474,19 +1545,20 @@ export class MapScene {
     u.uPhongExponent.value = Number(p["$phongexponent"] ?? 5) || 5;
     u.uPhongBoost.value = Number(p["$phongboost"] ?? 1);
     (u.uPhongFresnel.value as THREE.Vector3).set(...vmtColor(p["$phongfresnelranges"], [0, 0.5, 1]));
-    (u.uPhongTint.value as THREE.Vector3).set(...vmtColor(p["$phongtint"], [1, 1, 1]));
+    (u.uPhongTint.value as THREE.Vector3).set(...(resolvePhongTint(p, u.uHasExponent.value) as V3));
     u.uPhongMask.value = flag("$basemapalphaphongmask") ? 1 : u.uHasBump.value ? 2 : 0;
     u.uInvertPhongMask.value = flag("$invertphongmask");
     u.uRim.value = flag("$rimlight");
     u.uRimExponent.value = Number(p["$rimlightexponent"] ?? 4) || 4;
     u.uRimBoost.value = Number(p["$rimlightboost"] ?? 1);
     u.uRimMask.value = flag("$rimmask");
-    u.uHalfLambert.value = flag("$halflambert");
+    u.uHalfLambert.value = flag("$halflambert") || skin;
     u.uSelfIllum.value = flag("$selfillum");
     (u.uSelfIllumTint.value as THREE.Vector3).set(...(vmtColor(p["$selfillumtint"], [1, 1, 1]) as [number, number, number]));
     u.uTexTransform.value = textureTransform(p["$basetexturetransform"]);
     u.uTexTransform2.value = u.uTexture2.value ? textureTransform(p["$texture2transform"]) : textureTransform(p["$basetexturetransform2"] ?? p["$basetexturetransform"]);
     u.uNoFog.value = flag("$nofog");
+    u.uFogToBlack.value = flag("$additive");
     u.uBumpTransform.value = textureTransform(p["$bumptransform"] ?? p["$basetexturetransform"]);
     const shader = json.shader.toLowerCase();
     // no base texture: the game's white, black with an envmap (BindStandardTexture TEXTURE_WHITE / TEXTURE_BLACK); one it names but

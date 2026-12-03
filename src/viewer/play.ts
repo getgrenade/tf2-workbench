@@ -31,7 +31,7 @@ import {
   stepFeet,
   movementPlaybackRate,
   stepMotion,
-  PLAY_ACTIONS,PLAY_DAMAGE_ACTIONS,PLAY_SLOTS,type PlayDamageAction,
+  PLAY_DAMAGE_ACTIONS,PLAY_SLOTS,type PlayDamageAction,
   type Locomotion,
   type PlayAction,
   type Motion,
@@ -180,14 +180,13 @@ export interface TauntPlan {
 /** `v` moved toward `goal` by at most `step`. */
 const approach = (v: number, goal: number, step: number) => (v < goal ? Math.min(goal, v + step) : Math.max(goal, v - step));
 
-const FADE_TIME = 0.15;
 /** Seconds a taunt crossfades in from the pose the player was in, and out into play mode's again (studiomdl's default sequence fade, 0.2 s: the game's sequence transition). */
 const TAUNT_FADE = 0.2;
 const MOUSE_DEGREES_PER_PIXEL = 0.25;
 /** How high a step the character walks up or down without jumping or falling (the game's 18 units). */
 const STEP = 18;
 const GROUND_KINDS: ReadonlySet<Locomotion> = new Set(["stand", "crouch", "run", "crouch_walk"]);
-const ONE_SHOT: ReadonlySet<Locomotion> = new Set(["jump_start", "jumpland", "taunt"]);
+const ONE_SHOT: ReadonlySet<Locomotion> = new Set(["jump_start", "taunt"]);
 
 /** A gesture layer playing over the movement: the sequences it goes through (a reload has a start, a loop and an end) and where it is. */
 interface Gesture {
@@ -208,15 +207,15 @@ interface Playing {
 
 /**
  * Steers a character like in the game: WASD walks relative to where it faces, moving the mouse over the view turns and tilts it
- * (the body_yaw / body_pitch aim), Space jumps, Ctrl crouches (C is the follow camera's static / behind), 1-4 and Q change the weapon. The camera does not follow.
- * Every frame the engine side evaluates the sequences (with their blend grids and aim layers) at the chosen cycle and parameters,
- * and a change of animation fades over a short time like the game's.
+ * (the body_yaw / body_pitch aim), Space jumps, Ctrl crouches, 1-4 and Q change the weapon, Z / X / C open the voice menus (T is the follow camera's).
+ * The animations are chosen as CTFPlayerAnimState chooses them, and every frame the engine side evaluates the pose as the game's
+ * StandardBlendingRules builds it: the movement sequence, those being faded out of, the gesture slots, then the IK.
  */
 export class PlayController {
   private readonly host: PlayHost;
   private readonly motion: Motion;
   private readonly keys = new Set<string>();
-  private readonly seqInfo = new Map<number, { frames: number; fps: number; name: string; groundSpeed: number }>();
+  private readonly seqInfo = new Map<number, { frames: number; fps: number; name: string; groundSpeed: number; fade: [number, number]; snap: boolean }>();
   private readonly seqNames = new Map<string, number>();
   /** The sequences by their authored activity (upper case, `ACT_MP_THROW`). */
   private readonly seqActs = new Map<string, number[]>();
@@ -240,16 +239,23 @@ export class PlayController {
   /** The voice command menu open (0..2), or none. */
   private voiceMenu: number | null = null;
   /**
-   * The gesture a voice command plays (CTFPlayerAnimState's PLAYERANIMEVENT_VOICE_COMMAND_GESTURE: its activity as the held weapon
-   * translates it, ACT_MP_GESTURE_VC_HANDMOUTH_PRIMARY, else the plain activity).
+   * The gesture a voice command plays (CTFPlayerAnimState's PLAYERANIMEVENT_VOICE_COMMAND_GESTURE: in the attack and reload slot, only when
+   * nothing plays there).
    */
   voiceGesture(activity: string) {
+    const seq = this.activitySequence(activity);
+    if (seq !== null && !this.fight) this.fight = { seqs: [seq], at: 0, cycle: 0 };
+  }
+
+  /** The sequence of an activity as the held weapon translates it (ACT_MP_JUMP_LAND: ACT_MP_JUMP_LAND_PRIMARY), else the plain activity's. */
+  private activitySequence(activity: string): number | null {
     const act = activity.toUpperCase();
-    if (!act) return;
+    if (!act) return null;
     for (const set of [...this.host.weaponSets(), ""]) {
       const seqs = this.seqActs.get(set ? `${act}_${set.toUpperCase()}` : act);
-      if (seqs?.length) { this.signal = { seqs: [seqs[0]], at: 0, cycle: 0 }; return; }
+      if (seqs?.length) return seqs[0];
     }
+    return null;
   }
   /** Whether the fire button is held. */
   get primaryHeld(): boolean { return this.primaryDown; }
@@ -257,12 +263,12 @@ export class PlayController {
   private scoped = false;
   /** When the scope went up, or the last scoped shot was fired (performance.now() ms): the sniper rifle's charge counts from then. */
   private scopedAt = 0;
+  /** The held weapon's profile (null: none, or not loaded). */
+  heldProfile() { return this.weapon?.profile ?? null; }
   /**
    * A sniper rifle's shot (CTFSniperRifle): its charge, TF_WEAPON_SNIPERRIFLE_CHARGE_PER_SEC (50) a second while zoomed, up to 150, the
    * shot doing at least 50; a headshot crits once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME (0.2 s). The charge starts again.
    */
-  /** The held weapon's profile (null: none, or not loaded). */
-  heldProfile() { return this.weapon?.profile ?? null; }
   sniperShot(): { damage: number; headshots: boolean } {
     if (!this.scoped) return { damage: 50, headshots: false };
     const seconds = (performance.now() - this.scopedAt) / 1000;
@@ -284,15 +290,24 @@ export class PlayController {
   private worldPlayer: { key: object; p: WorldPlayer; prev: Vec3; acc: number; wrote: Vec3 } | null = null;
   /** A jump pressed between the world's ticks, for the next one. */
   private jumpLeft = false;
-  /** The attack / reload layer and the voice-command gesture layer: two slots like the game's, each playing one thing at a time. */
+  /** The game's attack and reload gesture slot (GESTURE_SLOT_ATTACK_AND_RELOAD; voice commands play there too, when it is free). */
   private fight: Gesture | null = null;
+  /** The game's jump gesture slot (GESTURE_SLOT_JUMP): the landing, the Scout's double jump. */
+  private jump: Gesture | null = null;
   private healing=false;
   private healingCrouch=false;
-  private signal: Gesture | null = null;
   private cur: Playing | null = null;
-  private prev: Playing | null = null;
-  private fade = 0;
-  private wasGround = true;
+  /** CTFPlayerAnimState's jump: jumping (m_bJumping) since when (seconds, performance clock), and in an air walk (m_bInAirWalk). */
+  private jumping = false;
+  private jumpStart = 0;
+  private inAirWalk = false;
+  /** The jump this frame's movement made (PLAYERANIMEVENT_JUMP, PLAYERANIMEVENT_DOUBLEJUMP), for the animation to take up. */
+  private jumpEvent: "jump" | "double" | null = null;
+  /**
+   * The animations being faded out of, oldest first (CSequenceTransitioner's queue): each keeps playing for its fade-out time
+   * (the shorter of its own `fadeouttime` and the next one's `fadeintime`) and is laid over the current one at a weight that falls from 1 to 0.
+   */
+  private fading: { p: Playing; age: number; out: number }[] = [];
   /** The pose requests in flight (they overlap: waiting for each before the next skipped frames, the body moving on without its pose),
    * the newest one asked and the newest one shown (an older answer arriving late is dropped). */
   private inFlight = 0;
@@ -317,7 +332,7 @@ export class PlayController {
     a.setTilt(0, 0);
     this.motion = newMotion(0, 0, a.yaw);
     for (const s of host.anim.info?.sequences ?? []) {
-      this.seqInfo.set(s.index, { frames: s.frames, fps: s.fps, name: s.name.toLowerCase(), groundSpeed: s.groundSpeed ?? 0 });
+      this.seqInfo.set(s.index, { frames: s.frames, fps: s.fps, name: s.name.toLowerCase(), groundSpeed: s.groundSpeed ?? 0, fade: s.fade ?? [0.2, 0.2], snap: s.snap ?? false });
       this.seqNames.set(s.name.toLowerCase(), s.index);
       if (s.activity) { const act = s.activity.toUpperCase(); this.seqActs.set(act, [...(this.seqActs.get(act) ?? []), s.index]); }
     }
@@ -410,6 +425,7 @@ export class PlayController {
     clearTimeout(this.gHold);
     this.gHold = 0;
     if (this.picking) { this.picking = false; void this.host.tauntPicker?.close(false); }
+    if (this.voiceMenu !== null) { this.voiceMenu = null; this.host.voiceMenu?.(null); }
     // (it stays where it last got to, not where it was shown a moment behind)
     const last = this.shown[this.shown.length - 1];
     if (last && !this.taunting) this.host.actor.setPlacement(last.x, last.y, last.z, last.yaw);
@@ -428,7 +444,6 @@ export class PlayController {
     this.host.actor.liveSpeed = 0;
     this.host.actor.crouched = false;
     this.host.setHeldHidden?.(false);
-    this.host.actor.setHandLock(null);
     if (this.meal || this.taunting) this.host.onTauntCamera?.(false);
     this.meal = null;
     this.taunting = null;
@@ -504,8 +519,8 @@ export class PlayController {
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
-    // (C stays the follow camera's key while that hotkey is C: the third voice menu takes it once it is bound to something else)
-    if (down && hotkeyMatches("view.followMode", ev)) return;
+    // (the follow camera's keys stay its own, whatever they are bound to)
+    if (down && (hotkeyMatches("view.followMode", ev) || hotkeyMatches("view.stopFollow", ev))) return;
     const mine = /^(Key[WASDQERGKLJVFZXC]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[0-9]|F[1-9]|Escape)$/.test(code);
     // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
     if (!mine || (down && ev.metaKey)) return;
@@ -557,9 +572,8 @@ export class PlayController {
       } else void this.startTaunt(false, 0, false, true);
     }
     else if (code.startsWith("Digit")) {
-      const damage=PLAY_DAMAGE_ACTIONS.find(a=>a.key===code.slice(5));if(damage){this.damage(damage.id);return;}
-      const action = PLAY_ACTIONS.find(a=>a.key===code.slice(5));
-      if (action) this.trigger(action.id);
+      const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(5));
+      if (damage) this.damage(damage.id);
     }
   }
 
@@ -708,9 +722,42 @@ export class PlayController {
     }
     const events=this.weapon.step(dt,attack);
     for (const event of events) this.weaponEvent(event);
-    this.host.onFiring?.((profile.charge ? this.weapon.chargeTime!==null : attack) && !this.weapon.phase && (this.weapon.hasAmmo || events.some(event=>event.type==="shot")));
+    const firing=(profile.charge ? this.weapon.chargeTime!==null : attack) && !this.weapon.phase && (this.weapon.hasAmmo || events.some(event=>event.type==="shot"));
+    this.host.onFiring?.(firing);
+    if (profile.weaponClass === "tf_weapon_flamethrower") this.flameBody(dt, firing); else this.flame = null;
     this.host.onAmmo?.(this.weapon.chargeTime!==null ? `Charge ${Math.min(100,Math.round(this.weapon.chargeTime/(profile.charge?.seconds ?? 1)*100))}%` : this.weapon.statusText);
     if (profile.continuous && (!attack || !this.weapon.hasAmmo) && this.fight?.looping) this.fight=null;
+  }
+
+  /** The flamethrower firing (see flameBody): the seconds since the press, and when its fire gesture starts (again). */
+  private flame: { t: number; next: number } | null = null;
+  /**
+   * The body of a firing flamethrower as the game plays it: the press plays the spool-up (ACT_MP_ATTACK_*_PREFIRE, held at its end: not
+   * killed for a flamethrower), 0.16 s on the fire gesture starts (ACT_MP_ATTACK_*_PRIMARYFIRE) and starts over every 1.4 s, before its
+   * end (its last frames settle the arm), and letting go plays the spool-down (ACT_MP_ATTACK_*_POSTFIRE). Each is chosen crouched or not
+   * as the player is when it starts. A compression blast takes the slot until the flamethrower can fire again.
+   */
+  private flameBody(dt: number, firing: boolean) {
+    if (performance.now() / 1000 < this.airblastReady) { this.flame = null; return; }
+    const crouched = this.motion.crouching;
+    if (!firing) {
+      if (!this.flame) return;
+      this.flame = null;
+      const seq = findMinigunTransition(this.seqNames, false, crouched);
+      this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0 };
+      return;
+    }
+    if (!this.flame) {
+      this.flame = { t: 0, next: 0.16 };
+      const seq = findMinigunTransition(this.seqNames, true, crouched);
+      this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0, hold: true };
+      return;
+    }
+    this.flame.t += dt;
+    if (this.flame.t < this.flame.next) return;
+    this.flame.next = this.flame.t + 1.4;
+    const seqs = findAction(this.seqNames, "attack", this.host.weaponSets(), crouched, !grounded(this.motion));
+    this.fight = seqs.length ? { seqs: [seqs[0]], at: 0, cycle: 0 } : null;
   }
 
   /** When the flamethrower can blast again (tf_weapon_flamethrower: one compression blast every 0.75 s). */
@@ -742,7 +789,8 @@ export class PlayController {
     if (event.type === "shot") {
       if (this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook") this.grappleShot = true;
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
-      if (!this.weapon?.profile.continuous || !this.fight?.looping) {
+      // (a flamethrower's body is its own: see flameBody)
+      if (this.weapon?.profile.weaponClass !== "tf_weapon_flamethrower" && (!this.weapon?.profile.continuous || !this.fight?.looping)) {
         this.animate("attack");
         if (this.weapon?.profile.continuous && this.fight) this.fight.looping=true;
       }
@@ -780,9 +828,8 @@ export class PlayController {
 
   /**
    * Plays the taunt (G takes its slot out first). `from`: a moment to start at (seconds); `continuing`: the taunt is already showing (play mode
-   * started in it), so it goes on as it is instead of blending in.
+   * started in it), so it goes on as it is instead of blending in; `weapon`: the held weapon's own taunt instead, the weapon staying in the hands.
    */
-  /** Plays the taunt on (`weapon`: the held weapon's own taunt instead, the weapon staying in the hands). */
   async startTaunt(fromKey: boolean, from = 0, continuing = false, weapon = false) {
     if (this.taunting || this.meal || this.host.isDamaged?.() || !grounded(this.motion)) return;
     if (fromKey && !weapon && this.host.heldSlot() !== "taunt" && this.host.slots().includes("taunt")) { this.slotBeforeTaunt = this.host.heldSlot(); this.resetWeaponInput(); this.host.switchSlot("taunt"); }
@@ -790,7 +837,7 @@ export class PlayController {
     const plan = (await (weapon ? this.host.weaponTauntPlan?.() : this.host.tauntPlan?.())) ?? null;
     const clip = plan?.main.clip;
     if (!plan || !clip || clip.fps <= 0 || clip.frames < 2 || token !== this.tauntToken || !this.running || this.taunting) return;
-    this.fight = this.signal = null;
+    this.fight = this.jump = null;
     this.motion.crouching = false;
     this.motion.vx = this.motion.vz = 0;
     const t = Math.min(Math.max(0, from), (clip.frames - 1) / clip.fps);
@@ -890,7 +937,8 @@ export class PlayController {
     this.host.onTauntPart?.(null);
     if (!this.meal) this.host.onTauntCamera?.(false);
     this.motion.vx = this.motion.vz = 0;
-    this.cur = this.prev = null; // (play mode poses from the stand again, not from before the taunt)
+    this.cur = null; // (play mode poses from the stand again, not from before the taunt)
+    this.fading = [];
     this.host.showTaunt?.(null, 0);
     if (over && this.host.heldSlot() === "taunt") {
       const slots = this.host.slots();
@@ -931,7 +979,7 @@ export class PlayController {
     const seq = this.seqNames.get("taunt04");
     const info = seq === undefined ? null : this.seqInfo.get(seq);
     if (seq === undefined || !info || info.fps <= 0) return;
-    this.fight = this.signal = null;
+    this.fight = this.jump = null;
     this.meal = { t: 0, length: Math.max(0.2, (info.frames - 1) / info.fps), seq, drank: false, bites: 0 };
     this.host.onTauntCamera?.(true);
   }
@@ -964,12 +1012,6 @@ export class PlayController {
     this.useUp(profile, false);
   }
 
-  /** The Huntsman's bow is carried in the left hand by a bone of the right: it is kept in the hand through every blend of animations. */
-  private updateHandLock() {
-    const bow = this.weapon?.profile.weaponClass === "tf_weapon_compound_bow";
-    this.host.actor.setHandLock(bow ? { hand: "bip_hand_L", root: "weapon_bone", follow: ["weapon_bone", "weapon_bone_1", "weapon_bone_2"] } : null);
-  }
-
   /** A thrown weapon (jar, cleaver) is out of the hand from the moment it leaves until it is back (the effect bar is full again). */
   private thrownAt = -1;
   private updateHeldVisibility() {
@@ -985,7 +1027,7 @@ export class PlayController {
     this.host.setHeldHidden?.(out);
   }
 
-  /** Plays an attack, reload or gesture over the movement (a new one replaces the one playing in its slot, like the game's gesture slots). */
+  /** Plays an attack or a reload over the movement (in the game's gesture slot for them). */
   trigger(action: PlayAction) {
     if (!this.running || this.host.isDamaged?.()) return;
     if (action === "reload" && this.host.weaponProfile?.()) {
@@ -1006,9 +1048,8 @@ export class PlayController {
     const seqs = grapple !== undefined ? [grapple] : replaced !== null ? [replaced] : action === "attack" && this.scoped ? findScopedAttack(this.seqNames, m.crouching)
       : findAction(this.seqNames, action, this.host.weaponSets(), m.crouching, !grounded(m));
     if (seqs.length === 0) return;
-    const gesture: Gesture = { seqs, at: 0, cycle: 0 };
-    if (action === "attack" || action === "reload") this.fight = gesture;
-    else this.signal = gesture;
+    // (an attack or a reload takes the slot over from what plays there: a voice command's gesture too)
+    this.fight = { seqs, at: 0, cycle: 0 };
   }
 
   private onPointerMove(x: number, y: number) {
@@ -1039,7 +1080,6 @@ export class PlayController {
     const still = !!this.meal || !!this.taunting;
     this.updateFiring(dt);
     this.updateHeldVisibility();
-    this.updateHandLock();
     const aiming = this.scoped || this.spin !== "idle" || this.weapon?.chargeTime!==null && this.weapon?.chargeTime!==undefined;
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
@@ -1055,6 +1095,7 @@ export class PlayController {
       // (IN_JUMP: Space held, as the game reads it each tick)
       jumpHeld: !still && key("Space"),
     };
+    const wasGround = grounded(m), airJumpsLeft = m.airJumps, airDashes = this.worldPlayer?.p.airJumps ?? 0;
     if (!moving && this.noclip) {
       // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
       const fwd = (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), side = (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0);
@@ -1076,6 +1117,9 @@ export class PlayController {
       { airJumps: this.host.gameClass === "scout" ? 1 : 0 },
     );
     this.jumpQueued = moved && this.jumpLeft;
+    // the jump the movement made (the game's PLAYERANIMEVENT_JUMP), or the Scout's air dash (PLAYERANIMEVENT_DOUBLEJUMP)
+    if (moved ? (this.worldPlayer?.p.airJumps ?? 0) > airDashes : !wasGround && m.airJumps < airJumpsLeft) this.jumpEvent = "double";
+    else if (wasGround && !grounded(m) && m.vy > 0) this.jumpEvent = "jump";
     // TF2 cancels rifle zoom when the player jumps.
     if (this.scoped && !grounded(m)) this.scoped = false;
     if (!moving) stepFeet(m, isMoving(m, run), dt);
@@ -1116,11 +1160,6 @@ export class PlayController {
   }
 
   /**
-   * The player moved through the map's solid world as the game moves him (CGameMovement at TF2's tick: see tickPlayer), and the motion
-   * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
-   * ducked or not. False when it can not (the feet not placed yet).
-   */
-  /**
    * A blast of the player's own weapon went off (view space): pushed away from it as TF2 pushes its shooter (see blastPush), on a map.
    */
   blast(at: THREE.Vector3, info: { damage: number; radius: number; rocket: boolean; demo: boolean }) {
@@ -1155,6 +1194,11 @@ export class PlayController {
     });
   }
 
+  /**
+   * The player moved through the map's solid world as the game moves him (CGameMovement at TF2's tick: see tickPlayer), and the motion
+   * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
+   * ducked or not. False when it can not (the feet not placed yet).
+   */
   private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean; jumpHeld?: boolean }, run: number, dt: number): boolean {
     const m = this.motion, o = this.startPose;
     if (this.floorY === null) return false;
@@ -1207,49 +1251,80 @@ export class PlayController {
     return true;
   }
 
-  /** Picks the movement animation for the state of the motion (the game's jump / land / crouch / run activities). */
+  /**
+   * Picks the movement animation as CTFPlayerAnimState does (HandleJumping, then crouching, moving or standing): a jump plays its start and,
+   * 0.5 s in, its float, until the player is on the ground again (looked for from 0.2 s on), the landing then a gesture in the jump slot over
+   * the ground animation, which starts over; going up faster than 300 units / s (a blast jump) is an air walk, landing the same way;
+   * otherwise the ground animation, in the air too (off a ledge).
+   */
   private chooseAnimation(run: number) {
     if (this.meal) {
-      if (this.cur?.loco !== "taunt") { this.prev = this.cur; this.fade = FADE_TIME; }
-      this.cur = { seq: this.meal.seq, cycle: Math.min(1, this.meal.t / this.meal.length), loco: "taunt" };
+      const next: Playing = { seq: this.meal.seq, cycle: Math.min(1, this.meal.t / this.meal.length), loco: "taunt" };
+      if (this.cur?.loco !== "taunt") this.transition(next.seq);
+      this.cur = next;
       return;
     }
     const m = this.motion;
     const ground = grounded(m);
-    const moving = isMoving(m, run);
-    const cur = this.cur?.loco;
-    let want: Locomotion = cur ?? "stand";
-    if (!ground) {
-      if (this.wasGround) want = "jump_start";
-      else if (cur === "jump_start" && (this.cur?.cycle ?? 0) >= 1) want = "jump_float";
-      else if (cur !== "jump_start" && cur !== "jump_float" && cur !== "airwalk") want = "jump_float";
-    } else {
-      const base: Locomotion = moving ? (m.crouching ? "crouch_walk" : "run") : m.crouching ? "crouch" : "stand";
-      if (!this.wasGround) want = moving ? base : "jumpland";
-      else if (cur === "jumpland" && (this.cur?.cycle ?? 0) < 1 && !moving && !m.crouching) want = "jumpland";
-      else want = base;
+    const now = performance.now() / 1000;
+    let restart = false;
+    const event = this.jumpEvent;
+    this.jumpEvent = null;
+    if (event && !this.jumping) { this.jumping = true; this.jumpStart = now; restart = true; }
+    if (event === "double") { this.inAirWalk = false; this.jumpGesture("ACT_MP_DOUBLEJUMP"); }
+    let want: Locomotion | null = null;
+    if (!m.crouching && (m.vy > 300 || this.inAirWalk)) {
+      if (ground && this.inAirWalk) { this.inAirWalk = false; restart = true; this.jumpGesture("ACT_MP_JUMP_LAND"); }
+      else if (!ground) { want = "airwalk"; this.inAirWalk = true; }
+    } else if (this.jumping) {
+      if (now - this.jumpStart > 0.2 && ground) { this.jumping = false; restart = true; this.jumpGesture("ACT_MP_JUMP_LAND"); }
+      else want = now - this.jumpStart > 0.5 ? "jump_float" : "jump_start";
     }
-    this.wasGround = ground;
+    const moving = isMoving(m, run);
+    want ??= moving ? (m.crouching ? "crouch_walk" : "run") : m.crouching ? "crouch" : "stand";
     // the sequence is looked up again every frame: a new weapon has its own set of animations
     const bowCharging=this.weapon?.profile.weaponClass==="tf_weapon_compound_bow" && this.weapon.chargeTime!==null;
     const deployed = this.scoped || this.spin !== "idle" || bowCharging;
     const seq = (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets());
     if (seq === null) return;
-    if (this.cur && this.cur.loco === want && this.cur.seq === seq) return;
-    if (this.cur) {
-      this.prev = this.cur;
-      this.fade = FADE_TIME;
-    }
+    // (RestartMainSequence: the animation from its start)
+    if (this.cur && this.cur.loco === want && this.cur.seq === seq) { if (restart) this.cur.cycle = 0; return; }
+    this.transition(seq);
     // ground animations carry their phase over to the next so a run does not restart its stride
-    const keep = this.cur && (this.cur.loco === want || (GROUND_KINDS.has(this.cur.loco) && GROUND_KINDS.has(want))) ? this.cur.cycle : 0;
+    const keep = !restart && this.cur && (this.cur.loco === want || (GROUND_KINDS.has(this.cur.loco) && GROUND_KINDS.has(want))) ? this.cur.cycle : 0;
     this.cur = { seq, cycle: keep, loco: want };
+  }
+
+  /** A gesture in the jump slot (RestartGesture(GESTURE_SLOT_JUMP, ...)): its activity as the held weapon translates it. */
+  private jumpGesture(activity: string) {
+    const seq = this.activitySequence(activity);
+    if (seq !== null) this.jump = { seqs: [seq], at: 0, cycle: 0 };
+  }
+
+  /**
+   * The current animation starts fading out as `next` takes over (CSequenceTransitioner::CheckForSequenceChange): over the shorter of its
+   * fade-out and the next one's fade-in; a sequence that snaps in drops everything before it.
+   */
+  private transition(next: number) {
+    const cur = this.cur;
+    if (!cur) return;
+    const to = this.seqInfo.get(next);
+    if (to?.snap) { this.fading = []; return; }
+    const out = Math.min(this.seqInfo.get(cur.seq)?.fade[1] ?? 0.2, to?.fade[0] ?? 0.2);
+    if (out > 0) this.fading.push({ p: cur, age: 0, out });
+  }
+
+  /** How much of an animation being faded out is still laid over the current one (CAnimationLayer::GetFadeout: a spline from 1 to 0). */
+  private static fadeWeight(f: { age: number; out: number }): number {
+    const s = Math.min(1, 1 - f.age / f.out);
+    return s > 0 ? 3 * s * s - 2 * s * s * s : 0;
   }
 
   private advance(dt: number) {
     const m = this.motion;
     // a movement animation's 9-way blend carries the speed; its clock runs faster only past its own ground speed (the game's playback rate)
     const rate = (p: Playing) => (p.loco === "run" || p.loco === "crouch_walk" ? movementPlaybackRate(m, this.seqInfo.get(p.seq)?.groundSpeed ?? 0) : 1);
-    for (const p of [this.cur, this.prev]) {
+    for (const p of [this.cur, ...this.fading.map((f) => f.p)]) {
       if (!p) continue;
       const info = this.seqInfo.get(p.seq);
       if (!info) continue;
@@ -1257,7 +1332,7 @@ export class PlayController {
       if (ONE_SHOT.has(p.loco)) p.cycle = Math.min(p.cycle, 1);
       else p.cycle -= Math.floor(p.cycle);
     }
-    for (const slot of ["fight", "signal"] as const) {
+    for (const slot of ["fight", "jump"] as const) {
       const g = this[slot];
       if (!g) continue;
       const info = this.seqInfo.get(g.seqs[g.at]);
@@ -1271,14 +1346,12 @@ export class PlayController {
       }
     }
     if (this.meal && this.cur?.loco === "taunt") this.cur.cycle = Math.min(1, this.meal.t / this.meal.length);
-    if (this.fade > 0) {
-      this.fade -= dt;
-      if (this.fade <= 0) this.prev = null;
-    }
+    for (const f of this.fading) f.age += dt;
+    this.fading = this.fading.filter((f) => PlayController.fadeWeight(f) > 0);
   }
 
   /** The pose parameters (encoded 0..1) for this frame: the animation panel's values with the movement and aim on top. */
-  private params(run: number, level = false): number[] {
+  private params(run: number): number[] {
     const { info, encoded } = this.host.anim;
     const out = encoded.slice();
     const info2 = info?.poseParams ?? [];
@@ -1291,42 +1364,41 @@ export class PlayController {
     };
     set("move_x", moveX);
     set("move_y", moveY);
-    set("body_pitch", level ? 0 : Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
+    set("body_pitch", Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
     // the model's body_yaw turns the torso the other way round to the way the feet are measured against the aim
-    set("body_yaw", level ? 0 : -bodyYawDegrees(this.motion));
+    set("body_yaw", -bodyYawDegrees(this.motion));
     return out;
   }
 
   /**
-   * What to evaluate for a playing animation: the animation itself and the additive layers over it. The landing is an additive
-   * (delta) sequence, played over the standing pose and fading in and out instead of on its own (which would show the bind pose);
-   * attacks, reloads and gestures are additive too and lie over whatever the legs are doing.
+   * How a playing animation is evaluated: its sequence and the layers that belong to it. A taunt (a lunchbox's) is authored to lie over
+   * the player's stand pose (its first and last frames hold nothing: alone they lay the body flat in the bind pose), and the game plays it
+   * as a layer over the weapon's stand animation, blending in and out by itself.
    */
-  private request(p: Playing): PoseRequest {
-    const layers: [number, number, number][] = [];
-    let seq = p.seq;
-    let cycle = p.cycle;
-    // A taunt is authored to lie over the player's stand pose (its first and last frames hold nothing: alone they lay the body flat in the bind pose), and the game
-    // plays it as a layer over the weapon's stand animation: so the stand pose is the base and the taunt the layer, which blends in and out by itself.
+  private movement(p: Playing): { seq: number; cycle: number; layers: [number, number, number][] } {
     if (p.loco === "taunt") {
       const stand = findSequence(this.seqNames, "stand", this.host.weaponSets());
-      if (stand !== null) return [stand, 0, [[p.seq, p.cycle, 1]], 0, -1];
+      if (stand !== null) return { seq: stand, cycle: 0, layers: [[p.seq, p.cycle, 1]] };
     }
-    if (p.loco === "jumpland" && this.seqInfo.get(p.seq)?.name.startsWith("jumpland")) {
-      const base = findSequence(this.seqNames, "stand", this.host.weaponSets());
-      if (base !== null) {
-        layers.push([p.seq, p.cycle, Math.max(0, Math.min(1, p.cycle / 0.12, (1 - p.cycle) / 0.3))]);
-        seq = base;
-        cycle = 0;
-      }
+    return { seq: p.seq, cycle: p.cycle, layers: [] };
+  }
+
+  /**
+   * What to evaluate for the current animation, as C_BaseAnimating::StandardBlendingRules builds the pose: the animation, the ones being
+   * faded out of laid over it (the newest first, MaintainSequenceTransitions), then the gesture slots in their order (attack and reload,
+   * then jump: additive, over whatever the legs are doing); the IK is solved once all are on.
+   */
+  private request(p: Playing): PoseRequest {
+    const { seq, cycle, layers } = this.movement(p);
+    for (let i = this.fading.length - 1; i >= 0; i--) {
+      const f = this.fading[i];
+      const w = PlayController.fadeWeight(f);
+      const m = this.movement(f.p);
+      layers.push([m.seq, m.cycle, w], ...m.layers.map(([s, c, lw]): [number, number, number] => [s, c, lw * w]));
     }
-    const base = layers.length; // the landing belongs to the movement: the feet are planted by the pose without what follows
-    for (const g of [this.fight, this.signal]) if (g) layers.push([g.seqs[g.at], g.cycle, 1]);
-    // A gesture's arm is authored over the standing pose: while crouching its arm is played over the standing pose and taken over,
-    // so it points ahead instead of following the crouched shoulder down to the floor.
-    let armBase = -1;
-    if (this.signal && !this.fight && (p.loco === "crouch" || p.loco === "crouch_walk")) armBase = findSequence(this.seqNames, "stand", this.host.weaponSets()) ?? -1;
-    return [seq, cycle, layers, base, armBase];
+    // (a lunchbox's taunt is played alone)
+    if (p.loco !== "taunt") for (const g of [this.fight, this.jump]) if (g) layers.push([g.seqs[g.at], g.cycle, 1]);
+    return [seq, cycle, layers];
   }
 
   /**
@@ -1361,24 +1433,18 @@ export class PlayController {
     this.inFlight++;
     const ticket = ++this.poseAsked;
     try {
-      const cur = this.cur;
-      const prev = this.prev;
-      const fade = prev ? Math.max(this.fade, 0) / FADE_TIME : 0;
-      const requests: PoseRequest[] = [this.request(cur)];
-      if (prev && fade > 0) requests.push(this.request(prev));
-      const buf = await evalPoses(path, requests, this.params(run), this.params(run, true));
+      const buf = await evalPoses(path, [this.request(this.cur)], this.params(run));
       if (!this.running || this.host.isDamaged?.() || this.taunting || ticket < this.poseShown) return;
       this.poseShown = ticket;
+      // (the reply's own buffer: the pose is kept as it is)
       const f = new Float32Array(buf);
-      const nb = f.length / (7 * requests.length);
-      const at = (i: number): RawPose => ({ pos: f.subarray(i * nb * 7, i * nb * 7 + nb * 3), quat: f.subarray(i * nb * 7 + nb * 3, (i + 1) * nb * 7) });
-      let pose = at(0);
-      if (requests.length > 1) pose = blendPoses(at(1), at(0), 1 - fade, { pos: new Float32Array(nb * 3), quat: new Float32Array(nb * 4) });
+      const nb = f.length / 7;
+      let pose: RawPose = { pos: f.subarray(0, nb * 3), quat: f.subarray(nb * 3) };
       const out = this.tauntFade;
       if (out && out.left > 0 && out.pose.pos.length === pose.pos.length) pose = blendPoses(out.pose, pose, 1 - out.left / TAUNT_FADE, { pos: new Float32Array(nb * 3), quat: new Float32Array(nb * 4) });
       // kept to be shown with where the character was when it was asked for (see present)
       this.latency = this.latency * 0.9 + (performance.now() - asked) * 0.1;
-      this.shown.push({ t: asked, ...place, pose: { pos: pose.pos.slice(), quat: pose.quat.slice() } });
+      this.shown.push({ t: asked, ...place, pose });
       this.shown.sort((p, q) => p.t - q.t);
       if (this.shown.length > 12) this.shown.splice(0, this.shown.length - 12);
       if (this.shown.length === 1) { a.setLive(this.shown[0].pose); a.setPlacement(place.x, place.y, place.z, place.yaw); }

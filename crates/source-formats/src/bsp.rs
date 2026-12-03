@@ -264,7 +264,7 @@ pub struct MapTrigger {
 pub struct SkyCamera {
     pub origin: [f32; 3],
     pub scale: f32,
-    /// Its fog (`fogenable`), in the skybox's own units.
+    /// Its fog (`fogenable`): its distances in the map's units (the game divides them by `scale` to fog the skybox in its own, CSkyboxView::Enable3dSkyboxFog).
     pub fog: Option<EntityFog>,
 }
 
@@ -454,6 +454,13 @@ pub struct Map {
     pub beams: Vec<MapBeam>,
     /// The clusters of each visibility group of the world's faces (see [`MapMesh::vis_runs`]).
     pub vis_groups: Vec<Vec<u32>>,
+}
+
+impl Map {
+    /// Whether a point is in its 3D skybox: in the area its sky_camera is in (as its props, sprites and beams are marked `sky`).
+    pub fn in_skybox(&self, p: [f32; 3]) -> bool {
+        self.sky_camera.is_some_and(|c| self.light.area_at(c.origin).is_some_and(|a| self.light.area_at(p) == Some(a)))
+    }
 }
 
 /// What the light of a map is made of, to ask it where things stand: its BSP tree (which leaf a point is in), its brushes (whether a
@@ -2772,6 +2779,9 @@ pub struct MapMaterial {
     /// The size the game maps its texture coordinates by (IMaterial::GetMappingWidth / Height): its representative texture's, the
     /// first of $basetexture, $envmapmask, $bumpmap, $dudvmap and $normalmap it has (CMaterial::FindRepresentativeTexture), at full size.
     pub mapping: Option<[u32; 2]>,
+    /// The cubemap it reflects as its HDR file keeps it (`.hdr.vtf`: six faces of linear RGBA half floats), in place of `env<N>`
+    /// in `textures`.
+    pub hdr_env: Vec<(u32, u32, Vec<u16>)>,
 }
 
 /// The most frames of an animated map texture kept.
@@ -2785,7 +2795,7 @@ pub fn nearest_cubemap(cubemaps: &[[i32; 3]], at: [f32; 3]) -> Option<usize> {
 /// The parameters of a map material the viewer reads.
 const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$translucent", "$alphatest", "$alphatestreference", "$additive", "$nocull", "$color", "$color2", "$fogcolor", "$basetexturetransform",
-    "$basetexturetransform2", "$selfillum", "$alpha", "$vertexalpha", "$blendmodulatetexture", "$surfaceprop", "$ssbump", "$envmap",
+    "$basetexturetransform2", "$selfillum", "$alpha", "$vertexalpha", "$maskedblending", "$surfaceprop", "$ssbump", "$envmap",
     "$envmaptint", "$basealphaenvmapmask", "$normalmapalphaenvmapmask", "$envmapcontrast", "$envmapsaturation", "$fresnelreflection",
     "$bumptransform", "$nodiffusebumplighting", "$selfillumtint", "$detailscale", "$detailblendfactor", "$detailblendmode", "$decal",
     "$detailtexturetransform", "$phong", "$phongexponent", "$phongboost", "$phongfresnelranges", "$phongtint", "$basemapalphaphongmask",
@@ -2796,8 +2806,6 @@ const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$stripe_lm_scale", "$vertexcolor",
 ];
 
-/// The biggest face of a material's cubemap (reflections are blurry).
-const CUBE_FACE: u32 = 128;
 
 /// Whether a map material reflects "the cubemap of the level" (`$envmap env_cubemap`): the engine gives a model's the cubemap nearest
 /// where it stands (the map's own faces have a patch material naming theirs).
@@ -2832,9 +2840,13 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         ("texture2", &["$texture2"][..]),
         ("bump", &["$bumpmap", "$normalmap"][..]),
         ("bump2", &["$bumpmap2"][..]),
+        // (WorldVertexTransition's: the range of its blend, in red and green)
+        ("blendmod", &["$blendmodulatetexture"][..]),
         ("envmask", &["$envmapmask"][..]),
         ("detail", &["$detail"][..]),
         ("exponent", &["$phongexponenttexture"][..]),
+        // (a phong material's diffuse light ramp)
+        ("lightwarp", &["$lightwarptexture"][..]),
         // (a model's self-illumination mask, in place of its base texture's alpha)
         ("illum", &["$selfillummask"][..]),
         // (Pyroland's: the colour bar its grey is looked up in, and its stripes)
@@ -2863,17 +2875,27 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
             }
         }
     }
-    // the cubemap it reflects: its own, or the map's nearest (a patch material of the map names that one in place of env_cubemap)
+    // the cubemap it reflects: its own, or the map's nearest (a patch material of the map names that one in place of env_cubemap).
+    // The game runs in HDR and reads a cubemap's HDR file then (vbsp's cubemap.cpp writes both, `<name>.hdr.vtf` beside `<name>.vtf`;
+    // the LDR one is only for LDR mode, and can be black: half of ctf_sawmill's); the LDR file when there is no HDR one.
+    let mut hdr_env = Vec::new();
     let env = vmt.get("$envmap").and_then(|e| if e.trim().eq_ignore_ascii_case("env_cubemap") { level_cubemap } else { Some(e) });
     if let Some(env) = env {
         let base = vtf_of(env);
         let hdr = base.replace(".vtf", ".hdr.vtf");
-        for path in [base, hdr] {
+        for path in [hdr, base] {
             let Ok(bytes) = vpk.read(&path) else { continue };
             let Ok(info) = crate::vtf::info(&bytes) else { continue };
+            // (as big as its other textures may be, as the game loads it: a map can draw its sky with one, cp_holyhell's dome)
             let mut mip = 0;
-            while (info.width >> mip) > CUBE_FACE && mip + 1 < info.mip_count {
+            while (info.width >> mip) > max_size && mip + 1 < info.mip_count {
                 mip += 1;
+            }
+            if info.format == crate::vtf::Format::Rgba16161616F {
+                if let Ok(faces) = crate::vtf::decode_faces_half(&bytes, mip) {
+                    hdr_env = faces;
+                    break;
+                }
             }
             if let Ok(faces) = crate::vtf::decode_faces(&bytes, mip) {
                 textures.extend(faces.into_iter().enumerate().map(|(i, img)| (format!("env{i}"), img)));
@@ -2896,7 +2918,7 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         let info = crate::vtf::info(&bytes).ok()?;
         Some([info.width, info.height]).filter(|[w, h]| *w > 0 && *h > 0)
     });
-    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, compressed: blocks_out, proxies: vmt.proxies.clone(), mapping })
+    Ok(MapMaterial { shader: vmt.shader.clone(), params, textures, compressed: blocks_out, proxies: vmt.proxies.clone(), mapping, hdr_env })
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 // The rules of play mode (steering a character like in the game) without any rendering or IPC, so they can be tested on their own.
+import type { HotkeyId } from "../hotkeys";
 
 /** The kinds of movement animation a player entity picks between (the sequence names are `<kind>_<weapon set>`). */
-export type Locomotion = "stand" | "crouch" | "run" | "crouch_walk" | "jump_start" | "jump_float" | "jumpland" | "airwalk" | "taunt";
+export type Locomotion = "stand" | "crouch" | "run" | "crouch_walk" | "jump_start" | "jump_float" | "airwalk" | "taunt";
 
 /** Running speed per class in Source units per second (tf_shareddefs: the classes' max speeds). */
 export const CLASS_SPEED: Record<string, number> = {
@@ -40,25 +41,23 @@ const MOVING_MINIMUM_SPEED = 0.5;
 const MOVING_FRACTION = 0.08;
 
 /** The things a player can do on top of moving (the game's gestures): attacking, reloading and the voice-command arm gestures. */
-export type PlayAction = "attack" | "reload" | "go" | "help" | "cheer" | "positive";
+export type PlayAction = "attack" | "reload";
 /** The keys of Play mode the action bar lists without a button of their own. */
-export const PLAY_KEYS: { label: string; key: string }[] = [
+/** `hotkey`: the key is the app's rebindable hotkey (its binding is shown). */
+export const PLAY_KEYS: { label: string; key: string; hotkey?: HotkeyId }[] = [
   { label: "Weapons", key: "1–4" },
   { label: "Airblast / alt", key: "RMB" },
+  { label: "Voice menus", key: "Z X C" },
   { label: "Inspect", key: "F" },
   { label: "Taunts (G G: weapon's)", key: "G" },
   { label: "Noclip", key: "V" },
-  { label: "View", key: "C" },
+  { label: "View", key: "T", hotkey: "view.followMode" },
   { label: "Class", key: "F1–F9" },
 ];
 
 export const PLAY_ACTIONS: { id: PlayAction; label: string; key: string }[] = [
   { id: "attack", label: "Attack", key: "LMB" },
   { id: "reload", label: "Reload", key: "R" },
-  { id: "go", label: "Go", key: "5" },
-  { id: "help", label: "Help", key: "6" },
-  { id: "cheer", label: "Cheer", key: "7" },
-  { id: "positive", label: "Positive", key: "8" },
 ];
 
 export type PlayDamageAction="ragdoll"|"explode"|"resetDamage"|"toggleDamage";
@@ -121,7 +120,6 @@ const FALLBACKS: Record<Locomotion, Locomotion[]> = {
   jump_start: ["jump_start", "jump_float", "airwalk"],
   jump_float: ["jump_float", "airwalk", "jump_start", "stand"],
   airwalk: ["airwalk", "jump_float", "jump_start", "stand"],
-  jumpland: ["jumpland", "stand"],
   taunt: ["stand"],
 };
 const GENERIC_SETS = ["primary", "secondary", "melee", "melee_allclass", "secondary2", "loser"];
@@ -383,21 +381,12 @@ export function stepFeet(m: Motion, moving: boolean, dt: number): void {
 export const bodyYawDegrees = (m: Motion) => (Math.max(-MAX_BODY_YAW, Math.min(MAX_BODY_YAW, normalizeAngle(m.yaw - m.feetYaw))) * 180) / Math.PI;
 
 /**
- * The sequences an action plays, in order (empty when the model has none). The attack and the gestures are one sequence each
- * (`AttackStand_PRIMARY`, `gesture_primary_go`); a reload is its start sequence and, for weapons that load one round at a time, the
- * loop and end ones after it. Sequence names are matched without case, in the held weapon's sets first.
+ * The sequences an action plays, in order (empty when the model has none). The attack is one sequence (`AttackStand_PRIMARY`); a reload
+ * is its start sequence and, for weapons that load one round at a time, the loop and end ones after it. Sequence names are matched
+ * without case, in the held weapon's sets first.
  */
 export function findAction(names: ReadonlyMap<string, number>, action: PlayAction, sets: readonly string[], crouching: boolean, airborne: boolean): number[] {
   const all = [...sets, ...GENERIC_SETS];
-  const first = (build: (set: string) => string[]): number | null => {
-    for (const set of all) {
-      for (const n of build(set)) {
-        const hit = names.get(n.toLowerCase());
-        if (hit !== undefined) return hit;
-      }
-    }
-    return null;
-  };
   if (action === "attack") {
     // TF2's activities have several authored naming forms across the nine class MDLs.
     // In particular, most melee attacks are <set>_Swing, Soldier inserts an underscore,
@@ -446,10 +435,8 @@ export function findAction(names: ReadonlyMap<string, number>, action: PlayActio
       if (bodyLoop !== undefined && bodyEnd !== undefined) out.push(bodyLoop, bodyEnd);
       return out;
     }
-    return [];
   }
-  const s = first((set) => [`gesture_${set}_${action}`]);
-  return s === null ? [] : [s];
+  return [];
 }
 
 /**

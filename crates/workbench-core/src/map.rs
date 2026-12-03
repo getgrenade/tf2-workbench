@@ -132,8 +132,9 @@ fn map_ropes(ents: &[std::collections::HashMap<String, String>]) -> Vec<Value> {
 
 /// A map's particle systems that play from the start (info_particle_system with `start_active`: CParticleSystem::Activate): the
 /// system (`effect_name`), where it is and how it is turned, and its control points 1.. (`cpoint1`..`cpoint63`: where the entities they
-/// name are; null for none). One that waits for an input to start is not played.
-fn map_particles(ents: &[std::collections::HashMap<String, String>]) -> Vec<Value> {
+/// name are; null for none), and whether it is in the 3D skybox (`in_sky`: drawn there, as the game's skybox view draws what is in its
+/// area). One that waits for an input to start is not played.
+fn map_particles(ents: &[std::collections::HashMap<String, String>], in_sky: &dyn Fn([f32; 3]) -> bool) -> Vec<Value> {
     let get = |e: &std::collections::HashMap<String, String>, k: &str| e.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
     let vec3 = |s: Option<String>| -> [f32; 3] {
         let v: Vec<f32> = s.map(|o| o.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
@@ -154,7 +155,8 @@ fn map_particles(ents: &[std::collections::HashMap<String, String>]) -> Vec<Valu
         // (the control points it names, up to the last one named)
         let mut cps: Vec<Option<[f32; 3]>> = (1..64).map(|i| get(e, &format!("cpoint{i}")).filter(|n| !n.is_empty()).and_then(|n| named.get(&n.to_ascii_lowercase()).copied())).collect();
         while cps.last().is_some_and(|c| c.is_none()) { cps.pop(); }
-        out.push(json!({ "system": system, "origin": vec3(get(e, "origin")), "angles": vec3(get(e, "angles")), "controlPoints": cps }));
+        let origin = vec3(get(e, "origin"));
+        out.push(json!({ "system": system, "origin": origin, "angles": vec3(get(e, "angles")), "controlPoints": cps, "sky": in_sky(origin) }));
     }
     out
 }
@@ -264,7 +266,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team, "disabled": s.disabled, "classes": s.classes, "summary": s.summary })).collect();
     let ents = source_formats::bsp::entities(&bytes).unwrap_or_default();
     let ropes = map_ropes(&ents);
-    let particles = map_particles(&ents);
+    let particles = map_particles(&ents, &|p| map.in_skybox(p));
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
         "particles": particles,
@@ -358,6 +360,11 @@ pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: 
         let format = match b.format { Format::Dxt3 => "dxt3", Format::Dxt5 => "dxt5", _ => "dxt1" };
         let levels: Vec<_> = b.levels.iter().map(|l| json!({ "offset": put(l), "size": l.len() })).collect();
         textures.push(json!({ "slot": slot, "width": b.width, "height": b.height, "format": format, "levels": levels }));
+    }
+    // an HDR cubemap's faces as half floats (linear light, unclamped)
+    for (i, (w, h, half)) in m.hdr_env.iter().enumerate() {
+        let bytes: Vec<u8> = half.iter().flat_map(|v| v.to_le_bytes()).collect();
+        textures.push(json!({ "slot": format!("env{i}"), "width": w, "height": h, "hdr": true, "offset": put(&bytes) }));
     }
     let proxies: Vec<_> = m.proxies.iter().map(|p| json!({ "name": p.name, "params": p.params })).collect();
     let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies, "mapping": m.mapping })).map_err(|e| e.to_string())?;

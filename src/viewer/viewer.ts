@@ -4911,6 +4911,34 @@ void main() {
     this.camera.updateMatrixWorld(true);
   }
 
+  /** Whether the pointer is over the view (F focuses what is under it there; elsewhere, what is selected). */
+  get pointerInView() { return this.entityPointer.inside; }
+
+  /** Frames a point with room `radius` around it from where the camera looks now, gliding there (a light or a camera of the scene). */
+  focusPoint(center: THREE.Vector3, radius: number) {
+    this.followed = null;
+    this.cameras.prepareNavigation();
+    this.frameCamera(new THREE.Box3().setFromCenterAndSize(center, new THREE.Vector3().setScalar(radius * 2)), true, undefined, true, 1.4);
+    const at = center.clone();
+    window.setTimeout(() => this.ping(at), this.controls.enableDamping ? 250 : 0);
+  }
+
+  /**
+   * Frames a whole map (its bounds, `box`) from above at a slant, as a strategy game's camera looks down on its field: turned the way the
+   * view looks now, tilted down 55°.
+   */
+  focusMap(box: THREE.Box3) {
+    if (box.isEmpty()) return;
+    this.followed = null;
+    this.cameras.prepareNavigation();
+    const back = this.camera.position.clone().sub(this.controls.target).setY(0);
+    if (back.lengthSq() < 1e-6) back.set(0, 0, 1);
+    const tilt = (55 * Math.PI) / 180;
+    const dir = back.normalize().multiplyScalar(Math.cos(tilt)).setY(Math.sin(tilt));
+    // (nearer than a plain framing: the bounds reach out to the sky brushes around the play space, and its corners may go off the view)
+    this.frameCamera(box, false, dir, true, 0.75);
+  }
+
   /** Center the actual posed surface (or the map's) under the pointer and orbit around that point. */
   focusAtPointer(): boolean {
     this.followed = null;

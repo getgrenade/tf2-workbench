@@ -440,13 +440,13 @@ export const deleteLightSetup = (name: string) => invoke<void>("delete_light_set
 export const openLightSetupsFolder = () => invoke<string>("open_light_setups_folder");
 
 /**
- * Poses evaluated live (play mode): each request is [sequence, cycle, layers, base layers], the layers being [sequence, cycle, weight]
- * triples of additive sequences played over it (the first `base layers` of them are part of the movement, like the landing), and an arm base sequence (or -1) whose pose the left arm is taken from, and `params` the encoded pose parameters. Returns, per request, the local bone positions (bones
- * * 3 floats) then rotations (bones * 4 floats). `pinParams`: the feet stay planted where they stand under those parameters.
+ * Poses evaluated live (play mode): each request is [sequence, cycle, layers], the layers being [sequence, cycle, weight] triples of
+ * sequences accumulated over it in order (those being faded out of, then the gestures); `params` are the encoded pose parameters.
+ * Returns, per request, the local bone positions (bones * 3 floats) then rotations (bones * 4 floats).
  */
-export type PoseRequest = [number, number, [number, number, number][], number, number];
-export const evalPoses = (path: string, requests: PoseRequest[], params: number[], pinParams: number[] | null) =>
-  invoke<ArrayBuffer>("eval_poses", { path, requests, params, pinParams });
+export type PoseRequest = [number, number, [number, number, number][]];
+export const evalPoses = (path: string, requests: PoseRequest[], params: number[]) =>
+  invoke<ArrayBuffer>("eval_poses", { path, requests, params });
 
 export interface GibDefinition {model:string;bone:string;attachment:string;offset:number[];velocity:number[];burst:number;fadeTime:number}
 export const playerGibs=(path:string)=>invoke<GibDefinition[]>("player_gibs",{path});

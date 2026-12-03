@@ -225,9 +225,9 @@ pub fn decode_frames(data: &[u8], mip: u32, max_frames: usize) -> Result<Vec<Ima
         .collect()
 }
 
-/// The six faces of a half-float (`Rgba16161616F`) cubemap as linear RGBA f32, untouched by any clamping. Used to inspect
-/// the real HDR radiance values; fails for other formats.
-pub fn decode_faces_f32(data: &[u8], mip: u32) -> Result<Vec<(u32, u32, Vec<f32>)>> {
+/// The six faces of a half-float (`Rgba16161616F`) cubemap, its linear RGBA left as the file keeps it (half floats, as a GPU takes
+/// them), unclamped: the radiance an HDR cubemap (`.hdr.vtf`) holds. Fails for other formats.
+pub fn decode_faces_half(data: &[u8], mip: u32) -> Result<Vec<(u32, u32, Vec<u16>)>> {
     let lay = layout(data)?;
     if lay.info.flags & FLAG_ENVMAP == 0 || lay.faces < 6 || lay.info.format != Format::Rgba16161616F {
         return fail("VTF is not a half-float cubemap");
@@ -240,7 +240,7 @@ pub fn decode_faces_f32(data: &[u8], mip: u32) -> Result<Vec<(u32, u32, Vec<f32>
         .map(|f| {
             let start = lay.mip_offsets[mip] + f * size;
             let src = &data[start..start + size];
-            let px: Vec<f32> = src.chunks_exact(2).map(|c| half_to_f32(u16::from_le_bytes([c[0], c[1]]))).collect();
+            let px: Vec<u16> = src.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             (w as u32, h as u32, px)
         })
         .collect())
