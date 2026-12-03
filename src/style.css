@@ -1776,7 +1776,7 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .cmpWarPaint .cmpStatus { padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); white-space: pre-line; }
 .cmpWarPaint .cmpStatus.err { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
 .wpList, .wpTexList { display: flex; flex-direction: column; gap: 4px; }
-.wpRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.wpRow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
 .wpRow.on { border-color: var(--ui-accent-line); }
 .wpRowText { display: flex; flex-direction: column; min-width: 0; }
 .wpRowName, .wpTexPath, .wpTexNow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -41,7 +41,7 @@ export interface WarPaintCompilerHost {
   /** Imports war paints from files (asking which); resolves with what came in, to say. */
   importFiles(): Promise<string | null>;
   /** Keeps a made war paint (new when it has no folder): its name, the paint it is made from, its swaps (a picture's path, null: back to the paint's own). */
-  save(draft: { folder?: string; name: string; base: number; own: Record<string, string>; swaps: Map<string, string | null> }): Promise<{ folder: string; kit: number | null }>;
+  save(draft: { folder?: string; name: string; base: number; own: Record<string, string>; swaps: Map<string, string | null>; from?: string }): Promise<{ folder: string; kit: number | null }>;
   /** Where swaps go when the paint it is made from changes: old texture path → new one (see carrySwaps). */
   carry(from: { path: string; role: TextureRole }[], to: { path: string; role: TextureRole }[], swapped: string[]): Map<string, string>;
   remove(folder: string): Promise<boolean>;
@@ -194,11 +194,16 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       const edit = h("button", { textContent: "Edit", title: p.kind === "clone" ? "Change its name and textures, or export it" : "Change its name, and swap its textures for your own", disabled: p.kind === "import" && !p.fits });
       if (p.kind === "import" && !p.fits) edit.title = weapon ? `Hold a weapon it is made for to edit it (not the ${weapon.name})` : "Hold a weapon it is made for to edit it";
       edit.onclick = () => startDraft(p);
+      const exportBtn = p.kind === "clone" ? h("button", { textContent: "Export ▾", title: "Export it: for the Workshop (.tga named after it, with instructions), or as a mod (.vtf for tf/custom)", disabled: busy }) : null;
+      if (exportBtn) exportBtn.onclick = () => openMenu(exportBtn, [
+        { label: "Export for Workshop…", hint: ".tga + instructions", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "workshop"); if (built) { lastBuilt = built.path; say(built.message); } }) },
+        { label: "Export as Mod…", hint: ".vtf for tf/custom", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "mod"); if (built) { lastBuilt = built.path; say(built.message); } }) },
+      ]);
       const remove = h("button", { textContent: "Delete", title: "Forget it" });
       remove.onclick = () => void run(async () => { if (await host.remove(p.folder)) { if (draft?.folder === p.folder) draft = null; await reload(); say(`Deleted ${p.name}.`); } });
       return h("div", { className: "wpRow" + (draft?.folder === p.folder ? " on" : "") },
         h("div", { className: "wpRowText" }, h("span", { className: "wpRowName", textContent: p.name }), h("span", { className: "dim", textContent: sub })),
-        equip, edit, remove);
+        equip, edit, exportBtn, remove);
     });
     const importBtn = h("button", { textContent: "Import…", title: "War Paints made with other tools: a .zip or .vpk (rhgx's War Paint viewer exports these), their definition .json files, a proto_defs.vpd; or textures for the paint on the held weapon", disabled: busy });
     importBtn.onclick = () => void run(async () => { const said = await host.importFiles(); await reload(); if (said) say(said); });
@@ -292,12 +297,15 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     if (d.textures && !d.textures.length) rows.push(h("div", { className: "dim hint", textContent: "This paint uses no textures on the held weapon." }));
     const saved = paints.find((p) => p.folder === d.folder);
     const unsaved = !d.folder || d.swaps.size > 0 || d.name.trim() !== (saved?.name ?? "") || (d.kind === "clone" && d.base !== (saved?.base ?? null)) || JSON.stringify(d.own) !== JSON.stringify(saved?.textures ?? {});
-    const saveBtn = h("button", { className: "primary", textContent: d.folder ? "Update in Workbench" : "Add to Workbench", title: "Keep it as one of your War Paints: it is at the top of the War Paint list (Workshop) to apply to your weapons, as workshop cosmetics are", disabled: busy });
+    const saveBtn = h("button", { className: "primary", textContent: "Save", title: "Keep it in your War Paints: it is at the top of the War Paint list (Workshop) to apply to your weapons, as workshop cosmetics are", disabled: busy });
+    const saveNewBtn = d.folder && d.kind === "clone" ? h("button", { textContent: "Save as new", title: "Keep it as another War Paint of yours: this one stays as it was saved", disabled: busy }) : null;
     const exportBtns: HTMLButtonElement[] = [];
-    const syncSave = () => { saveBtn.disabled = busy || !d.name.trim() || d.base === null; for (const b of exportBtns) b.disabled = saveBtn.disabled || d.kind !== "clone"; };
+    const syncSave = () => { saveBtn.disabled = busy || !d.name.trim() || d.base === null; if (saveNewBtn) saveNewBtn.disabled = saveBtn.disabled; for (const b of exportBtns) b.disabled = saveBtn.disabled || d.kind !== "clone"; };
     /** Keeps the War Paint as it is now (added to the Workbench, or its changes kept). */
-    const keep = async () => {
-      const kept = await host.save({ folder: d.folder, name: d.name.trim(), base: d.base!, own: d.own, swaps: d.swaps });
+    const keep = async (asNew = false) => {
+      // (as new: another War Paint, its own textures copied from this one's; named apart from it when the name was not changed)
+      const name = asNew && d.name.trim() === (saved?.name ?? "") ? `${d.name.trim()} (copy)` : d.name.trim();
+      const kept = await host.save({ folder: asNew ? undefined : d.folder, from: asNew ? d.folder : undefined, name, base: d.base!, own: d.own, swaps: d.swaps });
       d.folder = kept.folder;
       await reload();
       const p = paints.find((x) => x.folder === kept.folder);
@@ -310,7 +318,11 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     };
     saveBtn.onclick = () => void run(async () => {
       const p = await keep();
-      say(`${d.name} is in the Workbench${p?.fits ? ": it is on the held weapon" : ""}.`);
+      say(`Saved ${d.name}${p?.fits ? ": it is on the held weapon" : ""}.`);
+    });
+    if (saveNewBtn) saveNewBtn.onclick = () => void run(async () => {
+      const p = await keep(true);
+      say(`Saved ${d.name} as a new War Paint${p?.fits ? ": it is on the held weapon" : ""}.`);
     });
     /** An export, of the War Paint as it is now (kept first when it has changes). */
     const exportAs = (how: "workshop" | "mod", text: string, title: string) => {
@@ -360,7 +372,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       previewRow,
       h("div", { className: "cmpHead", textContent: "Textures" }),
       h("div", { className: "wpTexList" }, ...rows),
-      h("div", { className: "row2 wpButtons" }, close, saveBtn),
+      h("div", { className: "row2 wpButtons" }, close, saveNewBtn, saveBtn),
       compileable ? h("div", { className: "row2 wpButtons" }, reveal, workshopBtn, modBtn) : null,
       compileable ? null : h("div", { className: "dim hint", textContent: "An imported War Paint is used as it came; your textures are kept over its own. To export one, make a new War Paint from it." }));
   }

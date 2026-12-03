@@ -1967,9 +1967,15 @@ export function createViewTab(els: Els) {
     void warPaintUi.refresh();
   }
   /** Keeps a war paint made from another (new when it has no folder): its name, what it is made from, and the pictures swapped in. */
-  async function saveWarPaint(draft: { folder?: string; name: string; base: number; own?: Record<string, string>; swaps: Map<string, string | null> }): Promise<{ folder: string; kit: number | null }> {
+  async function saveWarPaint(draft: { folder?: string; name: string; base: number; own?: Record<string, string>; swaps: Map<string, string | null>; from?: string }): Promise<{ folder: string; kit: number | null }> {
     const folder = draft.folder ?? newPaintFolder();
     const before = draft.folder ? (await loadCustomPaints()).find((p) => p.folder === draft.folder)?.file : undefined;
+    // (saved as new from another: its own textures are copied into the new one's folder)
+    if (draft.from && draft.own) {
+      for (const file of new Set(Object.values(draft.own).map((f) => f.replace(/#alpha$/, "")))) {
+        await writeWarpaintFile(folder, file, new Uint8Array(await readWarpaintFile(draft.from, file)));
+      }
+    }
     // (an import keeps its own textures; yours go over them, and reverting one brings its own back)
     const imported = before?.kind === "import";
     // (its own textures as the compiler has them now: moved to another paint's textures when what it is made from changed)
