@@ -54,6 +54,10 @@ body { background: var(--bg); color: var(--fg); font: var(--ui-fw-body) var(--ui
 .teams .team.blu.on { background: var(--ui-blue-bg); border-color: var(--ui-blue); color: var(--ui-blue-text); }
 /* the grey switch is not a team: it stays beside them, lit apart */
 .teams .team.gray.on { background: color-mix(in srgb, #737373 35%, var(--ui-input)); border-color: #9a9a9a; color: var(--ui-text-hi); }
+.grayLook { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.grayLook label { display: inline-flex; align-items: center; gap: 4px; }
+.grayLook input[type="color"] { width: 28px; height: 20px; padding: 0; border: none; background: none; }
+.grayLook[hidden] { display: none; }
 .animCol { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .animCol #seqList { flex: 1; min-height: 0; }
 .animCol:last-child { overflow: auto; }

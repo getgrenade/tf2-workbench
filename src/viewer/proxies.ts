@@ -41,6 +41,9 @@ export interface MaterialEffects {
   sheen?: { tint: Rgb; index: number; dir: number; scale: [number, number]; offset: [number, number]; wait: number; speed?: number };
   /** Plain grey (RGB 115) instead of the material's own look (no specular, no environment, no glow): for icons made in the grey clay style. */
   gray?: boolean;
+  /** The grey's colour (sRGB 0..255; RGB 115 when not given) and whether it keeps the material's normal map (bumps lit, no shine). */
+  grayColor?: Rgb;
+  grayBump?: boolean;
   /** A Halloween spell paint (its index, and whether the BLU cycle): the paint follows its colour cycle on the clock (see spellPaints.ts). */
   spell?: [number, number];
 }

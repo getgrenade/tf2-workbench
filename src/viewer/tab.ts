@@ -10160,6 +10160,8 @@ export function createViewTab(els: Els) {
         ...(e.actor.conditions.cloak ? { cloak: e.actor.cloakAmount } : {}),
         ...(e.spyMask ? { spyMask: e.spyMask } : {}),
         gray: e.actor.gray || undefined,
+        ...(e.actor.grayColor.some((c) => c !== 115) ? { grayColor: [...e.actor.grayColor] } : {}),
+        ...(e.actor.grayBump ? { grayBump: true } : {}),
         bodyShown: e.actor.partsHidden ? [...e.actor.visibleRegions] : undefined,
         bodyMaskVersion: 1,
         bodyTris: e.actor.handMaskState,
@@ -10221,6 +10223,7 @@ export function createViewTab(els: Els) {
       else if (s.inspectOnly) e.actor.setVisibleRegions([]); // scenes saved before the parts picker showed no body
       if (typeof s.cloak === "number") e.actor.setCloakAmount(s.cloak);
       if (s.conditions) e.actor.setConditions(s.conditions); // the materials follow when the model shows; syncConditions starts the rest
+      if (s.grayColor || s.grayBump) e.actor.setGrayLook(s.grayColor ?? [115, 115, 115], !!s.grayBump);
       if (s.gray) e.actor.setGray(true);
       e.lod = s.lod ?? 0;
       e.bodyManual = new Map(Object.entries(s.bodygroups ?? {}));
@@ -12554,11 +12557,23 @@ export function createViewTab(els: Els) {
     [...skinBox.children].forEach((b, i) => b.classList.toggle("on", i === (selected?.team ?? 0)));
   }
   const grayButton = document.getElementById("teamGray") as HTMLButtonElement | null;
+  const grayLook = document.getElementById("grayLook") as HTMLElement | null;
+  const grayColor = document.getElementById("grayColor") as HTMLInputElement | null;
+  const grayColorReset = document.getElementById("grayColorReset") as HTMLButtonElement | null;
+  const grayBump = document.getElementById("grayBump") as HTMLInputElement | null;
+  const grayHex = (c: readonly number[]) => `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
   function markTeams() {
     els.teams.forEach((b, i) => b.classList.toggle("on", i === (selected?.team ?? 0)));
     const gray = !!selected?.actor.gray;
     grayButton?.classList.toggle("on", gray);
     grayButton?.setAttribute("aria-pressed", String(gray));
+    // (the grey's tint and normal mapping: only while it is grey)
+    if (grayLook) grayLook.hidden = !gray;
+    if (gray && selected) {
+      if (grayColor) grayColor.value = grayHex(selected.actor.grayColor);
+      if (grayColorReset) grayColorReset.disabled = selected.actor.grayColor.every((c) => c === 115);
+      if (grayBump) grayBump.checked = selected.actor.grayBump;
+    }
     syncSkins();
   }
   /** Puts a character on a team (0 RED, 1 BLU). */
@@ -12579,6 +12594,18 @@ export function createViewTab(els: Els) {
   els.teams.forEach((b, i) => {
     b.onclick = () => { if (selected) void setTeam(selected, i); };
   });
+  const setGrayLook = (color?: [number, number, number], bump?: boolean) => {
+    const e = selected;
+    if (!e) return;
+    e.actor.setGrayLook(color ?? e.actor.grayColor, bump ?? e.actor.grayBump);
+    markTeams();
+  };
+  if (grayColor) grayColor.oninput = () => {
+    const n = parseInt(grayColor.value.slice(1), 16);
+    setGrayLook([(n >> 16) & 255, (n >> 8) & 255, n & 255]);
+  };
+  if (grayColorReset) grayColorReset.onclick = () => setGrayLook([115, 115, 115]);
+  if (grayBump) grayBump.onchange = () => setGrayLook(undefined, grayBump.checked);
   if (grayButton) grayButton.onclick = () => {
     const e = selected;
     if (!e) return;

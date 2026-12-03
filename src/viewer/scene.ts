@@ -91,6 +91,9 @@ export interface SceneEntity {
   spyMask?: string;
   /** Drawn in plain grey (RGB 115; the GRAY switch of the properties). */
   gray?: boolean;
+  /** The grey's colour (sRGB 0..255; RGB 115 when absent) and whether it keeps the normal maps. */
+  grayColor?: [number, number, number];
+  grayBump?: boolean;
   /** Authored visibility group ids; scenes without bodyMaskVersion use the older anatomical regions. */
   bodyShown?: string[];
   bodyMaskVersion?: 1;
