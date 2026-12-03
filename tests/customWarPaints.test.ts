@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildCustomPaints, carrySwaps, changedDefinitions, compiledTextures, customId, paintOwnTextures, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
+import { withStickerShine, buildCustomPaints, carrySwaps, changedDefinitions, compiledTextures, customId, paintOwnTextures, packageTextures, paintTextures, readImport, texturePath, type CustomPaint } from "../src/viewer/customWarPaints";
 import { decodeMessage, encodeMessage, headerDefindex, readBlocks, MESSAGE_OF } from "../src/viewer/paintKitProto";
 import { parseLocalization, parsePaintKits, resolvePaintKit } from "../src/viewer/warPaints";
 
@@ -152,4 +152,11 @@ test("swaps carry over to another paint: the same texture stays, others go to th
   const to = [{ path: "patterns/solid_b", role: "pattern" as const }, { path: "patterns/flowers/z", role: "pattern" as const }, { path: "patterns/stickers/s", role: "sticker" as const }];
   const moved = carrySwaps(from, to, ["patterns/camo/x", "patterns/camo/y", "patterns/solid_a", "patterns/stickers/s"]);
   assert.deepEqual(Object.fromEntries(moved), { "patterns/stickers/s": "patterns/stickers/s", "patterns/camo/x": "patterns/flowers/z", "patterns/solid_a": "patterns/solid_b" });
+});
+
+test("a swapped sticker shines by its own alpha: its spec map is the sticker's file's alpha, and comes off with it", () => {
+  const textures = [{ path: "patterns/stickers/a", role: "sticker" as const, spec: "patterns/stickers/a_spec" }, { path: "patterns/camo/x", role: "pattern" as const }];
+  assert.deepEqual(withStickerShine({ "patterns/stickers/a": "tex/1.tga", "patterns/camo/x": "tex/2.png" }, textures),
+    { "patterns/stickers/a": "tex/1.tga", "patterns/camo/x": "tex/2.png", "patterns/stickers/a_spec": "tex/1.tga#alpha" });
+  assert.deepEqual(withStickerShine({ "patterns/camo/x": "tex/2.png", "patterns/stickers/a_spec": "tex/1.tga#alpha" }, textures), { "patterns/camo/x": "tex/2.png" });
 });

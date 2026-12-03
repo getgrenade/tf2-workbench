@@ -1794,6 +1794,9 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpTex.swapped .wpThumb { border-color: var(--ui-accent-line); box-shadow: 0 0 0 1px var(--ui-accent-line); }
 .wpPreviewRow { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .wpPreviewRow select { min-width: 0; }
+.wpPreviewRow { flex-wrap: wrap; }
+.wpPreviewControls { display: flex; gap: 4px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+.wpPreviewControls .wpSeed { width: 150px; min-width: 0; font-variant-numeric: tabular-nums; }
 .wpButtons { display: flex; justify-content: flex-end; gap: 4px; }
 .wpButtons button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 /* the Weapons panel's Festivized switch, under the slot buttons */

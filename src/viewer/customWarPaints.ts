@@ -216,8 +216,10 @@ export type TextureRole = "pattern" | "sticker" | "sticker spec" | "mask";
  * The textures a paint kit paints a weapon with, at every wear and for both teams (its variables resolved as the compositor resolves them):
  * the ones its copies can swap.
  */
-export function paintTextures(defs: PaintKitDefs, kit: number, weapon: string): { path: string; role: TextureRole }[] {
+export function paintTextures(defs: PaintKitDefs, kit: number, weapon: string): { path: string; role: TextureRole; spec?: string }[] {
   const found = new Map<string, TextureRole>();
+  /** Each sticker's shine (its spec map: named, or the sticker's own name with _spec). */
+  const specs = new Map<string, string>();
   const add = (p: string, role: TextureRole) => { const k = texturePath(p); if (k && !found.has(k)) found.set(k, role); };
   for (let wear = 1; wear <= 5; wear++) {
     const r = resolvePaintKit(defs, kit, weapon, wear);
@@ -231,7 +233,12 @@ export function paintTextures(defs: PaintKitDefs, kit: number, weapon: string): 
       if (n[0] === "stk") {
         for (const s of n[2]) {
           const base = value(s.base);
-          if (base) { add(base, "sticker"); add(s.spec ? value(s.spec) : base.replace(/(\.[a-z]+)?$/i, "_spec"), "sticker spec"); }
+          if (base) {
+            const spec = s.spec ? value(s.spec) : base.replace(/(\.[a-z]+)?$/i, "_spec");
+            add(base, "sticker");
+            add(spec, "sticker spec");
+            if (!specs.has(texturePath(base))) specs.set(texturePath(base), texturePath(spec));
+          }
         }
         n[3].forEach(walk);
         return;
@@ -240,7 +247,18 @@ export function paintTextures(defs: PaintKitDefs, kit: number, weapon: string): 
     };
     for (const n of defs.ops.get(r.op)?.nodes ?? []) walk(n);
   }
-  return [...found].map(([path, role]) => ({ path, role }));
+  return [...found].map(([path, role]) => (specs.has(path) ? { path, role, spec: specs.get(path) } : { path, role }));
+}
+
+/**
+ * A war paint's textures with each swapped sticker's shine made from that sticker's own alpha (`<file>#alpha`), as a sticker of yours
+ * carries its shine: its spec map is not a picture of its own to swap.
+ */
+export function withStickerShine(own: Record<string, string>, textures: { path: string; role: TextureRole; spec?: string }[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, f] of Object.entries(own)) if (!f.endsWith("#alpha")) out[k] = f;
+  for (const t of textures) if (t.role === "sticker" && t.spec && out[t.path]) out[t.spec] = `${out[t.path]}#alpha`;
+  return out;
 }
 
 /** The textures nearly every paint of a weapon paints with (its wear's scratches, dirt and blood), by the definitions and the weapon. */
@@ -269,7 +287,7 @@ function commonTextures(defs: PaintKitDefs, weapon: string): Set<string> {
  */
 export function paintOwnTextures(defs: PaintKitDefs, kit: number, weapon: string): { path: string; role: TextureRole }[] {
   const common = commonTextures(defs, weapon);
-  return paintTextures(defs, kit, weapon).filter((t) => t.role !== "mask" && !t.path.startsWith("models/") && !common.has(t.path));
+  return paintTextures(defs, kit, weapon).filter((t) => t.role !== "mask" && t.role !== "sticker spec" && !t.path.startsWith("models/") && !common.has(t.path));
 }
 
 /** What kind of texture of a paint one is, to match it with the same kind of another paint's: its colour swatches apart from its patterns. */

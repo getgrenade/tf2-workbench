@@ -3,6 +3,7 @@
  * Import the ones made with other tools (rhgx's war paint viewer, mods), or make one from a paint of the game's: its look, with textures of
  * your own in place of its own. One made so can be compiled: a zip of its files where the game reads them.
  */
+import { randomSeed } from "../viewer/warPaints";
 import type { TextureRole } from "../viewer/customWarPaints";
 
 /** A war paint of your own, as the list shows it. */
@@ -37,7 +38,7 @@ export interface WarPaintCompilerHost {
   carry(from: { path: string; role: TextureRole }[], to: { path: string; role: TextureRole }[], swapped: string[]): Map<string, string>;
   remove(folder: string): Promise<boolean>;
   /** Puts a war paint on the held weapon. */
-  equip(kit: number): void;
+  equip(kit: number, look?: { wear: number; seed?: string }): void;
   pickImage(): Promise<string | null>;
   /**
    * A small picture of a texture, as an image URL (null when it can't be read): one a paint paints with (`kit`'s own when it has one at
@@ -47,7 +48,7 @@ export interface WarPaintCompilerHost {
    * Shows a war paint being made or edited on the held weapon as it is now, its unsaved swaps too (`picked`: a picture's path, null: back
    * to the paint's own), at a wear; null puts back the paint the weapon had before.
    */
-  preview(state: { kind: "import" | "clone"; base: number; folder?: string; own: Record<string, string>; swaps: Map<string, string | null>; wear: number } | null): void;
+  preview(state: { kind: "import" | "clone"; base: number; folder?: string; own: Record<string, string>; swaps: Map<string, string | null>; wear: number; seed?: string } | null): void;
   thumbnail(src: { kit: number; path: string } | { folder: string; file: string } | { picked: string }): Promise<string | null>;
   /** Compiles a made war paint into a zip (asking where); resolves with what was written, or null when not. */
   compile(folder: string, mode: "replace" | "new"): Promise<{ path: string; message: string } | null>;
@@ -109,15 +110,17 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
   /** Whether the war paint being edited shows on the held weapon as it changes, and at which wear. */
   let live = true;
   let wear = 1;
+  /** The seed the preview is painted with (the weapon's own until one is typed or rolled). */
+  let seed: string | undefined;
   let previewKey = "null";
   /** Shows the war paint being edited on the held weapon when anything about it changed (put back when there is none, or live is off). */
   function syncPreview() {
     const d = draft;
     const on = active && live && d && d.base !== null && host.weapon();
-    const key = on ? JSON.stringify([d.kind, d.base, d.folder, d.own, [...d.swaps], wear]) : "null";
+    const key = on ? JSON.stringify([d.kind, d.base, d.folder, d.own, [...d.swaps], wear, seed]) : "null";
     if (key === previewKey) return;
     previewKey = key;
-    host.preview(on ? { kind: d.kind, base: d.base!, folder: d.folder, own: d.own, swaps: new Map(d.swaps), wear } : null);
+    host.preview(on ? { kind: d.kind, base: d.base!, folder: d.folder, own: d.own, swaps: new Map(d.swaps), wear, seed } : null);
   }
 
   const say = (text: string, error = false) => { status = text; statusError = error; render(); };
@@ -247,7 +250,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       // (the preview gives way to the war paint as kept, on the weapon)
       previewKey = "null";
       host.preview(null);
-      if (kept.kit !== null && p?.fits) host.equip(kept.kit);
+      if (kept.kit !== null && p?.fits) host.equip(kept.kit, live ? { wear, seed } : undefined);
       say(`Saved ${d.name}${p?.fits ? ": it is on the held weapon" : ""}.`);
     });
     const close = h("button", { textContent: "Close", title: "Back to the list (what is not saved is lost; the weapon gets back the paint it had)" });
@@ -258,8 +261,14 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const wearSel = h("select", { title: "How worn it is in the preview", disabled: !live });
     ["Factory New", "Minimal Wear", "Field-Tested", "Well-Worn", "Battle Scarred"].forEach((w, i) => wearSel.append(h("option", { value: String(i + 1), textContent: w, selected: wear === i + 1 })));
     wearSel.onchange = () => { wear = Number(wearSel.value); render(); };
+    // the seed: where the paint's random parts land (as the game's inspect panel shows it), typed or rolled
+    const seedBox = h("input", { className: "text wpSeed", type: "text", inputMode: "numeric", value: seed ?? "", placeholder: "Seed", spellcheck: false, disabled: !live, title: "The seed: it decides where the paint's random parts land (the weapon's own when empty)" });
+    seedBox.onchange = () => { const digits = seedBox.value.replace(/\D/g, ""); seed = digits || undefined; render(); };
+    const roll = h("button", { textContent: "Random", title: "A random seed", disabled: !live });
+    roll.onclick = () => { seed = randomSeed(); render(); };
     const previewRow = h("div", { className: "wpPreviewRow" },
-      h("label", { className: "cmpCheck", title: weapon ? `Paint the ${weapon.name} with it as you change it (saved or not)` : "Hold a weapon it is made for" }, liveBox, " Show on the held weapon"), wearSel);
+      h("label", { className: "cmpCheck", title: weapon ? `Paint the ${weapon.name} with it as you change it (saved or not)` : "Hold a weapon it is made for" }, liveBox, " Show on the held weapon"),
+      h("div", { className: "wpPreviewControls" }, wearSel, seedBox, roll));
     close.onclick = () => { draft = null; status = ""; render(); };
     const baseImported = d.base !== null && bases.find((b) => b.id === d.base)?.imported;
     const mode = h("select", { title: "What the zip does in the game" });

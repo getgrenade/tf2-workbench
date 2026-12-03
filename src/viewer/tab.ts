@@ -32,7 +32,7 @@ import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
-import { buildCustomPaints, carrySwaps, compiledTextures, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
+import { buildCustomPaints, carrySwaps, compiledTextures, withStickerShine, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
 import { readBlocks } from "./paintKitProto";
 import { addPaintCopy, addPaintName, packReadme, slugOf, writeBlocks } from "./warPaintPack";
 import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
@@ -1710,14 +1710,28 @@ export function createViewTab(els: Els) {
   async function warPaintCompositor(): Promise<WarPaintCompositor> {
     const defs = await warPaintDefs();
     warPaintComp ??= new WarPaintCompositor(ensureViewer().renderer, defs, async (path) => parseTextureFrames(await loadTextureFrames(path, 1))[0] ?? null, async (ref) => {
-      try {
-        // (a picture just picked, not kept yet: the war paint being edited, see previewWarPaint)
-        if (ref.startsWith("picked:")) { const path = ref.slice(7); return await decodeReplacement(await readTextureFile(path), path); }
-        const at = ref.indexOf("/"), folder = ref.slice(0, at), name = ref.slice(at + 1);
-        return await decodeReplacement(await readWarpaintFile(folder, name, /\.vtf$/i.test(name)), name);
-      } catch { return null; }
+      try { return await readSwapRef(ref); } catch { return null; }
     });
     return warPaintComp;
+  }
+  /**
+   * A war paint texture of yours as a picture: a .png or .jpg has no alpha (opaque), a .tga or .vtf keeps its own. `<file>#alpha` is a
+   * sticker's shine: the picture's alpha as its colour.
+   */
+  async function decodeSwap(bytes: ArrayBuffer, name: string) {
+    const img = await decodeReplacement(bytes, name);
+    if (/\.(png|jpe?g)$/i.test(name)) for (let i = 3; i < img.rgba.length; i += 4) img.rgba[i] = 255;
+    return img;
+  }
+  /** A texture of a war paint of yours by its reference: `<folder>/<file>`, or `picked:<path>` (a picture not kept yet); `#alpha`: its shine. */
+  async function readSwapRef(ref: string) {
+    const shine = ref.endsWith("#alpha");
+    const plain = shine ? ref.slice(0, -6) : ref;
+    let img;
+    if (plain.startsWith("picked:")) { const path = plain.slice(7); img = await decodeSwap(await readTextureFile(path), path); }
+    else { const at = plain.indexOf("/"), folder = plain.slice(0, at), name = plain.slice(at + 1); img = await decodeSwap(await readWarpaintFile(folder, name, /\.vtf$/i.test(name)), name.replace(/\.vtf0$/i, ".vtf")); }
+    if (shine) for (let i = 0; i < img.rgba.length; i += 4) { const a = img.rgba[i + 3]; img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = a; img.rgba[i + 3] = 255; }
+    return img;
   }
   /** The custom war paints changed: everything is read again, and every weapon that wears a custom one is painted again. */
   async function customPaintsChanged() {
@@ -1860,22 +1874,28 @@ export function createViewTab(els: Els) {
         else if (under.has(k)) map.set(k, under.get(k)!);
         else map.delete(k);
       }
+      for (const t of paintTextures(defs, state.base, warPaintWeaponOf(e.held) ?? "")) {
+        if (t.role !== "sticker" || !t.spec) continue;
+        const ref = map.get(t.path);
+        if (ref && ref !== under.get(t.path)) map.set(t.spec, `${ref.replace(/#alpha$/, "")}#alpha`);
+        else if (under.has(t.spec)) map.set(t.spec, under.get(t.spec)!);
+      }
       defs.kits.set(PREVIEW_KIT, { ...base, id: PREVIEW_KIT, name: `${base.name} (editing)` });
       (defs.textures ??= new Map()).set(PREVIEW_KIT, map);
       previewOn ??= { e, weaponId: e.held.id, before: e.warPaints?.get(e.held.id) };
       const before = previewOn.before;
-      (e.warPaints ??= new Map()).set(e.held.id, { kit: PREVIEW_KIT, wear: state.wear, seed: before?.seed ?? "0" });
+      (e.warPaints ??= new Map()).set(e.held.id, { kit: PREVIEW_KIT, wear: state.wear, seed: state.seed ?? before?.seed ?? "0" });
       if (e.warPaintSkin) e.warPaintSkin = { ...e.warPaintSkin, key: "" };
       void refreshWarPaint(e);
     })();
   }
   /** Puts a war paint on the selected character's held weapon (its wear and seed as they were). */
-  function equipWarPaint(kit: number) {
+  function equipWarPaint(kit: number, look?: { wear: number; seed?: string }) {
     endWarPaintPreview();
     const e = selected;
     if (!e?.held) return;
     const was = e.warPaints?.get(e.held.id);
-    (e.warPaints ??= new Map()).set(e.held.id, { kit, wear: was?.wear ?? 1, seed: was?.seed ?? "0" });
+    (e.warPaints ??= new Map()).set(e.held.id, { kit, wear: look?.wear ?? was?.wear ?? 1, seed: look?.seed ?? was?.seed ?? "0" });
     void refreshWarPaint(e);
     void warPaintUi.refresh();
   }
@@ -1895,6 +1915,13 @@ export function createViewTab(els: Els) {
       const name = `tex/${(n++).toString(36)}.${ext}`;
       await writeWarpaintFile(folder, name, new Uint8Array(await readTextureFile(file)));
       textures[path] = name;
+    }
+    // (a sticker of yours shines by its own alpha)
+    const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+    if (weapon) {
+      const shined = withStickerShine(textures, paintTextures(await warPaintDefs(), draft.base, weapon));
+      for (const k of Object.keys(textures)) delete textures[k];
+      Object.assign(textures, shined);
     }
     if (imported) await writeJson(folder, "paint.json", { ...before, name: draft.name, rename: draft.name, swaps: textures } satisfies CustomPaintFile);
     else await writeJson(folder, "paint.json", { version: 1, name: draft.name, kind: "clone", created: before?.created ?? Date.now(), base: draft.base, textures } satisfies CustomPaintFile);
@@ -1934,7 +1961,7 @@ export function createViewTab(els: Els) {
     const used = new Set<string>();
     const outs: Record<string, string> = {};
     for (const [path, file] of Object.entries(p.file.textures)) {
-      const img = powerOfTwo(await decodeReplacement(await readWarpaintFile(folder, file, /\.vtf$/i.test(file)), file));
+      const img = powerOfTwo(await readSwapRef(`${folder}/${file}`));
       let out = path;
       if (mode === "new") {
         const leaf = path.split("/").pop()!;
@@ -1977,7 +2004,7 @@ export function createViewTab(els: Els) {
           folder: p.folder, kit: kits.find((id) => weapon && all.kits.get(id)?.weapons[weapon]) ?? kits[0] ?? null, name: p.file.name, kind: p.file.kind,
           base: p.file.base, baseName: p.file.base === undefined ? undefined : all.kits.get(p.file.base)?.name,
           // (an import's own textures are its package's: what you swapped is yours)
-          textures: p.file.kind === "import" ? p.file.swaps ?? {} : p.file.textures,
+          textures: Object.fromEntries(Object.entries(p.file.kind === "import" ? p.file.swaps ?? {} : p.file.textures).filter(([, f]) => !f.endsWith("#alpha"))),
           fits: !!weapon && kits.some((id) => all.kits.get(id)?.weapons[weapon]), count: kits.length,
         };
       }).sort((a, b) => a.name.localeCompare(b.name));
