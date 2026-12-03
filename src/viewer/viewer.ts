@@ -214,7 +214,7 @@ function halton(i: number, base: number): number {
 }
 
 /** A map's light at a place: its ambient cube (+X -X +Y -Y +Z -Z of the view) and its strongest light (direction toward it, colour). */
-export interface WorldLight { cube: THREE.Vector3[]; keyDir: THREE.Vector3 | null; keyColor: THREE.Vector3 }
+export interface WorldLight { cube: THREE.Vector3[]; keyDir: THREE.Vector3 | null; keyColor: THREE.Vector3; /** the viewmodel's: the map's light alone, never the studio's */ viewmodel?: boolean }
 
 /** How the view follows a character: `static` keeps the camera as it is turned, moved along; `behind` is a third-person camera behind its spine. */
 /** How the view follows a character: turned as it is (static), from behind it (third person), or from its own eyes (first person). */
@@ -3868,7 +3868,7 @@ void main() {
     this.appliedLight = light;
     const u = this.shared;
     // (the rig's lights: on a character the map lights alone, none of them; the rig is on then only for the unlit map)
-    (u as unknown as { uRigCount: { value: number } }).uRigCount.value = !light || this.mapLightMixed || this.studioLightsOnMap ? this.rigOn : 0;
+    (u as unknown as { uRigCount: { value: number } }).uRigCount.value = light?.viewmodel ? 0 : !light || this.mapLightMixed || this.studioLightsOnMap ? this.rigOn : 0;
     if (!light) {
       u.uLightDir.value.copy(this.baseLight.dir);
       u.uLightColor.value.copy(this.baseLight.color);
@@ -3885,6 +3885,8 @@ void main() {
     u.uAverageAmbient.value = Math.max(0, Math.min(avg, 1));
     return true;
   }
+  private vmLightFrom: WorldLight | null = null;
+  private vmLight: WorldLight | null = null;
   /** Gives every character's meshes their light for this frame (with a map shown; without, the light settings'). */
   private applyActorWorldLights() {
     const shown = !!this.world?.visible && this.mapLight;
@@ -3892,8 +3894,14 @@ void main() {
     const player = this.firstPersonActor;
     const actors = this.vmActor && player ? [...this.actorList, this.vmActor] : this.actorList;
     for (const actor of actors) {
-      const owner = actor === this.vmActor && player ? player : actor;
-      const light = shown ? this.actorWorldLights.get(owner) ?? this.worldLight : null;
+      const vm = actor === this.vmActor && !!player;
+      const owner = vm ? player : actor;
+      // (the viewmodel: the light at the eyes when it has been asked, else the player's; drawn by the map's light alone, as the game's)
+      let light = shown ? (vm ? this.actorWorldLights.get(actor) : undefined) ?? this.actorWorldLights.get(owner) ?? this.worldLight : null;
+      if (vm && light && !light.viewmodel) {
+        if (this.vmLightFrom !== light) { this.vmLightFrom = light; this.vmLight = { ...light, viewmodel: true }; }
+        light = this.vmLight;
+      }
       for (const mesh of actor.meshes()) {
         mesh.userData.worldLight = light;
         if (!mesh.userData.worldLightHooked) {

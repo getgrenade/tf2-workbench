@@ -111,8 +111,37 @@ export class WorldCollision {
     }
   }
 
-  /** Sweeps a box (`mins`, `maxs` about the point) from `start` to `end`: where it stops, and on what (CM_BoxTrace). */
+  /**
+   * The world's parts that move (a map's doors): each its own collision, where it is now (`offset`, map units). A trace meets them too,
+   * where they are when it is made (the engine traces the door entities with the world: SV_ClipMoveToEntity).
+   */
+  movers: { collision: WorldCollision; offset: () => Vec3 }[] = [];
+
+  /** A collision of triangles only (a door's faces, as the player collision's triangles are). */
+  static fromTriangles(tris: Float32Array): WorldCollision {
+    const n = Math.floor(tris.length / 9);
+    const buf = new ArrayBuffer(16 + n * 36);
+    const dv = new DataView(buf);
+    dv.setUint32(12, n, true);
+    for (let i = 0; i < n * 9; i++) dv.setFloat32(16 + i * 4, tris[i], true);
+    return new WorldCollision(buf);
+  }
+
+  /** Sweeps a box (`mins`, `maxs` about the point) from `start` to `end`: where it stops, and on what (CM_BoxTrace), the movers too. */
   trace(start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3): Trace {
+    const tr = this.traceOwn(start, end, mins, maxs);
+    for (const m of this.movers) {
+      const o = m.offset();
+      const t = m.collision.traceOwn([start[0] - o[0], start[1] - o[1], start[2] - o[2]], [end[0] - o[0], end[1] - o[1], end[2] - o[2]], mins, maxs);
+      tr.startSolid ||= t.startSolid;
+      tr.allSolid ||= t.allSolid;
+      if (t.fraction < tr.fraction) { tr.fraction = t.fraction; tr.normal = t.normal; }
+    }
+    if (this.movers.length) for (let k = 0; k < 3; k++) tr.end[k] = start[k] + (end[k] - start[k]) * tr.fraction;
+    return tr;
+  }
+
+  private traceOwn(start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3): Trace {
     const tr: Trace = { fraction: 1, end: [...end], normal: [0, 0, 0], startSolid: false, allSolid: false };
     const id = ++this.stampId;
     const lo = [0, 1, 2].map((k) => Math.min(start[k], end[k]) + mins[k] - 1), hi = [0, 1, 2].map((k) => Math.max(start[k], end[k]) + maxs[k] + 1);
@@ -714,4 +743,42 @@ export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput,
   finishGravity(m);
   if (p.onGround) p.vel[2] = 0;
   checkVelocity(m);
+}
+
+/** TF_ROCKET_RADIUS_FOR_RJS: the radius a blast is applied to its own shooter with (TFGameRules::RadiusDamage). */
+const RJ_RADIUS = 110 * 1.1;
+
+/**
+ * A blast pushing its own shooter, as TF2 does it: CTFRadiusDamageInfo::ApplyToEntity's damage at his distance (the nearer of his middle
+ * and his feet; the base damage at the centre, half at the radius, DMG_HALF_FALLOFF; rockets at TF_ROCKET_RADIUS_FOR_RJS; a Demoman's own
+ * pipes and stickies three quarters of it), the Soldier's own rocket 60% of it in the air (tf_damagescale_self_soldier), then
+ * CTFPlayer::ApplyPushFromDamage: away from the blast (from 10 under its centre to his middle) by DamageForce (damage times 48×48×82 over
+ * his hull's size, 55 high crouched, times 10 in the air or 5 on the ground for the Soldier, 9 for the others, at most 1000), added to his
+ * velocity (ApplyAbsVelocityImpulse). Map units. Returns whether he was pushed.
+ */
+export function blastPush(p: WorldPlayer, w: WorldCollision, at: Vec3, blast: { damage: number; radius: number; rocket: boolean; demo: boolean; soldier: boolean }): boolean {
+  const radius = blast.rocket ? RJ_RADIUS : blast.radius;
+  const height = p.ducked ? DUCK_HULL_MAX[2] : HULL_MAX[2];
+  const center: Vec3 = [p.pos[0], p.pos[1], p.pos[2] + height / 2];
+  // (only through what is open: the line from the blast to his middle, MASK_RADIUS_DAMAGE)
+  const tr = w.trace(at, center, [0, 0, 0], [0, 0, 0]);
+  if (tr.fraction < 1) return false;
+  const dist = Math.min(Math.hypot(at[0] - center[0], at[1] - center[1], at[2] - center[2]), Math.hypot(at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]));
+  if (dist > radius) return false;
+  let damage = blast.damage + (blast.damage * 0.5 - blast.damage) * Math.min(1, dist / radius);
+  if (blast.demo) damage *= 0.75;
+  if (damage <= 0) return false;
+  const soldierJump = blast.soldier && !p.onGround;
+  if (soldierJump) damage *= 0.6;
+  const sz = p.ducked ? 55 : height;
+  const scale = blast.soldier ? (p.onGround ? 5 : 10) : 9;
+  const force = Math.min(1000, damage * ((48 * 48 * 82) / (48 * 48 * sz)) * scale);
+  let dir: Vec3 = [at[0] - center[0], at[1] - center[1], at[2] - 10 - center[2]];
+  const len = Math.hypot(dir[0], dir[1], dir[2]);
+  dir = len > 0 ? [dir[0] / len, dir[1] / len, dir[2] / len] : [0, 0, -1];
+  for (let k = 0; k < 3; k++) p.vel[k] -= dir[k] * force;
+  // (going up faster than 250: off the ground, as CategorizePosition has it)
+  if (p.vel[2] > 250) p.onGround = false;
+  p.airDucked = 0;
+  return true;
 }

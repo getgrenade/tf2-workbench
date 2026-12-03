@@ -128,7 +128,7 @@ export const stepNativeParticles = (handle: number, ticks: number, cp: number[],
 export interface ProjectileProfile {
   kind: "rocket" | "grenade" | "energy" | "syringe" | "sticky" | "cannon" | "arrow" | "jar" | "cleaver" | "plate";
   model: string; trail: string; speed: number; gravity: number; lifetime: number; spin: boolean; team: number;
-  impact?: string; impactAir?: string; damageRadius?:number; speedMax?: number; gravityMin?: number; /** A factor on the model's size (the healing bolt is the syringe, three times as big). */ scale?: number; armTime?: number; maxActive?: number; detonateMode?: number; spriteTrail?: string;
+  impact?: string; impactAir?: string; damageRadius?:number; /** The weapon script's Damage (a rocket's 90): what its blast does at its centre. */ damage?: number; speedMax?: number; gravityMin?: number; /** A factor on the model's size (the healing bolt is the syringe, three times as big). */ scale?: number; armTime?: number; maxActive?: number; detonateMode?: number; spriteTrail?: string;
 }
 /** A weapon's first-person view: the arms model (the class's, or the weapon's own v_model), whether the weapon goes on them, and the arms' sequence for each action. */
 export interface ViewmodelInfo {

@@ -148,3 +148,14 @@ test("random runs on a real map never end a tick in solid", { skip: !real || !ex
   }
   assert.ok(runs > 5);
 });
+
+test("a rocket at the feet pushes the Soldier up as TF2 does (DamageForce: 450 on the ground, 805 crouched in the air)", async () => {
+  const { blastPush } = await import("../src/viewer/worldCollision.ts");
+  const p = start(0, -2000);
+  assert.ok(blastPush(p, world, [p.pos[0], p.pos[1], p.pos[2]], { damage: 90, radius: 146, rocket: true, demo: false, soldier: true }));
+  assert.ok(Math.abs(p.vel[2] - 450) < 1, String(p.vel));
+  const q = newWorldPlayer([0, -2000, 300]);
+  q.ducked = true; q.onGround = false;
+  blastPush(q, world, [q.pos[0], q.pos[1], q.pos[2]], { damage: 90, radius: 146, rocket: true, demo: false, soldier: true });
+  assert.ok(Math.abs(q.vel[2] - 805) < 2, String(q.vel));
+});

@@ -1878,6 +1878,11 @@ export class MapScene {
    * Moves the doors on by `dt` seconds: a trigger with someone in it (`points`: where the characters stand, in the view) opens the doors
    * it names, and closes them once it is left (the team a trigger lets through is not asked). Returns whether a door moved.
    */
+  /** The doors as what a player runs into: each one's faces (map units, closed) and where it has moved to now (map units). */
+  doorSolids(): { tris: Float32Array; offset: () => [number, number, number] }[] {
+    return this.doors.map((d) => ({ tris: d.tris, offset: () => [d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos] as [number, number, number] }));
+  }
+
   updateDoors(dt: number, points: THREE.Vector3[]): boolean {
     if (!this.doors.length) return false;
     const local = points.map((p) => p.clone().applyMatrix4(this.inverse));
