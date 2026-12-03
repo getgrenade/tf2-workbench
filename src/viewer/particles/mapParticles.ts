@@ -10,6 +10,7 @@ import { buildDraws } from "./effects";
 import { NativeSimulation, nativeControlPoint } from "./native";
 import type { ParticleDraw } from "./render";
 import type { ParticleRopeDraw } from "./rope";
+import type { ParticleRenderSource } from "./simulation";
 
 export interface MapParticleJson {
   system: string;
@@ -31,12 +32,31 @@ function placement(origin: [number, number, number], angles: [number, number, nu
   return new THREE.Matrix4().makeBasis(forward, left, up).setPosition(origin[0], origin[1], origin[2]);
 }
 
+type Draw = ParticleDraw | ParticleRopeDraw;
+
+/** One info_particle_system of a helper: its collections (the root and its children, in the helper's order) and their draws. */
+interface Instance {
+  nodes: ParticleRenderSource[];
+  draws: Draw[];
+  /** Whether it was drawn the last frame. */
+  drawn: boolean;
+}
+
 interface Running {
   sim: NativeSimulation;
-  draws: (ParticleDraw | ParticleRopeDraw)[];
+  draws: Draw[];
+  instances: Instance[];
+  /** The definition's "maximum draw distance" (Source units). */
+  maxDistance: number;
+  /** The definition's "time to sleep when not drawn" (seconds), and how long none of its instances has been drawn. */
+  sleepAfter: number;
+  undrawn: number;
   /** Whether the slots are still to be started (command 1) on the next step. */
   holder: { start: boolean };
 }
+
+// reused by every step
+const _box = new THREE.Box3(), _camera = new THREE.Vector3(), _toLocal = new THREE.Matrix4(), _view = new THREE.Matrix4(), _frustum = new THREE.Frustum();
 
 export class MapParticles {
   readonly group = new THREE.Group();
@@ -96,22 +116,52 @@ export class MapParticles {
     const draws = await buildDraws(sim);
     for (const d of draws) this.group.add(d.mesh);
     sim.emission(3);
-    this.running.push({ sim, draws, holder });
+    // (the helper sends each slot's collections one after another, the root first)
+    const nodes: ParticleRenderSource[] = [...sim.walk()], per = nodes.length / slots;
+    const instances: Instance[] = Number.isInteger(per) ? Array.from({ length: slots }, (_, i) => {
+      const own = nodes.slice(i * per, (i + 1) * per);
+      return { nodes: own, draws: draws.filter((d) => own.includes(d.simulation)), drawn: true };
+    }) : [{ nodes, draws, drawn: true }];
+    const attribute = (key: string, fallback: number) => { const n = Number(nodes[0]?.definition.attributes[key] ?? fallback); return Number.isFinite(n) && n > 0 ? n : fallback; };
+    this.running.push({ sim, draws, instances, maxDistance: attribute("maximum draw distance", 100000), sleepAfter: attribute("time to sleep when not drawn", 8), undrawn: 0, holder });
   }
 
   step(dt: number, camera: THREE.Camera) {
     if (this.disposed || !this.running.length) return;
     this.accumulated += Math.min(dt, 0.1);
+    // (a helper none of whose systems has been drawn for the definition's time to sleep is not simulated, as the engine lets an effect
+    // that is not drawn sleep: it goes on where it was when it is seen again)
     while (this.accumulated >= 1 / 60) {
-      for (const r of this.running) r.sim.step(1 / 60);
+      for (const r of this.running) if (r.undrawn < r.sleepAfter) r.sim.step(1 / 60);
       this.accumulated -= 1 / 60;
     }
     this.group.updateWorldMatrix(true, true);
-    for (const r of this.running) for (const d of r.draws) d.update(camera);
+    // As the engine draws a system (CNewParticleEffect::DrawModel): not when the box of its particles is farther from the camera than the
+    // definition's maximum draw distance, nor when the box is out of the view (its leaves are not seen). One that is not drawn costs nothing.
+    camera.updateWorldMatrix(true, false);
+    _toLocal.copy(this.group.matrixWorld).invert();
+    camera.getWorldPosition(_camera).applyMatrix4(_toLocal);
+    _frustum.setFromProjectionMatrix(_view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.group.matrixWorld));
+    for (const r of this.running) {
+      let any = false;
+      for (const instance of r.instances) {
+        _box.makeEmpty();
+        let radius = 0;
+        for (const node of instance.nodes) for (const p of node.particles) { _box.expandByPoint(p.position); if (p.radius > radius) radius = p.radius; }
+        // (the box of the particles' places for the distance; with their size for the view, a big sprite's edge shows before its middle)
+        const drawn = _box.isEmpty() || (_box.distanceToPoint(_camera) <= r.maxDistance && _frustum.intersectsBox(_box.expandByScalar(radius)));
+        if (drawn) for (const d of instance.draws) d.update(camera);
+        else if (instance.drawn) for (const d of instance.draws) d.mesh.visible = false;
+        instance.drawn = drawn;
+        any ||= drawn;
+      }
+      r.undrawn = any ? 0 : r.undrawn + Math.min(dt, 0.1);
+    }
   }
 
-  get needsSceneDepth(): boolean { return this.running.some((r) => r.draws.some((d) => "source" in d && (d as ParticleDraw).needsSceneDepth)); }
-  get needsSceneColor(): boolean { return this.running.some((r) => r.draws.some((d) => "source" in d && (d as ParticleDraw).needsSceneColor)); }
+  private shown(d: Draw): d is ParticleDraw { return "source" in d && d.mesh.visible; }
+  get needsSceneDepth(): boolean { return this.running.some((r) => r.draws.some((d) => this.shown(d) && d.needsSceneDepth)); }
+  get needsSceneColor(): boolean { return this.running.some((r) => r.draws.some((d) => this.shown(d) && d.needsSceneColor)); }
   setSceneDepth(texture: THREE.Texture | null, camera: THREE.Camera, width: number, height: number, color: THREE.Texture | null = null) {
     for (const r of this.running) for (const d of r.draws) if ("setSceneDepth" in d) (d as ParticleDraw).setSceneDepth(texture, camera, width, height, color);
   }

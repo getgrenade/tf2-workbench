@@ -48,6 +48,8 @@ function drawnMaterial(o: THREE.Object3D): THREE.Material | THREE.Material[] | n
 }
 
 /** The taunt camera's distance back from the eyes and how fast it goes out and in (tf_tauntcam_dist, tf_tauntcam_speed: units, units / s). */
+/** The layer the particles that read the scene behind them are drawn on, in a pass of their own after the scene (see renderSceneAndParticles). */
+const PARTICLE_PASS_LAYER = 30;
 const TAUNTCAM_DIST = 150;
 const TAUNTCAM_SPEED = 300;
 
@@ -318,7 +320,6 @@ export class Viewer {
    * are blended in linear light; blending the already gamma-encoded canvas values instead adds far too much light.
    */
   private readonly sceneTarget: THREE.WebGLRenderTarget;
-  private particleDepthTarget: THREE.WebGLRenderTarget | null = null;
   /** The ground shadows in the scene (each is a decal of its own and draws the casters once more); a pool that grows as shadows are added. */
   private groundShadows: GroundShadow[] = [];
   private shadowParams: ShadowParams[] = [{ ...DEFAULT_SHADOW }];
@@ -1037,8 +1038,8 @@ void main() {
       if (!world) this.updateReflection(floorY);
       else this.reflection.mesh.visible = false;
       this.renderLightShadows(moved);
-      this.ensureSceneDepth(this.fogOn || this.ao.enabled || this.look.dof?.enabled === true);
-      this.updateParticleDepth(this.camera, this.sceneTarget.width, this.sceneTarget.height);
+      this.collectParticleDepthUsers();
+      this.ensureSceneDepth(this.fogOn || this.ao.enabled || this.look.dof?.enabled === true || this.particleDepthSeen);
       this.sortEditorAfterFloor();
       this.renderer.setRenderTarget(this.sceneTarget);
       this.motionTexture = this.renderLiveScene();
@@ -1116,8 +1117,11 @@ void main() {
   }
 
   private readonly depthUsers: { group: THREE.Object3D; needsSceneDepth: boolean; needsSceneColor: boolean; setSceneDepth(texture: THREE.Texture | null, camera: THREE.Camera, width: number, height: number, color?: THREE.Texture | null): void }[] = [];
-  /** Separate opaque depth avoids sampling a texture attached to the current framebuffer. */
-  private updateParticleDepth(camera: THREE.Camera, width: number, height: number) {
+  /** What the particles of this frame need of the scene behind them: its depth (soft particles), its colours too (a Refract material). */
+  private particleNeeds = { depth: false, color: false };
+  /** Particles have wanted the scene's depth: the scene's target keeps its depth texture (not built again each time an effect comes and goes). */
+  private particleDepthSeen = false;
+  private collectParticleDepthUsers() {
     const effects = this.depthUsers;
     effects.length = 0;
     for (const entry of this.unusualEffects.values()) if (entry.effect) effects.push(entry.effect);
@@ -1126,38 +1130,45 @@ void main() {
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
     if (this.mapParticles && this.world?.visible) effects.push(this.mapParticles);
-    let wantDepth = false, wantColor = false;
+    let depth = false, color = false;
     for (const effect of effects) {
       if (!effect.group.visible) continue;
-      wantDepth ||= effect.needsSceneDepth;
-      // a Refract material (heat haze, a warp, the water of Deep Dive) draws the picture behind it again: then the pass keeps its colours too
-      wantColor ||= effect.needsSceneColor;
+      depth ||= effect.needsSceneDepth;
+      // a Refract material (heat haze, a warp, the water of Deep Dive) draws the picture behind it again: then it needs its colours too
+      color ||= effect.needsSceneColor;
     }
-    if (!wantDepth) return;
-    const r = this.renderer, previousTarget = r.getRenderTarget();
-    this.particleDepthTarget ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1) });
-    const target = this.particleDepthTarget;
-    if (target.width !== width || target.height !== height) target.setSize(width, height);
-    const hidden = [...effects.map(effect => effect.group), ...this.cameras.objects, ...this.lightGizmos.objects];
-    const visible = hidden.map(object => object.visible);
-    const writes = new Map<THREE.Material, boolean>();
-    if (!wantColor) this.scene.traverse((object) => {
-      const material = (object as THREE.Mesh).material;
-      if (!material) return;
-      for (const mat of Array.isArray(material) ? material : [material]) {
-        if (!writes.has(mat)) { writes.set(mat, mat.colorWrite); mat.colorWrite = false; }
-      }
-    });
+    this.particleNeeds.depth = depth;
+    this.particleNeeds.color = color;
+    this.particleDepthSeen ||= depth;
+  }
+
+  /**
+   * The scene into its target, and the particles that read what is behind them drawn over it afterwards: the scene's own depth and
+   * colours, resolved from its multisampled target when it is done, as the engine's soft particles read the depth of the frame they are
+   * drawn in (not the scene drawn a second time for them: on a big map that was as many draws again as the map).
+   */
+  private renderSceneAndParticles(cam: THREE.Camera, target: THREE.WebGLRenderTarget = this.sceneTarget) {
+    const r = this.renderer;
+    if (!this.particleNeeds.depth || !target.depthTexture || r.getRenderTarget() !== target) { this.renderScene(r, cam); return; }
+    const groups = this.depthUsers.map((effect) => effect.group).filter((group) => group.visible);
+    groups.forEach((group) => { group.visible = false; });
+    try { this.renderScene(r, cam); }
+    finally { groups.forEach((group) => { group.visible = true; }); }
+    for (const effect of this.depthUsers) effect.setSceneDepth(target.depthTexture, cam, target.width, target.height, this.particleNeeds.color ? target.texture : null);
+    // (only the particles: the camera sees their layer alone, and the scene's background is not drawn again)
+    const layers = cam.layers.mask, background = this.scene.background, autoClear = r.autoClear;
+    for (const group of groups) group.traverse((o) => o.layers.enable(PARTICLE_PASS_LAYER));
     try {
-      hidden.forEach(object => { object.visible = false; });
-      r.setRenderTarget(target);
-      r.render(this.scene, camera);
+      cam.layers.set(PARTICLE_PASS_LAYER);
+      this.scene.background = null;
+      r.autoClear = false;
+      r.render(this.scene, cam);
     } finally {
-      for (const [mat, write] of writes) mat.colorWrite = write;
-      hidden.forEach((object, i) => { object.visible = visible[i]; });
-      r.setRenderTarget(previousTarget);
+      cam.layers.mask = layers;
+      this.scene.background = background;
+      r.autoClear = autoClear;
+      for (const group of groups) group.traverse((o) => o.layers.disable(PARTICLE_PASS_LAYER));
     }
-    for (const effect of effects) effect.setSceneDepth(target.depthTexture, camera, width, height, wantColor ? target.texture : null);
   }
 
   /** Half the size of the group of characters: about how far a character can walk and stay in the picture. */
@@ -3663,11 +3674,11 @@ void main() {
   private renderLiveScene(): THREE.Texture | null {
     const mb = this.look.motionBlur;
     if (!(mb?.enabled && mb.preview && mb.shutter > 0)) {
-      this.renderScene(this.renderer, this.camera);
+      this.renderSceneAndParticles(this.camera);
       return null;
     }
     this.motionAcc ??= new MotionAccumulator();
-    return this.renderSubframes(() => { this.renderer.setRenderTarget(this.sceneTarget); this.renderScene(this.renderer, this.camera); }, this.sceneTarget.texture, Math.min(mb.samples, 8), mb.shutter, this.sceneTarget.width, this.sceneTarget.height, this.motionAcc);
+    return this.renderSubframes(() => { this.renderer.setRenderTarget(this.sceneTarget); this.renderSceneAndParticles(this.camera); }, this.sceneTarget.texture, Math.min(mb.samples, 8), mb.shutter, this.sceneTarget.width, this.sceneTarget.height, this.motionAcc);
   }
 
   /**
@@ -5490,7 +5501,7 @@ void main() {
     try {
       this.aimEyesAt(cam);
       this.renderLightShadows(true);
-      this.updateParticleDepth(cam, w, h);
+      this.collectParticleDepthUsers();
       // the reflection in the floor is part of a picture of the scene (not of a thumbnail or an icon), seen from the camera of the picture
       if (sceneLook && reflectionWas) this.reflection.render(r, this.scene, cam, w, h, this.reflectionHidden());
       else this.reflection.mesh.visible = false;
@@ -5510,7 +5521,7 @@ void main() {
           // (the camera moved by part of a pixel: a Halton (2, 3) point about the pixel's middle)
           if (jitters > 1) (cam as THREE.PerspectiveCamera).setViewOffset(w, h, halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5, w, h);
           r.setRenderTarget(sceneRT);
-          this.renderScene(r, cam);
+          this.renderSceneAndParticles(cam, sceneRT);
           if (jitters > 1) (cam as THREE.PerspectiveCamera).clearViewOffset();
         };
         if (withLook && mb?.enabled && mb.shutter > 0 && mb.samples > 1) {
@@ -5521,7 +5532,7 @@ void main() {
           captureMotion.begin(r, w, h);
           for (let i = 0; i < turns; i++) { renderTurned(); captureMotion.add(sceneRT.texture, 1 / turns); }
           tex = captureMotion.texture;
-        } else this.renderScene(r, cam);
+        } else this.renderSceneAndParticles(cam, sceneRT);
         this.lightingRenderer.jitter(0);
         if (withMask && maskRT) this.renderFogMask(maskRT, cam);
         if (withLook && this.look.dof?.enabled && sceneRT.depthTexture) {
@@ -5814,8 +5825,6 @@ void main() {
     this.lightingRenderer.dispose();
     this.reactions?.dispose();
     this.sceneTarget.dispose();
-    this.particleDepthTarget?.depthTexture?.dispose();
-    this.particleDepthTarget?.dispose();
     this.renderer.dispose();
   }
 }
