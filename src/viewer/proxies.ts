@@ -247,10 +247,12 @@ export function evaluateMaterialVars(params: Record<string, string>, proxies: Pr
   for (const [k, v] of Object.entries(params)) {
     if (!k.startsWith("$")) continue;
     const key = k.toLowerCase();
+    // (a matrix is a value written as one, "center .5 .5 scale 1 1 ..."; a variable of the material's own whose name only ends in
+    // "transform", the Missed Connection's $xtransform "[0.5 0.5]", is the vector it holds, as the engine reads it)
     if (isMatrixKey(key)) {
       const m = parseTexTransform(v);
-      if (m) vars.mats.set(key, m);
-      continue;
+      if (m) { vars.mats.set(key, m); continue; }
+      if (!/^\s*[[{]/.test(v)) continue;
     }
     const parsed = parseVmtValue(v);
     if (parsed) vars.nums.set(key, parsed);
