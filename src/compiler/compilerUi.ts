@@ -653,6 +653,8 @@ export function createCompilerUi(host: CompilerHost) {
 
   /** Rebuilds the pane. `restructure` is false for changes (a number typed) that must not move the field the artist is in. */
   function render() {
+    // (the War paint side has no panel over the view: the view's tools stay at its edge, with no handle for a panel)
+    flyout.parentElement?.classList.toggle("noFlyout", mode === "warpaint" && !!warPaintUi);
     if (mode === "prop" && propUi) { renderProp(); return; }
     if (mode === "warpaint" && warPaintUi) {
       flyout.style.display = "none";
