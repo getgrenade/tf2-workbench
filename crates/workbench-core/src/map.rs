@@ -261,7 +261,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         n += 1;
     }
     let average_light = if n > 0 { sum / n as f64 } else { 0.0 };
-    let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team })).collect();
+    let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team, "disabled": s.disabled, "classes": s.classes, "summary": s.summary })).collect();
     let ents = source_formats::bsp::entities(&bytes).unwrap_or_default();
     let ropes = map_ropes(&ents);
     let particles = map_particles(&ents);
@@ -284,6 +284,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "fogStart": map.fog_start,
         "doors": map.doors.iter().map(|d| json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>(), "center": d.center, "cycle": d.cycle, "closedAt": d.closed_at, "idle": d.idle, "sounds": d.sounds.as_ref().map(|s| json!({ "moving": s.moving, "arrived": s.arrived, "movingClosed": s.moving_closed, "arrivedClosed": s.arrived_closed, "loop": s.looping })) })).collect::<Vec<_>>(),
         "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close })).collect::<Vec<_>>(),
+        "hurts": map.hurts.iter().map(|h| json!({ "min": h.min, "max": h.max, "brushes": h.brushes, "damage": h.damage, "damageType": h.damage_type, "damageCap": h.damage_cap, "doubling": h.doubling, "noForce": h.no_force, "teams": h.teams })).collect::<Vec<_>>(),
         "spins": map.spins.iter().map(|s| json!({ "origin": s.origin, "axis": s.axis, "speed": s.speed })).collect::<Vec<_>>(),
         "sprites": map.sprites.iter().map(|s| json!({ "origin": s.origin, "material": s.material, "scale": s.scale, "color": s.color, "alpha": s.alpha, "mode": s.mode, "fx": s.fx, "proxy": s.proxy, "sky": s.sky, "spin": s.spin })).collect::<Vec<_>>(),
         "beams": map.beams.iter().map(|b| json!({ "origin": b.origin, "dir": b.dir, "width": b.width, "length": b.length, "color": b.color, "sky": b.sky, "spin": b.spin })).collect::<Vec<_>>(),

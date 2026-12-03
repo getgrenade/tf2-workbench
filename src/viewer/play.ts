@@ -437,6 +437,45 @@ export class PlayController {
     this.host.actor.setHeldBodyState(0);
   }
 
+  /**
+   * Where the player is in the map's world now and how fast it goes (the view's space, units and units a second), and whether it is
+   * ducked: what the map's triggers touch. Null off a map's world (or before it has moved in it).
+   */
+  liveState(): { feet: Xyz; velocity: Xyz; ducked: boolean } | null {
+    const w = this.worldPlayer, bridge = this.lastBridge;
+    if (!w || !bridge || bridge.key !== w.key) return null;
+    return { feet: bridge.fromMap(w.p.pos), velocity: bridge.dirFromMap(w.p.vel), ducked: w.p.ducked };
+  }
+  private lastBridge: WorldBridge | null = null;
+
+  /**
+   * Back alive at a spawn point (the view: its feet; facing `yaw`), as CTFPlayer::Spawn puts a player: standing still there, looking
+   * level the way it faces, every weapon full again (GiveDefaultItems) and the first one out, no taunt or meal going.
+   */
+  respawnAt(x: number, y: number, z: number, yaw: number) {
+    if (!this.running) return;
+    Object.assign(this.startPose, { x, y, z, yaw });
+    Object.assign(this.motion, newMotion(0, 0, yaw));
+    this.floorY = y;
+    this.worldPlayer = null;
+    this.jumpQueued = this.jumpLeft = false;
+    this.shown.length = 0;
+    if (this.picking) { this.picking = false; void this.host.tauntPicker?.close(false); }
+    if (this.meal || this.taunting) this.host.onTauntCamera?.(false);
+    this.meal = null;
+    this.taunting = null;
+    this.tauntFade = null;
+    this.tauntToken++;
+    this.resetWeaponInput();
+    this.ammo.clear();
+    this.weapon = null;
+    this.host.actor.setPlacement(x, y, z, yaw);
+    this.host.actor.liveDuck = null;
+    this.host.actor.crouched = false;
+    const first = this.host.slots().find((s) => s !== "taunt");
+    if (first) this.host.switchSlot(first);
+  }
+
   /** The place the character stood at when play started. */
   get origin() {
     return this.startPose;
@@ -1119,6 +1158,7 @@ export class PlayController {
   private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean; jumpHeld?: boolean }, run: number, dt: number): boolean {
     const m = this.motion, o = this.startPose;
     if (this.floorY === null) return false;
+    this.lastBridge = bridge;
     let w = this.worldPlayer;
     // (anew when the world changed, or the player was put somewhere else: a reset, a respawn)
     if (w && (w.key !== bridge.key || w.wrote[0] !== m.x || w.wrote[1] !== this.floorY || w.wrote[2] !== m.z)) w = null;

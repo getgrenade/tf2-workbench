@@ -12,6 +12,7 @@ export const DEFAULTS: Settings = {
   restoreViewportOnCameraExit: false,
   playHitReactions:true,
   playWeaponReports:false,
+  playRespawnWaves:true,
   scrollStrength: 1,
   behindDistance: 1.8,
   behindHeight: 0,

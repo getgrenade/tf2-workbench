@@ -86,6 +86,7 @@ import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene } from "./mapScene";
+import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
 import { createBodyPicker, createHideTools, type HideTool } from "./bodyPicker";
@@ -123,7 +124,8 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { deltaClip } from "./animator";
+import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
+const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
@@ -6426,6 +6428,8 @@ export function createViewTab(els: Els) {
     // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
     v.cameras.stopEditing();
     v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
+    // (the map's hazards think anew, and the teams come back on their first spawn points)
+    worldMap?.resetHurts();lastSpawn.clear();cancelRespawn();
     // (everyone's health, known before the first hit)
     v.maxHealthOf = maxHealthOfActor;
     await Promise.all(entities.map((x) => learnMaxHealth(x)));
@@ -6536,7 +6540,7 @@ export function createViewTab(els: Els) {
     };
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{
-      if(actor===e.actor) return;
+      if(actor===e.actor) { scheduleRespawn(e); return; }
       const other=entities.find(x=>x.actor===actor);
       if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
       const at=actor.offset.clone();
@@ -6858,6 +6862,69 @@ export function createViewTab(els: Els) {
     v.setPlayHints(out);
   }
 
+  // --- the map's hazards and spawn points for the player ---------------------------------------------------------------------
+
+  /** The spawn point each team came back on last (g_pLastSpawnPoints): the next player of the team tries the ones after it first. */
+  const lastSpawn = new Map<number, number>();
+  let respawnTimer = 0;
+  function cancelRespawn() { clearInterval(respawnTimer); respawnTimer = 0; }
+  /**
+   * The player is dead: on a map with spawn points it comes back on one of its team's once the game would let it (GetMinTimeWhenPlayer
+   * MaySpawn), the time left shown as the game's HUD says it ("Respawn in: 10 seconds").
+   */
+  function scheduleRespawn(e: Entity) {
+    cancelRespawn();
+    if (!worldMap?.spawns.length) return;
+    const actor = e.actor, due = performance.now() + respawnDelay(settings().playRespawnWaves) * 1000;
+    let said = -1;
+    const tick = () => {
+      if (!play?.active || playActor !== actor || !viewer?.isDamaged(actor)) { cancelRespawn(); return; }
+      const left = Math.ceil((due - performance.now()) / 1000);
+      if (left > 0) { if (left !== said) { said = left; playNotice(`Respawn in: ${left} second${left === 1 ? "" : "s"}`); } return; }
+      cancelRespawn();
+      respawn(e);
+    };
+    respawnTimer = window.setInterval(tick, 100);
+    tick();
+  }
+  /** Puts the dead player back on its team's next free spawn point (CTFPlayer::EntSelectSpawnPoint), alive and whole. */
+  function respawn(e: Entity) {
+    const v = viewer, map = worldMap, p = play;
+    if (!v || !map || !p?.active || playActor !== e.actor) return;
+    const team = e.team === 1 ? 3 : 2;
+    const others = entities.filter((x) => x !== e && !v.isDamaged(x.actor)).map((x) => x.actor.offset);
+    let n = pickSpawn(map.spawns, team, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
+    // (none the game would use: one of its team's all the same, else any; the game would put it at the world's origin)
+    n ??= map.spawns.findIndex((s) => s.team === team);
+    if (n < 0) n = 0;
+    lastSpawn.set(team, n);
+    const at = map.spawnPlacement(n);
+    if (!at) return;
+    v.reviveActor(e.actor);
+    v.placeActorAt(e.actor, at.position.x, at.position.y, at.position.z);
+    p.respawnAt(at.position.x, at.position.y, at.position.z, at.yaw);
+    map.resetHurts();
+    const el = document.getElementById("playNotice");
+    if (el) el.hidden = true;
+    syncHud();
+  }
+  /**
+   * Each frame on a map in Play mode: the trigger_hurts the living player is in hurt it (CTriggerHurt: half their damage a second, every
+   * half second from the touch; through an ÜberCharge), and kill it when its health runs out.
+   */
+  function playHazards(map: MapScene, now: number) {
+    const v = viewer, e = entities.find((x) => x.actor === playActor);
+    if (!v || !e || !play?.active || !map.hasHurts || !v.damageEnabled || v.isDamaged(e.actor)) return;
+    const live = play.liveState();
+    const feet = live ? new THREE.Vector3(live.feet.x, live.feet.y, live.feet.z) : e.actor.offset.clone();
+    for (const hit of map.hurtPlayer(now / 1000, feet, live?.ducked ?? false, e.team === 1 ? 3 : 2)) {
+      // (the body goes on as the player was moving: falling down the pit)
+      const velocity = live ? new THREE.Vector3(live.velocity.x, live.velocity.y, live.velocity.z).applyMatrix4(VIEW_TO_SOURCE) : undefined;
+      const killed = v.hurtActor(e.actor, hit.damage, { kind: "generic", direction: hit.direction, force: new THREE.Vector3(), floor: e.actor.offset.y, blood: false, throughUber: true, velocity });
+      if (killed) { void deathSoundsOf(gameClassOf(e.cls)).then((d) => { if (d && play?.active) void playSoundEntry(d.generic); }); break; }
+    }
+  }
+
   /** Leaves play mode: the character stays where it stands and keeps its pose (held, like after leaving pose mode). */
   /** The view before Play mode, to come back to when it ends. */
   let playReturn: { view: ReturnType<Viewer["viewState"]>; follow: { actor: Actor; mode: FollowMode } | null } | null = null;
@@ -6865,6 +6932,7 @@ export function createViewTab(els: Els) {
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   function stopPlay(keepView = false) {
+    cancelRespawn();
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
@@ -11901,6 +11969,8 @@ export function createViewTab(els: Els) {
       // the doors: open while a character is in a trigger that opens them
       map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.map((e) => e.actor.offset));
       doorsAt = t;
+      // the pits and saws: the player in one is hurt, and killed
+      playHazards(map, t);
       if (t - measured > 100 && map.exposure) {
         const lum = v.measureLuminance();
         if (lum && map.adaptExposure(lum, measured ? (t - measured) / 1000 : 0.1)) v.setSkyExposure(map.skyExposure);

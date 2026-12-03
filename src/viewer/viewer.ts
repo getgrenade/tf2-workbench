@@ -275,6 +275,13 @@ export class Viewer {
   setHitReactions(enabled:boolean){this.hitReactionsEnabled=enabled;this.reactions?.setEnabled(enabled);}
   reactionSceneState(actor:Actor){return this.reactions?.original(actor);}
   resetHitReactions(){this.reactions?.reset();this.health.clear();}
+  /** One character back from the dead, its health whole again (a respawn): the others stay as they are. */
+  reviveActor(actor:Actor){
+    this.reactions?.remove(actor);this.health.delete(actor);
+    // (and out of the conditions Play mode put it in, as CTFPlayer::Spawn's RemoveAllCond: the ones switched on by hand stay)
+    const timers=this.conditionTimers.get(actor);
+    if(timers){const off=Object.fromEntries([...timers.keys()].map(k=>[k,false]));this.conditionTimers.delete(actor);this.burnClock.delete(actor);actor.setConditions({...actor.conditions,...off});this.syncConditionParticles(actor);this.onConditionsChanged(actor);}
+  }
   /**
    * Each character's health while Play mode hurts it (the game's: its class's most, with its items', `maxHealthOf`), from the first hit;
    * Reset damage gives it back.
@@ -288,14 +295,15 @@ export class Viewer {
    * Damage to a character (CTFPlayer::OnTakeDamage): its health goes down; at 0 it dies (Event_Killed): burst by a blast that leaves it at
    * -10 or less (CTFPlayer::ShouldGib), else ragdolled under the hit's force on the bone it struck. Ubercharged: nothing.
    */
-  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean;group?:number;burn?:boolean}):boolean{
-    if(!this.hitReactionsEnabled || victim.conditions.uber || amount<=0)return false;
+  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean;group?:number;burn?:boolean;throughUber?:boolean;velocity?:THREE.Vector3}):boolean{
+    // (a trigger_hurt kills through an ÜberCharge: CTFPlayer::OnTakeDamage's bAllowDamage, TF_DMG_CUSTOM_TRIGGER_HURT)
+    if(!this.hitReactionsEnabled || (victim.conditions.uber && !hit.throughUber) || amount<=0)return false;
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
     if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
     if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
-    else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1);
+    else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1,hit.velocity);
     return true;
   }
   /** A character is hurt and lives (its pain). */

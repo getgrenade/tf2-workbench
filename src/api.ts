@@ -28,6 +28,8 @@ export interface Settings {
   playHitReactions:boolean;
   /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
   playWeaponReports:boolean;
+  /** A player killed in Play mode waits for its team's respawn wave too, as in the game (off: the death and freeze cam alone). */
+  playRespawnWaves:boolean;
   /** Mouse-wheel zoom multiplier, 0.1–10; 1 retains the original strength. */
   scrollStrength: number;
   /** The camera behind a followed character: distance (character heights), vertical offset (units), horizontal field of view (degrees). */

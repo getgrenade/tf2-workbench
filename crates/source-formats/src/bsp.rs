@@ -226,6 +226,29 @@ pub fn name_matches(name: &str, target: &str) -> bool {
     }
 }
 
+/// Whether a player of `team` (2 RED, 3 BLU) passes the filter entity `name` (CBaseFilter::PassesFilter, its `Negated` turning the
+/// answer round): a team filter (filter_activator_tfteam, CFilterTFTeam: the team its `TeamNum` names; filter_activator_team the same),
+/// or a filter_multi of them (all, or any with `filtertype` 1). None for a filter it cannot tell for a player (by name, class...).
+fn filter_passes(entities: &[HashMap<String, String>], name: &str, team: i32, depth: u32) -> Option<bool> {
+    if depth > 8 { return None; }
+    let e = entities.iter().find(|e| e.get("targetname").is_some_and(|n| n.trim().eq_ignore_ascii_case(name)))?;
+    let int = |k: &str| e.get(k).and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
+    let base = match e.get("classname").map(|c| c.as_str()).unwrap_or("") {
+        "filter_activator_tfteam" | "filter_activator_team" => int("teamnum") == team as i64,
+        "filter_multi" => {
+            let parts: Vec<Option<bool>> = (1..=10)
+                .filter_map(|i| e.get(&format!("filter{i:02}")).map(|f| f.trim().to_ascii_lowercase()).filter(|f| !f.is_empty()))
+                .map(|f| filter_passes(entities, &f, team, depth + 1))
+                .collect();
+            if parts.iter().any(Option::is_none) { return None; }
+            let parts = parts.into_iter().flatten();
+            if int("filtertype") == 1 { parts.into_iter().any(|p| p) } else { parts.into_iter().all(|p| p) }
+        }
+        _ => return None,
+    };
+    Some(base != (int("negated") != 0))
+}
+
 /// A trigger (`trigger_multiple`) that opens doors while someone is in it: its box (map units) and the doors it opens on being entered
 /// and closes on being left (by name).
 pub struct MapTrigger {
@@ -361,6 +384,28 @@ pub struct MapSpawn {
     pub yaw: f32,
     /// 2 RED, 3 BLU, 0 either.
     pub team: i32,
+    /// Off as the map starts (`StartDisabled`: its logic turns it on later, CTFTeamSpawn::IsDisabled).
+    pub disabled: bool,
+    /// The classes that spawn on it (`spawnflags`, bit 0 Scout .. bit 8 Spy; 0: any, as maps from before the flags were added).
+    pub classes: u32,
+    /// Kept for the match summary at the end of a competitive match (`MatchSummary`), not used to spawn.
+    pub summary: bool,
+}
+
+/// A `trigger_hurt` that hurts players (CTriggerHurt): its brushes (each the planes it is inside of: normal and distance, map units),
+/// their box, its damage a second (`damage`: half of it every half second, the first on touching), its `damagetype`, whether it pushes
+/// (`nodmgforce`), and the teams its filter lets it hurt (RED, BLU).
+pub struct MapHurt {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub brushes: Vec<Vec<[f32; 4]>>,
+    pub damage: f32,
+    pub damage_type: i32,
+    pub damage_cap: f32,
+    /// `damagemodel` 1 (DAMAGEMODEL_DOUBLE_FORGIVENESS): its damage doubles each time it hurts someone, up to the cap.
+    pub doubling: bool,
+    pub no_force: bool,
+    pub teams: [bool; 2],
 }
 
 pub struct Map {
@@ -401,6 +446,8 @@ pub struct Map {
     /// Its sliding doors and the triggers that open them.
     pub doors: Vec<MapDoor>,
     pub triggers: Vec<MapTrigger>,
+    /// Its `trigger_hurt`s that hurt players (pits, the saws, the train tracks), as the map starts.
+    pub hurts: Vec<MapHurt>,
     /// Its rotating brushes, sprites and spotlight beams.
     pub spins: Vec<MapSpin>,
     pub sprites: Vec<MapSprite>,
@@ -678,6 +725,35 @@ impl MapLight {
         for plane in &sides { out.extend_from_slice(&(*plane as u32).to_le_bytes()); }
         for t in tris { for p in t { for v in p { out.extend_from_slice(&v.to_le_bytes()); } } }
         out
+    }
+
+    /// The brushes of a brush entity's model (all of them, whatever their contents: a trigger's too), from its head node down: each the
+    /// planes of its sides (bevels included, as a box tested against it needs), moved to where the entity is.
+    pub fn model_brushes(&self, head: i32, origin: [f32; 3]) -> Vec<Vec<[f32; 4]>> {
+        let mut own = std::collections::BTreeSet::new();
+        let mut stack = vec![head];
+        while let Some(n) = stack.pop() {
+            if own.len() > 65536 { break; }
+            if n < 0 {
+                if let Some(leaf) = self.leaves.get((-1 - n) as usize) {
+                    for i in leaf.first_brush..leaf.first_brush + leaf.brush_count {
+                        if let Some(&b) = self.leaf_brushes.get(i) { own.insert(b as usize); }
+                    }
+                }
+            } else if let Some(&(_, children)) = self.nodes.get(n as usize) {
+                stack.extend(children);
+            }
+        }
+        own.into_iter()
+            .filter_map(|b| self.brushes.get(b))
+            .map(|&(_, first, count, _)| {
+                (first..first + count)
+                    .filter_map(|k| self.sides.get(k).and_then(|&(p, _)| self.planes.get(p)))
+                    .map(|&(n, d)| [n[0], n[1], n[2], d + dot(n, origin)])
+                    .collect()
+            })
+            .filter(|planes: &Vec<[f32; 4]>| !planes.is_empty())
+            .collect()
     }
 
     fn leaf_at(&self, p: [f32; 3]) -> Option<usize> {
@@ -1416,6 +1492,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     // something other than a trigger opens
     let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>, Option<DoorSounds>, [f32; 3])> = Vec::new();
     let mut trigger_ents: Vec<(usize, [f32; 3], Vec<String>, Vec<String>)> = Vec::new();
+    #[allow(clippy::type_complexity)]
+    let mut hurt_ents: Vec<(usize, [f32; 3], f32, i32, f32, bool, bool, Option<String>)> = Vec::new();
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
     // the prop entities attached to something (by its name): the ones on a door move with it
     let mut prop_parents: Vec<(usize, String)> = Vec::new();
@@ -1485,7 +1563,10 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 let color = rgb.map(|c| (c / 255.0).powf(2.2) * bright);
                 sun = Some(MapSun { dir: normalize(toward), color });
             }
-            "info_player_teamspawn" => spawns.push(MapSpawn { origin, yaw: angles[1], team: e.get("teamnum").and_then(|t| t.parse().ok()).unwrap_or(0) }),
+            "info_player_teamspawn" => {
+                let int = |k: &str| e.get(k).and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(0);
+                spawns.push(MapSpawn { origin, yaw: angles[1], team: int("teamnum") as i32, disabled: int("startdisabled") != 0, classes: int("spawnflags") as u32 & 0x1ff, summary: int("matchsummary") != 0 });
+            }
             "func_rotating" | "env_sprite" | "env_glow" | "point_spotlight" => {
                 let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
                 let flags = num("spawnflags").unwrap_or(0.0) as i64;
@@ -1598,6 +1679,17 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     looping: false,
                 });
                 movers.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), distance, start, cycle, sounds, origin));
+            }
+            ("trigger_hurt", Some(n)) => {
+                let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
+                let flags = num("spawnflags").unwrap_or(0.0) as i64;
+                // (players: SF_TRIGGER_ALLOW_CLIENTS or SF_TRIGGER_ALLOW_ALL, and not only those in vehicles; on as the map starts)
+                let players = flags & (0x01 | 0x40) != 0 && flags & 0x20 == 0;
+                let damage = num("damage").unwrap_or(0.0);
+                if players && num("startdisabled").unwrap_or(0.0) == 0.0 && damage > 0.0 {
+                    let filter = e.get("filtername").map(|f| f.trim().to_ascii_lowercase()).filter(|f| !f.is_empty());
+                    hurt_ents.push((n, origin, damage, num("damagetype").unwrap_or(0.0) as i32, num("damagecap").unwrap_or(20.0), num("damagemodel").unwrap_or(0.0) == 1.0, num("nodmgforce").unwrap_or(0.0) != 0.0, filter));
+                }
             }
             ("trigger_multiple" | "trigger_once", Some(n)) => {
                 let open = targets(&["onstarttouch", "ontrigger"], "open");
@@ -1890,6 +1982,25 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         .filter_map(|(n, origin, open, close)| {
             let (lo, hi) = model_box(n)?;
             Some(MapTrigger { min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], open, close })
+        })
+        .collect();
+    let hurts: Vec<MapHurt> = hurt_ents
+        .into_iter()
+        .filter_map(|(n, origin, damage, damage_type, damage_cap, doubling, no_force, filter)| {
+            let (lo, hi) = model_box(n)?;
+            let head = models.data.get(n * 48..n * 48 + 48).and_then(|m| i32_at(m, 36))?;
+            // (a filter it names: which teams pass it; one the viewer does not know hurts nobody, not everybody)
+            let teams = match &filter {
+                None => [true, true],
+                Some(name) => [2, 3].map(|team| filter_passes(&entities, name, team, 0).unwrap_or(false)),
+            };
+            if teams == [false, false] { return None; }
+            Some(MapHurt {
+                min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]],
+                max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]],
+                brushes: light.model_brushes(head, origin),
+                damage, damage_type, damage_cap, doubling, no_force, teams,
+            })
         })
         .collect();
 
@@ -2285,7 +2396,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         let distance = control.and_then(|c| c.get("distance")).and_then(|d| d.trim().parse().ok()).filter(|d: &f32| *d > 0.0).unwrap_or(75.0);
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, spins, sprites, beams, vis_groups })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, spins, sprites, beams, vis_groups })
 }
 
 /// A displacement of the world: its flat quad (from the corner its grid starts at: the grid's y runs toward the second, x toward the
@@ -2561,6 +2672,22 @@ fn static_props(bsp: &Bsp) -> Vec<MapProp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trigger_hurts_filter_spares_the_teams_it_does_not_pass() {
+        let e = parse_entities(concat!(
+            "{\n\"classname\" \"filter_activator_tfteam\"\n\"targetname\" \"red_only\"\n\"TeamNum\" \"2\"\n}\n",
+            "{\n\"classname\" \"filter_activator_tfteam\"\n\"targetname\" \"not_blu\"\n\"TeamNum\" \"3\"\n\"Negated\" \"1\"\n}\n",
+            "{\n\"classname\" \"filter_multi\"\n\"targetname\" \"either\"\n\"filtertype\" \"1\"\n\"Filter01\" \"red_only\"\n\"Filter02\" \"blu\"\n}\n",
+            "{\n\"classname\" \"filter_activator_tfteam\"\n\"targetname\" \"blu\"\n\"TeamNum\" \"3\"\n}\n",
+            "{\n\"classname\" \"filter_activator_name\"\n\"targetname\" \"by_name\"\n\"filtername\" \"bob\"\n}\n",
+        ));
+        assert_eq!([2, 3].map(|t| filter_passes(&e, "red_only", t, 0)), [Some(true), Some(false)]);
+        assert_eq!([2, 3].map(|t| filter_passes(&e, "not_blu", t, 0)), [Some(true), Some(false)]);
+        assert_eq!([2, 3].map(|t| filter_passes(&e, "either", t, 0)), [Some(true), Some(true)]);
+        assert_eq!(filter_passes(&e, "by_name", 2, 0), None);
+        assert_eq!(filter_passes(&e, "missing", 2, 0), None);
+    }
 
     #[test]
     fn entities_parse_with_their_keys() {

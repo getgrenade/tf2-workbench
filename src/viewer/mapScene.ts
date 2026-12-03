@@ -1,9 +1,11 @@
+import { TriggerHurts, playerHull, type HurtJson } from "./triggerHurt";
 import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
 import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
 import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
+const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import { bakeClip } from "./animUi";
 import { buildGeometry } from "./geometryCache";
 import { rigLightingGLSL } from "./lightingShader";
@@ -54,6 +56,10 @@ export interface MapSpawn {
   origin: [number, number, number];
   yaw: number;
   team: number;
+  /** Off as the map starts (StartDisabled), its classes (spawnflags bit class - 1; 0: any), kept for the match summary. */
+  disabled?: boolean;
+  classes?: number;
+  summary?: boolean;
 }
 
 type V3 = [number, number, number];
@@ -80,6 +86,8 @@ interface MapJson {
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
   doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean }[];
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
+  /** Its trigger_hurts that hurt players (see triggerHurt.ts). */
+  hurts?: HurtJson[];
   /** Where its cubemaps were taken (their pictures: `maps/<map>/c<x>_<y>_<z>`). */
   cubemaps?: V3[];
   /** Its rotating brushes, sprites and spotlight beams (see MapEffects). */
@@ -1117,6 +1125,7 @@ export class MapScene {
       return door;
     });
     this.effects.setSpins(json.spins ?? []);
+    this.hurts = new TriggerHurts(json.hurts ?? []);
     this.triggers = (json.triggers ?? []).map((t) => ({ min: new THREE.Vector3(...t.min), max: new THREE.Vector3(...t.max), open: t.open, close: t.close, inside: false }));
     for (const m of json.meshes) {
       // the sky's faces are not drawn: the scene's sky (the World settings', made the map's) shows through them
@@ -2176,6 +2185,35 @@ export class MapScene {
     return { position, yaw: new THREE.Euler().setFromQuaternion(q, "YXZ").y };
   }
   private triggers: { min: THREE.Vector3; max: THREE.Vector3; open: string[]; close: string[]; inside: boolean }[] = [];
+  private hurts = new TriggerHurts([]);
+  /** The map has trigger_hurts that hurt players. */
+  get hasHurts(): boolean { return this.hurts.hurts.length > 0; }
+  /** The trigger_hurts think anew (a new life, a new Play session). */
+  resetHurts() { this.hurts.reset(); }
+  /**
+   * What the map's trigger_hurts do to a player whose feet are at `feet` (the view), ducked or not, of `team` (2 RED, 3 BLU), at `now`
+   * (seconds): each hurt this moment, with the direction from the trigger's middle to the player (Source space, as hits give it).
+   */
+  hurtPlayer(now: number, feet: THREE.Vector3, ducked: boolean, team: 2 | 3): { damage: number; direction: THREE.Vector3; noForce: boolean }[] {
+    if (!this.hurts.hurts.length) return [];
+    const p = feet.clone().applyMatrix4(this.inverse);
+    return this.hurts.step(now, playerHull([p.x, p.y, p.z], ducked), team).map((h) => {
+      const from = new THREE.Vector3(...h.center).applyMatrix4(this.group.matrix), to = new THREE.Vector3(...h.point).applyMatrix4(this.group.matrix);
+      // (as the hits give it: Source space, the view's turned back)
+      const direction = to.sub(from).applyMatrix4(VIEW_TO_SOURCE);
+      return { damage: h.damage, direction: direction.lengthSq() > 1e-6 ? direction.normalize() : new THREE.Vector3(0, 0, -1), noForce: h.noForce };
+    });
+  }
+  /** Whether someone stands in a spawn point (its player hull, around one of `feet`: the view). */
+  spawnOccupied(n: number, feet: THREE.Vector3[]): boolean {
+    const sp = this.spawns[n];
+    if (!sp) return false;
+    const [x, y, z] = sp.origin;
+    return feet.some((f) => {
+      const p = f.clone().applyMatrix4(this.inverse);
+      return Math.abs(p.x - x) < 48 && Math.abs(p.y - y) < 48 && Math.abs(p.z - z) < 82;
+    });
+  }
 
   /**
    * Moves the doors on by `dt` seconds: a trigger with someone in it (`points`: where the characters stand, in the view) opens the doors
