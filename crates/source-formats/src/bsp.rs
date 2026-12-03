@@ -313,6 +313,19 @@ pub struct MapProp {
     pub tint: Option<[f32; 3]>,
     /// The leaves a static prop is in (the map lists them: where its bounds reach, not only its origin; what the game draws it by).
     pub leaves: Vec<u16>,
+    /// Where it fades out (min, max: Source units from the view; drawn whole nearer than min, not at all past max), when it does.
+    pub fade: Option<[f32; 2]>,
+}
+
+/// A prop's fade distances as the game reads them (cdll_util.cpp ComputeDistanceFade): none when both are 0 or less; the smaller first;
+/// a negative minimum is 400 short of the maximum.
+pub fn fade_range(min: f32, max: f32) -> Option<[f32; 2]> {
+    if !(min.is_finite() && max.is_finite()) || (min <= 0.0 && max <= 0.0) {
+        return None;
+    }
+    let (min, max) = if min > max { (max, min) } else { (min, max) };
+    let min = if min < 0.0 { (max - 400.0).max(0.0) } else { min };
+    Some([min, max])
 }
 
 /// How the map's characters cast their shadows (its `shadow_control`): the way the shadows fall (a direction, the map's axes), their
@@ -1538,6 +1551,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 // (its Solid key: 6, VPhysics, unless it says; a prop_physics is always solid; one attached to something moves with it)
                 solid: if e.get("parentname").is_some_and(|p| !p.is_empty()) { 0 } else if class.starts_with("prop_physics") { 6 } else if class.starts_with("prop_dynamic") || class == "prop_static" { e.get("solid").and_then(|v| v.trim().parse().ok()).unwrap_or(6) } else { 0 },
                 tint: render_tint(e).map(linear_tint),
+                fade: fade_range(e.get("fademindist").and_then(|v| v.trim().parse().ok()).unwrap_or(-1.0), e.get("fademaxdist").and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)),
                 leaves: Vec::new(),
             });
             if let Some(parent) = e.get("parentname").filter(|p| !p.is_empty()) {
@@ -2371,7 +2385,9 @@ fn static_props(bsp: &Bsp) -> Vec<MapProp> {
             out.push(MapProp { static_index: Some(k as u32), model: model.clone(), origin: vec3(p, 0), angles: vec3(p, 12), skin: i32_at(p, 32).unwrap_or(0), scale, ambient: [[0.0; 3]; 6], sunlit: false, key: None, door: None, name: None,
                 // (flag 2: STATIC_PROP_USE_LIGHTING_ORIGIN)
                 lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false, solid: p[30], tint: None,
-                leaves: { let (first, n) = (u16_at(p, 26).unwrap_or(0) as usize, u16_at(p, 28).unwrap_or(0) as usize); leaf_list.get(first..first + n).map(<[u16]>::to_vec).unwrap_or_default() } });
+                leaves: { let (first, n) = (u16_at(p, 26).unwrap_or(0) as usize, u16_at(p, 28).unwrap_or(0) as usize); leaf_list.get(first..first + n).map(<[u16]>::to_vec).unwrap_or_default() },
+                // (m_FadeMinDist, m_FadeMaxDist: after the skin in every version)
+                fade: fade_range(f32_at(p, 36).unwrap_or(0.0), f32_at(p, 40).unwrap_or(0.0)) });
         }
     }
     out

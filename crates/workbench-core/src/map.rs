@@ -224,7 +224,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         .collect();
     let lightmap = blob.len();
     blob.extend_from_slice(&map.lightmap);
-    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
+    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "fade": p.fade, "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
     // the average light of the lit faces (linear), to set the exposure by, as the game's auto exposure does
     let page = (map.lightmap_width * map.lightmap_height * 4) as usize;
     let (mut sum, mut n) = (0.0f64, 0usize);

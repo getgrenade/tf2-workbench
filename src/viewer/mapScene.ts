@@ -125,7 +125,7 @@ function split(buf: ArrayBuffer) {
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
 export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
 
 /** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
 const CUBE_SUFFIX = /#c(\d+)$/;
@@ -138,8 +138,9 @@ const vertexShader = /* glsl */ `
       varying vec3 vAmb0; varying vec3 vAmb1; varying vec3 vAmb2; varying vec3 vAmb3; varying vec3 vAmb4; varying vec3 vAmb5;
     #endif
     // the strongest light on it (toward it, the map's axes) and its colour; the model's tangents
-    attribute vec3 keyDir; attribute vec3 keyColor; attribute vec4 propTangent;
-    varying vec3 vKeyDir; varying vec3 vKeyColor; varying vec4 vTangent;
+    // (keyDir's w: how much of it shows, its fade with distance; 1 when it has none. And the fragment's vKeyColor's w)
+    attribute vec4 keyDir; attribute vec3 keyColor; attribute vec4 propTangent;
+    varying vec3 vKeyDir; varying vec4 vKeyColor; varying vec4 vTangent;
     #ifdef STATIC_LIGHT
       // the light the map baked into its vertices (gamma, half of it)
       attribute vec4 vlight;
@@ -207,7 +208,7 @@ const vertexShader = /* glsl */ `
       #ifndef STATIC_LIGHT
         vAmb0 = amb0; vAmb1 = amb1; vAmb2 = amb2; vAmb3 = amb3; vAmb4 = amb4; vAmb5 = amb5;
       #endif
-      vKeyDir = keyDir; vKeyColor = keyColor;
+      vKeyDir = keyDir.xyz; vKeyColor = vec4(keyColor, keyDir.w);
       vTangent = vec4(normalize(src * objectTangent), propTangent.w);
       #ifdef STATIC_LIGHT
         // as the game's shader reads it (common_vs_fxc.h DoLighting: GammaToLinear(color * cOverbright)), VRAD having written
@@ -225,6 +226,10 @@ const vertexShader = /* glsl */ `
     vFogDepth = uFogRadial ? distance(world.xyz, cameraPosition) : -(viewMatrix * world).z;
     vWorldNormal = normalize(mat3(m) * objectNormal);
     gl_Position = projectionMatrix * viewMatrix * world;
+    #ifdef PROP
+      // (faded out: past the far plane, nothing of it drawn)
+      if (keyDir.w <= 0.0) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    #endif
   }`;
 
 const fragmentShader = /* glsl */ `
@@ -334,7 +339,7 @@ const fragmentShader = /* glsl */ `
   }
   #endif
   #ifdef PROP
-    varying vec3 vKeyDir; varying vec3 vKeyColor; varying vec4 vTangent;
+    varying vec3 vKeyDir; varying vec4 vKeyColor; varying vec4 vTangent;
     #ifdef STATIC_LIGHT
       varying vec3 vStatic;
       // (its rim light takes the baked light instead of the cube)
@@ -363,6 +368,10 @@ const fragmentShader = /* glsl */ `
   }
 
   void main() {
+    #ifdef PROP
+      // fading out with distance: the game blends it; here a dither of as many of its pixels as show (no sorting of what is behind it)
+      if (vKeyColor.a < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= vKeyColor.a) discard;
+    #endif
     float b = 0.0;
     #ifndef PROP
       b = clamp(vBlend, 0.0, 1.0);
@@ -427,7 +436,7 @@ const fragmentShader = /* glsl */ `
         #else
           float nl = dot(N, vKeyDir);
           nl = uHalfLambert ? pow(nl * 0.5 + 0.5, 2.0) : max(nl, 0.0);
-          light = ambientCube(N) + vKeyColor * nl;
+          light = ambientCube(N) + vKeyColor.rgb * nl;
         #endif
       #else
         if (vLm.x < 0.0) light = vec3(1.0);
@@ -483,7 +492,7 @@ const fragmentShader = /* glsl */ `
     #ifdef PROP
       vec4 expTexel = uHasExponent ? texture2D(tExponent, vUv) : vec4(0.0, 1.0, 0.0, 1.0);
       // the highlight of its strongest light (Source's phong: its exponent, boost, fresnel ranges and mask)
-      if (uPhong && uWorldLight == 0 && dot(vKeyColor, vKeyColor) > 0.0) {
+      if (uPhong && uWorldLight == 0 && dot(vKeyColor.rgb, vKeyColor.rgb) > 0.0) {
         float mask = uPhongMask == 1 ? albedo.a : uPhongMask == 2 ? bumpTexel.a : 1.0;
         if (uInvertPhongMask) mask = 1.0 - mask;
         float exponent = uHasExponent ? expTexel.r * 149.0 + 1.0 : uPhongExponent;
@@ -492,7 +501,7 @@ const fragmentShader = /* glsl */ `
         float fresnel = mix(uPhongFresnel.y, f > 0.0 ? uPhongFresnel.z : uPhongFresnel.x, 2.0 * abs(f));
         vec3 R = reflect(-V, N);
         float spec = pow(clamp(dot(R, vKeyDir), 0.0, 1.0), exponent) * clamp(dot(N, vKeyDir), 0.0, 1.0);
-        color += vKeyColor * spec * uPhongBoost * fresnel * mask * uPhongTint;
+        color += vKeyColor.rgb * spec * uPhongBoost * fresnel * mask * uPhongTint;
       }
       // the rim light: the light behind it, at its edges, from above
       // (only with phong, as the game's shader does: a prop whose material asks for it without phong has none)
@@ -817,11 +826,46 @@ export class MapScene {
     this.skybox.matrixAutoUpdate = false;
   }
 
-  /** Before the map is drawn: where the eye is, in the map's axes (for the reflections). */
+  /** Before the map is drawn: where the eye is, in the map's axes (for the reflections, and the props' fades). */
   setEye(camera: THREE.Camera) {
     this.shared.uSrcEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.inverse);
     camera.getWorldDirection(this.eyeForward).transformDirection(this.inverse);
     if (this.fog?.blend) this.setFog(this.fog);
+    this.updateFades(camera);
+  }
+
+  /** The props that fade with distance: their meshes, which instance each is, its middle (map units) and its fade distances squared. */
+  private readonly fading: { inst: THREE.InstancedMesh; attr: THREE.InstancedBufferAttribute; items: { i: number; center: THREE.Vector3; min2: number; max2: number }[] }[] = [];
+  /** Whether props fade with distance as the game's do (off: all of them drawn, as the game's level overviews show them). */
+  private propFade = true;
+  setPropFade(on: boolean) { this.propFade = on; }
+
+  /**
+   * As the game fades a prop (cdll_util.cpp ComputeDistanceFade): whole while the eye is nearer its middle than its fade's start, not
+   * drawn at all past its end, in between by the square of the distance; a narrower view than 90 degrees (zoomed) brings it nearer, as
+   * the game's GetFOVDistanceAdjustFactor does. A mesh none of whose props shows is not drawn.
+   */
+  private updateFades(camera: THREE.Camera) {
+    const eye = this.shared.uSrcEye.value as THREE.Vector3;
+    const view = camera as THREE.PerspectiveCamera;
+    // (the game's FOV is across a 4:3 picture)
+    const fov = view.isPerspectiveCamera ? 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) * 4 / 3) : Math.PI / 2;
+    const k = Math.min(1, fov / (Math.PI / 2)), k2 = k * k;
+    for (const f of this.fading) {
+      let any = false, changed = false;
+      for (const it of f.items) {
+        let a = 1;
+        if (this.propFade) {
+          const d2 = eye.distanceToSquared(it.center) * k2;
+          a = d2 <= it.min2 ? 1 : d2 >= it.max2 ? 0 : (it.max2 - d2) / (it.max2 - it.min2);
+        }
+        if (f.attr.getW(it.i) !== a) { f.attr.setW(it.i, a); changed = true; }
+        any ||= a > 0;
+      }
+      if (changed) f.attr.needsUpdate = true;
+      // (one with props that do not fade is drawn for them anyway)
+      f.inst.visible = any || f.items.length < f.inst.count;
+    }
   }
 
   /** A point of the view in the map's own units and axes (z up). */
@@ -1505,6 +1549,10 @@ export class MapScene {
       }
       for (const b of bySkin.values()) batches.push({ ...b, light: null });
       const fills: Promise<void>[] = [];
+      // the middle of the model (what its fade is measured to: the game's WorldSpaceCenter)
+      const modelBox = new THREE.Box3();
+      for (const md of meshes) for (let v = 0; v < md.positions.length; v += 3) modelBox.expandByPoint(new THREE.Vector3(md.positions[v], md.positions[v + 1], md.positions[v + 2]));
+      const modelCenter = modelBox.isEmpty() ? new THREE.Vector3() : modelBox.getCenter(new THREE.Vector3());
       meshes.forEach((md, mi) => {
         const position = new THREE.BufferAttribute(md.positions, 3);
         const normal = new THREE.BufferAttribute(md.normals, 3);
@@ -1529,15 +1577,16 @@ export class MapScene {
             placed.forEach((n, i) => a.set(props[n].ambient[face] ?? [0.3, 0.3, 0.3], i * 3));
             geo.setAttribute(`amb${face}`, new THREE.InstancedBufferAttribute(a, 3));
           }
-          const keyDir = new Float32Array(placed.length * 3);
+          const keyDir = new Float32Array(placed.length * 4).fill(1);
           const keyColor = new Float32Array(placed.length * 3);
           placed.forEach((n, i) => {
             const key = props[n].key;
             if (!key) return;
-            keyDir.set(key.dir, i * 3);
+            keyDir.set(key.dir, i * 4);
             keyColor.set(key.color, i * 3);
           });
-          geo.setAttribute("keyDir", new THREE.InstancedBufferAttribute(keyDir, 3));
+          const keyDirAttr = new THREE.InstancedBufferAttribute(keyDir, 4);
+          geo.setAttribute("keyDir", keyDirAttr);
           geo.setAttribute("keyColor", new THREE.InstancedBufferAttribute(keyColor, 3));
           geo.instanceCount = placed.length;
           geo.computeBoundingSphere();
@@ -1557,6 +1606,12 @@ export class MapScene {
           inst.name = path;
           inst.matrixAutoUpdate = false;
           inst.userData.props = placed;
+          // the ones that fade with distance (not the 3D skybox's: seen from its own camera)
+          const fades = sky ? [] : placed.flatMap((n, i) => {
+            const f = props[n].fade;
+            return f ? [{ i, center: modelCenter.clone().applyMatrix4(MapScene.propMatrix(props[n])), min2: f[0] * f[0], max2: f[1] * f[1] }] : [];
+          });
+          if (fades.length) this.fading.push({ inst, attr: keyDirAttr, items: fades });
           const door = placed.length === 1 && props[placed[0]].door != null ? this.doors[props[placed[0]].door!] : undefined;
           (sky ? this.skybox : door ? door.group : this.world).add(inst);
           this.meshesOf.set(key, [...(this.meshesOf.get(key) ?? []), inst]);
