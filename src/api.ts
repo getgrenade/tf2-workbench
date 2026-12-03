@@ -139,6 +139,8 @@ export interface ViewmodelInfo {
 
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
+  /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
+  sounds?: Record<string, string>;
   itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;
   reloadPlaybackRate?: number;
@@ -206,7 +208,7 @@ export const npcVoiceLines = (voice: { sounds?: string[]; skip?: string[]; folde
 /** The lip sync of a wave (the game's phoneme data for its voice lines), or null. */
 export const lipSync = (wave: string) => invoke<import("./viewer/faceScene").LipSync | null>("lip_sync", { wave });
 /** A sound script entry: what it plays (paths from `sound/`). */
-export interface SoundEntry { name: string; waves: string[] }
+export interface SoundEntry { name: string; waves: string[]; /** 0..1 */ volume?: number; /** CHAN_WEAPON, CHAN_STATIC... ("" unknown) */ channel?: string; /** playback rates, low and high */ pitch?: [number, number] }
 /** An animation event of a sequence: seconds after its start, its name (`AE_CL_PLAYSOUND`) and options (the sound, or the particle system and where). */
 export interface AnimEvent { time: number; name: string; options: string }
 /** A sequence's animation events and the sound script entries its sound events play (by lower case name). */
@@ -214,6 +216,12 @@ export const sequenceEvents = (path: string, sequence: number) =>
   invoke<{ events: AnimEvent[]; sounds: Record<string, SoundEntry> }>("sequence_events", { path, sequence });
 /** Sound script entries by name, keyed by the lower case name. */
 export const soundEntries = (names: string[]) => invoke<Record<string, SoundEntry>>("sound_entries", { names });
+/** A surface property's game material (a letter: C concrete, M metal, W wood...) and its step and bullet impact sounds. */
+export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string }
+/** Every surface property (lower case) and each game material's impact decal materials. */
+export const impactData = () => invoke<{ surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> }>("impact_data");
+/** A model's surface property (its QC's $surfaceprop; "" none). */
+export const modelSurfaceprop = (path: string) => invoke<string>("model_surfaceprop", { path });
 /** A sound file's bytes (from `sound/`). */
 export const readSound = (wave: string) => invoke<ArrayBuffer>("read_sound", { wave });
 /** A game file's bytes (only the war paints' definitions and names: see `read_game_file`). */

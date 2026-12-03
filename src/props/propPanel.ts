@@ -18,6 +18,10 @@ export const PROP_DRAG_TYPE = "application/x-workbench-prop";
 export interface PropHost {
   /** Puts a prop in the scene: at a place of the view (client position of a drop), or in front of the camera when there is none. */
   add(path: string, at?: { clientX: number; clientY: number }): void;
+  /** The characters of the scene a prop can be put on (right-click a prop: attached to one at once, no placing first). */
+  characters?(): { id: number; name: string }[];
+  /** Adds the prop and attaches it to that character. */
+  attach?(path: string, character: number): void;
 }
 
 /** The most tiles drawn at once: the rest is reached by narrowing the search (the list stays quick, and so does the page). */
@@ -133,6 +137,18 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     t.append(img, label);
     t.onclick = () => pick(entry);
     t.ondblclick = () => host.add(entry.path);
+    t.oncontextmenu = (e) => {
+      e.preventDefault();
+      pick(entry);
+      const characters = host.characters?.() ?? [];
+      const items: MenuItem[] = [
+        { label: "Add to the scene", run: () => host.add(entry.path) },
+        ...(characters.length
+          ? characters.map((c, i): MenuItem => ({ label: c.name, run: () => host.attach?.(entry.path, c.id), ...(i ? {} : { separator: true, section: "Attach to" }) }))
+          : [{ label: "Attach to a character (none in the scene)", disabled: true, separator: true }]),
+      ];
+      openMenu({ x: e.clientX, y: e.clientY }, items);
+    };
     t.ondragstart = (e) => {
       pick(entry);
       e.dataTransfer?.setData(PROP_DRAG_TYPE, entry.path);

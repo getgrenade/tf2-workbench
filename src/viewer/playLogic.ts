@@ -41,6 +41,17 @@ const MOVING_FRACTION = 0.08;
 
 /** The things a player can do on top of moving (the game's gestures): attacking, reloading and the voice-command arm gestures. */
 export type PlayAction = "attack" | "reload" | "go" | "help" | "cheer" | "positive";
+/** The keys of Play mode the action bar lists without a button of their own. */
+export const PLAY_KEYS: { label: string; key: string }[] = [
+  { label: "Weapons", key: "1–4" },
+  { label: "Airblast / alt", key: "RMB" },
+  { label: "Inspect", key: "F" },
+  { label: "Taunts (G G: weapon's)", key: "G" },
+  { label: "Noclip", key: "V" },
+  { label: "View", key: "C" },
+  { label: "Class", key: "F1–F9" },
+];
+
 export const PLAY_ACTIONS: { id: PlayAction; label: string; key: string }[] = [
   { id: "attack", label: "Attack", key: "LMB" },
   { id: "reload", label: "Reload", key: "R" },

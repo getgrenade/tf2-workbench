@@ -87,7 +87,15 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
+  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
+  /** The flamethrower's compression blast (mouse 2): its puff at the muzzle. */
+  onAirblast?: (direction: THREE.Vector3) => void;
+  /** A taunt (or a lunchbox's eating, drinking) starts or ends: from the player's eyes the game puts the camera behind him meanwhile. */
+  onTauntCamera?: (on: boolean) => void;
+  /** The mouse during a taunt (degrees across and down): the taunt camera turns about the player. */
+  turnTauntCamera?: (yawDegrees: number, pitchDegrees: number) => void;
+  /** F1 to F9: play as another class (0 Scout ... 8 Spy, the game's order). */
+  switchClass?: (index: number) => void;
   /** Takes the held weapon out of the hand (a thrown jar) or puts it back. */
   setHeldHidden?: (hidden: boolean) => void;
   /** Eating and drinking (a lunchbox is a taunt): the moments the app has to show something for. */
@@ -97,6 +105,13 @@ export interface PlayHost {
   onDamage?:(action:PlayDamageAction,direction:THREE.Vector3)=>void;
   onMelee?: (direction:THREE.Vector3,profile:WeaponProfile) => void;
   onShot?: (direction: THREE.Vector3, charge?:number) => void;
+  /** A sound of the weapon held (by the kinds of its profile's sounds: single_shot, reload, melee_miss, special1...): once, or (with `on`) a loop on or off. */
+  onWeaponSound?: (kind: string, on?: boolean) => void;
+  /**
+   * A footstep (CBasePlayer::UpdateStepSound): the left or right foot, its loudness before the surface's (walking or running, crouched),
+   * and the ray down from the feet to what they stand on (the view's space) that says what it sounds like.
+   */
+  onFootstep?: (step: { right: boolean; walking: boolean; ducked: boolean; from: THREE.Vector3; to: THREE.Vector3 }) => void;
   onSecondary?: (direction:THREE.Vector3) => void;
   onHealing?: (direction:THREE.Vector3,attack:boolean) => boolean;
   onFiring?: (firing: boolean) => void;
@@ -106,6 +121,8 @@ export interface PlayHost {
    * play mode), and how a moving taunt moves. It plays when its slot is taken out, or with G.
    */
   tauntPlan?: () => Promise<TauntPlan | null>;
+  /** The taunt of the weapon held (the class's taunt the game plays for it: G twice, as the game's taunt key with its menu open); null none. */
+  weaponTauntPlan?: () => Promise<TauntPlan | null>;
   /**
    * The taunt picker (G held): `open` shows it (false: there is nothing to pick), the mouse moves its cursor, the wheel scrolls it, letters
    * narrow it; `close` hides it, and with `pick` puts the taunt under its cursor on (resolving true when one was), to be played.
@@ -155,8 +172,6 @@ export interface TauntPlan {
 const approach = (v: number, goal: number, step: number) => (v < goal ? Math.min(goal, v + step) : Math.max(goal, v - step));
 
 const FADE_TIME = 0.15;
-/** How long G is held before the taunt picker opens (a shorter press is a tap: it plays or stops the taunt). */
-const TAUNT_PICKER_HOLD_MS = 250;
 /** Seconds a taunt crossfades in from the pose the player was in, and out into play mode's again (studiomdl's default sequence fade, 0.2 s: the game's sequence transition). */
 const TAUNT_FADE = 0.2;
 const MOUSE_DEGREES_PER_PIXEL = 0.25;
@@ -374,6 +389,7 @@ export class PlayController {
     this.host.actor.crouched = false;
     this.host.setHeldHidden?.(false);
     this.host.actor.setHandLock(null);
+    if (this.meal || this.taunting) this.host.onTauntCamera?.(false);
     this.meal = null;
     this.taunting = null;
     this.tauntFade = null;
@@ -402,25 +418,20 @@ export class PlayController {
       if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      if (code === "KeyG") { if (!down) this.closePicker(true); return; }
+      // (G again with the menu open: the weapon's own taunt, as in the game)
+      if (code === "KeyG") { if (down && !ev.repeat) { this.closePicker(false); void this.startTaunt(false, 0, false, true); } return; }
       if (!down) return;
       if (code === "Escape") this.closePicker(false);
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
-    const mine = /^(Key[WASDQERGKLJVF]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|Escape)$/.test(code);
+    const mine = /^(Key[WASDQERGKLJVF]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-9]|F[1-9]|Escape)$/.test(code);
     // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
     if (!mine || (down && ev.metaKey)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (!down) {
       this.keys.delete(code);
-      // G let go before the picker opened: a tap, which plays the taunt (or stops it)
-      if (code === "KeyG" && this.gHold) {
-        clearTimeout(this.gHold);
-        this.gHold = 0;
-        if (this.taunting) this.stopTaunt(); else void this.startTaunt(true);
-      }
       return;
     }
     if (ev.repeat) return;
@@ -432,22 +443,22 @@ export class PlayController {
     else if (code === "KeyR") this.trigger("reload");
     else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
     else if (code === "KeyF") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
+    // F1 to F9: the class, in the game's order (Scout, Soldier, Pyro, Demoman, Heavy, Engineer, Medic, Sniper, Spy)
+    else if (/^F[1-9]$/.test(code)) this.host.switchClass?.(Number(code.slice(1)) - 1);
     else if (/^Digit[1-4]$/.test(code)) this.selectSlot(PLAY_SLOTS[Number(code.slice(5)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
     else if (code === "KeyK" || code === "KeyJ" || code === "KeyL") {
       const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(3));
       if (damage) this.damage(damage.id);
     }
     else if (code === "KeyG") {
-      // held: the taunt picker opens (with none to pick it is a tap after all, on letting go)
-      clearTimeout(this.gHold);
-      this.gHold = window.setTimeout(() => {
-        if (!this.running || !this.gHold) return;
-        if (!this.host.tauntPicker?.open()) return;
-        this.gHold = 0;
+      // the taunt key, as the game's: a taunt playing stops; else the taunt menu opens (G again in it: the weapon's own taunt; with no menu
+      // to open, the weapon's taunt at once)
+      if (this.taunting) this.stopTaunt();
+      else if (this.host.tauntPicker?.open()) {
         this.picking = true;
         this.keys.clear();
         this.resetWeaponInput();
-      }, TAUNT_PICKER_HOLD_MS);
+      } else void this.startTaunt(false, 0, false, true);
     }
     else if (code.startsWith("Digit")) {
       const damage=PLAY_DAMAGE_ACTIONS.find(a=>a.key===code.slice(5));if(damage){this.damage(damage.id);return;}
@@ -536,7 +547,7 @@ export class PlayController {
     if (flags & 2) { this.primaryDown = false; this.host.onFiring?.(false); }
     if (flags & 4) {
       if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.fight = null; }
-      if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
+      if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.airblast();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
       this.secondaryDown = true;
     }
     if (flags & 8) this.secondaryDown = false;
@@ -549,11 +560,13 @@ export class PlayController {
       const seq = findMinigunTransition(this.seqNames, starting, this.motion.crouching);
       this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0 };
     };
-    if (held && this.spin === "idle") { this.spin = "starting"; this.spinTime = 0; transition(true); }
-    if (!held && this.spin !== "idle") { this.spin = "idle"; transition(false); }
+    // (its sounds: winding up, spinning, winding down; firing is the firing loop, see the host's onFiring)
+    const sound = this.host.onWeaponSound;
+    if (held && this.spin === "idle") { this.spin = "starting"; this.spinTime = 0; transition(true); sound?.("special1"); }
+    if (!held && this.spin !== "idle") { this.spin = "idle"; transition(false); sound?.("special3", false); sound?.("special2"); }
     if (this.spin === "starting") {
       this.spinTime += dt;
-      if (this.spinTime >= 0.75) { this.spin = "ready"; this.fight = null; }
+      if (this.spinTime >= 0.75) { this.spin = "ready"; this.fight = null; sound?.("special3", true); }
     }
     if (this.spin === "ready") {
       const attackSeq = findAction(this.seqNames, "attack", this.host.weaponSets(), this.motion.crouching, !grounded(this.motion))[0];
@@ -584,7 +597,10 @@ export class PlayController {
       this.ammo.set(profile.itemId,this.weapon);
     }
     if (profile.consumable) { this.updateMeal(profile, dt); return; }
-    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready");
+    // (the Grappling Hook shoots its hook once a press, as the game's does: its script's 1/60 s refire is the pull's, not more shots)
+    const grapple = this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook";
+    if (!this.primaryDown) this.grappleShot = false;
+    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready") && !(grapple && this.grappleShot);
     if(profile.healing) {
       const healing=this.host.onHealing?.(this.aimDirection(),attack) ?? false;
       if(healing!==this.healing || (healing && this.motion.crouching!==this.healingCrouch)) {
@@ -601,20 +617,51 @@ export class PlayController {
     if (profile.continuous && (!attack || !this.weapon.hasAmmo) && this.fight?.looping) this.fight=null;
   }
 
+  /** When the flamethrower can blast again (tf_weapon_flamethrower: one compression blast every 0.75 s). */
+  private airblastReady = 0;
+  /**
+   * The flamethrower's compression blast (CTFFlameThrower::SecondaryAttack): its sound, its puff at the muzzle, the body's secondary fire
+   * gesture and the arms' alternate fire; again only after 0.75 s. (Pushing what is in front of it away is not done.)
+   */
+  private airblast() {
+    const profile = this.weapon?.profile;
+    if (profile?.weaponClass !== "tf_weapon_flamethrower" || this.taunting) return;
+    const now = performance.now() / 1000;
+    if (now < this.airblastReady) return;
+    this.airblastReady = now + 0.75;
+    const crouched = this.motion.crouching;
+    const seq = this.seqNames.get(crouched ? "secondaryattackcrouch_primary" : "secondaryattackstand_primary");
+    if (seq !== undefined) this.fight = { seqs: [seq], at: 0, cycle: 0 };
+    this.host.onViewmodel?.("fire2");
+    this.host.onWeaponSound?.("double_shot");
+    this.host.onAirblast?.(this.aimDirection());
+  }
+
+  /** The Grappling Hook shot this press (it shoots again only once the button is let go). */
+  private grappleShot = false;
+
   private weaponEvent(event: WeaponEvent) {
     // (the viewmodel plays it too: the shot, each step of a reload)
     this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
+      if (this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook") this.grappleShot = true;
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
       if (!this.weapon?.profile.continuous || !this.fight?.looping) {
         this.animate("attack");
         if (this.weapon?.profile.continuous && this.fight) this.fight.looping=true;
       }
       const profile=this.weapon?.profile;
-      if(profile?.melee)this.meleeHits.push({at:this.meleeClock+profile.melee.delay,profile});
-      else this.host.onShot?.(this.aimDirection(),event.charge);
+      // (the swing's whoosh; what it hits sounds when it does)
+      if(profile?.melee) {this.meleeHits.push({at:this.meleeClock+profile.melee.delay,profile});this.host.onWeaponSound?.("melee_miss");}
+      else {
+        // (a weapon that fires on and on sounds as a loop while it fires: see the host's onFiring)
+        if(!profile?.continuous) this.host.onWeaponSound?.("single_shot");
+        this.host.onShot?.(this.aimDirection(),event.charge);
+      }
       return;
     }
+    // a reload (each shell of one that loads them one at a time) sounds as the game's world reload
+    if (event.phase !== "end") this.host.onWeaponSound?.("reload");
     const seqs = findAction(this.seqNames,"reload",this.host.weaponSets(),this.motion.crouching,!grounded(this.motion));
     const index = event.phase === "insert" ? Math.min(1,seqs.length-1) : event.phase === "end" ? seqs.length-1 : 0;
     // Source reload events replace the current third-person gesture at its authored
@@ -639,11 +686,12 @@ export class PlayController {
    * Plays the taunt (G takes its slot out first). `from`: a moment to start at (seconds); `continuing`: the taunt is already showing (play mode
    * started in it), so it goes on as it is instead of blending in.
    */
-  async startTaunt(fromKey: boolean, from = 0, continuing = false) {
+  /** Plays the taunt on (`weapon`: the held weapon's own taunt instead, the weapon staying in the hands). */
+  async startTaunt(fromKey: boolean, from = 0, continuing = false, weapon = false) {
     if (this.taunting || this.meal || this.host.isDamaged?.() || !grounded(this.motion)) return;
-    if (fromKey && this.host.heldSlot() !== "taunt" && this.host.slots().includes("taunt")) { this.slotBeforeTaunt = this.host.heldSlot(); this.resetWeaponInput(); this.host.switchSlot("taunt"); }
+    if (fromKey && !weapon && this.host.heldSlot() !== "taunt" && this.host.slots().includes("taunt")) { this.slotBeforeTaunt = this.host.heldSlot(); this.resetWeaponInput(); this.host.switchSlot("taunt"); }
     const token = ++this.tauntToken;
-    const plan = (await this.host.tauntPlan?.()) ?? null;
+    const plan = (await (weapon ? this.host.weaponTauntPlan?.() : this.host.tauntPlan?.())) ?? null;
     const clip = plan?.main.clip;
     if (!plan || !clip || clip.fps <= 0 || clip.frames < 2 || token !== this.tauntToken || !this.running || this.taunting) return;
     this.fight = this.signal = null;
@@ -651,6 +699,7 @@ export class PlayController {
     this.motion.vx = this.motion.vz = 0;
     const t = Math.min(Math.max(0, from), (clip.frames - 1) / clip.fps);
     this.taunting = { plan, kind: "main", part: plan.main, t, propT: t, speed: 0, turn: 0 };
+    this.host.onTauntCamera?.(true);
     const snap = continuing ? null : this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.showTauntFrame();
@@ -739,6 +788,7 @@ export class PlayController {
     const snap = this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.taunting = null;
+    if (!this.meal) this.host.onTauntCamera?.(false);
     this.motion.vx = this.motion.vz = 0;
     this.cur = this.prev = null; // (play mode poses from the stand again, not from before the taunt)
     this.host.showTaunt?.(null, 0);
@@ -783,11 +833,13 @@ export class PlayController {
     if (seq === undefined || !info || info.fps <= 0) return;
     this.fight = this.signal = null;
     this.meal = { t: 0, length: Math.max(0.2, (info.frames - 1) / info.fps), seq, drank: false, bites: 0 };
+    this.host.onTauntCamera?.(true);
   }
 
   private finishMeal(profile: WeaponProfile) {
     const c = profile.consumable!;
     this.meal = null;
+    if (!this.taunting) this.host.onTauntCamera?.(false);
     this.host.onMeal?.({ type: "end" }, profile);
     this.useUp(profile, !!c.stays && c.kind === "food");
   }
@@ -849,7 +901,9 @@ export class PlayController {
     const m = this.motion;
     // an item that rewrites the player's attack activity (a banner's bugle call, a jar's throw) plays the sequence that stands for the new one
     const replaced = action === "attack" && !this.scoped ? findReplacedAttack(this.seqActs, this.seqNames, this.host.weaponProfile?.()?.animReplacement, this.host.weaponSets(), m.crouching, !grounded(m), this.host.team?.() ?? 0) : null;
-    const seqs = replaced !== null ? [replaced] : action === "attack" && this.scoped ? findScopedAttack(this.seqNames, m.crouching)
+    // (the Grappling Hook shoots with its own gesture: the body's grapple shot, not the all-class melee swing of its anim slot)
+    const grapple = action === "attack" && this.host.weaponProfile?.()?.weaponClass === "tf_weapon_grapplinghook" ? this.seqNames.get("layer_grapple_shoot") ?? this.seqNames.get("a_grapple_shoot") : undefined;
+    const seqs = grapple !== undefined ? [grapple] : replaced !== null ? [replaced] : action === "attack" && this.scoped ? findScopedAttack(this.seqNames, m.crouching)
       : findAction(this.seqNames, action, this.host.weaponSets(), m.crouching, !grounded(m));
     if (seqs.length === 0) return;
     const gesture: Gesture = { seqs, at: 0, cycle: 0 };
@@ -862,10 +916,12 @@ export class PlayController {
     if (this.picking) { this.host.tauntPicker?.move(x, y); return; }
     if (this.altHeld && this.host.orbitCamera?.(x, y)) return;
     if (this.middleHeld && this.host.panCamera?.(x, y)) return;
-    if (this.taunting) return; // (a taunt holds the player as he stands: the mouse does not turn him)
+    // (a taunt holds the player as he stands: the mouse turns the taunt camera about him instead, as the game's does)
+    if (this.taunting || this.meal) { this.host.turnTauntCamera?.(x * MOUSE_DEGREES_PER_PIXEL, y * MOUSE_DEGREES_PER_PIXEL); return; }
     const m = this.motion;
     m.yaw -= x * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);
-    m.pitch = Math.min(Math.max(m.pitch - y * MOUSE_DEGREES_PER_PIXEL, this.pitchRange.start), this.pitchRange.end);
+    // (the view looks as far up and down as the game's, cl_pitchup / cl_pitchdown 89; the body's aim follows only as far as it bends)
+    m.pitch = Math.min(Math.max(m.pitch - y * MOUSE_DEGREES_PER_PIXEL, -89), 89);
   }
 
   private frame(dt: number) {
@@ -962,6 +1018,31 @@ export class PlayController {
    * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
    * ducked or not. False when it can not (the feet not placed yet).
    */
+  /** The time to the next footstep (ms) and the foot it is. */
+  private stepTime = 0;
+  private stepRight = false;
+  /**
+   * The footsteps, a tick of them (CBasePlayer::UpdateStepSound, with TF's GetStepSoundVelocities): on the ground and moving at least at
+   * the walking speed (30% of the class's speed, 25% crouched), a step every 400 ms walking (under 80%, 30% crouched) or 300 ms running,
+   * 100 ms more crouched; the feet take turns.
+   */
+  private stepSound(bridge: WorldBridge, p: WorldPlayer, maxSpeed: number) {
+    if (this.stepTime > 0) this.stepTime = Math.max(0, this.stepTime - TICK * 1000);
+    if (this.stepTime > 0 || !p.onGround) return;
+    const speed = Math.hypot(p.vel[0], p.vel[1]);
+    const velWalk = maxSpeed * (p.ducked ? 0.25 : 0.3), velRun = maxSpeed * (p.ducked ? 0.3 : 0.8);
+    if (speed <= 0 || speed < velWalk) return;
+    const walking = speed < velRun;
+    this.stepTime = (walking ? 400 : 300) + (p.ducked ? 100 : 0);
+    this.stepRight = !this.stepRight;
+    const at = p.pos;
+    const from = bridge.fromMap([at[0], at[1], at[2] + 8]), to = bridge.fromMap([at[0], at[1], at[2] - 32]);
+    this.host.onFootstep?.({
+      right: this.stepRight, walking, ducked: p.ducked,
+      from: new THREE.Vector3(from.x, from.y, from.z), to: new THREE.Vector3(to.x, to.y, to.z),
+    });
+  }
+
   private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean }, run: number, dt: number): boolean {
     const m = this.motion, o = this.startPose;
     if (this.floorY === null) return false;
@@ -991,6 +1072,7 @@ export class PlayController {
         airJumps: this.host.gameClass === "scout" ? 1 : 0,
       });
       jump = false;
+      this.stepSound(bridge, p, run);
     }
     // (a jump pressed between ticks waits for the next one)
     this.jumpLeft = jump;
@@ -1094,7 +1176,7 @@ export class PlayController {
     };
     set("move_x", moveX);
     set("move_y", moveY);
-    set("body_pitch", level ? 0 : this.motion.pitch);
+    set("body_pitch", level ? 0 : Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
     // the model's body_yaw turns the torso the other way round to the way the feet are measured against the aim
     set("body_yaw", level ? 0 : -bodyYawDegrees(this.motion));
     return out;

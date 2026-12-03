@@ -1,4 +1,7 @@
 import { ERROR_MODEL } from "./missingAssets";
+import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
+import { playSoundEntry, stepVolume, surfaceOf } from "./surfaces";
+import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
@@ -37,7 +40,7 @@ import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
 import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
-import { loadVoice, setVoiceMuted, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
+import { loadVoice, setSoundVolume, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds } from "./mapSounds";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
@@ -96,7 +99,7 @@ import { boardFileText, forgetBoard, loadBoards, readBoardFile, saveBoard, type 
 import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
 import { animationSets, weaponForSequence } from "./sequenceWeapon";
-import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, tauntWeaponIds } from "./tauntWeapons";
+import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, TAUNT_WEAPONS, tauntWeaponIds } from "./tauntWeapons";
 import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
 import type { JiggleParams } from "./jiggle";
@@ -107,7 +110,7 @@ import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
-import { PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
+import { PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
 import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, weaponCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
@@ -3045,11 +3048,40 @@ export function createViewTab(els: Els) {
       hudMute.innerHTML = svgIcon(muted ? "volumeX" : "volume2");
       hudMute.classList.toggle("on", muted);
       hudMute.setAttribute("aria-pressed", String(muted));
-      hudMute.title = muted ? "Sound is off: click to hear the voice lines" : "Sound is on: click to mute the voice lines";
+      hudMute.title = muted ? "Sound is off: click to turn it on" : "Sound: click to mute; the slider under it sets the volume";
     }
   };
   syncMuteButton();
   if (hudMute) hudMute.onclick = () => { setVoiceMuted(!voiceMuted()); syncMuteButton(); renderFaceUi(); };
+  // its volume: a slider that opens under it while the pointer is on it (the wheel on the button turns it too)
+  if (hudMute) {
+    const pop = document.createElement("div");
+    pop.className = "volumePop";
+    pop.hidden = true;
+    pop.innerHTML = `<input type="range" min="0" max="100" step="1" aria-label="Volume" /><output></output>`;
+    document.body.append(pop);
+    const range = pop.querySelector("input")!, out = pop.querySelector("output")!;
+    const sync = () => { const v = Math.round(soundVolume() * 100); range.value = String(v); out.textContent = `${v}%`; };
+    const set = (v: number) => {
+      setSoundVolume(v / 100);
+      // (turning it up unmutes)
+      if (v > 0 && voiceMuted()) { setVoiceMuted(false); syncMuteButton(); renderFaceUi(); }
+      sync();
+    };
+    range.oninput = () => set(Number(range.value));
+    let hide: number | undefined;
+    const open = () => {
+      clearTimeout(hide);
+      sync();
+      const r = hudMute.getBoundingClientRect();
+      pop.hidden = false;
+      pop.style.left = `${Math.round(r.left + r.width / 2 - pop.offsetWidth / 2)}px`;
+      pop.style.top = `${Math.round(r.bottom + 6)}px`;
+    };
+    const close = () => { clearTimeout(hide); hide = window.setTimeout(() => { pop.hidden = true; }, 250); };
+    for (const el of [hudMute, pop]) { el.addEventListener("pointerenter", open); el.addEventListener("pointerleave", close); }
+    hudMute.addEventListener("wheel", (ev) => { ev.preventDefault(); open(); set(Math.round(soundVolume() * 100) + (ev.deltaY < 0 ? 5 : -5)); }, { passive: false });
+  }
 
   // The floor grid button in the corner of the 3D view; the choice is remembered.
   const hudGrid = document.getElementById("hudGrid") as HTMLButtonElement;
@@ -5173,6 +5205,18 @@ export function createViewTab(els: Els) {
       if (e) e.actor.fogged = !e.actor.fogged;
       renderEntities();
     },
+    attachMenu: (id) => {
+      const e = entityById(id);
+      if (!e || !isPropEntity(e)) return [];
+      const host = hostOf(e);
+      const data = models.get(classPath(e.cls));
+      const hosts = entities.filter((h) => h !== e && h !== host && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0);
+      return [
+        ...hosts.map((h) => ({ label: `Attach to ${entityTitle(h)}`, run: () => attachProp(e, h) })),
+        ...(host ? [{ label: `Detach from ${entityTitle(host)}`, run: () => attachProp(e, null) }] : []),
+        ...(!host && !hosts.length ? [{ label: "Attach to (no character shares its bones)", run: () => {}, disabled: true }] : []),
+      ];
+    },
     clearParticles: (id) => {
       const e = entityById(id);
       if (e) viewer?.clearWeaponEffects(e.actor);
@@ -6035,6 +6079,8 @@ export function createViewTab(els: Els) {
   // --- play mode: steering the character like in the game ---------------------------------------------------------
 
   let play: PlayController | null = null;
+  /** The sounds of the weapon the player holds in Play mode. */
+  let weaponSounds: WeaponSounds | null = null;
   let playActor: Actor | null = null;
   /** The weapon last taken for each slot while playing (else the class's stock one). */
   const playPicks = new Map<PlaySlot, ItemInfo>();
@@ -6060,6 +6106,14 @@ export function createViewTab(els: Els) {
   }
 
   PLAY_DAMAGE_ACTIONS.slice(2).forEach(addDamageAction);
+  // (and the keys with no button: the weapons, inspect, taunt, noclip, the view, the class)
+  for (const k of PLAY_KEYS) {
+    const tag = document.createElement("span");
+    tag.className = "playKey";
+    tag.innerHTML = `<kbd>${k.key}</kbd>`;
+    tag.append(k.label);
+    actionBar.appendChild(tag);
+  }
 
   /** A character left in mid-air by play mode: where it hangs, and the floor it jumped from. */
   const leftAirborne = new WeakMap<Actor, { y: number; ground: number }>();
@@ -6153,12 +6207,27 @@ export function createViewTab(els: Els) {
     }));
     if (selected!==e || play?.active) return;
     let weaponReady=false, weaponGeneration=0;
+    let wasFiring=false;
+    // a projectile's burst: as loud as it is near (the game's explosions carry far: quieter from 1500 units, gone by 6000)
+    v.onWeaponExplosion=(actor,position)=>{
+      if(actor!==e.actor) return;
+      const d=position.distanceTo(v.camera.position);
+      void weaponSounds?.play("explode",Math.max(0,Math.min(1,1-(d-1500)/4500)));
+    };
     let floor=e.actor.offset.y;
     const takeWeapon = (slot: PlaySlot) => {
       const w = playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
       playPicks.set(slot, w);
       const generation=++weaponGeneration; weaponReady=false; v.retireWeaponEffects(e.actor);
+      // its sounds (the one put away is silenced)
+      weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
+      const soundsOf=w.slot!=="taunt" ? profiles.get(w.id)?.sounds : undefined;
+      if(soundsOf) {
+        const sounds=weaponSounds=new WeaponSounds(soundsOf);
+        // (a flamethrower's pilot light hisses while it is held)
+        void sounds.load().then(()=>{if(weaponSounds===sounds && profiles.get(w.id)?.weaponClass==="tf_weapon_flamethrower") void sounds.loop("special2",true);});
+      }
       ammoLabel.textContent="";
       e.held = w;
       weapons.load(w);
@@ -6172,7 +6241,11 @@ export function createViewTab(els: Els) {
       void applyLoadout(e, e.applied).then(async()=> {
         if (generation!==weaponGeneration || !play?.active) return;
         const profile=profiles.get(w.id);
+        clearNativeParticleProblem();
         if (profile) await v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor);
+        // (the weapon fires and its projectiles fly without the particle helper: only its particles are missing, and it says why)
+        const problem = nativeParticleProblem();
+        if (problem && generation === weaponGeneration) els.info.textContent = `Weapon particles are off: ${problem}`;
         if (generation===weaponGeneration && play?.active) weaponReady=true;
       }).catch(error=> {
         if (generation!==weaponGeneration || !play?.active) return;
@@ -6241,6 +6314,17 @@ export function createViewTab(els: Els) {
         return w && w.slot !== "taunt" ? setsOf(weaponIdleSequences(w, cls)) : [];
       },
       tauntPlan: () => (tauntPlan ??= makeTauntPlan()),
+      // the held weapon's own taunt (scripts/talker/tf.txt's rules, by the weapon): a weapon they do not name has its slot's stock one's
+      weaponTauntPlan: async () => {
+        const w = e.held && e.held.slot !== "taunt" ? e.held : null;
+        if (!w) return null;
+        const rules = Object.entries(TAUNT_WEAPONS[cls] ?? {});
+        const of = (id: number | undefined) => (id === undefined ? undefined : rules.find(([, ids]) => ids.includes(id))?.[0]);
+        const slot = heldSlotOf(e);
+        const name = of(w.id) ?? of(slot && slot !== "taunt" ? defaults.get(slot)?.id : undefined);
+        const main = name ? await tauntPart(undefined, name) : null;
+        return main ? { main, outro: null, attack: null, move: null } : null;
+      },
       orbitCamera: (dx, dy) => v.orbitFollowed(dx, dy),
       panCamera: (dx, dy) => v.panFollowed(dx, dy),
       // G held: the class's taunts to pick from; the one picked goes on in the taunt's slot (in the hands, when the taunt is out) and plays
@@ -6300,15 +6384,52 @@ export function createViewTab(els: Els) {
         }
         syncHud();
       },
-      onMelee: (direction,profile) => v.meleeWeapon(e.actor,direction,profile),
+      onMelee: (direction,profile) => {
+        const struck=v.meleeWeapon(e.actor,direction,profile);
+        if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
+      },
+      onFootstep: (step) => {
+        // (what the feet stand on: its surface's step sounds, as loud as its game material says)
+        const map = worldMap;
+        if (!map) return;
+        const dir = step.to.clone().sub(step.from);
+        const hit = map.raycast(step.from, dir.clone().normalize(), dir.length());
+        if (!hit) return;
+        void surfaceOf(hit.surface).then((info) => {
+          const volume = stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
+          void playSoundEntry(step.right ? info.stepRight : info.stepLeft, volume);
+        });
+      },
+      onWeaponSound: (kind,on) => { if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on); },
       onShot: (direction,charge) => v.fireWeapon(e.actor,direction,charge),
       onHealing: (direction,attack)=>v.healWeapon(e.actor,direction,attack),
       onSecondary: direction => {if(cls==="demoman") v.detonateWeapon(e.actor,direction);},
-      onFiring: firing => v.setWeaponFiring(e.actor,firing),
+      onFiring: firing => {
+        v.setWeaponFiring(e.actor,firing);
+        // a weapon that fires on and on sounds as a loop while it does: the minigun's fire, the flamethrower's flame (started by its burst)
+        const profile=e.held ? profiles.get(e.held.id) : undefined;
+        if(profile?.continuous && firing!==wasFiring) {
+          wasFiring=firing;
+          if(profile.weaponClass==="tf_weapon_flamethrower") {
+            // the flamethrower: its burst as the flame starts, the flame's loop while it burns (the pilot light quiet meanwhile, as the
+            // game's weapon channel has one at a time), its wind down as it stops and the pilot light again
+            if(firing) void weaponSounds?.play("single_shot"); else void weaponSounds?.play("special3");
+            void weaponSounds?.loop("special2",!firing);
+            void weaponSounds?.loop("special1",firing);
+          } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
+        }
+      },
+      onAirblast: () => v.airblastWeapon(e.actor),
+      // a taunt from the player's eyes: the game's taunt camera, out behind him while it plays and back into his eyes after
+      onTauntCamera: (on) => { if (v.following?.actor === e.actor) v.setTauntCamera(on); },
+      turnTauntCamera: (yaw, pitch) => v.turnTauntCamera(yaw, pitch),
+      switchClass: (index) => { const c = CLASSES[index]; if (c && selected === e && e.cls !== c[1]) pick(c[1]); },
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
       onFrame: (x, z, yaw) => {
+        // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
+        els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
         if (mode === "behind" || mode === "first") { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
@@ -6369,6 +6490,8 @@ export function createViewTab(els: Els) {
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   function stopPlay(keepView = false) {
+    weaponSounds?.dispose();
+    weaponSounds = null;
     const p = play;
     const e = entities.find((x) => x.actor === playActor) ?? null;
     if (!p) return;
@@ -6449,6 +6572,7 @@ export function createViewTab(els: Els) {
     actionBar.hidden = !gaming;
     playHint.hidden = !gaming;
     els.wrap.classList.toggle("playMode", gaming);
+    if (!gaming) els.wrap.classList.remove("fpClean");
     const state = `${playing}|${posing}|${!!actor?.playback.clip}|${gaming}|${!!actor?.holdsPose}`;
     const flying = !!viewer?.flying;
     hudFly.classList.toggle("on", flying);
@@ -11252,7 +11376,25 @@ export function createViewTab(els: Els) {
     area: "rectangleHorizontal", folder: "folder", classes: "users", heads: "scanFace", map: "map", npc: "bot",
   } as const satisfies Record<string, IconName>;
   const propsRoot = document.getElementById("propsPane");
-  if (propsRoot) createPropPanel(propsRoot, { add: (path, at) => void addProp(path, at) });
+  if (propsRoot) createPropPanel(propsRoot, {
+    add: (path, at) => void addProp(path, at),
+    characters: () => entities.filter((h) => !isPropEntity(h) && h.attachedTo === undefined && !isBuildingCls(h.cls)).map((h) => ({ id: h.id, name: entityTitle(h) })),
+    attach: (path, id) => void addAttachedProp(path, id),
+  });
+  /** A prop put on a character at once (the props panel's right-click): added, then attached, as the Properties panel's Attach to does. */
+  async function addAttachedProp(path: string, hostId: number) {
+    const host = entities.find((h) => h.id === hostId);
+    if (!host) return;
+    await addProp(path);
+    const prop = selected;
+    if (!prop || !isPropEntity(prop) || !entities.includes(host)) return;
+    const data = models.get(classPath(prop.cls));
+    if (sharedBones(data, models.get(modelPath(host))) === 0) {
+      els.info.textContent = `${entityTitle(prop)} has no bones in common with ${entityTitle(host)}: it was added to the scene but cannot go on that character`;
+      return;
+    }
+    attachProp(prop, host);
+  }
   // the view's right-click menu: on a right click (a right-drag that moves the camera opens nothing), in a scene of the user's own (not
   // a promo's scene, nor a shot being edited in 3D)
   let rightDown: { x: number; y: number } | null = null;

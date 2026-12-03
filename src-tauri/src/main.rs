@@ -66,6 +66,8 @@ fn main() {
             commands::material_from_text,
             commands::sequence_events,
             commands::sound_entries,
+            commands::impact_data,
+            commands::model_surfaceprop,
             commands::read_game_file,
             commands::player_gibs,
             commands::model_physics,

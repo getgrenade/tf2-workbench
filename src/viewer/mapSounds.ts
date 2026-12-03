@@ -5,7 +5,7 @@
  */
 import * as THREE from "three";
 import { mapSounds as fetchMapSounds, type MapSoundsJson } from "../api";
-import { audioContext, loadVoice } from "./voicePlayer";
+import { audioContext, loadVoice, soundOutput } from "./voicePlayer";
 
 type V3 = [number, number, number];
 
@@ -53,7 +53,7 @@ export class MapSounds {
     if (!this.master) {
       this.master = ctx.createGain();
       this.master.gain.value = 0;
-      this.master.connect(ctx.destination);
+      this.master.connect(soundOutput());
     }
     this.master.gain.setTargetAtTime(on ? MASTER : 0, ctx.currentTime, 0.2);
     if (!on) return;

@@ -93,6 +93,22 @@ export class NativeSimulation {
     private readonly onError: (error: unknown) => void, private readonly flame: number[], private readonly colors: number[], private readonly instances: () => number[][],private readonly target:()=>number[],
     private readonly floor: () => number | null, private readonly oriented: boolean) {}
 
+  /**
+   * As `create`, for what can go without (a weapon's muzzle flash, a rocket's trail and burst): null when the particle helper is missing or
+   * fails, with the reason kept for the status line (see nativeParticleProblem), so the weapon still fires and its projectiles still fly.
+   */
+  static async tryCreate(...args: Parameters<typeof NativeSimulation.create>): Promise<NativeSimulation | null> {
+    try {
+      const sim = await NativeSimulation.create(...args);
+      if (!sim) problem = "the particle helper (native/particle-probe.exe) is not installed";
+      return sim;
+    } catch (error) {
+      problem = `the particle helper failed: ${error instanceof Error ? error.message : String(error)}`;
+      console.warn("particle helper", args[4], error);
+      return null;
+    }
+  }
+
   static async create(definitions: Map<string, ParticleDefinition>, cp: () => THREE.Matrix4,
     onError: (error: unknown) => void, file = "particles/smissmas2022_unusuals.pcf", system = "unusual_sheetmusic_silver_parent",
     boxes: () => number[][] = () => [], refire = 0, flame: number[] = [], colors: number[] = [], slots = 1, instances: () => number[][] = () => [],target:()=>number[]=()=>[],
@@ -141,6 +157,16 @@ export class NativeSimulation {
   }
 
   *walk() { yield* this.nodes; }
+  /** Where control point 0 was for the particles shown (they come back from the helper a moment after it was sent). */
+  private readonly shownAt = new THREE.Vector3();
+  private shown = false;
+  /**
+   * How far control point 0 has moved since the particles shown were made (zero before the first): what particles locked to it (a muzzle
+   * flash: Movement Lock to Control Point) are behind it by, for them to be drawn where the game draws them, on the moving muzzle.
+   */
+  drift(out = new THREE.Vector3()): THREE.Vector3 {
+    return this.shown ? out.setFromMatrixPosition(this.cp()).sub(this.shownAt) : out.set(0, 0, 0);
+  }
   /** Restart burst emitters without allocating another helper; stopping leaves existing particles alive. */
   emission(action: 1 | 2 | 3) { this.commands.push(action); this.step(0); }
   step(dt: number) {
@@ -149,11 +175,14 @@ export class NativeSimulation {
     if (this.inFlight || (!this.ticks && !this.commands.length)) return;
     const action = this.commands.shift() ?? 0;
     const ticks = this.ticks; this.ticks = 0; this.inFlight = true;
-    void stepNativeParticles(this.handle, ticks, nativeControlPoint(this.cp()), this.boxes(), action, this.flame, this.colors, this.instances(), this.target(), this.floor(), this.oriented).then((buffer) => {
+    const sent = this.cp();
+    void stepNativeParticles(this.handle, ticks, nativeControlPoint(sent), this.boxes(), action, this.flame, this.colors, this.instances(), this.target(), this.floor(), this.oriented).then((buffer) => {
       if (this.disposed) return;
       const frames = decodeNativeFrame(buffer);
       if (frames.length !== this.nodes.length) throw new Error("Native particle graph changed unexpectedly");
       for (let i = 0; i < frames.length; ++i) this.nodes[i].applyBinary(frames[i]);
+      this.shownAt.setFromMatrixPosition(sent);
+      this.shown = true;
       this.appliedTicks += ticks;
     }).catch((error) => {
       if (this.disposed) return;
@@ -194,3 +223,9 @@ export class NativeSimulation {
     void stopNativeParticles(this.handle).catch(console.error);
   }
 }
+
+/** Why the last weapon particle effect could not run on the particle helper (null: none failed). */
+let problem: string | null = null;
+export const nativeParticleProblem = () => problem;
+/** Forgets the last problem (before a weapon's effects are made again). */
+export const clearNativeParticleProblem = () => { problem = null; };

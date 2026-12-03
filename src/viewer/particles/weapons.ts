@@ -37,6 +37,9 @@ export class WeaponEffects {
   private shellModel = "";
   private healingTarget:THREE.Vector3|null=null;
   private healingSim:NativeSimulation|null=null;
+  private airblastSim:NativeSimulation|null=null;
+  /** The flamethrower's compression blast: its puff at the muzzle. */
+  airblast() {if(!this.disposed && !this.frozen) this.airblastSim?.emission(1);}
   /** The tracers of a hitscan weapon: a few systems taken in turn, each with the start and the end of the shot it draws (UTIL_ParticleTracer). */
   private readonly tracers:{sim:NativeSimulation;start:THREE.Matrix4;end:THREE.Vector3|null}[]=[];
   private tracerNext=0;
@@ -55,8 +58,8 @@ export class WeaponEffects {
       for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
-        const sim = await NativeSimulation.create(definitions,()=>effect.fxAttachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
-        if (!sim) throw new Error("Native particle helper is required for firing effects");
+        const sim = await NativeSimulation.tryCreate(definitions,()=>effect.fxAttachment(anchor) ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors);
+        if (!sim) continue;
         effect.sims.push(sim); effect.muzzleSims.push(sim); sim.emission(2);
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
       }
@@ -72,8 +75,8 @@ export class WeaponEffects {
         for(const [system,anchor] of [["loose_cannon_sparks","cannon_fuse"],["loose_cannon_buildup_smoke3","muzzle"]]) {
           if(!effect.attachment(anchor)) continue;
           const file=await particleSystemFile(system);
-          const sim=await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system);
-          if(!sim) throw new Error("Native helper is required for cannon charge effects");
+          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system);
+          if(!sim) continue;
           effect.sims.push(sim);effect.chargeSims.push(sim);sim.emission(2);
           for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
         }
@@ -81,7 +84,7 @@ export class WeaponEffects {
       if(profile.consumable?.splash && effect.attachment("drink_spray")) {
         const system=profile.consumable.splash,file=await particleSystemFile(system).catch(()=>null);
         if(file) {
-          const sim=await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment("drink_spray") ?? new THREE.Matrix4(),console.error,file,system);
+          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment("drink_spray") ?? new THREE.Matrix4(),console.error,file,system);
           if(sim) {
             effect.splashSim=sim;effect.sims.push(sim);sim.emission(2);
             for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -95,18 +98,29 @@ export class WeaponEffects {
           const definitions=await loadDefinitions(file);
           for(let i=0;i<4;i++) {
             const tracer={sim:null as unknown as NativeSimulation,start:new THREE.Matrix4(),end:null as THREE.Vector3|null};
-            const sim=await NativeSimulation.create(definitions,()=>tracer.start,console.error,file,system,()=>[],0,[],[],1,()=>[],()=>tracer.end?.toArray() ?? []);
+            const sim=await NativeSimulation.tryCreate(definitions,()=>tracer.start,console.error,file,system,()=>[],0,[],[],1,()=>[],()=>tracer.end?.toArray() ?? []);
             if(!sim) break;
             tracer.sim=sim;effect.tracers.push(tracer);effect.sims.push(sim);sim.emission(2);
             for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
           }
         }
       }
+      // the flamethrower's compression blast: its puff at the muzzle, started by airblast() (none without the particle helper)
+      if(profile.weaponClass==="tf_weapon_flamethrower" && effect.attachment("muzzle")) {
+        const system="pyro_blast",file=await particleSystemFile(system).catch(()=>null);
+        const sim=file ? await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system).catch(()=>null) : null;
+        if(sim && file) {
+          effect.airblastSim=sim;effect.sims.push(sim);sim.emission(2);
+          for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
+        }
+      }
       if(profile.healing) {
         const system=profile.healing.system,file=await particleSystemFile(system);
-        const sim=await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,[],[],1,()=>[],()=>effect.healingTarget?.toArray() ?? []);
-        if(!sim) throw new Error("Native helper is required for healing beams");effect.healingSim=sim;effect.sims.push(sim);sim.emission(2);
-        for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
+        const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,[],[],1,()=>[],()=>effect.healingTarget?.toArray() ?? []);
+        if(sim) {
+          effect.healingSim=sim;effect.sims.push(sim);sim.emission(2);
+          for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
+        }
       }
       actor.attachWorldParticles(effect.group); return effect;
     } catch(error) { effect.dispose(); throw error; }
@@ -299,6 +313,11 @@ export class WeaponEffects {
         }
       }
     }
+    // the muzzle flash on the muzzle as it moves (walking, turning): its particles are locked to it, and the helper's answer is a moment late
+    for(const sim of this.muzzleSims) {
+      const drift=sim.drift(_drift),nodes=new Set(sim.walk());
+      for(const draw of this.draws) if(nodes.has(draw.simulation as NativeRenderNode)) {draw.mesh.position.copy(drift);draw.mesh.updateMatrix();}
+    }
     this.group.updateWorldMatrix(true,true);for(const draw of this.draws) draw.update(camera);this.projectiles?.draw(camera);
   }
   get needsSceneDepth() {return this.draws.some(d=>d instanceof ParticleDraw && d.needsSceneDepth);}
@@ -306,3 +325,4 @@ export class WeaponEffects {
   setSceneDepth(texture:THREE.Texture|null,camera:THREE.Camera,width:number,height:number,color:THREE.Texture|null=null) {for(const draw of this.draws) if(draw instanceof ParticleDraw) draw.setSceneDepth(texture,camera,width,height,color);}
   dispose() {this.disposed=true;this.projectiles?.dispose();for(const sim of this.sims) sim.dispose();for(const draw of this.draws) draw.dispose();for(const shell of this.shells) this.removeShell(shell);for(const geo of this.geometries) geo.dispose();this.group.removeFromParent();}
 }
+const _drift = new THREE.Vector3();

@@ -259,17 +259,48 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             .and_then(|b|kv::find(b,&raw)).and_then(kv::Node::as_str)).map(str::to_owned);
         // (the arms name some sets otherwise than the items: the PASS Time JACK's PASSTIME_BALL is their BALL)
         let vm_role = if role == "PASSTIME_BALL" { "BALL" } else { role.as_str() };
-        let names = [mapped, Some(format!("ACT_{vm_role}_{action}")), Some(raw.clone())];
+        // (and an anim slot the arms have no sequences of falls back to the item's loadout slot's: the Cow Mangler's PRIMARY2 on the
+        // Soldier's arms is their PRIMARY)
+        let slot_role = value(&item,"item_slot").to_uppercase();
+        let names = [mapped, Some(format!("ACT_{vm_role}_{action}")), (!slot_role.is_empty()).then(|| format!("ACT_{slot_role}_{action}")), Some(raw.clone())];
         names.iter().flatten().find_map(|want| set.sequences().into_iter().find(|s| set.activity_name(s.index).eq_ignore_ascii_case(want)).map(|s| s.name))
     };
+    let reload_variant = match weapon_class { "tf_weapon_particle_cannon" => "_3", _ => "" };
     let mut vm_seqs = serde_json::Map::new();
     for (key, actions) in [("idle", &["VM_IDLE"][..]), ("draw", &["VM_DRAW"]), ("fire", &["VM_PRIMARYATTACK", "VM_HITCENTER", "VM_SWINGHARD"]),
         ("fire2", &["VM_SECONDARYATTACK"]), ("reload", &["VM_RELOAD"]), ("reloadStart", &["RELOAD_START", "VM_RELOAD_START"]), ("reloadEnd", &["RELOAD_FINISH", "VM_RELOAD_FINISH"]),
         ("inspectStart", &["VM_INSPECT_START"]), ("inspectIdle", &["VM_INSPECT_IDLE"]), ("inspectEnd", &["VM_INSPECT_END"])] {
-        if let Some(name) = actions.iter().find_map(|a| vm_seq(a)) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+        // (a weapon with reloads of its own on the class's arms: the Cow Mangler's mangler_reload_*, their _3 reload activities)
+        let own = if key.starts_with("reload") { reload_variant } else { "" };
+        let found = if own.is_empty() { None } else { actions.iter().find_map(|a| vm_seq(&format!("{a}{own}"))) };
+        if let Some(name) = found.or_else(|| actions.iter().find_map(|a| vm_seq(a))) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+    }
+    // the Grappling Hook's arms play their own grapple sequences (ACT_GRAPPLE_DRAW...: activities without a VM_), not its anim slot's
+    if weapon_class == "tf_weapon_grapplinghook" {
+        if let Some(set) = animations.as_ref() {
+            vm_seqs.clear();
+            for (key, act) in [("idle","ACT_GRAPPLE_IDLE"),("draw","ACT_GRAPPLE_DRAW"),("fire","ACT_GRAPPLE_FIRE_START"),("fireIdle","ACT_GRAPPLE_FIRE_IDLE"),
+                ("pullStart","ACT_GRAPPLE_PULL_START"),("pullIdle","ACT_GRAPPLE_PULL_IDLE"),("pullEnd","ACT_GRAPPLE_PULL_END")] {
+                if let Some(q) = set.sequences().into_iter().find(|q| set.activity_name(q.index).eq_ignore_ascii_case(act)) { vm_seqs.insert(key.to_string(), serde_json::Value::String(q.name)); }
+            }
+        }
     }
     let viewmodel = serde_json::json!({"hands":vm_hands,"attached":!own_vm,"sequences":vm_seqs});
-    Ok(serde_json::json!({"viewmodel":viewmodel,"itemId":id,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
+    // its sounds (the script's SoundData: single_shot, burst (crit), reload, empty, melee_miss / melee_hit / melee_hit_world, the minigun's and
+    // flamethrower's special1..3), what its projectiles burst with (ExplosionSound), and the item's own (visuals' sound_<name>) over them
+    let mut sounds = serde_json::Map::new();
+    if let Some(data) = kv::find(&script,"SoundData").and_then(kv::Node::block) {
+        for n in data { if let Some(v) = n.as_str().filter(|v| !v.is_empty()) { sounds.insert(n.key.to_ascii_lowercase(), serde_json::Value::String(v.to_owned())); } }
+    }
+    let explode = value(&script,"ExplosionSound");
+    if !explode.is_empty() { sounds.insert("explode".into(), serde_json::Value::String(explode)); }
+    for v in [visuals, team_visuals] {
+        for n in v {
+            let key = n.key.to_ascii_lowercase();
+            if let (Some(k), Some(name)) = (key.strip_prefix("sound_"), n.as_str().filter(|v| !v.is_empty())) { sounds.insert(k.to_owned(), serde_json::Value::String(name.to_owned())); }
+        }
+    }
+    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
         "reserve":(reserve as f64*attribute(if ammo_type.eq_ignore_ascii_case("TF_AMMO_SECONDARY") {"mult_maxammo_secondary"} else {"mult_maxammo_primary"},1.)).round() as i32,
         "ammoPerShot":if flame {14.*0.02*attribute("mult_flame_ammopersec",1.)} else {num("AmmoPerShot",1.).max(1.)},
         "fireDelay":if flame {0.02} else {(num("TimeFireDelay",0.5)*attribute("mult_postfiredelay",1.)).max(1./60.)},
@@ -621,6 +652,19 @@ mod viewmodel_tests {
         let p = weapon_profile(&vpk, 1155, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].is_string(), "{}", p["viewmodel"]);
         eprintln!("JACK {}", p["viewmodel"]);
+        // the Cow Mangler's PRIMARY2: the arms' PRIMARY sequences
+        let p = weapon_profile(&vpk, 441, "soldier", 0).unwrap();
+        assert!(p["viewmodel"]["sequences"]["idle"].is_string() && p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
+        // with its own reload
+        assert_eq!(p["viewmodel"]["sequences"]["reload"], "mangler_reload_loop", "{}", p["viewmodel"]);
+        assert_eq!(p["viewmodel"]["sequences"]["reloadStart"], "mangler_reload_start");
+        // the Grappling Hook plays the arms' grapple sequences; the Rocket Launcher has its shot and its rockets' burst
+        let p = weapon_profile(&vpk, 1152, "soldier", 0).unwrap();
+        assert!(p["viewmodel"]["sequences"]["idle"].as_str().is_some_and(|s| s.to_lowercase().contains("grapple")), "{}", p["viewmodel"]);
+        let p = weapon_profile(&vpk, 18, "soldier", 0).unwrap();
+        assert_eq!(p["sounds"]["single_shot"], "Weapon_RPG.Single");
+        assert_eq!(p["sounds"]["explode"], "BaseExplosionEffect.Sound");
+        eprintln!("SOUNDS {}", p["sounds"]);
         let p = weapon_profile(&vpk, 0, "scout", 0).unwrap(); // the Bat swings
         assert!(p["viewmodel"]["sequences"]["fire"].is_string(), "{}", p["viewmodel"]);
         // the all-class melee is each class's melee weapon, with its own all-class animations (the Frying Pan, on the Soldier)
