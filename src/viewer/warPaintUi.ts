@@ -8,6 +8,8 @@ export interface WarPaintChoice {
   name: string;
   grade?: { name: string; color: string; rank: number } | null;
   collection?: { name: string; update: string; order: number } | null;
+  /** A custom war paint (see customWarPaints.ts): imported, or a copy of another with its own textures. */
+  custom?: "import" | "clone";
 }
 
 /**
@@ -49,7 +51,7 @@ export interface WarPaintHooks {
 export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
   host.classList.add("warPaint");
   const kit = document.createElement("select");
-  kit.title = "The war paint on the held weapon (the game's own paint kits for it)";
+  kit.title = "The War Paint on the held weapon (the game's own paint kits for it)";
   const wear = document.createElement("select");
   wear.title = "How worn it is: the scratches and dirt the paint shows";
   WEARS.forEach((w, i) => wear.add(new Option(w, String(i + 1))));
@@ -121,16 +123,22 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
       } catch (err) {
         if (mine !== token) return;
         kit.innerHTML = "";
-        kit.add(new Option("War paints unavailable", ""));
-        kit.title = `Could not read the game's war paints: ${String(err)}`;
+        kit.add(new Option("War Paints unavailable", ""));
+        kit.title = `Could not read the game's War Paints: ${String(err)}`;
         return;
       }
       if (mine !== token) return;
-      // each in the colour of its grade, as the game shows it, in the order chosen
-      addGrouped(kit, orderWarPaints(kits, sort.order()).map(([group, list]) => [group, list.map((k) => {
+      // your own first (the compiler's War paint side makes and imports them), in a group of their own; then the game's, each in the colour
+      // of its grade, as the game shows it, in the order chosen
+      const custom = kits.filter((k) => k.custom).sort((a, b) => a.name.localeCompare(b.name));
+      const groups = orderWarPaints(kits.filter((k) => !k.custom), sort.order());
+      if (custom.length) groups.unshift(["Workshop", custom]);
+      // (a group label only where there are groups: "Workshop" alone above the game's paints when they are not grouped)
+      if (custom.length && groups.length === 2 && groups[1][0] === "") groups[1][0] = "Team Fortress 2";
+      addGrouped(kit, groups.map(([group, list]) => [group, list.map((k) => {
         const option = new Option(k.name, String(k.id));
         if (k.grade) { option.style.color = k.grade.color; option.dataset.color = k.grade.color; }
-        option.title = [k.grade && `${k.grade.name} grade`, k.collection && `${k.collection.name} (${k.collection.update})`].filter(Boolean).join(" · ");
+        option.title = [k.custom && (k.custom === "clone" ? "Made in the compiler" : "Imported"), k.grade && `${k.grade.name} grade`, k.collection && `${k.collection.name} (${k.collection.update})`].filter(Boolean).join(" · ");
         return option;
       })]));
       kit.disabled = false;

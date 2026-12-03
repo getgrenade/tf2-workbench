@@ -109,7 +109,8 @@ header { display: flex; gap: 6px; align-items: center; height: 30px; padding: 0 
 header .headerInfo { min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--ui-fs-small); }
 header .stat { color: var(--dim); }
 header .stat b { color: var(--fg); font-weight: 600; }
-button { height: var(--ui-h); display: inline-flex; align-items: center; justify-content: center; background: var(--ui-input); color: var(--fg); border: 1px solid var(--line); border-radius: var(--ui-radius); padding: 0 10px; font: inherit; cursor: pointer; }
+/* (a button is one line high: its label never wraps out of it; a row too narrow for its buttons wraps them, see the rows) */
+button { height: var(--ui-h); display: inline-flex; align-items: center; justify-content: center; background: var(--ui-input); color: var(--fg); border: 1px solid var(--line); border-radius: var(--ui-radius); padding: 0 10px; font: inherit; cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--ui-line-strong); background: var(--ui-hover); }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: none; box-shadow: var(--ui-focus); }
 pre { background: var(--panel); padding: 10px; border-radius: var(--ui-radius); overflow: auto; font: 12px Consolas, monospace; }
@@ -1767,6 +1768,67 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .warPaintRow select { min-width: 0; width: 100%; }
 .warPaintSeed { display: flex; gap: 4px; min-width: 0; }
 .warPaintSeed input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+/* the compiler's War paint side (warPaintCompilerUi.ts) */
+.cmpWarPaint { display: flex; flex-direction: column; gap: 8px; }
+.cmpWarPaint .cmpSection { display: flex; flex-direction: column; gap: 6px; }
+.cmpWarPaint .cmpHead { margin-top: 4px; font-size: var(--ui-fs-small); font-weight: 600; color: var(--ui-text); text-transform: uppercase; letter-spacing: .04em; }
+.cmpWarPaint .cmpRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 6px; }
+.cmpWarPaint .cmpRow select, .cmpWarPaint .cmpRow input { min-width: 0; width: 100%; }
+.cmpWarPaint .cmpStatus { padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); white-space: pre-line; }
+.cmpWarPaint .cmpStatus.err { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
+.wpList, .wpTexList { display: flex; flex-direction: column; gap: 4px; }
+/* your War Paints: a box of their own that folds away, each outlined in the Community quality's green as the workshop's items are */
+.wpBox { --q: #70b04a; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-l); background: var(--ui-raised); }
+.wpBoxHead { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer; list-style: none; user-select: none; }
+.wpBoxHead::-webkit-details-marker { display: none; }
+.wpBoxHead::before { content: "▸"; color: var(--dim); transition: transform .12s; }
+.wpBox[open] > .wpBoxHead::before { transform: rotate(90deg); }
+.wpBoxTitle { font-size: var(--ui-fs-small); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ui-text); }
+.wpBoxCount { color: var(--dim); font-size: var(--ui-fs-small); }
+.wpBoxHead .wpButtons { margin-left: auto; }
+.wpBoxBody { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
+.wpRow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); align-items: center; gap: 4px; padding: 5px 7px; border: 1px solid color-mix(in srgb, var(--q, #70b04a) 55%, transparent); border-radius: var(--ui-radius-l); background: var(--ui-raised); }
+.wpRow .wpRowName { color: var(--q, #70b04a); font-weight: 600; }
+.wpRow.on { border-color: var(--q, #70b04a); box-shadow: 0 0 0 1px var(--q, #70b04a); }
+.wpRowText { display: flex; flex-direction: column; min-width: 0; }
+.wpRowName, .wpTexPath, .wpTexNow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wpRowText .dim, .wpTexWhat .dim { font-size: var(--ui-fs-small); }
+.wpTex { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(0, 90px) auto auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.wpTex.swapped { border-color: var(--ui-accent-line); }
+.wpTexWhat { display: flex; flex-direction: column; min-width: 0; }
+.wpThumb { position: relative; width: 64px; height: 64px; border-radius: var(--ui-radius); overflow: hidden; border: 1px solid var(--ui-line);
+  background: repeating-conic-gradient(#3a3a3e 0% 25%, #2a2a2e 0% 50%) 0 0 / 12px 12px; }
+.wpThumb img { width: 100%; height: 100%; object-fit: cover; display: block; image-rendering: auto; }
+.wpThumb.missing::after { content: "?"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
+.wpMark { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 3px; font-size: 9px; line-height: 1.3; text-align: center; color: #fff;
+  background: color-mix(in srgb, var(--accent, #e08a3c) 85%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wpMark.reverted { background: rgba(0, 0, 0, 0.7); }
+.wpTex.swapped .wpThumb { border-color: var(--ui-accent-line); box-shadow: 0 0 0 1px var(--ui-accent-line); }
+.wpWeaponPick { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; text-align: left; }
+.wpWeaponPick img { width: 18px; height: 18px; object-fit: contain; }
+.wpWeaponPick span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wpWeaponPick .wpCaret { flex: 0 0 auto; color: var(--dim); }
+.wpBaseFind { display: flex; gap: 4px; min-width: 0; }
+.wpBaseFind input { flex: 1; min-width: 0; }
+.wpBaseSort select { min-width: 0; }
+/* the preview's controls: "Show on the held weapon", then team and wear, then seed, Random and Inspect, each line filling the width */
+.wpPreviewRow { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.wpPreviewLine { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.wpPreviewLine > select, .wpPreviewLine > input { flex: 1 1 0; min-width: 0; height: var(--ui-h); box-sizing: border-box; margin: 0; }
+.wpPreviewLine > .wpSeed { font-variant-numeric: tabular-nums; }
+.wpPreviewLine button.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.wpTeams { display: flex; flex: none; }
+.wpTeam { padding: 0 8px; }
+.wpTeams .wpTeam:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.wpTeams .wpTeam:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
+.wpTeam.on.red { background: color-mix(in srgb, #b8383b 55%, transparent); border-color: #b8383b; color: #fff; }
+.wpTeam.on.blu { background: color-mix(in srgb, #5885a2 55%, transparent); border-color: #5885a2; color: #fff; }
+.wpSectionHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
+.wpSectionHead .cmpHead { margin-top: 0; }
+/* the War Paint being made or edited: a box of its own under them */
+.cmpWarPaint > .cmpSection { border: 1px solid var(--ui-line); border-radius: var(--ui-radius-l); padding: 6px 8px 8px; background: var(--ui-raised); }
+.wpButtons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.wpButtons button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 /* the Weapons panel's Festivized switch, under the slot buttons */
 #weaponFestive { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; cursor: pointer; }
 #weaponFestive[hidden] { display: none; }
@@ -2005,3 +2067,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .contentSources .csName .csTag { font-weight: 400; }
 .contentSources .csCount { white-space: nowrap; font-size: var(--ui-fs-small, 11px); }
 .contentSources .csCache { border-top: 1px solid var(--line); padding-top: 8px; }
+
+/* the 3D view's frame failed (see showFrameError in viewer.ts) */
+.viewFrameError { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); z-index: 20; max-width: min(640px, 90%); padding: 10px 12px; background: #2a1a1a; border: 1px solid #b04a4a; border-radius: 4px; color: #eee; font-size: 12px; }
+.viewFrameError pre { margin: 6px 0; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; color: #f0b0b0; user-select: text; }
+.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.particleGenteel[hidden] { display: none; }

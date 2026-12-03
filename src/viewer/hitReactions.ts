@@ -290,11 +290,11 @@ export class HitReactions {
   /** A character goes down (CTFPlayer::DeathSound picks its sound by how): ragdolled by a shot or a swing, or burst by a blast. */
   onDown:((actor:Actor,how:"generic"|"melee"|"explosion")=>void)|null=null;
   /**
-   * A character dies and goes limp (C_TFRagdoll::CreateTFRagdoll): its ragdoll starts from the pose it was in, still (it stood; the game gives
-   * it the player's own velocity), under the damage force of what killed it, `force` (kg·in/s; a bullet's 2400 along `direction` when not
+   * A character dies and goes limp (C_TFRagdoll::CreateTFRagdoll): its ragdoll starts from the pose it was in, moving as the player
+   * was (`velocity`, Source units a second: the game gives it the player's own; still when not given), under the damage force of what killed it, `force` (kg·in/s; a bullet's 2400 along `direction` when not
    * given) on the body of the bone it struck (`bone`, the force bone; -1: the pelvis), each axis clamped to ±15000 as the player keeps it.
    */
-  ragdoll(actor:Actor,direction:THREE.Vector3,floor:number,hitPosition?:THREE.Vector3,how:"generic"|"melee"="generic",force?:THREE.Vector3,bone=-1){
+  ragdoll(actor:Actor,direction:THREE.Vector3,floor:number,hitPosition?:THREE.Vector3,how:"generic"|"melee"="generic",force?:THREE.Vector3,bone=-1,velocity=new THREE.Vector3()){
     if(!this.enabled || this.has(actor) || !actor.particleModel)return;
     this.onDown?.(actor,how);
     const {entry,root}=this.begin(actor,floor),bones=actor.particleModel.bones;
@@ -303,9 +303,9 @@ export class HitReactions {
     const push=(force ?? direction.clone().normalize().multiplyScalar(BULLET_FORCE)).clone().clampScalar(-FORCE_CLAMP,FORCE_CLAMP);
     if(hitPosition)this.blood(hitPosition.clone(),direction);
     const physics=this.physics.get(actor.particleModel.path);
-    if(physics?.solids.length){const ragdoll=this.inWorld(new ArticulatedRagdoll(actor.particleModel,frames,physics,new THREE.Vector3(),this.worldOf?.()?floor-4096:floor));ragdoll.push(bone>=0?bone:0,push);entry.ragdoll=ragdoll;}
+    if(physics?.solids.length){const ragdoll=this.inWorld(new ArticulatedRagdoll(actor.particleModel,frames,physics,velocity,this.worldOf?.()?floor-4096:floor));ragdoll.push(bone>=0?bone:0,push);entry.ragdoll=ragdoll;}
     // (no physics: the whole body takes the push, as a character of about 100 kg)
-    else entry.ragdoll=new SkeletonRagdoll(frames,bones.map(b=>b.parent),push.divideScalar(100),floor,bones.map(b=>b.name));
+    else entry.ragdoll=new SkeletonRagdoll(frames,bones.map(b=>b.parent),push.divideScalar(100).add(velocity),floor,bones.map(b=>b.name));
   }
   /** A hit that does not kill: the blood where it struck (the game's blood impact, TraceBleed). */
   bleed(point:THREE.Vector3,direction:THREE.Vector3){if(this.enabled && !this.frozen)this.blood(point.clone(),direction);}

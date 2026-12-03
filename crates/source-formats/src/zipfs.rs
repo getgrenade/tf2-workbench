@@ -63,6 +63,14 @@ impl ZipFile {
         Self::open_with(path, virtual_path)
     }
 
+    /// Opens any zip: every file in it, by its own path (lowercase, `/`; none outside it).
+    pub fn open_all(path: &Path) -> std::io::Result<Self> {
+        Self::open_with(path, |name| {
+            let n = name.replace('\\', "/").to_ascii_lowercase();
+            (!n.ends_with('/') && !n.split('/').any(|p| p == "..") && !n.starts_with('/')).then_some(n)
+        })
+    }
+
     /// Opens a custom effect zip (see [`effect_virtual_path`]).
     pub fn open_effect(path: &Path) -> std::io::Result<Self> {
         Self::open_with(path, effect_virtual_path)

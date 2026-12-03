@@ -1341,6 +1341,175 @@ fn promo_path(app: &tauri::AppHandle, id: &str, name: Option<&str>) -> Result<Pa
     Ok(match name { Some(n) => dir.join(n), None => dir })
 }
 
+/// A custom war paint's folder in the app's config folder (`warpaints/<id>`), or a file of it (`name`: a relative path of plain parts).
+fn warpaint_path(app: &tauri::AppHandle, id: &str, name: Option<&str>) -> Result<PathBuf, String> {
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) && !s.starts_with('.');
+    // (a file of a package keeps its own name: anything but a separator, a drive, a control character or Windows' reserved ones)
+    let part = |s: &str| !s.is_empty() && s != "." && s != ".." && !s.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
+    if !plain(id) || name.is_some_and(|n| n.split('/').any(|p| !part(p))) {
+        return Err("a custom war paint's id and file names are plain names".into());
+    }
+    let dir = config_dir(app)?.join("warpaints").join(id);
+    Ok(match name { Some(n) => dir.join(n), None => dir })
+}
+
+/// What a war paint package may hold that the viewer reads: its definitions (the JSON of an operation, an item definition or a paint kit,
+/// or a whole `proto_defs.vpd`), its localization, and its textures.
+fn warpaint_file_kind(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [".json", ".vpd", ".vtf", ".png", ".jpg", ".jpeg", ".tga", ".txt", ".vmt"].iter().any(|e| n.ends_with(e))
+}
+
+/**
+ * Copies what war paint packages and files hold into a custom war paint's folder (`pkg/`, each file under its own path in it): a `.zip`
+ * or a `.vpk` (every file of it), a folder (every file under it), or single files (by their names). Only definitions, localization and
+ * textures are kept. Returns the paths written, relative to the folder.
+ */
+#[tauri::command]
+pub async fn import_warpaint_files(app: tauri::AppHandle, id: String, paths: Vec<String>) -> Result<Vec<String>, String> {
+    let root = warpaint_path(&app, &id, Some("pkg"))?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<String>, String> {
+        let mut written = Vec::new();
+        let mut total = 0u64;
+        let mut put = |rel: &str, bytes: Vec<u8>| -> Result<(), String> {
+            let rel = rel.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase();
+            let bad = |p: &str| p.is_empty() || p == ".." || p == "." || p.chars().any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'));
+            if rel.is_empty() || rel.split('/').any(bad) || !warpaint_file_kind(&rel) { return Ok(()); }
+            total += bytes.len() as u64;
+            if total > 1 << 30 { return Err("the package is larger than 1 GB".into()); }
+            let p = root.join(&rel);
+            if let Some(dir) = p.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+            std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+            if !written.contains(&rel) { written.push(rel); }
+            Ok(())
+        };
+        for path in &paths {
+            let p = PathBuf::from(path);
+            let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+            if p.is_dir() {
+                let mut stack = vec![p.clone()];
+                while let Some(dir) = stack.pop() {
+                    for e in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
+                        let f = e.path();
+                        if f.is_dir() { stack.push(f); continue; }
+                        let Ok(rel) = f.strip_prefix(&p) else { continue };
+                        let rel = rel.to_string_lossy().replace('\\', "/");
+                        if warpaint_file_kind(&rel) { put(&rel, std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?)?; }
+                    }
+                }
+            } else if ext == "zip" {
+                let zip = source_formats::zipfs::ZipFile::open_all(&p).map_err(|e| format!("{path}: {e}"))?;
+                let names: Vec<String> = zip.paths().map(str::to_string).collect();
+                for n in names {
+                    if warpaint_file_kind(&n) { if let Some(b) = zip.read(&n) { put(&n, b)?; } continue; }
+                    // (a .vpk in it, as the war paint viewer ships one beside its README: what is in that)
+                    if n.ends_with(".vpk") {
+                        let Some(b) = zip.read(&n) else { continue };
+                        let tmp = std::env::temp_dir().join(format!("tf2wb-warpaint-{}-{}.vpk", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+                        std::fs::write(&tmp, &b).map_err(|e| e.to_string())?;
+                        let read = (|| -> Result<Vec<(String, Vec<u8>)>, String> {
+                            let vpk = VpkSet::open_dirs(&[tmp.clone()]).map_err(|e| format!("{n}: {e}"))?;
+                            let inner: Vec<String> = vpk.search("", usize::MAX).into_iter().filter(|m| warpaint_file_kind(m)).map(str::to_string).collect();
+                            inner.into_iter().map(|m| vpk.read_archived(&m).map(|d| (m.clone(), d)).map_err(|e| format!("{m}: {e}"))).collect()
+                        })();
+                        let _ = std::fs::remove_file(&tmp);
+                        for (m, d) in read? { put(&m, d)?; }
+                    }
+                }
+            } else if ext == "vpk" {
+                let vpk = VpkSet::open_dirs(&[p.clone()]).map_err(|e| format!("{path}: {e}"))?;
+                let names: Vec<String> = vpk.search("", usize::MAX).into_iter().filter(|n| warpaint_file_kind(n)).map(str::to_string).collect();
+                for n in names { put(&n, vpk.read_archived(&n).map_err(|e| format!("{n}: {e}"))?)?; }
+            } else if p.is_file() {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if warpaint_file_kind(&name) { put(&name, std::fs::read(&p).map_err(|e| format!("{path}: {e}"))?)?; }
+            } else {
+                return Err(format!("{path} was not found"));
+            }
+        }
+        Ok(written)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Writes a file of a custom war paint: the raw body to `<name>` (the `name` header) in its folder (the `id` header).
+#[tauri::command]
+pub fn write_warpaint_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("expected a raw body".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode).ok_or(format!("missing {k} header"));
+    let p = warpaint_path(&app, &header("id")?, Some(&header("name")?))?;
+    if let Some(dir) = p.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    std::fs::write(p, bytes).map_err(|e| e.to_string())
+}
+
+/// A file of a custom war paint: its bytes, or for a `.vtf` with `decode`, its first frame decoded (`VTF0`, width, height, RGBA8).
+#[tauri::command]
+pub async fn read_warpaint_file(app: tauri::AppHandle, id: String, name: String, decode: bool) -> Result<tauri::ipc::Response, String> {
+    let p = warpaint_path(&app, &id, Some(&name))?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let data = std::fs::read(&p).map_err(|e| format!("{name}: {e}"))?;
+        if !decode || !name.to_ascii_lowercase().ends_with(".vtf") { return Ok(data); }
+        let image = source_formats::vtf::decode(&data, 0).map_err(|e| format!("{name}: {e}"))?;
+        let mut out = Vec::with_capacity(12 + image.rgba.len());
+        out.extend_from_slice(b"VTF0");
+        out.extend_from_slice(&image.width.to_le_bytes());
+        out.extend_from_slice(&image.height.to_le_bytes());
+        out.extend_from_slice(&image.rgba);
+        Ok(out)
+    }).await.map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// A war paint's texture as the game keeps it: a `.vtf` of the picture (raw body: width u32, height u32, then RGBA8), DXT1 (DXT5 when the
+/// picture has see-through parts) with all its mip maps, as the game's own pattern textures are.
+#[tauri::command]
+pub fn encode_warpaint_vtf(request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("expected a raw body".into()) };
+    let num = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or("a truncated picture");
+    let (w, h) = (num(0)?, num(4)?);
+    let rgba = bytes.get(8..8 + w * h * 4).ok_or("a truncated picture")?;
+    if w == 0 || h == 0 || w > 4096 || h > 4096 { return Err(format!("a picture of {w}x{h}")); }
+    let alpha = rgba.chunks_exact(4).any(|p| p[3] < 255);
+    let src = source_formats::vtf_write::Source { width: w, height: h, rgba };
+    Ok(tauri::ipc::Response::new(source_formats::vtf_write::encode(&src, source_formats::vtf_write::Kind::Color, alpha)))
+}
+
+/// Writes a zip (the `path` header) of files (raw body: per file its name's length u32, its name, its length u32, its bytes).
+#[tauri::command]
+pub fn write_zip_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("expected a raw body".into()) };
+    let path = request.headers().get("path").and_then(|v| v.to_str().ok()).map(percent_decode).ok_or("missing path header")?;
+    let mut zip = source_formats::zipw::ZipBuilder::new();
+    let mut at = 0usize;
+    let num = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or("a truncated file list");
+    while at < bytes.len() {
+        let n = num(at)?;
+        let name = std::str::from_utf8(bytes.get(at + 4..at + 4 + n).ok_or("a truncated file list")?).map_err(|e| e.to_string())?.to_string();
+        at += 4 + n;
+        let len = num(at)?;
+        let data = bytes.get(at + 4..at + 4 + len).ok_or("a truncated file list")?.to_vec();
+        at += 4 + len;
+        if name.split('/').any(|p| p.is_empty() || p == "..") { return Err(format!("a bad file name in the zip: {name}")); }
+        zip.add(&name, data);
+    }
+    zip.write(std::path::Path::new(&path)).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The custom war paints kept (the folders with a `paint.json`).
+#[tauri::command]
+pub fn list_warpaints(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let dir = config_dir(&app)?.join("warpaints");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
+    Ok(entries.flatten().filter(|e| e.path().join("paint.json").is_file()).filter_map(|e| e.file_name().to_str().map(String::from)).collect())
+}
+
+/// Forgets a custom war paint (its folder, with its files).
+#[tauri::command]
+pub fn remove_warpaint(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = warpaint_path(&app, &id, None)?;
+    if dir.is_dir() { std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?; }
+    Ok(())
+}
+
 /// Writes a file of a kept promo board: the raw body to `<name>` (the `name` header) in the board's folder (the `id` header).
 #[tauri::command]
 pub fn save_promo_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {

@@ -28,6 +28,8 @@ export interface Settings {
   playHitReactions:boolean;
   /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
   playWeaponReports:boolean;
+  /** A player killed in Play mode waits for its team's respawn wave too, as in the game (off: the death and freeze cam alone). */
+  playRespawnWaves:boolean;
   /** Mouse-wheel zoom multiplier, 0.1–10; 1 retains the original strength. */
   scrollStrength: number;
   /** The camera behind a followed character: distance (character heights), vertical offset (units), horizontal field of view (degrees). */
@@ -338,6 +340,33 @@ export const savePromoFile = (id: string, name: string, bytes: Uint8Array) =>
   invoke<void>("save_promo_file", bytes, { headers: { id: encodeURIComponent(id), name: encodeURIComponent(name) } });
 export const readPromoFile = (id: string, name: string) => invoke<ArrayBuffer>("read_promo_file", { id, name });
 export const listPromos = () => invoke<string[]>("list_promos");
+
+/** The custom war paints kept between runs (see viewer/customWarPaints.ts): a folder per paint in the app's config folder. */
+export const importWarpaintFiles = (id: string, paths: string[]) => invoke<string[]>("import_warpaint_files", { id, paths });
+export const writeWarpaintFile = (id: string, name: string, bytes: Uint8Array) =>
+  invoke<void>("write_warpaint_file", bytes, { headers: { id: encodeURIComponent(id), name: encodeURIComponent(name) } });
+/** A file of a custom war paint (a `.vtf` decoded when `decode`: `VTF0`, width, height, RGBA8). */
+export const readWarpaintFile = (id: string, name: string, decode = false) => invoke<ArrayBuffer>("read_warpaint_file", { id, name, decode });
+export const listWarpaints = () => invoke<string[]>("list_warpaints");
+export const removeWarpaint = (id: string) => invoke<void>("remove_warpaint", { id });
+/** A picture (RGBA8) as a war paint texture `.vtf` (DXT with its mip maps). */
+export const encodeWarpaintVtf = (width: number, height: number, rgba: Uint8Array) => {
+  const body = new Uint8Array(8 + rgba.length);
+  new DataView(body.buffer).setUint32(0, width, true);
+  new DataView(body.buffer).setUint32(4, height, true);
+  body.set(rgba, 8);
+  return invoke<ArrayBuffer>("encode_warpaint_vtf", body);
+};
+/** Writes a zip of files (name → bytes) to a path. */
+export const writeZipFile = (path: string, files: [name: string, bytes: Uint8Array][]) => {
+  const enc = new TextEncoder();
+  const parts = files.map(([n, b]) => [enc.encode(n), b] as const);
+  const body = new Uint8Array(parts.reduce((s, [n, b]) => s + 8 + n.length + b.length, 0));
+  const dv = new DataView(body.buffer);
+  let at = 0;
+  for (const [n, b] of parts) { dv.setUint32(at, n.length, true); body.set(n, at + 4); at += 4 + n.length; dv.setUint32(at, b.length, true); body.set(b, at + 4); at += 4 + b.length; }
+  return invoke<void>("write_zip_file", body, { headers: { path: encodeURIComponent(path) } });
+};
 export const removePromo = (id: string) => invoke<void>("remove_promo", { id });
 /** Deletes a kept board's images that are not in `keep` (the files its board.json names); resolves to how many were deleted. */
 export const prunePromo = (id: string, keep: string[]) => invoke<number>("prune_promo", { id, keep });

@@ -32,6 +32,12 @@ import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
+import { buildCustomPaints, carrySwaps, compiledTextures, slotLabels, withStickerShine, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
+import { readBlocks } from "./paintKitProto";
+import { packReadme, slugOf } from "./warPaintPack";
+import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
+import { askConfirm } from "../dock/layoutDialogs";
+import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
 import { maxHealth, addCustomContent } from "../api";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
@@ -86,6 +92,7 @@ import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene } from "./mapScene";
+import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
 import { createBodyPicker, createHideTools, type HideTool } from "./bodyPicker";
@@ -123,14 +130,15 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { deltaClip } from "./animator";
+import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
+const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
-import { blankUnusuals, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
+import { blankUnusuals, isGenteelSmoke, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
 import { particleHelperMissing } from "./particles/native";
 import { DEFAULT_SHADOW, type ShadowParams } from "./shadowMath";
 import { parseStudio, studioAo, studioRigLights, DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, type StudioLight } from "./studioLight";
@@ -856,6 +864,7 @@ export function createViewTab(els: Els) {
     else if (previous && entities.includes(previous)) void applyLoadout(previous, previous.applied);
   }
   const compiler = createCompilerUi({
+    warPaint: warPaintCompilerHost(),
     root: document.getElementById("compilerPane")!,
     flyout: document.getElementById("compilerFlyout")!,
     io: {
@@ -1185,7 +1194,24 @@ export function createViewTab(els: Els) {
     tauntClear: document.getElementById("unusualTauntPaneClear") as HTMLButtonElement | null,
   };
   const tauntValue = (e: Entity | null) => (e?.unusuals.tauntEffect ? `effect:${e.unusuals.tauntEffect}` : e?.unusuals.arctic ? "arctic" : "");
+  /** The Particles panel's switch that puts out the Genteel Smoke of what the character wears (shown when something worn has it). */
+  const genteelOff = document.getElementById("unusualNoGenteel") as HTMLInputElement | null;
+  const genteelRow = document.getElementById("unusualNoGenteelRow");
+  if (genteelOff) genteelOff.onchange = () => {
+    const e = selected;
+    if (!e) return;
+    const { noGenteel: _, ...rest } = e.unusuals;
+    e.unusuals = genteelOff.checked ? { ...rest, noGenteel: true } : rest;
+    void applyUnusuals(e);
+  };
+  function syncGenteel() {
+    const e = selected;
+    const smokes = !!e && [...e.applied.map((x) => x.item), ...(e.held ? [e.held] : [])].some((item) => (item.particles ?? []).some(isGenteelSmoke));
+    if (genteelRow) genteelRow.hidden = !smokes;
+    if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
+  }
   function syncPanePickers() {
+    syncGenteel();
     const e = selected;
     for (const kind of ["hat", "taunt"] as const) {
       const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
@@ -1332,7 +1358,13 @@ export function createViewTab(els: Els) {
       e.unusuals = { ...e.unusuals, hatItem: hat?.item.id ?? null };
     }
     // the effects the worn items always show (a halo, a pipe's smoke) play with the ones chosen, each on its own item
-    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap((x) => (x.item.particles ?? []).map((p) => ({ item: x.item.id, ...p }))), ...cigaretteEffects(e.actor.conditions),
+    // (the pipe smoke, Genteel Smoke: not shown on a style that puts it out (use_smoke_particle_effect 0, as CEconEntity::SetParticleSystemsVisible),
+    // nor on any item when the Particles panel's switch has it off)
+    const smokeOut = (x: Equipped) => !!e.unusuals.noGenteel || !!x.item.styles[x.style]?.noSmoke;
+    const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
+    // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
+    const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }) : [];
+    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...cigaretteEffects(e.actor.conditions),
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
       ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
     const chosen = e.unusuals;
@@ -1660,11 +1692,39 @@ export function createViewTab(els: Els) {
 
   // ---- war paints (see warPaints.ts and warPaintCompositor.ts) ----
   let warPaintData: Promise<PaintKitDefs> | null = null;
-  /** The game's war paints, read once (proto_defs.vpd and its names; the 15000s' weapons come from the item list). */
+  /** The game's own war paint files, read once: its proto_defs.vpd and their names. */
+  let warPaintGame: Promise<{ vpd: Uint8Array; names: Map<string, string> }> | null = null;
+  function warPaintGameFiles() {
+    warPaintGame ??= Promise.all([readGameFile("scripts/protodefs/proto_defs.vpd"), readGameFile("resource/tf_proto_obj_defs_english.txt")])
+      .then(([proto, names]) => ({ vpd: new Uint8Array(proto), names: parseLocalization(new Uint8Array(names)) }));
+    warPaintGame.catch(() => { warPaintGame = null; });
+    return warPaintGame;
+  }
+  /** The custom war paints kept (see customWarPaints.ts), read once and again when one is added, changed or deleted. */
+  let customPaints: Promise<CustomPaint[]> | null = null;
+  function loadCustomPaints(): Promise<CustomPaint[]> {
+    customPaints ??= (async () => {
+      const text = async (folder: string, name: string) => new TextDecoder().decode(await readWarpaintFile(folder, name));
+      const out: CustomPaint[] = [];
+      for (const folder of (await listWarpaints().catch(() => [] as string[])).sort()) {
+        try {
+          const file = JSON.parse(await text(folder, "paint.json")) as CustomPaintFile;
+          const defs = file.kind === "import" ? (JSON.parse(await text(folder, "defs.json")) as CustomDefinition[]) : [];
+          out.push({ folder, file, defs });
+        } catch (err) { console.warn(`custom War Paint ${folder}:`, err); }
+      }
+      return out;
+    })();
+    return customPaints;
+  }
+  /** The war paints: the game's (proto_defs.vpd and their names; the 15000s' weapons come from the item list) and the custom ones. */
   function warPaintDefs(): Promise<PaintKitDefs> {
     warPaintData ??= (async () => {
-      const [proto, names, db] = await Promise.all([readGameFile("scripts/protodefs/proto_defs.vpd"), readGameFile("resource/tf_proto_obj_defs_english.txt"), loadItemDb()]);
-      return parsePaintKits(new Uint8Array(proto), parseLocalization(new Uint8Array(names)), (id) => db.paintkitWeapons?.[String(id)]);
+      const [game, db, custom] = await Promise.all([warPaintGameFiles(), loadItemDb(), loadCustomPaints()]);
+      const build = buildCustomPaints(custom, game.names);
+      const defs = parsePaintKits(game.vpd, game.names, (id) => db.paintkitWeapons?.[String(id)], { blocks: build.blocks, names: build.names });
+      build.finish(defs);
+      return defs;
     })();
     warPaintData.catch(() => { warPaintData = null; });
     return warPaintData;
@@ -1672,9 +1732,494 @@ export function createViewTab(els: Els) {
   let warPaintComp: WarPaintCompositor | null = null;
   async function warPaintCompositor(): Promise<WarPaintCompositor> {
     const defs = await warPaintDefs();
-    warPaintComp ??= new WarPaintCompositor(ensureViewer().renderer, defs, async (path) => parseTextureFrames(await loadTextureFrames(path, 1))[0] ?? null);
+    warPaintComp ??= new WarPaintCompositor(ensureViewer().renderer, defs, async (path) => parseTextureFrames(await loadTextureFrames(path, 1))[0] ?? null, async (ref) => {
+      try { return await readSwapRef(ref); } catch { return null; }
+    });
     return warPaintComp;
   }
+  /**
+   * A war paint texture of yours as a picture: a .png or .jpg has no alpha (opaque), a .tga or .vtf keeps its own. `<file>#alpha` is a
+   * sticker's shine: the picture's alpha as its colour.
+   */
+  async function decodeSwap(bytes: ArrayBuffer, name: string) {
+    const img = await decodeReplacement(bytes, name);
+    if (/\.(png|jpe?g)$/i.test(name)) for (let i = 3; i < img.rgba.length; i += 4) img.rgba[i] = 255;
+    return img;
+  }
+  /** A texture of a war paint of yours by its reference: `<folder>/<file>`, or `picked:<path>` (a picture not kept yet); `#alpha`: its shine. */
+  async function readSwapRef(ref: string) {
+    const shine = ref.endsWith("#alpha");
+    const plain = shine ? ref.slice(0, -6) : ref;
+    let img;
+    if (plain.startsWith("picked:")) { const path = plain.slice(7); img = await decodeSwap(await readTextureFile(path), path); }
+    else { const at = plain.indexOf("/"), folder = plain.slice(0, at), name = plain.slice(at + 1); img = await decodeSwap(await readWarpaintFile(folder, name, /\.vtf$/i.test(name)), name.replace(/\.vtf0$/i, ".vtf")); }
+    if (shine) for (let i = 0; i < img.rgba.length; i += 4) { const a = img.rgba[i + 3]; img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = a; img.rgba[i + 3] = 255; }
+    return img;
+  }
+  /** The custom war paints changed: everything is read again, and every weapon that wears a custom one is painted again. */
+  async function customPaintsChanged() {
+    customPaints = null;
+    warPaintData = null;
+    warPaintComp?.dispose();
+    warPaintComp = null;
+    for (const x of entities) if (x.warPaintSkin) { x.warPaintSkin = { ...x.warPaintSkin, key: "" }; void refreshWarPaint(x); }
+    await warPaintDefs();
+  }
+  /** A folder for a new custom war paint. */
+  const newPaintFolder = () => `wp-${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 4).toString(36)}`;
+  const writeJson = (folder: string, name: string, value: unknown) => writeWarpaintFile(folder, name, new TextEncoder().encode(JSON.stringify(value, null, "\t")));
+  /**
+   * Imports war paints from files: a tool's package (.zip, .vpk), its definition JSON, a proto_defs.vpd, its textures (each read once and
+   * kept). Paint definitions come in as paints of their own; textures without any are a copy of the paint on the held weapon (or the one
+   * the war paint viewer's README names), with them in place of its own. Resolves with what came in (the first that fits is put on the
+   * held weapon), or null when nothing was picked.
+   */
+  async function importWarPaints(): Promise<string | null> {
+    const picked = await open({ multiple: true, directory: false, title: "Import War Paints", filters: [{ name: "War Paint", extensions: ["zip", "vpk", "json", "vpd", "vtf", "png", "jpg", "jpeg", "tga", "txt"] }] });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (!paths.length) return null;
+    const folder = newPaintFolder();
+    const stem = paths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "").replace(/__(operation|definition|item).*$/i, "");
+    try {
+      const files = (await importWarpaintFiles(folder, paths)).map((f) => `pkg/${f}`);
+      const game = await warPaintGameFiles();
+      // (its own names first, from a tf_proto_obj_defs file it brings)
+      const names = new Map(game.names);
+      for (const f of files.filter((f) => /proto_obj_defs.*english.*\.txt$/i.test(f))) for (const [k, v] of parseLocalization(new Uint8Array(await readWarpaintFile(folder, f)))) names.set(k, v);
+      // a war paint compiled here: back as it was made, to edit (not its definitions: they are the game's with it added)
+      const infoFile = files.find((f) => /(^|\/)workbench_warpaint\.json$/i.test(f));
+      if (infoFile) {
+        const info = JSON.parse(new TextDecoder().decode(await readWarpaintFile(folder, infoFile))) as CompiledPaintInfo;
+        const all = await warPaintDefs();
+        const base = all.kits.get(info.base)?.name === info.baseName ? info.base : [...all.kits.values()].find((k) => !all.custom?.has(k.id) && k.name === info.baseName)?.id;
+        if (base === undefined) throw new Error(`it was made from ${info.baseName}, which this game does not have`);
+        const own = compiledTextures(info, infoFile, files);
+        // (a sticker of it shines by its alpha, as it did)
+        const held = selected?.held ? warPaintWeaponOf(selected.held) : null;
+        const on = held && all.kits.get(base)?.weapons[held] ? held : Object.keys(all.kits.get(base)?.weapons ?? {})[0];
+        if (on) Object.assign(own, withStickerShine(own, paintTextures(all, base, on)));
+        await writeJson(folder, "paint.json", { version: 1, name: info.name, kind: "clone", created: Date.now(), base, textures: own } satisfies CustomPaintFile);
+        await customPaintsChanged();
+        const made = [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0];
+        const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+        if (made !== undefined && weapon && all.kits.get(base)?.weapons[weapon]) equipWarPaint(made);
+        return `${info.name} is back to edit (made from ${info.baseName}, ${Object.keys(own).length} texture${Object.keys(own).length === 1 ? "" : "s"} of its own).`;
+      }
+      const read: { name: string; text?: string; bytes?: Uint8Array }[] = [];
+      for (const f of files) {
+        if (/\.json$/i.test(f)) read.push({ name: f, text: new TextDecoder().decode(await readWarpaintFile(folder, f)) });
+        else if (/\.vpd$/i.test(f)) read.push({ name: f, bytes: new Uint8Array(await readWarpaintFile(folder, f)) });
+      }
+      const { defs, names: kitNames } = readImport(read, readBlocks(game.vpd), names);
+      const textures = packageTextures(files);
+      const kits = defs.filter((d) => d.kind === "definition");
+      if (kits.length) {
+        const only = kits.length === 1 ? Object.values(kitNames)[0] : undefined;
+        await writeJson(folder, "defs.json", defs);
+        await writeJson(folder, "paint.json", { version: 1, name: only || stem, kind: "import", created: Date.now(), textures, names: kitNames } satisfies CustomPaintFile);
+        await customPaintsChanged();
+        const all = await warPaintDefs();
+        const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+        const mine = [...(all.custom ?? [])].filter(([, c]) => c.folder === folder).map(([id]) => id);
+        const message = `Imported ${mine.length} War Paint${mine.length === 1 ? "" : "s"}${Object.keys(textures).length ? ` with ${Object.keys(textures).length} texture${Object.keys(textures).length === 1 ? "" : "s"}` : ""}.`;
+        const fits = mine.find((id) => weapon && all.kits.get(id)?.weapons[weapon]);
+        if (fits !== undefined) equipWarPaint(fits);
+        return weapon && fits === undefined ? `${message} None of them is made for the held weapon.` : fits !== undefined ? `${message} ${all.kits.get(fits)?.name} is on the held weapon.` : message;
+      }
+      // textures alone: the paint chosen now, with them in place of its own (by path, else by file name)
+      const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+      if (!Object.keys(textures).length) throw new Error("no War Paint definitions or textures were found in what was picked");
+      if (!weapon) throw new Error("these files have textures but no paint definitions: hold a weapon that can be painted, with the War Paint they are made for, then import them again");
+      const all = await warPaintDefs();
+      // (the paint chosen now; else the one the war paint viewer's README says it was built from)
+      let base = selected?.held ? selected.warPaints?.get(selected.held.id)?.kit : undefined;
+      if (base === undefined) {
+        for (const f of files.filter((f) => /readme[^/]*\.txt$/i.test(f))) {
+          const named = /Built from the war paint "([^"]+)"/.exec(new TextDecoder().decode(await readWarpaintFile(folder, f)))?.[1];
+          const kit = named ? [...all.kits.values()].find((k) => !all.custom?.has(k.id) && k.name.toLowerCase() === named.toLowerCase() && k.weapons[weapon]) : undefined;
+          if (kit) { base = kit.id; break; }
+        }
+      }
+      if (base === undefined) throw new Error("these files have textures but no paint definitions: choose the War Paint they are made for first, then import them again");
+      const uses = paintTextures(all, base, weapon).map((t) => t.path);
+      const swaps: Record<string, string> = {};
+      for (const [key, file] of Object.entries(textures)) {
+        if (!key.startsWith("*")) { if (uses.includes(key)) swaps[key] = file; continue; }
+        const at = uses.find((u) => u.split("/").pop() === key.slice(1));
+        if (at) swaps[at] = file;
+      }
+      if (!Object.keys(swaps).length) throw new Error(`none of these textures is one ${all.kits.get(base)?.name ?? "the chosen paint"} paints with (by path or file name)`);
+      await writeJson(folder, "paint.json", { version: 1, name: `${all.kits.get(base)?.name ?? "War Paint"} (${stem})`, kind: "clone", created: Date.now(), base, textures: swaps } satisfies CustomPaintFile);
+      await customPaintsChanged();
+      const made = [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0];
+      if (made !== undefined) equipWarPaint(made);
+      return `Made a War Paint from ${all.kits.get(base)?.name ?? "the paint"} with ${Object.keys(swaps).length} of its textures swapped; it is on the held weapon.`;
+    } catch (err) {
+      await removeWarpaint(folder).catch(() => {});
+      throw new Error(`Could not import the War Paint: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  /** The paint kit of the war paint being edited in the compiler, shown on the held weapon as it changes (never saved with a scene). */
+  const PREVIEW_KIT = 4_100_000_000;
+  /** The weapon the preview is on, and the paint it had before. */
+  let previewOn: { e: Entity; weaponId: number; before: WarPaint | undefined } | null = null;
+  let previewToken = 0;
+  /** Gives the weapon the preview is on its paint back. */
+  function endWarPaintPreview() {
+    const on = previewOn;
+    previewOn = null;
+    if (!on) return;
+    if (on.before) (on.e.warPaints ??= new Map()).set(on.weaponId, on.before);
+    else on.e.warPaints?.delete(on.weaponId);
+    if (on.e.held?.id === on.weaponId) {
+      if (on.e.warPaintSkin) on.e.warPaintSkin = { ...on.e.warPaintSkin, key: "" };
+      void refreshWarPaint(on.e);
+    }
+  }
+  /**
+   * Shows the war paint being edited in the compiler on the selected character's held weapon, as it is now (its unsaved swaps too: a
+   * picture's path read as it is), or (null) puts back the paint the weapon had.
+   */
+  function previewWarPaint(state: Parameters<WarPaintCompilerHost["preview"]>[0]) {
+    const token = ++previewToken;
+    void (async () => {
+      const defs = await warPaintDefs();
+      const paints = await loadCustomPaints();
+      if (token !== previewToken) return;
+      const e = selected;
+      if (!state || !e?.held || !defs.kits.get(state.base)) { endWarPaintPreview(); return; }
+      if (previewOn && (previewOn.e !== e || previewOn.weaponId !== e.held.id)) endWarPaintPreview();
+      const base = defs.kits.get(state.base)!;
+      // its textures: an import's own (its package's) or what the paint it is made from paints with, then its kept ones, then the swaps
+      const baseMap = new Map(defs.textures?.get(state.base) ?? []);
+      const file = state.folder ? paints.find((p) => p.folder === state.folder)?.file : undefined;
+      const under = state.kind === "import" && file ? new Map(Object.entries(file.textures).map(([k, f]) => [k, `${state.folder}/${f}`])) : baseMap;
+      const map = new Map(under);
+      if (state.folder) for (const [k, f] of Object.entries(state.own)) map.set(k, `${state.folder}/${f}`);
+      for (const [k, f] of state.swaps) {
+        if (f) map.set(k, `picked:${f}`);
+        else if (under.has(k)) map.set(k, under.get(k)!);
+        else map.delete(k);
+      }
+      for (const t of paintTextures(defs, state.base, warPaintWeaponOf(e.held) ?? "")) {
+        if (t.role !== "sticker" || !t.spec) continue;
+        const ref = map.get(t.path);
+        if (ref && ref !== under.get(t.path)) map.set(t.spec, `${ref.replace(/#alpha$/, "")}#alpha`);
+        else if (under.has(t.spec)) map.set(t.spec, under.get(t.spec)!);
+      }
+      defs.kits.set(PREVIEW_KIT, { ...base, id: PREVIEW_KIT, name: `${base.name} (editing)` });
+      (defs.textures ??= new Map()).set(PREVIEW_KIT, map);
+      previewOn ??= { e, weaponId: e.held.id, before: e.warPaints?.get(e.held.id) };
+      const before = previewOn.before;
+      (e.warPaints ??= new Map()).set(e.held.id, { kit: PREVIEW_KIT, wear: state.wear, seed: state.seed ?? before?.seed ?? "0" });
+      if (e.warPaintSkin) e.warPaintSkin = { ...e.warPaintSkin, key: "" };
+      void refreshWarPaint(e);
+    })();
+  }
+  /** The weapons war paints are made for, one of each (its stock item: the lowest numbered), with the classes that hold it. */
+  async function paintableWeapons(): Promise<{ id: number; key: string; name: string; classes: string[] }[]> {
+    const db = await loadItemDb();
+    const one = new Map<string, ItemInfo>();
+    for (const w of db.weapons) {
+      const key = warPaintWeaponOf(w);
+      if (!key) continue;
+      const was = one.get(key);
+      if (!was || w.id < was.id) one.set(key, w);
+    }
+    return [...one].map(([key, w]) => ({ id: w.id, key, name: w.displayName, classes: CLASSES.map(([, , c]) => c).filter((c) => itemUsableBy(w, c)) })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  /** Gives the selected character a weapon to hold: as its class when it can, else as the first class that can (switching class). */
+  async function holdForPreview(id: number, gameClass?: string) {
+    const e = selected;
+    if (!e || isBuildingCls(e.cls)) return;
+    const item = (await loadItemDb()).weapons.find((w) => w.id === id);
+    if (!item) return;
+    // (as the class it was picked under; else the character's own when it can hold it, else the first that can)
+    const own = gameClassOf(e.cls);
+    const want = gameClass ?? (itemUsableBy(item, own) ? own : undefined);
+    if (want === own && itemUsableBy(item, own)) { if (e.held?.id !== id) { weapons.load(item); weaponPicked(item, true); } return; }
+    const next = CLASSES.find(([, , c]) => (want ? c === want : true) && itemUsableBy(item, c));
+    if (!next) return;
+    // (the class picked takes it out: the weapon remembered for a class is what it holds when switched to)
+    heldById.set(item.id, item);
+    (e.heldByClass ??= new Map()).set(next[2], item.id);
+    e.autoHeld = false;
+    pick(next[1]);
+  }
+  /** The view before the compiler's War paint side took it into the character's eyes, to come back to. */
+  let warPaintViewToken = 0;
+  let warPaintViewReturn: { view: ReturnType<Viewer["viewState"]>; follow: { actor: Actor; mode: FollowMode } | null } | null = null;
+  /** The War paint side looks through the selected character's eyes (on), or the view goes back to what it was (off). */
+  function warPaintView(on: boolean) {
+    const v = viewer;
+    if (!v) return;
+    if (on) {
+      const e = selected;
+      if (!e || isBuildingCls(e.cls)) return;
+      if (!warPaintViewReturn) {
+        const before = v.following;
+        warPaintViewReturn = { view: v.viewState(), follow: before ? { actor: before.actor, mode: before.mode } : null };
+      }
+      // (two frames on: the compiler's panels have taken their place and the view its size, which the first time they had not yet,
+      // leaving the view black)
+      const token = ++warPaintViewToken;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (token !== warPaintViewToken || !warPaintViewReturn || selected !== e) return;
+        window.dispatchEvent(new Event("resize"));
+        if (v.following?.actor !== e.actor || v.following.mode !== "first") v.focusActor(e.actor, "first");
+        syncFollowChip();
+      }));
+      return;
+    }
+    warPaintViewToken++;
+    const back = warPaintViewReturn;
+    warPaintViewReturn = null;
+    if (!back) return;
+    if (back.follow && entities.some((x) => x.actor === back.follow!.actor)) v.focusActor(back.follow.actor, back.follow.mode);
+    else { v.stopFollowing(); v.glideBack(back.view); }
+    syncFollowChip();
+  }
+  /** Puts a war paint on the selected character's held weapon (its wear and seed as they were). */
+  function equipWarPaint(kit: number, look?: { wear: number; seed?: string }) {
+    endWarPaintPreview();
+    const e = selected;
+    if (!e?.held) return;
+    const was = e.warPaints?.get(e.held.id);
+    (e.warPaints ??= new Map()).set(e.held.id, { kit, wear: look?.wear ?? was?.wear ?? 1, seed: look?.seed ?? was?.seed ?? "0" });
+    void refreshWarPaint(e);
+    void warPaintUi.refresh();
+  }
+  /** Keeps a war paint made from another (new when it has no folder): its name, what it is made from, and the pictures swapped in. */
+  async function saveWarPaint(draft: { folder?: string; name: string; base: number; own?: Record<string, string>; swaps: Map<string, string | null>; from?: string }): Promise<{ folder: string; kit: number | null }> {
+    const folder = draft.folder ?? newPaintFolder();
+    const before = draft.folder ? (await loadCustomPaints()).find((p) => p.folder === draft.folder)?.file : undefined;
+    // (saved as new from another: its own textures are copied into the new one's folder)
+    if (draft.from && draft.own) {
+      for (const file of new Set(Object.values(draft.own).map((f) => f.replace(/#alpha$/, "")))) {
+        await writeWarpaintFile(folder, file, new Uint8Array(await readWarpaintFile(draft.from, file)));
+      }
+    }
+    // (an import keeps its own textures; yours go over them, and reverting one brings its own back)
+    const imported = before?.kind === "import";
+    // (its own textures as the compiler has them now: moved to another paint's textures when what it is made from changed)
+    const textures = { ...(draft.own ?? (imported ? before.swaps : before?.textures) ?? {}) };
+    let n = Date.now();
+    for (const [path, file] of draft.swaps) {
+      if (file === null) { delete textures[path]; continue; }
+      // (kept as it was read: a .vtf decoded, any other picture as it is)
+      const ext = /\.vtf$/i.test(file) ? "vtf0" : file.split(".").pop()!.toLowerCase();
+      const name = `tex/${(n++).toString(36)}.${ext}`;
+      await writeWarpaintFile(folder, name, new Uint8Array(await readTextureFile(file)));
+      textures[path] = name;
+    }
+    // (a sticker of yours shines by its own alpha)
+    const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+    if (weapon) {
+      const shined = withStickerShine(textures, paintTextures(await warPaintDefs(), draft.base, weapon));
+      for (const k of Object.keys(textures)) delete textures[k];
+      Object.assign(textures, shined);
+    }
+    if (imported) await writeJson(folder, "paint.json", { ...before, name: draft.name, rename: draft.name, swaps: textures } satisfies CustomPaintFile);
+    else await writeJson(folder, "paint.json", { version: 1, name: draft.name, kind: "clone", created: before?.created ?? Date.now(), base: draft.base, textures } satisfies CustomPaintFile);
+    await customPaintsChanged();
+    return { folder, kit: [...((await warPaintDefs()).custom ?? [])].find(([, c]) => c.folder === folder)?.[0] ?? null };
+  }
+  /** A picture at a power of two in each direction (as the game's textures are), the nearest, at most 2048. */
+  function powerOfTwo(img: { width: number; height: number; rgba: Uint8Array }) {
+    const fit = (n: number) => Math.min(2048, 2 ** Math.round(Math.log2(Math.max(1, n))));
+    const w = fit(img.width), h = fit(img.height);
+    if (w === img.width && h === img.height) return img;
+    const from = new OffscreenCanvas(img.width, img.height);
+    from.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.rgba), img.width, img.height), 0, 0);
+    const to = new OffscreenCanvas(w, h);
+    const ctx = to.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, w, h);
+    return { width: w, height: h, rgba: new Uint8Array(ctx.getImageData(0, 0, w, h).data.buffer) };
+  }
+  /**
+   * Exports a War Paint made from a template (asking where to write its zip):
+   * - for the Workshop: its own textures as .tga named after it (Name_Primary.tga, Name_Sticker.tga: a .tga picked is copied as it is, any
+   *   other picture made one, with its alpha when it has one), and instructions saying which texture of the template each replaces. Valve
+   *   makes the game's files from them;
+   * - as a mod: its own textures as the game's .vtf at the template's own paths, in a folder to put in tf/custom (see warPaintPack.ts).
+   * Both carry workbench_warpaint.json, so importing the zip again gives the War Paint back to edit.
+   */
+  async function exportWarPaint(folder: string, how: "workshop" | "mod"): Promise<{ path: string; message: string } | null> {
+    const p = (await loadCustomPaints()).find((x) => x.folder === folder);
+    if (!p) throw new Error("That War Paint is gone.");
+    const all = await warPaintDefs();
+    const heldKey = selected?.held ? warPaintWeaponOf(selected.held) : null;
+    // its template: what it is made from; an import is its own (its paint kit for the held weapon, else its first)
+    const mine = [...(all.custom ?? [])].filter(([, c]) => c.folder === folder).map(([id]) => id);
+    const baseId = p.file.kind === "clone" ? p.file.base : mine.find((id) => heldKey && all.kits.get(id)?.weapons[heldKey]) ?? mine[0];
+    const base = baseId === undefined ? undefined : all.kits.get(baseId);
+    if (!base) throw new Error(p.file.kind === "clone" ? "The template it is made from is gone." : "Its War Paints could not be read.");
+    // its own textures: a made one's (with its stickers' shines), an import's (its package's, with yours over them) that its paint uses
+    let ownAll: [string, string][];
+    if (p.file.kind === "clone") ownAll = Object.entries(p.file.textures);
+    else {
+      const uses = new Set(Object.keys(base.weapons).flatMap((w) => paintTextures(all, base.id, w)).filter((t) => t.role !== "mask" && !t.path.startsWith("models/")).map((t) => t.path));
+      ownAll = Object.entries({ ...p.file.textures, ...(p.file.swaps ?? {}) }).filter(([k]) => uses.has(k));
+    }
+    const specs = new Set(Object.keys(base.weapons).flatMap((w) => paintTextures(all, base.id, w)).filter((t) => t.role === "sticker spec").map((t) => t.path));
+    const own = ownAll.filter(([k, f]) => !f.endsWith("#alpha") && (p.file.kind === "clone" || !specs.has(k)));
+    if (!own.length) throw new Error(p.file.kind === "clone" ? "Swap at least one texture first: without any it is its template." : "Its paint uses none of its own textures.");
+    const slug = slugOf(p.file.name);
+    const stem = p.file.name.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "") || "WarPaint";
+    const folderName = how === "workshop" ? stem : slug;
+    const target = await save({ title: how === "workshop" ? "Export for Workshop" : "Export as Mod", defaultPath: `${folderName}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+    if (!target) return null;
+    const files: [string, Uint8Array][] = [];
+    const info: CompiledPaintInfo = { app: "tf2-workbench", kind: "warpaint", version: 1, name: p.file.name, base: base.id, baseName: base.name, mode: how === "workshop" ? "workshop" : "replace", textures: {} };
+    if (how === "workshop") {
+      // (named by what each is to the template, on a weapon it is made for: the held one, else its first)
+      const weapon = (heldKey && base.weapons[heldKey] ? heldKey : Object.keys(base.weapons)[0]) ?? "";
+      const known = paintOwnTextures(all, base.id, weapon);
+      const labels = slotLabels(known);
+      const used = new Set<string>();
+      const lines: string[] = [];
+      info.files = {};
+      for (const [path, file] of own) {
+        let name = `${stem}_${labels.get(path) ?? path.split("/").pop()}`;
+        for (let i = 2; used.has(name.toLowerCase()); i++) name = `${stem}_${labels.get(path) ?? path.split("/").pop()}_${i}`;
+        used.add(name.toLowerCase());
+        const tga = /\.tga$/i.test(file) ? new Uint8Array(await readWarpaintFile(folder, file)) : await (async () => { const img = await readSwapRef(`${folder}/${file}`); return encodeTga(img.rgba, img.width, img.height, true); })();
+        files.push([`${folderName}/${name}.tga`, tga]);
+        info.files[path] = `${name}.tga`;
+        const role = known.find((t) => t.path === path)?.role ?? "pattern";
+        lines.push(`${name}.tga`.padEnd(40) + ` replaces  materials/${path}.vtf  (${role})`);
+      }
+      const text = [
+        `War Paint: ${p.file.name}`,
+        "",
+        `This War Paint uses ${base.name} as a base${p.file.kind === "clone" ? ` (paint kit ${base.id})` : ""}, with these textures in place of its own. Every other`,
+        "texture, and how the textures are laid out and combined, stays the base's.",
+        "",
+        "TEXTURES",
+        "--------",
+        ...lines,
+        "",
+      ].join("\r\n");
+      files.push([`${folderName}/${stem}_instructions.txt`, new TextEncoder().encode(text)]);
+      files.push([`${folderName}/workbench_warpaint.json`, new TextEncoder().encode(JSON.stringify(info, null, "\t"))]);
+      await writeZipFile(target, files);
+      return { path: target, message: `Exported ${p.file.name} for the Workshop: ${own.length} texture${own.length === 1 ? "" : "s"} as .tga, with ${stem}_instructions.txt saying what each replaces in ${base.name}.` };
+    }
+    // as a mod: the game's .vtf at the template's paths (a sticker's shine from its alpha: its spec map); not a custom coded paint's,
+    // which is not one of the game's
+    if (p.file.kind !== "clone") throw new Error("A custom coded War Paint cannot be exported as a mod: it is not one of the game's.");
+    const used: string[] = [];
+    for (const [path, file] of ownAll) {
+      const img = powerOfTwo(await readSwapRef(`${folder}/${file}`));
+      used.push(path);
+      if (!file.endsWith("#alpha")) info.textures[path] = path;
+      files.push([`${slug}/materials/${path}.vtf`, new Uint8Array(await encodeWarpaintVtf(img.width, img.height, img.rgba))]);
+    }
+    files.push([`${slug}/workbench_warpaint.json`, new TextEncoder().encode(JSON.stringify(info, null, "\t"))]);
+    files.push([`${slug}/README.txt`, new TextEncoder().encode(packReadme({ name: p.file.name, base: base.name, mode: "replace", slug, textures: used }))]);
+    await writeZipFile(target, files);
+    return { path: target, message: `Exported ${p.file.name} as a mod: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` };
+  }
+  /** The compiler's War paint side (warPaintCompilerUi.ts): your own war paints. (A function: the compiler is made before this part.) */
+  function warPaintCompilerHost(): WarPaintCompilerHost { return {
+    weapon: () => {
+      const held = selected?.held;
+      const key = held ? warPaintWeaponOf(held) : null;
+      return held && key ? { key, name: held.displayName } : null;
+    },
+    list: async () => {
+      const [paints, all] = await Promise.all([loadCustomPaints(), warPaintDefs()]);
+      const weapon = selected?.held ? warPaintWeaponOf(selected.held) : null;
+      return paints.map((p) => {
+        const kits = [...(all.custom ?? [])].filter(([, c]) => c.folder === p.folder).map(([id]) => id);
+        return {
+          folder: p.folder, kit: kits.find((id) => weapon && all.kits.get(id)?.weapons[weapon]) ?? kits[0] ?? null, name: p.file.name, kind: p.file.kind,
+          base: p.file.base, baseName: p.file.base === undefined ? undefined : all.kits.get(p.file.base)?.name,
+          // (an import's own textures are its package's: what you swapped is yours)
+          textures: Object.fromEntries(Object.entries(p.file.kind === "import" ? p.file.swaps ?? {} : p.file.textures).filter(([, f]) => !f.endsWith("#alpha"))),
+          fits: !!weapon && kits.some((id) => all.kits.get(id)?.weapons[weapon]), count: kits.length,
+        };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    bases: async (weapon) => {
+      const all = await warPaintDefs();
+      // (the game's war paints, not its decorated weapons; and the imported ones)
+      const { paintkitGrades: grades, paintkitCollections: collections } = await loadItemDb();
+      return [...all.kits.values()].filter((k) => k.weapons[weapon] && k.id !== PREVIEW_KIT && all.custom?.get(k.id)?.kind !== "clone" && (k.tool || all.custom?.has(k.id))).map((k) => {
+        const imported = all.custom?.has(k.id) ?? false;
+        return { id: k.id, name: k.name, imported, grade: imported ? null : gradeOf(grades, k.id, weapon), collection: imported ? null : collectionOf(collections, k.id, weapon) };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    textures: async (kit, weapon) => paintOwnTextures(await warPaintDefs(), kit, weapon),
+    carry: carrySwaps,
+    importFiles: importWarPaints,
+    save: saveWarPaint,
+    remove: async (folder) => {
+      const p = (await loadCustomPaints()).find((x) => x.folder === folder);
+      if (!p) return false;
+      if (!(await askConfirm({ title: "Delete War Paint", message: `Delete ${p.file.name}? Weapons wearing it go back to their own look.`, ok: "Delete", danger: true }))) return false;
+      await removeWarpaint(folder);
+      await customPaintsChanged();
+      void warPaintUi.refresh();
+      return true;
+    },
+    equip: (kit, look) => { equipWarPaint(kit, look); compiler.weaponChanged(); },
+    equipped: () => {
+      const e = selected;
+      const p = e?.held ? e.warPaints?.get(e.held.id) : undefined;
+      return p && p.kit !== PREVIEW_KIT ? p.kit : null;
+    },
+    unequip: () => {
+      const e = selected;
+      if (!e?.held) return;
+      endWarPaintPreview();
+      e.warPaints?.delete(e.held.id);
+      void refreshWarPaint(e);
+      void warPaintUi.refresh();
+      compiler.weaponChanged();
+    },
+    pickImage: async () => {
+      const f = await open({ multiple: false, directory: false, title: "A texture", filters: [{ name: "Image", extensions: REPLACEMENT_EXTENSIONS }] });
+      return typeof f === "string" ? f : null;
+    },
+    exportPaint: exportWarPaint,
+    reveal: (path) => void revealFile(path),
+    preview: previewWarPaint,
+    inspect: (on) => void viewmodelPlay(on ? "inspectHold" : "inspectEnd"),
+    weapons: paintableWeapons,
+    classIcon: (c) => { const mdl = CLASSES.find(([, , g]) => g === c)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
+    previewOn: holdForPreview,
+    view: warPaintView,
+    kitWeapons: async (kit) => Object.keys((await warPaintDefs()).kits.get(kit)?.weapons ?? {}),
+    team: () => (selected ? selected.team : null),
+    setTeam: async (team) => { if (selected) await setTeam(selected, team); },
+    thumbnail: async (src) => {
+      let img: { width: number; height: number; rgba: Uint8Array } | null = null;
+      const own = async (folder: string, file: string) => decodeReplacement(await readWarpaintFile(folder, file, /\.vtf$/i.test(file)), file);
+      if ("picked" in src) img = await decodeReplacement(await readTextureFile(src.picked), src.picked);
+      else if ("folder" in src) img = await own(src.folder, src.file);
+      else {
+        // (a paint of your own paints with its own texture there: that one; else the game's)
+        const mine = (await warPaintDefs()).textures?.get(src.kit);
+        const ref = mine?.get(src.path) ?? mine?.get(`*${src.path.split("/").pop()}`);
+        img = ref ? await own(ref.slice(0, ref.indexOf("/")), ref.slice(ref.indexOf("/") + 1)) : parseTextureFrames(await loadTextureFrames(src.path, 1))[0] ?? null;
+      }
+      if (!img || !img.width || !img.height) return null;
+      // (small: 128 across its longer side, for a 64 pixel box on any screen)
+      const scale = Math.min(1, 128 / Math.max(img.width, img.height));
+      const from = new OffscreenCanvas(img.width, img.height);
+      // (its colour alone: a war paint texture's alpha is data for the compositor, a mask or a shine, not see-through)
+      const pixels = new Uint8ClampedArray(img.rgba.subarray(0, img.width * img.height * 4));
+      for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+      from.getContext("2d")!.putImageData(new ImageData(pixels, img.width, img.height), 0, 0);
+      const to = new OffscreenCanvas(Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale)));
+      const ctx = to.getContext("2d")!;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(from, 0, 0, to.width, to.height);
+      return URL.createObjectURL(await to.convertToBlob({ type: "image/png" }));
+    },
+  }; }
   /** What the held weapon's skin is made from now (null: none to show). */
   function warPaintKey(e: Entity): string | null {
     const weapon = e.held ? warPaintWeaponOf(e.held) : null;
@@ -1720,7 +2265,8 @@ export function createViewTab(els: Els) {
     current: () => ({ weapon: selected?.held ? warPaintWeaponOf(selected.held) : null, paint: (selected?.held && selected.warPaints?.get(selected.held.id)) || null }),
     kits: async (weapon) => {
       const { paintkitGrades: grades, paintkitCollections: collections } = await loadItemDb();
-      return [...(await warPaintDefs()).kits.values()].filter((k) => k.weapons[weapon]).map((k) => ({ id: k.id, name: k.name, grade: gradeOf(grades, k.id, weapon), collection: collectionOf(collections, k.id, weapon) })).sort((a, b) => a.name.localeCompare(b.name));
+      const defs = await warPaintDefs();
+      return [...defs.kits.values()].filter((k) => k.weapons[weapon] && k.id !== PREVIEW_KIT).map((k) => ({ id: k.id, name: k.name, grade: defs.custom?.has(k.id) ? null : gradeOf(grades, k.id, weapon), collection: defs.custom?.has(k.id) ? null : collectionOf(collections, k.id, weapon), custom: defs.custom?.get(k.id)?.kind })).sort((a, b) => a.name.localeCompare(b.name));
     },
     set: (paint) => {
       const e = selected;
@@ -1730,6 +2276,7 @@ export function createViewTab(els: Els) {
       if (paint) e.warPaints.set(e.held.id, paint);
       else e.warPaints.delete(e.held.id);
       void refreshWarPaint(e);
+      compiler.weaponChanged();
     },
   };
   const warPaintUi = createWarPaintUi(document.getElementById("warPaint") ?? document.createElement("div"), warPaintHooks);
@@ -2146,7 +2693,7 @@ export function createViewTab(els: Els) {
 
   /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
   const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "throw" | "grab") {
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
     // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
@@ -2165,14 +2712,17 @@ export function createViewTab(els: Els) {
     };
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
-    const q = action === "idle" ? null : play(action === "inspect" ? seqs.inspectStart : seqs[action], false);
+    // (inspectHold: brought up to look at, and held there, its inspect idle looping, until something else is played)
+    const inspecting = action === "inspect" || action === "inspectHold";
+    const q = action === "idle" ? null : play(inspecting ? seqs.inspectStart : seqs[action as keyof ViewmodelInfo["sequences"]], false);
     // (after a throw the ball is gone: the bat's own idle)
     if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
     void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
-    const next = action === "inspect" ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
+    const next = inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
+      if (action === "inspectHold" && next) { play(next, true); return; }
       if (action === "inspect" && next) { play(next, true); vm.timer = window.setTimeout(() => void viewmodelPlay("inspectEnd"), 2500); }
       else play(next ?? seqs.idle, next === seqs.idle);
     }, (Math.max(1, q.frames - 1) / Math.max(1, q.fps)) * 1000);
@@ -2267,6 +2817,8 @@ export function createViewTab(els: Els) {
     const names = taunt ? [taunt] : settings().autoWeaponAnimation ? weaponIdleSequences(weapon, cls) : null;
     anim.applyHeld(e.actor, e.anim, names, { r_arm: 0, r_hand_grip: 0, ...weapon.poseParams });
   }
+  /** What picking a weapon in the Weapons panel does (the held one changed by hand): also what the compiler's "Preview on" does. */
+  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => void = () => {};
   const weapons = createWeaponsUi(els.weapons, {
     gameClass: () => gameClassOf(selected?.cls ?? ""),
     inspect: (weapon) => void inspectItem(weapon, true),
@@ -2300,7 +2852,7 @@ export function createViewTab(els: Els) {
       e.wornWeapons = weapons.getWorn();
       void applyLoadout(e, e.applied);
     },
-    changed: (weapon, picked) => {
+    changed: (weaponPicked = (weapon, picked) => {
       const e = selected;
       if (!picked || !e) return; // class switches reapply the loadout through the cosmetics browser
       e.autoHeld = false; // a weapon picked (or put away) by hand: the stock stand-in of a sequence is over
@@ -2313,6 +2865,7 @@ export function createViewTab(els: Els) {
       if (e.held?.id !== weaponPopFor) closeWeaponPop();
       const loaded = applyLoadout(e, e.applied);
       void warPaintUi.refresh();
+      compiler.weaponChanged();
       // in pose mode (or on a held pose) the weapon changes in the hands without touching the pose: no idle sequence is switched to; nor
       // in a promo shot being edited, whose pose (a selection screen's, a competitive one) is part of the shot (a taunt still plays)
       // nor on one of the program's own poses (the TF2 website pose, a main menu pose: special poses, numbered below the bind pose's -1),
@@ -2326,7 +2879,7 @@ export function createViewTab(els: Els) {
         // the taunt was put away (not swapped for a weapon, which plays its own idle): the animation from before it comes back
         if (wasTaunt && !weapon && before) void loaded.then(() => restoreAnimation(e, before));
       }
-    },
+    }),
   });
   /** The characters a cosmetic pick goes to: the selected ones (never a building: it wears nothing). */
   const cosmeticTargets = () => {
@@ -4559,6 +5112,7 @@ export function createViewTab(els: Els) {
     renderJiggles();
     bodyPicker?.sync();
     void warPaintUi.refresh();
+    compiler.weaponChanged();
     itemsUi.load(e.items);
     weapons.loadWorn(e.wornWeapons);
     weapons.load(e.held);
@@ -6452,6 +7006,8 @@ export function createViewTab(els: Els) {
     // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
     v.cameras.stopEditing();
     v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
+    // (the map's hazards think anew, and the teams come back on their first spawn points)
+    worldMap?.resetHurts();lastSpawn.clear();cancelRespawn();
     // (everyone's health, known before the first hit)
     v.maxHealthOf = maxHealthOfActor;
     await Promise.all(entities.map((x) => learnMaxHealth(x)));
@@ -6562,7 +7118,7 @@ export function createViewTab(els: Els) {
     };
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{
-      if(actor===e.actor) return;
+      if(actor===e.actor) { scheduleRespawn(e); return; }
       const other=entities.find(x=>x.actor===actor);
       if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
       const at=actor.offset.clone();
@@ -6884,6 +7440,69 @@ export function createViewTab(els: Els) {
     v.setPlayHints(out);
   }
 
+  // --- the map's hazards and spawn points for the player ---------------------------------------------------------------------
+
+  /** The spawn point each team came back on last (g_pLastSpawnPoints): the next player of the team tries the ones after it first. */
+  const lastSpawn = new Map<number, number>();
+  let respawnTimer = 0;
+  function cancelRespawn() { clearInterval(respawnTimer); respawnTimer = 0; }
+  /**
+   * The player is dead: on a map with spawn points it comes back on one of its team's once the game would let it (GetMinTimeWhenPlayer
+   * MaySpawn), the time left shown as the game's HUD says it ("Respawn in: 10 seconds").
+   */
+  function scheduleRespawn(e: Entity) {
+    cancelRespawn();
+    if (!worldMap?.spawns.length) return;
+    const actor = e.actor, due = performance.now() + respawnDelay(settings().playRespawnWaves) * 1000;
+    let said = -1;
+    const tick = () => {
+      if (!play?.active || playActor !== actor || !viewer?.isDamaged(actor)) { cancelRespawn(); return; }
+      const left = Math.ceil((due - performance.now()) / 1000);
+      if (left > 0) { if (left !== said) { said = left; playNotice(`Respawn in: ${left} second${left === 1 ? "" : "s"}`); } return; }
+      cancelRespawn();
+      respawn(e);
+    };
+    respawnTimer = window.setInterval(tick, 100);
+    tick();
+  }
+  /** Puts the dead player back on its team's next free spawn point (CTFPlayer::EntSelectSpawnPoint), alive and whole. */
+  function respawn(e: Entity) {
+    const v = viewer, map = worldMap, p = play;
+    if (!v || !map || !p?.active || playActor !== e.actor) return;
+    const team = e.team === 1 ? 3 : 2;
+    const others = entities.filter((x) => x !== e && !v.isDamaged(x.actor)).map((x) => x.actor.offset);
+    let n = pickSpawn(map.spawns, team, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
+    // (none the game would use: one of its team's all the same, else any; the game would put it at the world's origin)
+    n ??= map.spawns.findIndex((s) => s.team === team);
+    if (n < 0) n = 0;
+    lastSpawn.set(team, n);
+    const at = map.spawnPlacement(n);
+    if (!at) return;
+    v.reviveActor(e.actor);
+    v.placeActorAt(e.actor, at.position.x, at.position.y, at.position.z);
+    p.respawnAt(at.position.x, at.position.y, at.position.z, at.yaw);
+    map.resetHurts();
+    const el = document.getElementById("playNotice");
+    if (el) el.hidden = true;
+    syncHud();
+  }
+  /**
+   * Each frame on a map in Play mode: the trigger_hurts the living player is in hurt it (CTriggerHurt: half their damage a second, every
+   * half second from the touch; through an ÜberCharge), and kill it when its health runs out.
+   */
+  function playHazards(map: MapScene, now: number) {
+    const v = viewer, e = entities.find((x) => x.actor === playActor);
+    if (!v || !e || !play?.active || !map.hasHurts || !v.damageEnabled || v.isDamaged(e.actor)) return;
+    const live = play.liveState();
+    const feet = live ? new THREE.Vector3(live.feet.x, live.feet.y, live.feet.z) : e.actor.offset.clone();
+    for (const hit of map.hurtPlayer(now / 1000, feet, live?.ducked ?? false, e.team === 1 ? 3 : 2)) {
+      // (the body goes on as the player was moving: falling down the pit)
+      const velocity = live ? new THREE.Vector3(live.velocity.x, live.velocity.y, live.velocity.z).applyMatrix4(VIEW_TO_SOURCE) : undefined;
+      const killed = v.hurtActor(e.actor, hit.damage, { kind: "generic", direction: hit.direction, force: new THREE.Vector3(), floor: e.actor.offset.y, blood: false, throughUber: true, velocity });
+      if (killed) { void deathSoundsOf(gameClassOf(e.cls)).then((d) => { if (d && play?.active) void playSoundEntry(d.generic); }); break; }
+    }
+  }
+
   /** Leaves play mode: the character stays where it stands and keeps its pose (held, like after leaving pose mode). */
   /** The view before Play mode, to come back to when it ends. */
   let playReturn: { view: ReturnType<Viewer["viewState"]>; follow: { actor: Actor; mode: FollowMode } | null } | null = null;
@@ -6891,6 +7510,7 @@ export function createViewTab(els: Els) {
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   function stopPlay(keepView = false) {
+    cancelRespawn();
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
@@ -10606,7 +11226,11 @@ export function createViewTab(els: Els) {
         held: e.held?.id ?? null,
         ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
-        ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].map(([id, p]) => [id, { ...p }])) } : {}),
+        // (a weapon showing the compiler's preview is kept with the paint it had)
+        ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].flatMap(([id, p]) => {
+          const kept = p.kit === PREVIEW_KIT ? (previewOn?.e === e && previewOn.weaponId === id ? previewOn.before : undefined) : p;
+          return kept ? [[id, { ...kept }]] : [];
+        })) } : {}),
         ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
@@ -11932,6 +12556,8 @@ export function createViewTab(els: Els) {
       // the doors: open while a character is in a trigger that opens them
       map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.map((e) => e.actor.offset));
       doorsAt = t;
+      // the pits and saws: the player in one is hurt, and killed
+      playHazards(map, t);
       if (t - measured > 100 && map.exposure) {
         const lum = v.measureLuminance();
         if (lum && map.adaptExposure(lum, measured ? (t - measured) / 1000 : 0.1)) v.setSkyExposure(map.skyExposure);
@@ -12130,6 +12756,13 @@ export function createViewTab(els: Els) {
     if (worldMap) {
       if (children[0]) children[0] = { ...children[0], separator: true };
       children.unshift({ label: `Remove ${mapLabel(worldMap.name)}`, run: () => removeWorldMap() });
+      // (read again from its file, its settings kept: a map compiled again since, or one whose content changed)
+      const name = worldMap.name;
+      children.unshift({ label: `Reload ${mapLabel(name)}`, run: () => {
+        const moved = worldMap?.name === name ? [...worldMap.hiddenPropList] : [];
+        removeWorldMap();
+        void loadWorldMap(name, moved);
+      } });
     }
     return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
   }

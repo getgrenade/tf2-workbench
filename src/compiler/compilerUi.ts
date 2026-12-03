@@ -1,3 +1,4 @@
+import { createWarPaintCompilerUi, type WarPaintCompilerHost } from "./warPaintCompilerUi";
 import { icon } from "../icons";
 import type { MaterialData, ModelData } from "../viewer/payload";
 import { BODYGROUPS, CLASS_EQUIP_REGIONS, EQUIP_REGIONS, PREFABS, TRIANGLE_BUDGET, CompilerSession, blankMaterial, type CompilerMaterial, type SessionIo } from "./session";
@@ -73,6 +74,8 @@ export interface CompilerHost {
   setPropPreview?(preview: { data: ModelData; materials: Map<string, MaterialData> } | null): void;
   /** Builds the prop into its folder. */
   buildProp?(request: PropBuildRequest): Promise<{ ok: boolean; message: string; path?: string }>;
+  /** The War paint side: your own war paints (see warPaintCompilerUi.ts). */
+  warPaint?: WarPaintCompilerHost;
   /** The text of a prop session file: the one at the path, or one chosen in the open dialog (null when none is). */
   openPropSession?(path?: string): Promise<string | null>;
   /** Builds the item on the native side and returns what to tell the artist (and the archive's path, to show it). */
@@ -136,33 +139,43 @@ export function createCompilerUi(host: CompilerHost) {
   const flyout = host.flyout;
 
   // the compiler builds cosmetics, and (in the desktop program) props: one switch at the top says which
-  type Mode = "cosmetic" | "prop";
+  type Mode = "cosmetic" | "prop" | "warpaint";
   let mode: Mode = "cosmetic";
   const propsAvailable = !!host.pickFolder && !!host.setPropPreview && !!host.buildProp && !!host.openPropSession;
-  try { if (propsAvailable && localStorage.getItem("tf2workbench.compilerMode") === "prop") mode = "prop"; } catch { /* the cosmetic side */ }
+  const warPaintUi = host.warPaint ? createWarPaintCompilerUi(host.warPaint) : null;
+  try {
+    const saved = localStorage.getItem("tf2workbench.compilerMode");
+    if (propsAvailable && saved === "prop") mode = "prop";
+    if (warPaintUi && saved === "warpaint") mode = "warpaint";
+  } catch { /* the cosmetic side */ }
   const propUi = propsAvailable
     ? createPropCompilerUi({ io: host.io, pick: (kind, current) => host.pick(kind, current), pickFolder: (current) => host.pickFolder!(current), setPreview: (p) => host.setPropPreview!(p), build: (request) => host.buildProp!(request), openSession: (path) => host.openPropSession!(path), reveal: host.reveal ? (path) => host.reveal!(path) : undefined })
     : null;
   /** The switch between the two sides, as the first thing of the panel. */
   function modeSwitch(): HTMLElement | null {
-    if (!propsAvailable) return null;
+    if (!propsAvailable && !warPaintUi) return null;
     const make = (value: Mode, text: string, title: string) => h("button", { textContent: text, title, className: mode === value ? "on" : "", onclick: () => setMode(value) });
-    return h("div", { className: "cmpTabs cmpMode", role: "tablist" }, make("cosmetic", "Cosmetic", "An item for a character: hats, glasses, shirts"), make("prop", "Prop", "A model for a map: a crate, a barrel, a lamp"));
+    return h("div", { className: "cmpTabs cmpMode", role: "tablist" },
+      make("cosmetic", "Cosmetic", "An item for a character: hats, glasses, shirts"),
+      propsAvailable ? make("prop", "Prop", "A model for a map: a crate, a barrel, a lamp") : null,
+      warPaintUi ? make("warpaint", "War Paint", "War Paints of your own: imported from other tools, or made from one of the game's with your own textures") : null);
   }
   function setMode(next: Mode) {
     if (next === mode) return;
     mode = next;
     try { localStorage.setItem("tf2workbench.compilerMode", mode); } catch { /* not remembered */ }
     window.clearTimeout(timer);
-    if (mode === "prop") {
-      // the item comes off the character, and the prop into the scene
+    if (mode !== "prop") propUi?.hide();
+    if (mode !== "warpaint") warPaintUi?.hide();
+    if (mode === "prop" || mode === "warpaint") {
+      // the item comes off the character (and the prop comes into the scene)
       host.setPreview(null);
       host.setBoneHelper(null);
       host.setBoneGizmo(null);
       render();
-      void propUi?.show();
+      if (mode === "prop") void propUi?.show();
+      else void warPaintUi?.show();
     } else {
-      propUi?.hide();
       render();
       schedule();
     }
@@ -641,6 +654,13 @@ export function createCompilerUi(host: CompilerHost) {
   /** Rebuilds the pane. `restructure` is false for changes (a number typed) that must not move the field the artist is in. */
   function render() {
     if (mode === "prop" && propUi) { renderProp(); return; }
+    if (mode === "warpaint" && warPaintUi) {
+      flyout.style.display = "none";
+      flyout.replaceChildren();
+      root.replaceChildren(...[modeSwitch(), warPaintUi.element].filter((c): c is HTMLElement => !!c));
+      warPaintUi.render();
+      return;
+    }
     flyout.style.display = "";
     const d = session.data;
     const sel = host.selection();
@@ -874,13 +894,13 @@ Choose another .tga` : "Choose the backpack icon (.tga)" });
 
   /** Rebuilds the preview shortly after the last change (typing a number should not rebuild the mesh on each key). */
   function schedule() {
-    if (!active || mode === "prop") return;
+    if (!active || mode !== "cosmetic") return;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void updatePreview(), 120);
   }
 
   async function updatePreview() {
-    if (!active || mode === "prop") return;
+    if (!active || mode !== "cosmetic") return;
     const sel = host.selection();
     if (!sel?.model) { host.setPreview(null); return; }
     try {
@@ -926,7 +946,7 @@ Choose another .tga` : "Choose the backpack icon (.tga)" });
   }
 
   async function checkFiles() {
-    if (!active || mode === "prop") return;
+    if (!active || mode !== "cosmetic") return;
     try { if (await session.refresh()) { changed(false); } } catch (error) { console.error(error); }
   }
 
@@ -937,6 +957,7 @@ Choose another .tga` : "Choose the backpack icon (.tga)" });
       active = true;
       render();
       if (mode === "prop") { void propUi?.show(); return; }
+      if (mode === "warpaint") { void warPaintUi?.show(); return; }
       if (!loaded) { loaded = true; await session.loadAll(); render(); }
       await updatePreview();
       window.clearInterval(poll);
@@ -946,12 +967,15 @@ Choose another .tga` : "Choose the backpack icon (.tga)" });
     hide() {
       active = false;
       propUi?.hide();
+      warPaintUi?.hide();
       window.clearTimeout(timer);
       window.clearInterval(poll);
       // the item stays on the character: the viewer lists it as a temporary item
     },
     /** The selected character (or its class, or its team) changed. */
-    selectionChanged() { if (!active) return; if (mode === "prop") propUi?.refresh(); else { render(); schedule(); } },
+    selectionChanged() { if (!active) return; if (mode === "prop") propUi?.refresh(); else if (mode === "warpaint") warPaintUi?.refresh(); else { render(); schedule(); } },
+    /** The selected character's held weapon changed (what the War paint side makes paints for). */
+    weaponChanged() { if (active && mode === "warpaint") warPaintUi?.refresh(); },
     /** Brings the preview up to date now (the item is on the selected character when this returns). */
     async updatePreviewNow() { window.clearTimeout(timer); await updatePreview(); },
     render,
