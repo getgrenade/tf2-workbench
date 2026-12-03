@@ -1,0 +1,141 @@
+/**
+ * The Content sources window: everything the program reads besides Team Fortress 2's own files (tf/custom's addons, Source Filmmaker's
+ * workshop items, Garry's Mod's addons and downloads, the other Source games installed, the folders you added), each with the folder it
+ * reads, how many files and models it brings, a switch to turn it off (kept for the next start) and, for a folder you added, a way to take
+ * it away; and the cache of unpacked older Garry's Mod downloads, its size and a button to empty it.
+ */
+import { open } from "@tauri-apps/plugin-dialog";
+import { addCustomContent, clearContentCache, contentCacheInfo, listContentSources, removeCustomContent, revealFile, setContentEnabled, type ContentSource } from "./api";
+
+const kindOf = (s: ContentSource) => (s.game ? "Source game" : s.name.startsWith("Garry's Mod") ? "Garry's Mod" : s.name.startsWith("Source Filmmaker") ? "Source Filmmaker" : s.auto ? "Found by itself" : "Added by you");
+const sizeText = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(0)} MB` : `${Math.round(bytes / 1024)} KB`);
+
+/** Opens the window; `changed` is called after something was switched, added or taken away (the lists of models are read again). */
+export function openContentSources(changed: () => void) {
+  document.querySelector(".contentSourcesOverlay")?.remove();
+  const overlay = document.createElement("div");
+  overlay.className = "contentSourcesOverlay";
+  overlay.innerHTML = `<div class="contentSources" role="dialog" aria-label="Content sources">
+  <div class="csHead"><b>Content sources</b><span class="dim">What the program reads besides Team Fortress 2's own files</span><button class="csClose" title="Close">✕</button></div>
+  <div class="csBar"><input class="text csSearch" placeholder="Filter…" spellcheck="false" /><button class="csAdd" title="Add a folder of loose files with models and materials in it">+ Folder</button></div>
+  <div class="csList"></div>
+  <div class="csCache"></div>
+</div>`;
+  document.body.append(overlay);
+  const close = () => { overlay.remove(); window.removeEventListener("keydown", onKey, true); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  window.addEventListener("keydown", onKey, true);
+  overlay.onclick = (e) => { if (e.target === overlay) close(); };
+  overlay.querySelector<HTMLButtonElement>(".csClose")!.onclick = close;
+  const list = overlay.querySelector<HTMLElement>(".csList")!;
+  const cache = overlay.querySelector<HTMLElement>(".csCache")!;
+  const search = overlay.querySelector<HTMLInputElement>(".csSearch")!;
+  let sources: ContentSource[] = [];
+
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = sources.filter((s) => !q || s.name.toLowerCase().includes(q) || s.root.toLowerCase().includes(q));
+    list.replaceChildren();
+    const groups = new Map<string, ContentSource[]>();
+    for (const s of shown) groups.set(kindOf(s), [...(groups.get(kindOf(s)) ?? []), s]);
+    for (const [kind, items] of groups) {
+      const head = document.createElement("div");
+      head.className = "csGroup";
+      head.textContent = `${kind} (${items.length})`;
+      list.append(head);
+      for (const s of items.sort((a, b) => a.name.localeCompare(b.name))) {
+        const row = document.createElement("div");
+        row.className = `csRow${s.enabled ? "" : " off"}`;
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.checked = s.enabled;
+        toggle.title = s.enabled ? "Read it (untick to stop reading it, now and at the next start)" : "Switched off: tick to read it again";
+        toggle.onchange = async () => {
+          toggle.disabled = true;
+          try { await setContentEnabled(s.root, toggle.checked); await reload(); changed(); }
+          catch (err) { toggle.checked = !toggle.checked; window.alert(String(err)); }
+          finally { toggle.disabled = false; }
+        };
+        const text = document.createElement("div");
+        text.className = "csText";
+        const name = document.createElement("div");
+        name.className = "csName";
+        name.textContent = s.name;
+        const path = document.createElement("div");
+        path.className = "csPath dim";
+        path.textContent = s.root;
+        path.title = s.root;
+        text.append(name, path);
+        const count = document.createElement("span");
+        count.className = "csCount dim";
+        count.textContent = s.enabled ? `${s.models} model${s.models === 1 ? "" : "s"} · ${s.files} file${s.files === 1 ? "" : "s"}` : "off";
+        const reveal = document.createElement("button");
+        reveal.textContent = "Open";
+        reveal.title = "Show the folder (or file) in the file explorer";
+        reveal.onclick = () => void revealFile(s.root).catch((err) => window.alert(String(err)));
+        row.append(toggle, text, count, reveal);
+        if (!s.auto) {
+          const remove = document.createElement("button");
+          remove.textContent = "Remove";
+          remove.title = "Take this folder away from the list (the files stay where they are)";
+          remove.onclick = async () => {
+            if (!window.confirm(`Take ${s.name} away?\n(The files stay where they are.)`)) return;
+            await removeCustomContent(s.root).catch((err) => window.alert(String(err)));
+            await reload();
+            changed();
+          };
+          row.append(remove);
+        }
+        list.append(row);
+      }
+    }
+    if (!shown.length) list.textContent = sources.length ? "Nothing matches." : "Nothing besides the game's own files.";
+  };
+
+  const drawCache = async () => {
+    cache.replaceChildren();
+    const info = await contentCacheInfo().catch(() => null);
+    if (!info) return;
+    const label = document.createElement("div");
+    label.className = "csCacheText";
+    label.innerHTML = `<b>Garry's Mod cache</b> <span class="dim">— older workshop downloads unpacked to be read: ${info.files} file${info.files === 1 ? "" : "s"}, ${sizeText(info.bytes)}</span>`;
+    const path = document.createElement("div");
+    path.className = "csPath dim";
+    path.textContent = info.path;
+    const open1 = document.createElement("button");
+    open1.textContent = "Open";
+    open1.onclick = () => void revealFile(info.path).catch((err) => window.alert(String(err)));
+    const clear = document.createElement("button");
+    clear.textContent = "Clear";
+    clear.title = "Delete the unpacked copies (the ones still needed are unpacked again when the content is next read)";
+    clear.disabled = info.files === 0;
+    clear.onclick = async () => {
+      if (!window.confirm(`Delete ${sizeText(info.bytes)} of unpacked Garry's Mod downloads?\n(Your downloads themselves stay; what is still needed is unpacked again.)`)) return;
+      clear.disabled = true;
+      await clearContentCache().catch((err) => window.alert(String(err)));
+      await drawCache();
+    };
+    const text = document.createElement("div");
+    text.className = "csText";
+    text.append(label, path);
+    cache.append(text, open1, clear);
+  };
+
+  const reload = async () => {
+    list.textContent = "Reading…";
+    sources = await listContentSources().catch((err) => { list.textContent = String(err); return []; });
+    draw();
+  };
+  search.oninput = draw;
+  overlay.querySelector<HTMLButtonElement>(".csAdd")!.onclick = async () => {
+    const picked = await open({ multiple: false, directory: true });
+    if (typeof picked !== "string") return;
+    const added = await addCustomContent(picked).catch((err) => { window.alert(String(err)); return []; });
+    if (!added.length) window.alert("Nothing new to read there (no models, or it is read already).");
+    await reload();
+    changed();
+  };
+  void reload();
+  void drawCache();
+  search.focus();
+}

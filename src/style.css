@@ -1960,3 +1960,20 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 #canvasWrap.fpClean #viewHeader, #canvasWrap.fpClean #viewTools, #canvasWrap.fpClean #viewHud, #canvasWrap.fpClean #viewFollow, #canvasWrap.fpClean #navTools { display: none !important; }
 /* the keys of Play mode without a button of their own, in the action bar's guide */
 #viewActions .playKey { display: flex; align-items: center; gap: var(--ui-3); height: var(--ui-h); padding: 0 var(--ui-3) 0 var(--ui-2); border-radius: var(--ui-radius-l); background: var(--ui-float); border: 1px solid transparent; color: var(--ui-text-dim, var(--dim)); backdrop-filter: blur(4px); font-size: var(--ui-fs-small); white-space: nowrap; }
+
+/* the Content sources window (contentSources.ts) */
+.contentSourcesOverlay { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; }
+.contentSources { width: min(820px, 92vw); max-height: 84vh; display: flex; flex-direction: column; gap: var(--ui-2, 6px); padding: 12px; background: var(--ui-panel, var(--bg)); color: var(--ui-text, var(--fg)); border: 1px solid var(--line); border-radius: var(--ui-radius-xl, 6px); box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+.contentSources .csHead { display: flex; align-items: baseline; gap: 10px; }
+.contentSources .csHead .csClose { margin-left: auto; }
+.contentSources .csBar { display: flex; gap: 6px; }
+.contentSources .csSearch { flex: 1; }
+.contentSources .csList { overflow: auto; flex: 1; min-height: 120px; display: flex; flex-direction: column; gap: 2px; }
+.contentSources .csGroup { margin-top: 8px; font-weight: 600; color: var(--ui-text-dim, var(--dim)); font-size: var(--ui-fs-small, 12px); text-transform: uppercase; letter-spacing: .04em; }
+.contentSources .csRow, .contentSources .csCache { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: var(--ui-radius, 3px); }
+.contentSources .csRow:hover { background: var(--ui-hover, rgba(255, 255, 255, .05)); }
+.contentSources .csRow.off .csName { opacity: .55; text-decoration: line-through; }
+.contentSources .csText { flex: 1; min-width: 0; }
+.contentSources .csPath { font-size: var(--ui-fs-small, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contentSources .csCount { white-space: nowrap; font-size: var(--ui-fs-small, 11px); }
+.contentSources .csCache { border-top: 1px solid var(--line); padding-top: 8px; }

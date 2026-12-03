@@ -292,6 +292,7 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     // and the other Source games installed (Team Fortress 2 Classified, Left 4 Dead 2, Garry's Mod's own content, source mods)
     mount_source_games(&vpk, &PathBuf::from(&tf_dir));
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
+    apply_disabled_content(&app, &vpk);
     state.set_vpk(vpk);
     Ok(IndexDto {
         tf_dir,
@@ -382,6 +383,18 @@ fn plain_path(p: &std::path::Path) -> PathBuf {
     PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_string())
 }
 
+/// The content sources the user switched off in the Content sources window (found by themselves or not): not mounted while listed.
+fn disabled_content_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    config_dir(app).ok().map(|d| d.join("disabled_content.json"))
+}
+fn disabled_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    disabled_content_file(app).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default().into_iter().map(PathBuf::from).collect()
+}
+/// Takes the switched-off sources away again (after the content is mounted: at the start, and when it is read again).
+fn apply_disabled_content(app: &tauri::AppHandle, vpk: &source_formats::VpkSet) {
+    for root in disabled_content(app) { vpk.forget_custom(&root); }
+}
+
 fn saved_custom_content(app: &tauri::AppHandle) -> Vec<PathBuf> {
     custom_content_file(app).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default().into_iter().map(PathBuf::from).collect()
 }
@@ -458,6 +471,7 @@ fn gmod_cache_dir(app: &tauri::AppHandle) -> PathBuf {
 pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
     let vpk = state.vpk()?;
     let saved = saved_custom_content(&app);
+    let app2 = app.clone();
     let gmod_cache = gmod_cache_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let sum = |v: &source_formats::VpkSet| v.custom_mounts().iter().map(|m| (m.name.clone(), m.files)).collect::<Vec<_>>();
@@ -471,6 +485,7 @@ pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppS
             mount_source_games(&vpk, &tf);
         }
         for dir in saved { let _ = vpk.mount_custom(&dir, false); }
+        apply_disabled_content(&app2, &vpk);
         sum(&vpk) != before
     })
     .await
@@ -485,6 +500,75 @@ pub async fn add_custom_content(app: tauri::AppHandle, state: State<'_, AppState
     let added = tauri::async_runtime::spawn_blocking({ let vpk = vpk.clone(); move || vpk.mount_custom(&target, false) }).await.map_err(|e| e.to_string())??;
     keep_custom_content(&app, &state, &added)?;
     Ok(added.into_iter().map(custom_dto).collect())
+}
+
+/// A content source as the Content sources window lists it: what is mounted (as list_custom_content gives it) and what was switched off.
+#[derive(Serialize)]
+pub struct ContentSourceDto { name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool }
+
+/// Everything the program reads besides the game's own files: each mounted folder, addon and Source game, and the ones switched off.
+#[tauri::command]
+pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Vec<ContentSourceDto>, String> {
+    let mut out: Vec<ContentSourceDto> = state.vpk()?.custom_mounts().into_iter().map(custom_dto).map(|c| ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled: true }).collect();
+    for root in disabled_content(&app) {
+        let text = plain_path(&root).to_string_lossy().into_owned();
+        if out.iter().any(|c| c.root == text) { continue; }
+        let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| text.clone());
+        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false });
+    }
+    Ok(out)
+}
+
+/// Switches a content source off (taken away now and at the next start) or on again (read again).
+#[tauri::command]
+pub async fn set_content_enabled(app: tauri::AppHandle, state: State<'_, AppState>, root: String, enabled: bool) -> Result<(), String> {
+    let path = PathBuf::from(&root);
+    let mut list = disabled_content(&app);
+    list.retain(|p| *p != path);
+    if !enabled { list.push(path.clone()); }
+    let file = disabled_content_file(&app).ok_or("no config folder")?;
+    if let Some(dir) = file.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    let text: Vec<String> = list.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    std::fs::write(file, serde_json::to_vec_pretty(&text).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if !enabled {
+        state.vpk()?.forget_custom(&path);
+        state.forget_read_files();
+    } else {
+        refresh_custom_content(app, state).await?;
+    }
+    Ok(())
+}
+
+/// The caches the program keeps of other games' content (the unpacked older Garry's Mod downloads): where and how big (bytes).
+#[derive(Serialize)]
+pub struct ContentCacheDto { path: String, bytes: u64, files: usize }
+
+fn folder_size(dir: &std::path::Path) -> (u64, usize) {
+    let mut total = (0u64, 0usize);
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() { let (b, n) = folder_size(&p); total.0 += b; total.1 += n; }
+            else if let Ok(m) = e.metadata() { total.0 += m.len(); total.1 += 1; }
+        }
+    }
+    total
+}
+
+#[tauri::command]
+pub async fn content_cache_info(app: tauri::AppHandle) -> Result<ContentCacheDto, String> {
+    let dir = gmod_cache_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || { let (bytes, files) = folder_size(&dir); ContentCacheDto { path: plain_path(&dir).to_string_lossy().into_owned(), bytes, files } })
+        .await.map_err(|e| e.to_string())
+}
+
+/// Empties that cache (what is still needed is unpacked again when the content is read again).
+#[tauri::command]
+pub async fn clear_content_cache(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = gmod_cache_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(entries) = std::fs::read_dir(&dir) { for e in entries.flatten() { let p = e.path(); let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }; } }
+    }).await.map_err(|e| e.to_string())
 }
 
 /// Takes a mounted folder away (and from the next launch).
