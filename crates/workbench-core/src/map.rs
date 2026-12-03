@@ -83,6 +83,53 @@ fn box_triangles(lo: [f32; 3], hi: [f32; 3]) -> Vec<[[f32; 3]; 3]> {
         .collect()
 }
 
+/// A map's ropes as CRopeKeyframe makes them from its move_rope and keyframe_rope entities (rope.cpp): each entity with a next key
+/// (`NextKey`) is a rope from it to that one; one that dangles (`Dangling` 1) hangs from it with no end held. Its keys as the entity reads
+/// them: Slack, Width (2), TextureScale (4), Subdiv (2), Type (segments: 0 ten, 1 four, 2 two; five when not given), RopeMaterial
+/// (cable/cable.vmt; the old RopeShader picks cable, rope or chain), Collide, Barbed. Its length is the distance between its ends.
+fn map_ropes(ents: &[std::collections::HashMap<String, String>]) -> Vec<Value> {
+    let get = |e: &std::collections::HashMap<String, String>, k: &str| e.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
+    let origin = |e: &std::collections::HashMap<String, String>| -> [f32; 3] {
+        let v: Vec<f32> = get(e, "origin").map(|o| o.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+        if v.len() >= 3 { [v[0], v[1], v[2]] } else { [0.0; 3] }
+    };
+    let is_rope = |e: &std::collections::HashMap<String, String>| matches!(get(e, "classname").as_deref(), Some("move_rope" | "keyframe_rope"));
+    let mut named: std::collections::HashMap<String, [f32; 3]> = std::collections::HashMap::new();
+    for e in ents {
+        if let Some(n) = get(e, "targetname") {
+            named.entry(n.to_ascii_lowercase()).or_insert_with(|| origin(e));
+        }
+    }
+    let mut out = Vec::new();
+    for e in ents.iter().filter(|e| is_rope(e)) {
+        let int = |k: &str| get(e, k).and_then(|v| v.parse::<f32>().ok().map(|f| f as i64));
+        let num = |k: &str| get(e, k).and_then(|v| v.parse::<f32>().ok());
+        let start = origin(e);
+        let dangling = int("Dangling") == Some(1);
+        let end = get(e, "NextKey").filter(|n| !n.is_empty()).and_then(|n| named.get(&n.to_ascii_lowercase()).copied());
+        // (no next key and not dangling: no rope comes out of it)
+        if end.is_none() && !dangling {
+            continue;
+        }
+        let segments = match int("Type") {
+            Some(0) => 10,
+            Some(1) => 4,
+            Some(_) => 2,
+            None => 5,
+        };
+        let material = get(e, "RopeMaterial").filter(|m| m.to_ascii_lowercase().contains(".vmt")).map(|m| m.replace('\\', "/").to_ascii_lowercase()).unwrap_or_else(|| {
+            match int("RopeShader") { Some(1) => "cable/rope.vmt", Some(2) => "cable/chain.vmt", _ => "cable/cable.vmt" }.to_string()
+        });
+        let length = end.map(|b| ((b[0] - start[0]).powi(2) + (b[1] - start[1]).powi(2) + (b[2] - start[2]).powi(2)).sqrt() as i64).unwrap_or(0);
+        out.push(json!({
+            "start": start, "end": end, "endLocked": !dangling, "length": length, "slack": int("Slack").unwrap_or(0),
+            "width": num("Width").unwrap_or(2.0), "textureScale": num("TextureScale").unwrap_or(4.0), "subdiv": int("Subdiv").unwrap_or(2).clamp(0, 7),
+            "segments": segments.clamp(2, 10), "material": material, "collide": int("Collide") == Some(1), "barbed": int("Barbed") == Some(1),
+        }));
+    }
+    out
+}
+
 fn push_f32(blob: &mut Vec<u8>, v: &[f32]) -> usize {
     let at = blob.len();
     for x in v {
@@ -151,7 +198,9 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     }
     let average_light = if n > 0 { sum / n as f64 } else { 0.0 };
     let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team })).collect();
+    let ropes = source_formats::bsp::entities(&bytes).map(|ents| map_ropes(&ents)).unwrap_or_default();
     let header = serde_json::to_vec(&json!({
+        "ropes": ropes,
         "name": name,
         "meshes": meshes,
         "props": props,
