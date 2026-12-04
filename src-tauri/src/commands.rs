@@ -148,6 +148,28 @@ pub async fn build_item(state: State<'_, AppState>, request: ItemBuildRequest) -
     Ok(ItemBuildResult { zip: built.zip.to_string_lossy().into_owned(), session: built.session.to_string_lossy().into_owned(), log: built.log, millis: built.millis as u64 })
 }
 
+/// Starts TF2 on a map wearing a character's loadout (see workbench_core::ingame), sends the TF2 that is open there, or dresses its
+/// players again when it is on the map already: which of them it did.
+#[tauri::command]
+pub async fn preview_in_game(state: State<'_, AppState>, loadout: workbench_core::ingame::InGameLoadout) -> Result<&'static str, String> {
+    let vpk = state.vpk()?;
+    let schema = state.item_schema()?;
+    let launched = tauri::async_runtime::spawn_blocking(move || workbench_core::ingame::launch(&vpk, &schema, &loadout)).await.map_err(|e| e.to_string())??;
+    use workbench_core::ingame::Launched;
+    Ok(match launched { Launched::Started => "started", Launched::Sent => "sent", Launched::Updated => "updated" })
+}
+
+/// Takes the in-game preview out of TF2: the player's own binds and camera settings back, its folder deleted (see
+/// workbench_core::ingame::clean_up).
+#[tauri::command]
+pub async fn clean_up_in_game(state: State<'_, AppState>) -> Result<(), String> {
+    let vpk = state.vpk()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let tf = vpk.game_root().ok_or("TF2's game folder is unavailable")?;
+        workbench_core::ingame::clean_up(tf)
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// Shows a file in the file explorer (an item's archive), or opens a folder (where a prop was built).
 #[tauri::command]
 pub fn reveal_file(path: String) -> Result<(), String> {

@@ -147,7 +147,7 @@ impl AppState {
 
 impl AppState {
     /// `items_game.txt` parsed, on first use (held while it parses: calls together wait for the one parse).
-    fn item_schema(&self) -> Result<Arc<Vec<source_formats::kv::Node>>, String> {
+    pub fn item_schema(&self) -> Result<Arc<Vec<source_formats::kv::Node>>, String> {
         let mut slot = self.schema.lock().unwrap();
         if let Some(s) = slot.as_ref() { return Ok(s.clone()); }
         let vpk = self.vpk()?;

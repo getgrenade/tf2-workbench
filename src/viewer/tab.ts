@@ -39,7 +39,7 @@ import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
 import { askConfirm } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
-import { maxHealth, addCustomContent } from "../api";
+import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
@@ -122,7 +122,7 @@ import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
-import { newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -10965,6 +10965,7 @@ export function createViewTab(els: Els) {
 
   function viewMenu(x: number, y: number) {
     const ents = sendTargets();
+    const pickHint = ents.length === 1 ? undefined : ents.length ? "select one character" : "select a character first";
     // the prop clicked (outlined) when it is under the pointer (one behind another, picked by clicking again), else the front one;
     // right-clicked, it is outlined too: what the menu's "Make this prop movable" is about
     const under = mapPropsAt(x, y);
@@ -10985,6 +10986,23 @@ export function createViewTab(els: Els) {
         run: () => void Promise.all(ents.map((e) => rollFlexes(e))),
       },
       {
+        label: "Preview in game",
+        icon: "gamepad2",
+        children: [
+          // TF2's item test map, or any map TF2 loads by its name (the scene's checked)
+          { label: "itemtest", hint: pickHint, disabled: ents.length !== 1, run: () => void previewEntityInGame(ents[0], "itemtest") },
+          {
+            label: "Map",
+            icon: ICON.map,
+            hint: pickHint,
+            disabled: ents.length !== 1,
+            children: ents.length === 1 ? mapList((name) => void previewEntityInGame(ents[0], mapLabel(name).replace(/\.bsp$/i, "")), true) : undefined,
+          },
+          // (the preview's binds and camera settings are the game's own, kept in its config: given back, and its files deleted)
+          { label: "Clean up TF2", icon: "trash2", hint: "binds back, files deleted", separator: true, run: () => void cleanUpPreview() },
+        ],
+      },
+      {
         label: ents.length > 1 ? `Send ${ents.length} characters to promo board` : "Send to promo board",
         icon: "forward",
         hint: ents.length ? undefined : "select characters first",
@@ -10992,6 +11010,95 @@ export function createViewTab(els: Els) {
         children: ents.length ? boardChoices((target) => void sendToBoard(target)) : undefined,
       },
     ]);
+  }
+
+  async function cleanUpPreview() {
+    const status = els.capture.status;
+    try {
+      await cleanUpInGame();
+      status.textContent = "TF2 cleaned up: your binds and camera settings are back, the preview's files deleted";
+    } catch (err) {
+      status.textContent = `Clean up TF2: ${String(err)}`;
+    }
+  }
+
+  /**
+   * The character's cosmetics worn in TF2 on a map (see ingame.rs): the class, team, paints, styles, unusual effect and bodygroups it shows
+   * here, on the player and on a bot in front of them. A workshop item is made as a stand-in of the game's (a cosmetic hiding the same
+   * parts of the class, with nothing else of its own) wearing its model.
+   */
+  async function previewEntityInGame(e: Entity, map: string) {
+    const status = els.capture.status;
+    const game = gameClassOf(e.cls);
+    const classNumber = ["", "scout", "sniper", "soldier", "demoman", "medic", "heavy", "pyro", "spy", "engineer"].indexOf(game);
+    if (classNumber < 1) {
+      status.textContent = "Only the game's classes can be previewed in game";
+      return;
+    }
+    // A workshop item is worn as one of the game's cosmetics that hides the same parts of the class (the client works the bodygroups out
+    // of the items' definitions: C_TFPlayer::RecalcBodygroupsIfDirty) and is drawn with the skin it shows here for the team (the client
+    // takes a wearable's skin from its definition too, its style's or team's, the entity's own not counted: CEconItemView::GetSkin; one
+    // with none, the model's first); failing both, the Employee Badge A.
+    const db = await loadItemDb();
+    const hides = (groups: Record<string, number>) => Object.entries(groups).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).sort().join(",");
+    const standIn = (item: ItemInfo, style: number, skin: number) => {
+      const want = hides({ ...item.bodygroups, ...item.styles[style]?.bodygroups });
+      // (and nothing else of its own: no zombie skin, material or particles)
+      const plain = (it: ItemInfo) => !it.workshop && it.id < AUSTRALIUM && it.slot !== "taunt" && !it.worn && !it.skinOverride && !it.materialOverride && !it.particles?.length;
+      const same = db.items.filter((it) => plain(it) && itemUsableBy(it, game) && hides({ ...it.bodygroups, ...it.styles[0]?.bodygroups }) === want);
+      return (same.find((it) => (itemSkinFor(it, e.team, 0) ?? 0) === skin) ?? same[0])?.id ?? 164;
+    };
+    const items: InGameItem[] = [];
+    for (const worn of e.applied) {
+      const item = worn.item;
+      if (worn.hidden || item.slot === "taunt" || item.worn) continue;
+      const model = itemModelFor(item, game, worn.style);
+      if (!model) continue;
+      const paint = worn.paint && !worn.paint.spell ? worn.paint : null;
+      const skin = worn.skin ?? itemSkinFor(item, e.team, worn.style) ?? e.team;
+      items.push({
+        def: item.workshop ? standIn(item, worn.style, skin) : item.id >= PYROLAND_LOOK ? item.id - PYROLAND_LOOK : item.id,
+        model,
+        paint: paint?.rgb ?? 0,
+        paint2: paint ? paint.rgb2 ?? paint.rgb : 0,
+        unusual: e.unusuals.hatItem === item.id ? e.unusuals.hatEffect ?? 0 : 0,
+      });
+    }
+    // the weapons worn (a shield, the Razorback): worn as the game's cosmetics are
+    for (const w of e.wornWeapons) {
+      const style = e.weaponStyles?.get(w.id) ?? 0;
+      const model = itemUsableBy(w, game) ? itemModelFor(w, game, style) : null;
+      if (model) items.push({ def: w.workshop ? standIn(w, style, itemSkinFor(w, e.team, style) ?? e.team) : w.id, model, paint: 0, paint2: 0, unusual: 0 });
+    }
+    const bodygroups = Object.entries({ ...e.bodyItems, ...Object.fromEntries(e.bodyManual) });
+    status.textContent = "Starting TF2…";
+    try {
+      const done = await previewInGame({ map, class: classNumber, team: e.team === 1 ? 3 : 2, items, weapon: await inGameWeapon(e, game), bodygroups });
+      status.textContent = done === "updated" ? `Updated in TF2 (${map})` : done === "sent" ? `Sent to TF2: ${map}` : `Starting TF2 on ${map} (it takes a moment)`;
+    } catch (err) {
+      status.textContent = `Preview in game: ${String(err)}`;
+    }
+  }
+
+  /**
+   * The weapon held, as the game makes it: its definition (an Australium is its weapon with the Australium's attribute; a workshop
+   * weapon, the class's stock weapon of its slot wearing its model).
+   */
+  async function inGameWeapon(e: Entity, game: string): Promise<InGameWeapon | null> {
+    const held = e.held;
+    if (!held || held.slot === "taunt" || !itemUsableBy(held, game)) return null;
+    const model = itemModelFor(held, game, e.weaponStyles?.get(held.id) ?? 0);
+    if (!held.workshop) {
+      const australium = held.id >= AUSTRALIUM && held.id < PYROLAND_LOOK;
+      return { def: australium ? held.id - AUSTRALIUM : held.id, model: "", australium };
+    }
+    const db = await loadItemDb();
+    const slot = slotForClass(held, game);
+    const stock = db.weapons.find((w) => w.baseItem && itemUsableBy(w, game) && slotForClass(w, game) === slot);
+    // (one with no model of its own, the Heavy's Fists, has nothing to wear it on: the all-class Frying Pan, which every class holds)
+    const FRYING_PAN = 264;
+    const def = stock && !itemModelFor(stock, game) && slot === "melee" ? FRYING_PAN : stock?.id;
+    return def !== undefined && model ? { def, model, australium: false } : null;
   }
 
   /** The pictures of a promo set, taken in the promo scene that is open (its characters by role: RED, BLU, the item alone, the line-up). */
@@ -12699,8 +12806,34 @@ export function createViewTab(els: Els) {
       void setSkyState(before).catch(() => {});
     }
   }
-  /** The Add menu's Map entry: the game's maps by game mode (the part of the name before the first "_"), and taking the map out. */
+  /** The Add menu's Map entry: the game's maps by game mode (see mapList), and taking the map out. */
   function mapMenu(): MenuItem {
+    const children = mapList((name) => {
+      // (another map starts as the game shows it)
+      if (worldMap?.name !== name) setMapSettings(DEFAULT_MAP_SETTINGS);
+      void loadWorldMap(name);
+    });
+    // (the list read again: a map downloaded since, from the workshop or a server, is in it)
+    if (mapNames) children.unshift({ label: "Refresh the list", hint: undefined, run: () => { mapNamesLoading = null; mapNames = null; void fetchMapNames(); } });
+    if (worldMap) {
+      if (children[0]) children[0] = { ...children[0], separator: true };
+      children.unshift({ label: `Remove ${mapLabel(worldMap.name)}`, run: () => removeWorldMap() });
+      // (read again from its file, its settings kept: a map compiled again since, or one whose content changed)
+      const name = worldMap.name;
+      children.unshift({ label: `Reload ${mapLabel(name)}`, run: () => {
+        const moved = worldMap?.name === name ? [...worldMap.hiddenPropList] : [];
+        removeWorldMap();
+        void loadWorldMap(name, moved);
+      } });
+    }
+    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
+  }
+  /**
+   * The maps as menu entries, by game mode (the part of the name before the first "_"), the scene's checked: the game's own, then the
+   * custom ones (a server's downloads, the custom folders'), the workshop's, Source Filmmaker's and the other Source games'. `inGame`: only
+   * the ones TF2 itself loads by their name (its own, and the custom folders' and downloads').
+   */
+  function mapList(pick: (name: string) => void, inGame = false): MenuItem[] {
     void fetchMapNames();
     // the game's own maps by their mode (cp, koth, ...); the custom ones (a server's downloads, the custom folders') and the workshop's
     // in groups of their own, each by mode too
@@ -12714,6 +12847,7 @@ export function createViewTab(els: Els) {
     };
     for (const name of mapNames ?? []) {
       const kind = mapKind(name);
+      if (inGame && kind !== "game" && kind !== "custom") continue;
       if (kind === "other") {
         const key = gameKey(name);
         const into = games.get(key) ?? new Map<string, string[]>();
@@ -12732,14 +12866,10 @@ export function createViewTab(els: Els) {
       [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([mode, names]) => ({
         label: mode,
         hint: String(names.length),
-        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => {
-          // (another map starts as the game shows it)
-          if (worldMap?.name !== name) setMapSettings(DEFAULT_MAP_SETTINGS);
-          void loadWorldMap(name);
-        } })),
+        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name) })),
       }));
     const count = (groups: Map<string, string[]>) => String([...groups.values()].reduce((n, l) => n + l.length, 0));
-    const children: MenuItem[] = mapNames
+    return mapNames
       ? [
           ...modes(official),
           ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, children: modes(custom) }] : []),
@@ -12751,20 +12881,6 @@ export function createViewTab(els: Els) {
           }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
-    // (the list read again: a map downloaded since, from the workshop or a server, is in it)
-    if (mapNames) children.unshift({ label: "Refresh the list", hint: undefined, run: () => { mapNamesLoading = null; mapNames = null; void fetchMapNames(); } });
-    if (worldMap) {
-      if (children[0]) children[0] = { ...children[0], separator: true };
-      children.unshift({ label: `Remove ${mapLabel(worldMap.name)}`, run: () => removeWorldMap() });
-      // (read again from its file, its settings kept: a map compiled again since, or one whose content changed)
-      const name = worldMap.name;
-      children.unshift({ label: `Reload ${mapLabel(name)}`, run: () => {
-        const moved = worldMap?.name === name ? [...worldMap.hiddenPropList] : [];
-        removeWorldMap();
-        void loadWorldMap(name, moved);
-      } });
-    }
-    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
   }
   /** A map's own name (the last part of a custom or workshop map's path). */
   function mapLabel(name: string): string { return name.split("/").pop() ?? name; }

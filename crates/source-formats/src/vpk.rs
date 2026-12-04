@@ -228,6 +228,10 @@ fn gmod_archives(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 
 fn has_content(dir: &Path) -> bool { ["models", "materials"].iter().any(|d| dir.join(d).is_dir()) }
 
+/// The folder of `tf/custom` the in-game preview writes (its script, and copies of files the game does not have): not one of the user's
+/// addons, so never mounted (its copies come from where they were found).
+pub const INGAME_PREVIEW_FOLDER: &str = "tf2workbench_preview";
+
 /// The mounted workshop zips and the game-relative paths they serve.
 #[derive(Default)]
 struct Mount {
@@ -589,7 +593,7 @@ impl VpkSet {
         let roots: Vec<PathBuf> = if has_content(&root) {
             vec![root.clone()]
         } else {
-            let mut found: Vec<PathBuf> = std::fs::read_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?.flatten().map(|e| e.path()).filter(|p| p.is_dir() && has_content(p)).collect();
+            let mut found: Vec<PathBuf> = std::fs::read_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?.flatten().map(|e| e.path()).filter(|p| p.is_dir() && has_content(p) && !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(INGAME_PREVIEW_FOLDER))).collect();
             found.sort();
             found
         };
@@ -875,6 +879,11 @@ impl VpkSet {
     /// folder's own archives win over the Half-Life 2 ones for a path both have. Empty for a file that is in no archive (a loose file, a zip).
     pub fn source_game(&self, path: &str) -> &str {
         self.files.get(&Self::norm(path)).and_then(|e| self.dirs.get(e.dir as usize)).map(|d| d.base.split('_').next().unwrap_or("")).unwrap_or("")
+    }
+
+    /// Whether the game itself has the file: in its archives, or loose in its folder (not only in a zip, a mount or a compile of the app).
+    pub fn in_game(&self, path: &str) -> bool {
+        self.files.contains_key(&Self::norm(path)) || self.loose_path(path).is_some()
     }
 
     pub fn contains(&self, path: &str) -> bool {

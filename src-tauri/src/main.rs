@@ -105,6 +105,8 @@ fn main() {
             commands::rewrite_model_file,
             commands::save_item_icon,
             commands::import_source_dir,
+            commands::preview_in_game,
+            commands::clean_up_in_game,
             commands::read_item_session,
             commands::load_session,
             commands::save_session,

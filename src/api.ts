@@ -322,6 +322,16 @@ export const saveItemIcon = (name: string, bytes: Uint8Array) =>
   invoke<string>("save_item_icon", bytes, { headers: { name: encodeURIComponent(name) } });
 /** The importer's session folder, and the text of one of its session files (a .txt). */
 export const importSourceDir = () => invoke<string>("import_source_dir");
+/** A cosmetic worn in game (see ingame.rs): the item definition it is made as (its skin the definition's), its model, paint and unusual effect. */
+export interface InGameItem { def: number; model: string; paint: number; paint2: number; unusual: number }
+/** A character's loadout to wear in TF2: the map, the class (1 Scout ... 9 Engineer), the team (2 RED, 3 BLU), the bodygroups. */
+/** The weapon held in game: its definition, a model it wears in place of its own ("": its own), and whether it is the Australium one. */
+export interface InGameWeapon { def: number; model: string; australium: boolean }
+export interface InGameLoadout { map: string; class: number; team: number; items: InGameItem[]; weapon: InGameWeapon | null; bodygroups: [string, number][] }
+/** Starts TF2 on the map wearing the loadout, sends the TF2 that is open there, or dresses its players again when it is on the map already. */
+export const previewInGame = (loadout: InGameLoadout) => invoke<"started" | "sent" | "updated">("preview_in_game", { loadout });
+/** Takes the in-game preview out of TF2 (closed): the player's own binds and camera settings back, its files deleted. */
+export const cleanUpInGame = () => invoke<void>("clean_up_in_game");
 export const readItemSession = (path: string) => invoke<string>("read_item_session", { path });
 export const writeBinaryFile = (path: string, bytes: Uint8Array) =>
   invoke<void>("write_binary_file", bytes, { headers: { path: encodeURIComponent(path) } });
