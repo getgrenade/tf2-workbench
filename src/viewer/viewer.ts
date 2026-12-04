@@ -1966,6 +1966,7 @@ void main() {
       this.lastShots.set(actor,{item:profile.itemId,at:now,consecutive:state.consecutive+1});
       const range=profile.range ?? 8192;
       // what each bullet does to a character, added up (the game's CDmgAccumulator): one hurt for all that struck him
+      const sounds:{name:string;at:THREE.Vector3}[]=[];
       const struck=new Map<Actor,{amount:number;force:THREE.Vector3;point:THREE.Vector3;bone:number|undefined;group:number;direction:THREE.Vector3}>();
       for(const way of ways){
         // the map stops the bullet first (and keeps its hole)
@@ -1994,7 +1995,7 @@ void main() {
             else struck.set(hit.actor,{amount,force,point:hit.point,bone:hit.bone,group,direction:way});
           }
         }
-        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
+        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds);
         if(traced)effect.tracer(way,hit?.point ?? wall?.point ?? null,reach);
       }
       for(const [victim,s] of struck)this.hurtActor(victim,s.amount,{kind:"generic",direction:s.direction,point:s.point,force:s.force,bone:s.bone,floor:this.floorLevel(),group:s.group});
@@ -2107,12 +2108,17 @@ void main() {
    * A bullet's impact on the map (UTIL_ImpactTrace): the decal of what it struck (its surface's game material: Impact.Concrete, .Wood,
    * .Metal...; none on what the game leaves none) and its bullet impact sound, quieter the farther it is.
    */
-  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface) {
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface,grouped?:{name:string;at:THREE.Vector3}[]) {
     const world=this.world;
     void surfaceOf(surface).then(async(info)=>{
       if(this.world!==world) return;
-      const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
-      void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
+      // (the bullets of one shot sound as one: ImpactSoundGroup leaves out an impact sound the same as one within 300 units of it)
+      const heard=grouped?.some(g=>g.name.toLowerCase()===info.bulletImpact.toLowerCase() && g.at.distanceToSquared(point)<300*300);
+      if(!heard){
+        grouped?.push({name:info.bulletImpact,at:point.clone()});
+        const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
+        void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
+      }
       const materials=await impactDecalsOf(info.material);
       if(!materials.length || this.world!==world) return;
       // (on a door: a layer of its own that moves with it, the hole kept where it is on the door)
