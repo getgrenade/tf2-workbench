@@ -98,6 +98,8 @@ export interface CosmeticSpec {
    * pose under it): the Intelligence on the back, at the `flag` attachment (CCaptureFlag::PickUp).
    */
   followAttachment?: { bone: number; local: THREE.Matrix4 };
+  /** Its own body groups set (name, lower case -> model), as its style has them. */
+  ownBodygroups?: Record<string, number>;
   /** A weapon held in the other hand (a pose's toolbox): its `weapon_bone` follows the class's `weapon_bone_L`, its other weapon bones its own. */
   leftHand?: boolean;
   /** The weapon the character holds. */
@@ -1178,7 +1180,9 @@ export class Actor {
       }
       this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build, attach });
       for (const [partIndex, bp] of data.bodyParts.entries()) {
-        const sub = (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0];
+        // (a body group of its own a style sets: the World Traveler's medal)
+        const own = list[index].ownBodygroups?.[bp.name.toLowerCase()];
+        const sub = (own !== undefined ? bp.models[own] : null) ?? (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0];
         if (!sub) continue;
         for (const [meshIndex, m] of sub.meshes.entries()) {
           if (m.indices.length === 0) continue;

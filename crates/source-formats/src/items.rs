@@ -30,6 +30,8 @@ pub struct ItemStyle {
     /// The style puts out the item's pipe smoke (`use_smoke_particle_effect` 0: the `drg_pipe_smoke` of its particle effects is not
     /// shown, as CEconEntity::SetParticleSystemsVisible leaves it out).
     pub no_smoke: bool,
+    /// The item model's own body groups the style sets (name -> model): a code-controlled one's levels (the World Traveler's medal).
+    pub own_bodygroups: BTreeMap<String, i32>,
 }
 
 /// A particle effect an item always shows: the `attach particle effect` (`static`) attribute, an id in the game's table of attached
@@ -454,6 +456,7 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
                 held_body: None,
                 // (UseSmokeParticleEffect: `use_smoke_particle_effect`, true unless set, read as KeyValues' GetBool reads it)
                 no_smoke: get_str(s, "use_smoke_particle_effect").is_some_and(|v| v.trim().parse::<f64>().map(|n| n == 0.0).unwrap_or(false)),
+                own_bodygroups: BTreeMap::new(),
             }
         })
         .collect()
@@ -465,7 +468,7 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
 fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     let class = get_str(nodes, "item_class").unwrap_or("");
     let model = get_str(nodes, "model_player").unwrap_or("").replace('\\', "/").to_ascii_lowercase();
-    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false };
+    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false, own_bodygroups: BTreeMap::new() };
     if styles.is_empty() && class == "tf_weapon_breakable_sign" {
         styles = vec![ItemStyle { held_body: Some(0), ..plain("Whole") }, ItemStyle { held_body: Some(1), ..plain("Broken") }];
     }
@@ -478,6 +481,21 @@ fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     // the other canteens: their two skins are two of its looks (an imported item has two skins at most: they stand for its styles)
     if styles.is_empty() && class == "tf_powerup_bottle" && !model.is_empty() {
         styles = ["Default", "Charged"].into_iter().enumerate().map(|(k, name)| ItemStyle { skin_red: Some(k as i32), skin_blu: Some(k as i32), ..plain(name) }).collect();
+    }
+    // a body group the game sets itself (code_controlled_bodygroup, CalcBodyGroup): map_contributor, the World Traveler's medal, is
+    // min(the map stamps the wearer bought for the map / 25, 4): a style for each level its models have, the first none (the World
+    // Traveler's medal group has four: 0 to 75 stamps; the 4 of 100 or more names none, which SetBodygroup leaves as it was)
+    if styles.is_empty() {
+        let controlled = get_block(nodes, "visuals").and_then(|v| get_block(v, "code_controlled_bodygroup"));
+        if let Some(c) = controlled.filter(|c| get_str(c, "function").is_some_and(|f| f.trim().eq_ignore_ascii_case("map_contributor"))) {
+            if let Some(group) = get_str(c, "bodygroup").map(|g| g.trim().to_ascii_lowercase()).filter(|g| !g.is_empty()) {
+                styles = ["No map stamps", "25+ map stamps", "50+ map stamps", "75+ map stamps (most)"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, name)| ItemStyle { own_bodygroups: BTreeMap::from([(group.clone(), k as i32)]), ..plain(name) })
+                    .collect();
+            }
+        }
     }
     if class == "tf_wearable_campaign_item" && styles.len() == 4 && styles.iter().all(|s| s.name.is_empty()) {
         for (s, name) in styles.iter_mut().zip(["Default", "Bronze", "Silver", "Gold"]) { s.name = name.to_string(); }

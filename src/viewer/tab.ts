@@ -1693,6 +1693,12 @@ export function createViewTab(els: Els) {
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
     e.actor.setHeldBodyState(weapon && !e.weaponHidden ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
+    // (the items' own body groups their styles set: the World Traveler's medal, by the map stamps bought)
+    for (const spec of list) {
+      const worn = spec.itemId === undefined ? undefined : everything.find((x) => x.item.id === spec.itemId);
+      const own = worn?.item.styles[worn.style]?.ownBodygroups;
+      if (own) spec.ownBodygroups = own;
+    }
     e.actor.setCosmetics(list);
     e.actor.setProp(prop);
     e.actor.setDoves(doves);

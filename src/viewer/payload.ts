@@ -301,6 +301,8 @@ export interface ItemStyleInfo {
   heldBody?: number;
   /** The style puts out the item's pipe smoke (use_smoke_particle_effect 0). */
   noSmoke?: boolean;
+  /** The item model's own body groups the style sets (name, lower case -> model): the World Traveler's medal, by the map stamps bought. */
+  ownBodygroups?: Record<string, number>;
 }
 
 export interface ItemInfo {
