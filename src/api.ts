@@ -26,6 +26,8 @@ export interface Settings {
   /** Leaving a camera's view puts the viewport back where it was before entering it. */
   restoreViewportOnCameraExit: boolean;
   playHitReactions:boolean;
+  /** Play mode: buckshot pellets in the fixed pattern of Valve's matches (tf_use_fixed_weaponspreads), not at random. */
+  playFixedSpread:boolean;
   /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
   playWeaponReports:boolean;
   /** A player killed in Play mode waits for its team's respawn wave too, as in the game (off: the death and freeze cam alone). */
@@ -146,9 +148,24 @@ export interface ViewmodelInfo {
 /** What a hit of a weapon does (see the Rust side's `hurt`): its damage per bullet and how the distance changes it. */
 export interface HurtInfo { kind: "bullet" | "melee" | "blast" | "flame" | "sniper" | "arrow" | "none"; damage: number; bullets: number; distanceMod: boolean; noClose: boolean; variance: "" | "rocket" | "pipe" | "scatter"; sniper: boolean }
 
+/** How a gun's bullets spread (FX_FireBullets, CTFWeaponBaseGun::GetWeaponSpread). */
+export interface SpreadInfo {
+  /** The script's Spread with the item's mult_spread_scale. */
+  spread: number;
+  /** The first bullet's variance after a pause (mult_spread_scale_first_shot; 0: dead on). */
+  firstShot: number;
+  /** DMG_BUCKSHOT: its pellets may keep the fixed pattern (with `fixed`: fixed_shot_pattern). */
+  buckshot: boolean; fixed: boolean;
+  /** Wider with each shot (mult_spread_scales_consecutive), and with less health (panic_attack_negative, 1: not). */
+  consecutive: boolean; lowHealth: number;
+  /** The Ambassador's accuracy coming back a second after a shot; the minigun's spread while it has not spun long. */
+  recovers: boolean; minigun: boolean;
+}
+
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
   hurt?: HurtInfo;
+  spread?: SpreadInfo;
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
   sounds?: Record<string, string>;
   itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;

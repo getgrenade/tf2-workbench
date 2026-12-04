@@ -368,7 +368,15 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     } * attribute("mult_dmg",1.);
     let hurt = serde_json::json!({"kind":hurt_kind,"damage":hurt_damage,"bullets":(num("BulletsPerShot",1.).max(1.)*attribute("mult_bullets_per_shot",1.)).round().max(1.),
         "distanceMod":distance_mod,"noClose":no_close,"variance":variance,"sniper":wc.starts_with("tf_weapon_sniperrifle")});
-    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"hurt":hurt,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
+    // How its bullets spread (FX_FireBullets, CTFWeaponBaseGun::GetWeaponSpread): the script's Spread with the item's mult_spread_scale; the first
+    // bullet's variance after a pause (mult_spread_scale_first_shot, none: dead on); the fixed pattern of a buckshot weapon's pellets
+    // (DMG_BUCKSHOT, g_aWeaponDamageTypes) that has fixed_shot_pattern; the Panic Attack's widening with each shot (mult_spread_scales_consecutive)
+    // and with the wearer's health (panic_attack_negative); the Ambassador's accuracy coming back (CTFRevolver, set_weapon_mode 1).
+    let buckshot = wc.starts_with("tf_weapon_shotgun") || matches!(wc, "tf_weapon_scattergun" | "tf_weapon_soda_popper" | "tf_weapon_pep_brawler_blaster" | "tf_weapon_sentry_revenge" | "tf_weapon_handgun_scout_primary");
+    let spread = serde_json::json!({"spread":num("Spread",0.)*attribute("mult_spread_scale",1.),"firstShot":attribute("mult_spread_scale_first_shot",0.),
+        "buckshot":buckshot,"fixed":attribute("fixed_shot_pattern",0.)!=0.,"consecutive":attribute("mult_spread_scales_consecutive",0.)!=0.,
+        "lowHealth":attribute("panic_attack_negative",1.),"recovers":wc=="tf_weapon_revolver" && attribute("set_weapon_mode",0.)==1.,"minigun":wc=="tf_weapon_minigun"});
+    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"hurt":hurt,"spread":spread,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
         "reserve":(reserve as f64*attribute(if ammo_type.eq_ignore_ascii_case("TF_AMMO_SECONDARY") {"mult_maxammo_secondary"} else {"mult_maxammo_primary"},1.)).round() as i32,
         "ammoPerShot":if flame {14.*0.02*attribute("mult_flame_ammopersec",1.)} else {num("AmmoPerShot",1.).max(1.)},
         "fireDelay":if flame {0.02} else {(num("TimeFireDelay",0.5)*attribute("mult_postfiredelay",1.)).max(1./60.)},

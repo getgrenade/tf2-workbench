@@ -280,6 +280,19 @@ export class PlayController {
     this.scopedAt = performance.now();
     return { damage: Math.min(150, 50 * seconds), headshots: seconds >= 0.2 };
   }
+  /**
+   * How long the minigun has been spun up past the time it needs, or has fired, whichever is longer (CTFMinigun::GetWeaponSpread: its
+   * bullets spread half as wide again at first, its own after a second). Undefined for any other weapon.
+   */
+  minigunSpin(): number | undefined {
+    if (this.weaponMode() !== "minigun") return undefined;
+    const now = performance.now();
+    if (this.firingAt === null) this.firingAt = now;
+    const windUp = this.windUpAt === null ? 0 : (now - this.windUpAt) / 1000;
+    return Math.max(windUp - 0.75, (now - this.firingAt) / 1000);
+  }
+  private windUpAt: number | null = null;
+  private firingAt: number | null = null;
   private spin: "idle" | "starting" | "ready" = "idle";
   private spinTime = 0;
   private barrelVelocity = 0;
@@ -677,8 +690,10 @@ export class PlayController {
     };
     // (its sounds: winding up, spinning, winding down; firing is the firing loop, see the host's onFiring)
     const sound = this.host.onWeaponSound;
-    if (held && this.spin === "idle") { this.spin = "starting"; this.spinTime = 0; transition(true); sound?.("special1"); }
-    if (!held && this.spin !== "idle") { this.spin = "idle"; transition(false); sound?.("special3", false); sound?.("special2"); }
+    if (held && this.spin === "idle") { this.spin = "starting"; this.spinTime = 0; this.windUpAt = performance.now(); transition(true); sound?.("special1"); }
+    if (!held && this.spin !== "idle") { this.spin = "idle"; this.windUpAt = null; transition(false); sound?.("special3", false); sound?.("special2"); }
+    // (m_flStartedFiringAt: from its first shot until it stops firing, spinning on or not)
+    if (!this.primaryDown || this.spin !== "ready") this.firingAt = null;
     if (this.spin === "starting") {
       this.spinTime += dt;
       if (this.spinTime >= 0.75) { this.spin = "ready"; this.fight = null; sound?.("special3", true); }

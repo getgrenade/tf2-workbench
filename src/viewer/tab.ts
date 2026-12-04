@@ -3953,6 +3953,7 @@ export function createViewTab(els: Els) {
     if ((v.following?.mode === "behind" || v.following?.mode === "first") && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
     v.setNavButtons();
     v.setHitReactions(pendingDamage ?? s.playHitReactions);
+    v.fixedWeaponSpreads = s.playFixedSpread;
   }
   onSettingsChange(() => {
     if (viewer) applyViewSettings(viewer);
@@ -7418,7 +7419,7 @@ export function createViewTab(els: Els) {
         }
         if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
       },
-      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined); speakWeaponFire(); },
+      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined,{minigunSpin:play?.minigunSpin()}); speakWeaponFire(); },
       voiceMenu: (menu) => { void showVoiceMenu(menu); },
       onVoiceCommand: (menu,item) => {
         void (voiceMenuList ??= voiceMenus().catch(()=>[])).then(menus=>{

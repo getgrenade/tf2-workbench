@@ -100,7 +100,8 @@ export class WeaponEffects {
         const system=profile.tracer,file=await particleSystemFile(system).catch(()=>null);
         if(file) {
           const definitions=await loadDefinitions(file);
-          for(let i=0;i<4;i++) {
+          // (enough for a scattergun's pellets: one tracer in every two bullets, FX_FireBullets' m_iTracerFreq)
+          for(let i=0;i<8;i++) {
             const tracer={sim:null as unknown as NativeSimulation,start:new THREE.Matrix4(),end:null as THREE.Vector3|null};
             const sim=await NativeSimulation.tryCreate(definitions,()=>tracer.start,console.error,file,system,()=>[],0,[],[],1,()=>[],()=>tracer.end?.toArray() ?? []);
             if(!sim) break;
