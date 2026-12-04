@@ -2011,6 +2011,16 @@ export class Actor {
   private listHidden = false;
   /** Seen from its own eyes (the first-person camera): its model is not drawn, so the view is not from inside its head. */
   private firstPersonHidden = false;
+  /**
+   * For the shadows only (seen from its own eyes): the body and what it wears put back for a shadow pass (`cast` true) and hidden again
+   * after, as the game draws the local player's shadow in first person while not drawing him; or, for the viewmodel, its whole model left out
+   * of the pass (`cast` false), as the game's viewmodel casts none. Nothing else changes.
+   */
+  shadowPass(cast: boolean) {
+    if (this.id === -1) { if (this.modelGroup) this.modelGroup.visible = !cast ? false : !(this.reactionHidden || this.listHidden || this.tauntBodyHidden); return; }
+    if (!this.firstPersonHidden) return;
+    for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = cast && (g !== this.classGroup || this.shownRegions.size > 0);
+  }
   setFirstPersonHidden(hidden: boolean) { if (this.firstPersonHidden !== hidden) { this.firstPersonHidden = hidden; this.syncHidden(); } }
   /** Where a player steered in Play mode aims (its view: yaw as the character's, pitch in degrees, up positive); null when not steered. */
   aimView: { yaw: number; pitch: number } | null = null;

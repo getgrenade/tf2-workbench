@@ -4,7 +4,7 @@ import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
-import { impactDecalsOf, playSoundEntry, surfaceOf } from "./surfaces";
+import { impactDecalsOf, playSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
 import {HitReactions} from "./hitReactions";
 import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { bulletDirections } from "./spread";
@@ -1057,7 +1057,8 @@ void main() {
       this.facingMarker.position.y = floorY + 0.14;
       this.ground.update(world ? { ...this.groundState, enabled: false } : this.groundState, this.center.x, this.center.z, floorY, Math.max(1, this.actorList.reduce((h, a) => Math.max(h, a.bindHeight), 0)));
       this.precipitation.update(this.camera, dt, floorY);
-      this.updateShadows(floorY, moved);
+      // (seen from his eyes, the player's own body casts its shadow, not the viewmodel's arms: see shadowPass)
+      this.shadowView(() => this.updateShadows(floorY, moved));
       if (world) {
         // the map's floors take the characters' shadow themselves (the decal would lie flat at the characters' feet, through the map)
         const shadow = this.groundShadows.find((s) => s.cast);
@@ -1067,7 +1068,7 @@ void main() {
       this.applyActorWorldLights();
       if (!world) this.updateReflection(floorY);
       else this.reflection.mesh.visible = false;
-      this.renderLightShadows(moved);
+      this.shadowView(() => this.renderLightShadows(moved));
       this.collectParticleDepthUsers();
       this.ensureSceneDepth(this.fogOn || this.ao.enabled || this.look.dof?.enabled === true || this.particleDepthSeen);
       this.sortEditorAfterFloor();
@@ -1969,8 +1970,8 @@ void main() {
       const sounds:{name:string;at:THREE.Vector3}[]=[];
       const struck=new Map<Actor,{amount:number;force:THREE.Vector3;point:THREE.Vector3;bone:number|undefined;group:number;direction:THREE.Vector3}>();
       for(const way of ways){
-        // the map stops the bullet first (and keeps its hole)
-        const wall=this.worldHit(start,way,range);
+        // the map stops the bullet first (and keeps its hole); with no map, the floor does
+        const wall=this.worldHit(start,way,range) ?? this.floorHit(start,way,range);
         const reach=wall ? wall.distance : range,far=start.clone().addScaledVector(way,reach);
         const hit=this.hitReactionsEnabled ? this.reactionSystem().trace(actor,start,far) : null;
         // (a tracer for every other bullet: m_iTracerFreq 2, a minigun's 4)
@@ -2084,6 +2085,14 @@ void main() {
     const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range);
     return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance,surface:r.surface} : null;
   }
+  /** With no map shown: where a line (Source space) meets the floor the characters stand on, as a hit on the map. */
+  private floorHit(start:THREE.Vector3,direction:THREE.Vector3,range:number):{point:THREE.Vector3;normal:THREE.Vector3;distance:number;surface:"floor"}|null {
+    if(this.world?.visible) return null;
+    const way=direction.clone().normalize(),floor=this.floorLevel();
+    if(way.z>=-1e-6 || start.z<=floor) return null;
+    const t=(start.z-floor)/-way.z;
+    return t<=range ? {point:start.clone().addScaledVector(way,t),normal:new THREE.Vector3(0,0,1),distance:t,surface:"floor"} : null;
+  }
   /** The map's own particle systems (see MapParticles), while the map is shown. */
   mapParticles: MapParticles | null = null;
   /** How far a door of the map has moved (the view's space; see MapScene.doorOffset): the holes in it move with it. */
@@ -2108,9 +2117,10 @@ void main() {
    * A bullet's impact on the map (UTIL_ImpactTrace): the decal of what it struck (its surface's game material: Impact.Concrete, .Wood,
    * .Metal...; none on what the game leaves none) and its bullet impact sound, quieter the farther it is.
    */
-  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface,grouped?:{name:string;at:THREE.Vector3}[]) {
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[]) {
     const world=this.world;
-    void surfaceOf(surface).then(async(info)=>{
+    // (the floor with no map: concrete, as the steps on it)
+    void (surface==="floor" ? surfaceNamed("concrete") : surfaceOf(surface)).then(async(info)=>{
       if(this.world!==world) return;
       // (the bullets of one shot sound as one: ImpactSoundGroup leaves out an impact sound the same as one within 300 units of it)
       const heard=grouped?.some(g=>g.name.toLowerCase()===info.bulletImpact.toLowerCase() && g.at.distanceToSquared(point)<300*300);
@@ -2122,7 +2132,7 @@ void main() {
       const materials=await impactDecalsOf(info.material);
       if(!materials.length || this.world!==world) return;
       // (on a door: a layer of its own that moves with it, the hole kept where it is on the door)
-      const door=surface?.door && surface.doorIndex!==undefined && surface.doorIndex>=0 && this.doorOffset ? surface.doorIndex : -1;
+      const door=surface && surface!=="floor" && surface.door && surface.doorIndex!==undefined && surface.doorIndex>=0 && this.doorOffset ? surface.doorIndex : -1;
       const key=door>=0 ? `${info.material}|door${door}` : info.material;
       let layer=this.bulletHoles.get(key);
       if(!layer) {
@@ -3949,6 +3959,13 @@ void main() {
   }
   private readonly tmpEyeCamera = new THREE.Vector3();
 
+  /** Runs a shadow pass with the first-person player's body in it and the viewmodel out of it (C_TFPlayer's shadow is drawn in first person). */
+  private shadowView(pass: () => void) {
+    const player = this.firstPersonActor, vm = this.viewmodelShown ? this.vmActor : null;
+    player?.shadowPass(true); vm?.shadowPass(false);
+    try { pass(); } finally { player?.shadowPass(false); if (vm) vm.shadowPass(true); }
+  }
+
   private renderLightShadows(moved: boolean) {
     const ext = this.liveExtent();
     this.lightingRenderer.render(this.renderer, this.scene, new THREE.Vector3(ext.cx, ext.cy, ext.cz), ext.radius, this.lightShadowExclude(), moved);
@@ -4041,7 +4058,8 @@ void main() {
 
   /** Draws the characters alone (their depth) with `camera` into `target`: the picture their shadows on a map are made from. */
   private readonly casterMaterial = new THREE.MeshBasicMaterial({ colorWrite: false });
-  drawShadowCasters(camera: THREE.Camera, target: THREE.WebGLRenderTarget) {
+  drawShadowCasters(camera: THREE.Camera, target: THREE.WebGLRenderTarget) { this.shadowView(() => this.drawShadowCastersNow(camera, target)); }
+  private drawShadowCastersNow(camera: THREE.Camera, target: THREE.WebGLRenderTarget) {
     const scene = this.scene;
     // the top-level objects that hold a character's meshes stay; the rest (the map, the floor, the gizmos) is hidden meanwhile
     const keep = new Set<THREE.Object3D>();
