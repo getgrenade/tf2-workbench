@@ -107,6 +107,8 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
   seed.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); changed(); } };
   random.onclick = () => { seed.value = randomSeed(); changed(); };
 
+  /** The Self-Made quality's colour (resource's QualityColorSelfMade). */
+  const SELF_MADE = "#70b04a";
   /** Shows the held weapon's war paint (hidden when it can't be painted). */
   async function refresh() {
     const { weapon, paint } = hooks.current();
@@ -137,7 +139,9 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
       if (custom.length && groups.length === 2 && groups[1][0] === "") groups[1][0] = "Team Fortress 2";
       addGrouped(kit, groups.map(([group, list]) => [group, list.map((k) => {
         const option = new Option(k.name, String(k.id));
-        if (k.grade) { option.style.color = k.grade.color; option.dataset.color = k.grade.color; }
+        // (your own in the Self-Made quality's green, as the game shows what a community member made; the game's in their grade's)
+        const color = k.custom ? SELF_MADE : k.grade?.color;
+        if (color) { option.style.color = color; option.dataset.color = color; }
         option.title = [k.custom && (k.custom === "clone" ? "Made in the compiler" : "Imported"), k.grade && `${k.grade.name} grade`, k.collection && `${k.collection.name} (${k.collection.update})`].filter(Boolean).join(" · ");
         return option;
       })]));
