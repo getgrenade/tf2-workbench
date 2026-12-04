@@ -173,6 +173,7 @@ const _eyeToLocal = new THREE.Matrix4();
 const _cosLocal = new THREE.Matrix4();
 const _rootRot = new THREE.Matrix4();
 const _tilt = new THREE.Euler();
+const _placedRoot = new THREE.Matrix4();
 const _rootMove = new THREE.Matrix4();
 
 /**
@@ -2638,6 +2639,11 @@ export class Actor {
    * The posed bounds in viewer space (class meshes and cosmetics, with the placement), falling back to the bind pose.
    * `target` receives the box.
    */
+  /** Its reference pose's bounds where it stands now (cheap, every frame: what follows it about, as its ground shadow does). */
+  placedBounds(target: THREE.Box3): THREE.Box3 {
+    return target.copy(this.bindBounds).applyMatrix4(this.rootMatrix(_placedRoot, false));
+  }
+
   computeBounds(target: THREE.Box3): THREE.Box3 {
     target.makeEmpty();
     if (this.modelGroup && this.skeleton) {

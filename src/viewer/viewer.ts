@@ -3553,6 +3553,21 @@ void main() {
     this.shadowParams = list.map((p) => ({ ...p }));
   }
 
+  /**
+   * Where the characters are now and how far they reach (centre on the floor, radius), for what follows them about: the ground shadows and
+   * the lights' shadow maps. Not where they were last framed (this.center): one walked off in Play mode keeps his whole shadow.
+   */
+  private liveExtent(): { cx: number; cz: number; cy: number; radius: number } {
+    const live = new THREE.Box3(), one = new THREE.Box3();
+    for (const a of this.actorList) if (a.hasModel && !a.inspectOnly) live.union(a.placedBounds(one));
+    if (live.isEmpty()) return { cx: this.center.x, cz: this.center.z, cy: this.center.y, radius: this.radius };
+    const size = live.getSize(new THREE.Vector3());
+    const cx = (live.min.x + live.max.x) / 2, cz = (live.min.z + live.max.z) / 2, cy = (live.min.y + live.max.y) / 2;
+    // (the reference pose's box, with room for the arms and props a pose reaches out with; the framed group's own while they are still there)
+    const near = Math.hypot(cx - this.center.x, cz - this.center.z) < 1;
+    return { cx, cz, cy, radius: Math.max(Math.max(size.x, size.y, size.z) * 0.5 * 1.2, near ? this.radius : 0) };
+  }
+
   /** Draws every shadow of the list (the ones that went off the list are hidden, their decals kept for later). */
   private updateShadows(floorY: number, moved: boolean) {
     while (this.groundShadows.length < this.shadowParams.length) this.groundShadows.push(new GroundShadow(this.renderer, this.scene));
@@ -3562,7 +3577,8 @@ void main() {
     const inspectMeshes = this.actorList.filter((a) => a.inspectOnly).flatMap((a) => a.meshes());
     // (a map casts none of it: its floors take the characters' shadow themselves)
     const world = this.world?.visible ? [this.world] : [];
-    this.groundShadows.forEach((s, i) => s.update(this.shadowParams[i] ?? off, this.center.x, this.center.z, this.radius, floorY, [this.floorGrid.mesh, this.facingMarker, ...this.editorObjects, ...quads, ...inspectMeshes, ...world], moved));
+    const { cx, cz, radius } = this.liveExtent();
+    this.groundShadows.forEach((s, i) => s.update(this.shadowParams[i] ?? off, cx, cz, radius, floorY, [this.floorGrid.mesh, this.facingMarker, ...this.editorObjects, ...quads, ...inspectMeshes, ...world], moved));
   }
 
   /** Draws the characters flat into `target`: red for the ones the fog leaves alone, black for the others, nearest in front. */
@@ -3877,7 +3893,8 @@ void main() {
   private readonly tmpEyeCamera = new THREE.Vector3();
 
   private renderLightShadows(moved: boolean) {
-    this.lightingRenderer.render(this.renderer, this.scene, this.center, this.radius, this.lightShadowExclude(), moved);
+    const ext = this.liveExtent();
+    this.lightingRenderer.render(this.renderer, this.scene, new THREE.Vector3(ext.cx, ext.cy, ext.cz), ext.radius, this.lightShadowExclude(), moved);
   }
 
   private fixedVerticalFov: number | null = null;
