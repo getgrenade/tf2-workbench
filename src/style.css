@@ -775,19 +775,19 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 /* The compiler's materials panel: slides out of the left panel over the 3D view (the canvas underneath keeps its size, so the camera does not move) */
 #canvasWrap { --flyoutW: 480px; }
 #compilerFlyout { position: absolute; top: 0; bottom: 0; left: 0; width: var(--flyoutW); max-width: calc(100% - 28px); z-index: 7; background: var(--panel); border-right: 1px solid var(--line); box-shadow: 8px 0 24px var(--ui-shade-1); transform: translateX(-102%); visibility: hidden; transition: transform .18s ease, visibility 0s .18s; overflow: auto; }
-#canvasWrap.compiling:not(.flyoutCollapsed) #compilerFlyout { transform: none; visibility: visible; transition: transform .18s ease; }
+#canvasWrap.compiling:not(.flyoutCollapsed, .noFlyout) #compilerFlyout { transform: none; visibility: visible; transition: transform .18s ease; }
 #flyoutGrip { display: none; position: absolute; z-index: 6; top: 0; bottom: 0; left: min(var(--flyoutW), calc(100% - 28px)); width: 7px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
 #flyoutGrip:hover, #canvasWrap.resizingFlyout #flyoutGrip { background: var(--ui-accent-soft); }
-#canvasWrap.compiling:not(.flyoutCollapsed) #flyoutGrip { display: block; }
+#canvasWrap.compiling:not(.flyoutCollapsed, .noFlyout) #flyoutGrip { display: block; }
 #canvasWrap.resizingFlyout #compilerFlyout, #canvasWrap.resizingFlyout #flyoutToggle, #canvasWrap.resizingFlyout #viewToolbar { transition: none; }
 #canvasWrap.resizingFlyout { user-select: none; }
 #flyoutToggle { display: none; position: absolute; z-index: 7; top: 50%; left: 0; width: 14px; height: 44px; padding: 0; transform: translateY(-50%); border-left: 0; border-radius: 0 var(--ui-radius-l) var(--ui-radius-l) 0; background: var(--panel); color: var(--dim); transition: left .18s ease; }
 #flyoutToggle::before { content: ""; display: block; width: 5px; height: 5px; margin: auto; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
-#canvasWrap.compiling #flyoutToggle { display: block; }
+#canvasWrap.compiling:not(.noFlyout) #flyoutToggle { display: block; }
 #canvasWrap.compiling:not(.flyoutCollapsed) #flyoutToggle { left: min(var(--flyoutW), calc(100% - 28px)); }
 #canvasWrap.compiling.flyoutCollapsed #flyoutToggle::before { transform: rotate(225deg); }
 /* what sits at the left of the view moves out from under the panel */
-#canvasWrap.compiling:not(.flyoutCollapsed) #viewToolbar { left: calc(min(var(--flyoutW), 100% - 28px) + 8px); }
+#canvasWrap.compiling:not(.flyoutCollapsed, .noFlyout) #viewToolbar { left: calc(min(var(--flyoutW), 100% - 28px) + 8px); }
 #canvasWrap.compiling #foldL { display: none; }
 
 /* A material is a column of the materials panel (two side by side): its textures, then its settings */
