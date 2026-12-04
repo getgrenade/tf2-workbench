@@ -873,8 +873,11 @@ export class MapScene {
     this.skyFog = fog === undefined ? this.mapFogs.sky : fog && (this.mapFogs.sky ? { ...this.mapFogs.sky, color: fog.color, blend: null } : fog);
     this.setFog(this.fog);
   }
-  /** The water materials: where their surfaces are (map units), their fog ($fogcolor, $fogstart, $fogend) and $underwateroverlay. */
-  private readonly waterLooks: { boxes: THREE.Box3[]; fog: MapFog; overlay: string | null }[] = [];
+  /**
+   * The water materials, by material: where their surfaces are (map units), their fog ($fogcolor, $fogstart, $fogend) and
+   * $underwateroverlay. (A material filled again, as Pyroland does, replaces its own.)
+   */
+  private readonly waterLooks = new Map<string, { boxes: THREE.Box3[]; fog: MapFog; overlay: string | null }>();
   /**
    * What the eye is under, when it is in the map's water (CUnderWaterView: the water's fog in place of the map's, its overlay over the
    * picture); null out of it.
@@ -887,12 +890,13 @@ export class MapScene {
   /** The water over a point under it: the material of the surface nearest above it, whose surface it is under (else the first). */
   private waterOver(p: THREE.Vector3): { fog: MapFog; overlay: string | null } | null {
     let best: { fog: MapFog; overlay: string | null } | null = null, bestDz = Infinity;
-    for (const w of this.waterLooks) for (const b of w.boxes) {
+    for (const w of this.waterLooks.values()) for (const b of w.boxes) {
       if (p.x < b.min.x - 1 || p.x > b.max.x + 1 || p.y < b.min.y - 1 || p.y > b.max.y + 1) continue;
       const dz = b.max.z - p.z;
       if (dz >= -1 && dz < bestDz) { bestDz = dz; best = w; }
     }
-    return best ?? (this.waterLooks[0] ? { fog: this.waterLooks[0].fog, overlay: this.waterLooks[0].overlay } : null);
+    const first = this.waterLooks.values().next().value;
+    return best ?? (first ? { fog: first.fog, overlay: first.overlay } : null);
   }
   /** The fog drawn now: the water's for an eye under it, else the map's. */
   private liveFog(): MapFog | null { return this.underwater?.fog ?? this.fog; }
@@ -1666,7 +1670,7 @@ export class MapScene {
         return g.boundingBox ? g.boundingBox.clone() : null;
       }).filter((b): b is THREE.Box3 => !!b);
       const num = (v: string | undefined, d: number) => (v !== undefined && Number.isFinite(Number(v)) ? Number(v) : d);
-      this.waterLooks.push({
+      this.waterLooks.set(key, {
         boxes,
         fog: { color: vmtColor(p["$fogcolor"], [0.35, 0.43, 0.47]), start: num(p["$fogstart"], 0), end: num(p["$fogend"], 1000), max: 1 },
         overlay: p["$underwateroverlay"]?.trim().replace(/\\/g, "/").replace(/\.vmt$/i, "").toLowerCase() || null,

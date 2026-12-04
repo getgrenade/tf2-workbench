@@ -1207,11 +1207,6 @@ export class PlayController {
   /** The time to the next footstep (ms) and the foot it is. */
   private stepTime = 0;
   private stepRight = false;
-  /**
-   * The footsteps, a tick of them (CBasePlayer::UpdateStepSound, with TF's GetStepSoundVelocities): on the ground and moving at least at
-   * the walking speed (30% of the class's speed, 25% crouched), a step every 400 ms walking (under 80%, 30% crouched) or 300 ms running,
-   * 100 ms more crouched; the feet take turns.
-   */
   /** When the player went into the water (the clock), for the dive's bubbles (C_TFPlayer: under within half a second of going in). */
   private waterEntry = -Infinity;
   /**
@@ -1237,6 +1232,11 @@ export class PlayController {
     else if (oldLevel === WL_EYES && level < WL_EYES) fire("emerge", feet());
   }
 
+  /**
+   * The footsteps, a tick of them (CBasePlayer::UpdateStepSound, with TF's GetStepSoundVelocities): on the ground and moving at least at
+   * the walking speed (30% of the class's speed, 25% crouched), a step every 400 ms walking (under 80%, 30% crouched) or 300 ms running,
+   * 100 ms more crouched; the feet take turns.
+   */
   private stepSound(bridge: WorldBridge, p: WorldPlayer, maxSpeed: number) {
     this.stepOn(p.onGround, Math.hypot(p.vel[0], p.vel[1]), p.ducked, maxSpeed, TICK * 1000, () => {
       const at = p.pos;
@@ -1244,9 +1244,9 @@ export class PlayController {
       return { from: new THREE.Vector3(from.x, from.y, from.z), to: new THREE.Vector3(to.x, to.y, to.z) };
     }, p.waterLevel);
   }
-  /** A footstep when it is time for one (see stepSound): `elapsed` ms since the last call, `where` the ray down to what the feet stand on. */
   /** CBasePlayer::PlayStepSound's static iSkipStep: wading, a step in four is not heard. */
   private wadeSkip = 0;
+  /** A footstep when it is time for one (see stepSound): `elapsed` ms since the last call, `where` the ray down to what the feet stand on. */
   private stepOn(onGround: boolean, speed: number, ducked: boolean, maxSpeed: number, elapsed: number, where: () => { from: THREE.Vector3; to: THREE.Vector3 }, water = 0) {
     if (this.stepTime > 0) this.stepTime = Math.max(0, this.stepTime - elapsed);
     if (this.stepTime > 0 || !onGround) return;

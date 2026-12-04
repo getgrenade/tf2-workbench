@@ -580,8 +580,10 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
             let Ok(id) = entry.key.parse::<u32>() else { continue; };
             let Some(named_system) = entry.block().and_then(|b| kv::find(b, "system")).and_then(kv::Node::as_str) else { continue; };
             // (the system as its PCF names it, which is what the definitions are looked up by)
-            let found = files.get(&named_system.to_ascii_lowercase()).or_else(|| files.get(&format!("{}_base", named_system.to_ascii_lowercase())));
-            let system = match files.get(&named_system.to_ascii_lowercase()) { Some((_, actual)) => actual.as_str(), None => named_system };
+            let key = named_system.to_ascii_lowercase();
+            let own = files.get(&key);
+            let found = own.or_else(|| files.get(&format!("{key}_base")));
+            let system = own.map_or(named_system, |(_, actual)| actual.as_str());
             let name = names.get(&format!("attrib_particle{id}")).cloned().unwrap_or_else(|| system.to_owned());
             let block = entry.block().unwrap();
             let value = |key| kv::find(block, key).and_then(kv::Node::as_str).unwrap_or("");

@@ -20,8 +20,6 @@ interface Flag {
   paper?: { red: string; blu: string; file: string };
 }
 
-
-
 /** TF_FLAG_EFFECT, the papers a flag leaves by default, from particles/flag_particles.pcf. */
 const PAPERS = { red: "player_intel_papertrail", blu: "player_intel_papertrail", file: "particles/flag_particles.pcf" };
 

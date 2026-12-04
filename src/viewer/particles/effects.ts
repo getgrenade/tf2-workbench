@@ -187,10 +187,10 @@ export class ActorEffects {
     this.updateFrame();
     this.attach();
     if (this.moving.length && dt > 0) {
-      // how fast the character goes over the ground (its placement in the world, Source units), smoothed over a few frames
+      // how fast the character goes (its placement in the world, Source units: GetAbsVelocity().Length()), smoothed over a few frames
       const at = new THREE.Vector3().setFromMatrixPosition(this.toWorld);
       if (this.hasLast) {
-        const now = Math.hypot(at.x - this.lastAt.x, at.y - this.lastAt.y) / dt;
+        const now = at.distanceTo(this.lastAt) / dt;
         this.speed += (now - this.speed) * Math.min(1, dt * 10);
       }
       this.lastAt.copy(at); this.hasLast = true;
