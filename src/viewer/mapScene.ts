@@ -873,6 +873,29 @@ export class MapScene {
     this.skyFog = fog === undefined ? this.mapFogs.sky : fog && (this.mapFogs.sky ? { ...this.mapFogs.sky, color: fog.color, blend: null } : fog);
     this.setFog(this.fog);
   }
+  /** The water materials: where their surfaces are (map units), their fog ($fogcolor, $fogstart, $fogend) and $underwateroverlay. */
+  private readonly waterLooks: { boxes: THREE.Box3[]; fog: MapFog; overlay: string | null }[] = [];
+  /**
+   * What the eye is under, when it is in the map's water (CUnderWaterView: the water's fog in place of the map's, its overlay over the
+   * picture); null out of it.
+   */
+  underwater: { fog: MapFog; overlay: string | null } | null = null;
+  /** Whether a point (map units) is in the map's water (GetPointContents & MASK_WATER). */
+  inWater(p: THREE.Vector3): boolean {
+    return this.water.some((w) => w.planes.every(([x, y, z, d]) => x * p.x + y * p.y + z * p.z - d <= 0));
+  }
+  /** The water over a point under it: the material of the surface nearest above it, whose surface it is under (else the first). */
+  private waterOver(p: THREE.Vector3): { fog: MapFog; overlay: string | null } | null {
+    let best: { fog: MapFog; overlay: string | null } | null = null, bestDz = Infinity;
+    for (const w of this.waterLooks) for (const b of w.boxes) {
+      if (p.x < b.min.x - 1 || p.x > b.max.x + 1 || p.y < b.min.y - 1 || p.y > b.max.y + 1) continue;
+      const dz = b.max.z - p.z;
+      if (dz >= -1 && dz < bestDz) { bestDz = dz; best = w; }
+    }
+    return best ?? (this.waterLooks[0] ? { fog: this.waterLooks[0].fog, overlay: this.waterLooks[0].overlay } : null);
+  }
+  /** The fog drawn now: the water's for an eye under it, else the map's. */
+  private liveFog(): MapFog | null { return this.underwater?.fog ?? this.fog; }
   /** Where the eye looks, in the map's axes (what a blended fog's colour follows). */
   private readonly eyeForward = new THREE.Vector3(1, 0, 0);
   /**
@@ -915,7 +938,7 @@ export class MapScene {
           u.uSrcEye.value.copy(this.beforeSky.eye);
           u.uViewToSrc.value.copy(this.beforeSky.viewToSrc);
           u.uShadowOn.value = this.beforeSky.shadow;
-          this.setFog(this.fog);
+          this.setFog(this.liveFog());
         }
       },
     };
@@ -937,7 +960,12 @@ export class MapScene {
   setEye(camera: THREE.Camera) {
     this.shared.uSrcEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.inverse);
     camera.getWorldDirection(this.eyeForward).transformDirection(this.inverse);
-    if (this.fog?.blend) this.setFog(this.fog);
+    // under the water: its fog and overlay (CUnderWaterView), until the eye is out of it
+    const under = this.water.length && this.inWater(this.shared.uSrcEye.value) ? this.waterOver(this.shared.uSrcEye.value) : null;
+    if (under !== this.underwater && (!under || !this.underwater || under.fog !== this.underwater.fog)) {
+      this.underwater = under;
+      this.setFog(this.liveFog());
+    } else if (this.liveFog()?.blend) this.setFog(this.liveFog());
     this.updateFades(camera);
   }
 
@@ -1630,6 +1658,19 @@ export class MapScene {
     (u.uColor.value as THREE.Color).setRGB(...([0, 1, 2].map((i) => { const c = c1[i] * c2[i]; return vertexLit && c <= 1 ? Math.pow(c, 2.2) : c; }) as [number, number, number]));
     u.uUnlit.value = shader === "unlitgeneric" || shader === "sprite" || shader === "unlittwotexture";
     if (shader === "water") {
+      // (its fog and overlay for an eye under it, and where its surfaces are: see underwater)
+      const boxes = (this.meshesOf.get(key) ?? []).map((mesh) => {
+        const g = (mesh as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+        if (!g) return null;
+        g.computeBoundingBox();
+        return g.boundingBox ? g.boundingBox.clone() : null;
+      }).filter((b): b is THREE.Box3 => !!b);
+      const num = (v: string | undefined, d: number) => (v !== undefined && Number.isFinite(Number(v)) ? Number(v) : d);
+      this.waterLooks.push({
+        boxes,
+        fog: { color: vmtColor(p["$fogcolor"], [0.35, 0.43, 0.47]), start: num(p["$fogstart"], 0), end: num(p["$fogend"], 1000), max: 1 },
+        overlay: p["$underwateroverlay"]?.trim().replace(/\\/g, "/").replace(/\.vmt$/i, "").toLowerCase() || null,
+      });
       // water: its fog colour, see-through, with the reflection of its cubemap
       (u.uColor.value as THREE.Color).setRGB(...vmtColor(p["$fogcolor"], [0.35, 0.43, 0.47]));
       u.uHasBase.value = false;

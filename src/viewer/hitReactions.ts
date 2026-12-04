@@ -308,12 +308,6 @@ export class HitReactions {
     else entry.ragdoll=new SkeletonRagdoll(frames,bones.map(b=>b.parent),push.divideScalar(100).add(velocity),floor,bones.map(b=>b.name));
   }
   /** A hit that does not kill: the blood where it struck (the game's blood impact, TraceBleed). */
-  /** A one-shot system of the game's at a point (Source space), on the blood's pool: a player's splash into water, the drips out of it. */
-  effect(system:string,point:THREE.Vector3){
-    if(this.frozen)return;
-    if(!this.bloodSink){this.bloodSink=this.createPool();this.scene.add(this.bloodSink.group);}
-    this.bloodSink.emitSystem?.(system,new THREE.Matrix4().makeTranslation(point.x,point.y,point.z));
-  }
   bleed(point:THREE.Vector3,direction:THREE.Vector3){if(this.enabled && !this.frozen)this.blood(point.clone(),direction);}
   explodeActor(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader){
     if(!this.enabled || this.has(actor))return;

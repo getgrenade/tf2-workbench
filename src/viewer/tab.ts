@@ -49,7 +49,7 @@ import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
 import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
-import { loadVoice, setSoundVolume, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
+import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
@@ -2792,6 +2792,19 @@ export function createViewTab(els: Els) {
       activityClips.set(key, clip);
     }
     return clip;
+  }
+
+  /**
+   * The view's eye under water or out of it (CUnderWaterView, the engine's dsp_water, C_BasePlayer::SetPlayerUnderwater's
+   * "Player.AmbientUnderWater"): the water's overlay over the picture, everything heard muffled, the ambience looping while under.
+   */
+  let underwaterAmbience: Promise<{ stop(): void } | null> | null = null;
+  function eyeUnderwater(under: { overlay: string | null } | null) {
+    if (viewer) viewer.underwaterOverlay = under?.overlay ?? null;
+    if (!!under === !!underwaterAmbience) return;
+    setUnderwaterSound(!!under);
+    if (under) underwaterAmbience = startSoundEntry("Player.AmbientUnderWater", 1, true);
+    else { const playing = underwaterAmbience; underwaterAmbience = null; void playing?.then((s) => s?.stop()); }
   }
 
   /** A flag's `idle` sequence, which it plays while carried (CCaptureFlag: "idle" held, "spin" on the ground); null when it has none. */
@@ -7390,11 +7403,11 @@ export function createViewTab(els: Els) {
         });
       },
       // the water: its sounds (the game's sound entries) and the dive's and emerge's particles where the player is
-      onWater: (event, at) => {
+      onWater: (event) => {
         if (event === "splash") void playSoundEntry("Physics.WaterSplash", 1);
         else if (event === "wade") void playSoundEntry("Player.Wade", 1);
         else if (event === "swim") void playSoundEntry("Player.Swim", 1);
-        else viewer?.waterEffect(event === "dive" ? "water_playerdive" : "water_playeremerge", at);
+        else void viewer?.waterEffect(e.actor, event === "dive" ? "water_playerdive" : "water_playeremerge");
       },
       onWeaponSound: (kind,on) => {
         // (a reload in first person: the viewmodel's own sound events, as the game's client leaves the world reload to the others, but for
@@ -12620,7 +12633,7 @@ export function createViewTab(els: Els) {
     // the game's auto exposure, from the pictures drawn (a few times a second); the characters' light is asked again when it has moved
     let measured = 0, litExposure = 0, doorsAt = 0;
     v.onWorldFrame = (camera, shadows) => {
-      if (worldMap !== map || isPromoTab(activeTab)) return;
+      if (worldMap !== map || isPromoTab(activeTab)) { eyeUnderwater(null); return; }
       const t = performance.now();
       // the doors: open while a character is in a trigger that opens them
       map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.map((e) => e.actor.offset));
@@ -12634,6 +12647,8 @@ export function createViewTab(els: Els) {
         if (litExposure && Math.abs(map.exposure / litExposure - 1) > 0.05) lightAt.clear();
       }
       map.setEye(camera);
+      // the eye under the map's water: its overlay, the sound muffled, the underwater ambience
+      eyeUnderwater(map.underwater);
       const own = v.sceneLight;
       map.setSceneLight(own.ambient, own.dir, own.color, v.rigCount);
       map.tick(performance.now());
@@ -12759,6 +12774,7 @@ export function createViewTab(els: Els) {
     if (viewer) viewer.worldTrace = null;
     mapStatus = "";
     viewer?.setWorld(null);
+    eyeUnderwater(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
     if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; }

@@ -105,8 +105,6 @@ class BloodSystem {
 export interface BloodSink {
   readonly group: T.Group;
   emit(origin: T.Vector3, normal: T.Vector3, camera?: T.Camera): void;
-  /** Another one-shot system of the game's at a frame (Source space): a player's splash into water and the drips out of it. */
-  emitSystem?(system: string, matrix: T.Matrix4): void;
   step(dt: number, camera?: T.Camera, frozen?: boolean): void;
   freeze(): void;
   dispose(): void;
@@ -142,11 +140,6 @@ export class BloodPool implements BloodSink {
     for (const plan of bloodPlan(origin, normal, camera)) {
       void this.system(plan.system).then((system) => {if (!this.disposed && !this.frozen) system.emit(plan.matrix);}).catch((error) => {if (!this.disposed) console.error("Could not create hit blood", error);});
     }
-  }
-
-  emitSystem(system: string, matrix: T.Matrix4) {
-    if (this.disposed || this.frozen) return;
-    void this.system(system).then((s) => {if (!this.disposed && !this.frozen) s.emit(matrix);}).catch((error) => {if (!this.disposed) console.error(`Could not create ${system}`, error);});
   }
 
   step(dt: number, camera?: T.Camera, frozen = false) {

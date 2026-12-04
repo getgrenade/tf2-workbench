@@ -313,10 +313,21 @@ export class Viewer {
   freezeHitReactions(){this.reactions?.freeze();}
   /** What bullets, blasts and flames treat as a character: not the props (they have a physics of their own). */
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}
-  /** A one-shot particle system of the game's where a player is (a point of the view): his splash into water, the drips as he comes out. */
-  waterEffect(system: string, at: THREE.Vector3) {
-    this.reactionSystem().effect(system, at.clone().applyMatrix4(VIEWER_TO_SOURCE));
+  /**
+   * A player's water effect, as C_TFPlayer::OnDataChanged starts it (PATTACH_ABSORIGIN_FOLLOW, control point 1 at his middle): the splash and
+   * bubbles of "water_playerdive" going under, the drips of "water_playeremerge" coming up. Spread over his hitboxes; let die out after a while.
+   */
+  async waterEffect(actor: Actor, system: string) {
+    const path = actor.particleModel?.path;
+    const model = path ? await loadParticleModel(path).catch(() => null) : null;
+    if (!model || !this.actorList.includes(actor)) return;
+    const middle = Math.max(1, actor.bindHeight) / 2;
+    this.waterParticles.sync(actor, [{ system, key: `${system}:${++this.waterShots}`, target: () => ({ actor, cp: () => new THREE.Matrix4(), boxes: () => nativeHitboxes(actor, model), target: () => [0, 0, middle] }) }]);
+    this.waterTimers.set(actor, system === "water_playeremerge" ? 4 : 2);
   }
+  private readonly waterParticles = new ConditionParticles();
+  private readonly waterTimers = new Map<Actor, number>();
+  private waterShots = 0;
   private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
     // (a body falls to the map's floor under it, not the scene's: one standing below it was thrown up out of the ground)
     this.reactions.worldOf=()=>this.projectileWorld();
@@ -990,6 +1001,12 @@ void main() {
       if (this.doorDecals.length) this.moveDoorDecals();
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
+      this.waterParticles.step(dt, this.camera);
+      for (const [actor, left] of [...this.waterTimers]) {
+        if (left - dt > 0) { this.waterTimers.set(actor, left - dt); continue; }
+        this.waterTimers.delete(actor);
+        this.waterParticles.sync(actor, []);
+      }
       for (const screens of this.dispenserScreens.values()) screens.step(dt);
       if (this.conditionTimers.size && !this.conditionsPaused) this.stepConditions(dt);
       this.reactions?.step(dt,this.camera);
@@ -1178,6 +1195,7 @@ void main() {
     for (const entry of this.unusualEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const lane of this.conditionParticles.all) effects.push(lane);
     for (const lane of this.tauntParticles.all) effects.push(lane);
+    for (const lane of this.waterParticles.all) effects.push(lane);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
     if (this.mapParticles && this.world?.visible) effects.push(this.mapParticles);
@@ -1409,6 +1427,8 @@ void main() {
     mesh.onBeforeRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onBeforeRender"]>) { before.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 0.1); };
     mesh.onAfterRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onAfterRender"]>) { after.apply(this, args); if (args[2] === viewer.camera) gl.depthRange(0, 1); };
   }
+  /** The overlay of the water the eye is under ($underwateroverlay; null: not under water, or the water has none). */
+  underwaterOverlay: string | null = null;
   /** The screen overlay of the player seen from his eyes (Ubercharge, Jarate, fire), and the clock its proxies run on. */
   private readonly screenOverlay = new ScreenOverlay();
   private overlayClock = 0;
@@ -1422,7 +1442,7 @@ void main() {
       const life = CONDITION_SECONDS.burning ?? 10, t = life - left;
       burn = t < 0.3 ? t / 0.3 : Math.max(0, Math.min(1, 1 - (t - 0.3) / (life - 0.3)));
     }
-    this.screenOverlay.update(fp ? fp.conditions : null, fp?.particleTeam ?? 0, burn, this.overlayClock);
+    this.screenOverlay.update(fp ? fp.conditions : null, fp?.particleTeam ?? 0, burn, this.overlayClock, this.underwaterOverlay);
   }
   private updateViewmodel(dt: number) {
     this.updateScreenOverlay(dt);
@@ -1479,6 +1499,7 @@ void main() {
     this.clearUnusuals(actor);
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
+    this.waterParticles.forget(actor);
     this.tauntTokens.delete(actor);
     this.conditionTokens.delete(actor);
     this.conditionTimers.delete(actor);
@@ -1507,6 +1528,7 @@ void main() {
     this.clearUnusuals(actor);
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
+    this.waterParticles.forget(actor);
     this.tauntTokens.delete(actor);
     this.conditionTokens.delete(actor);
     this.conditionTimers.delete(actor);
@@ -2758,6 +2780,7 @@ void main() {
     this.clearUnusuals(actor);
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
+    this.waterParticles.forget(actor);
     this.clearBuildingScreens(actor);
     actor.setModel(data, materials);
     this.frameAfterClip = !this.cameraPlaced; // only the very first model is framed on its animated pose
@@ -5911,6 +5934,7 @@ void main() {
     cancelAnimationFrame(this.raf);
     for (const actor of this.unusualEffects.keys()) this.clearUnusuals(actor);
     this.conditionParticles.dispose();
+    this.waterParticles.dispose();
     this.tauntParticles.dispose();
     for (const actor of [...this.dispenserScreens.keys()]) this.clearBuildingScreens(actor);
     for (const actor of new Set([...this.weaponEffects.keys(),...this.storedWeaponEffects.keys()])) this.clearWeaponEffects(actor);
