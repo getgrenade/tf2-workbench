@@ -302,6 +302,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         let found = if own.is_empty() { None } else { actions.iter().find_map(|a| vm_seq(&format!("{a}{own}"))) };
         if let Some(name) = found.or_else(|| actions.iter().find_map(|a| vm_seq(a))) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
     }
+    // the minigun's arms wind up and down as CTFMinigun::WindUp and WindDown send them (ACT_MP_ATTACK_STAND_PREFIRE and _POSTFIRE, the arms'
+    // ACT_PRIMARY_ATTACK_STAND_PREFIRE m_spool_up and _POSTFIRE m_spool_down), spinning in between on ACT_VM_SECONDARYATTACK (m_spool_idle)
+    if weapon_class == "tf_weapon_minigun" {
+        for (key, action) in [("spinUp", "ATTACK_STAND_PREFIRE"), ("spinDown", "ATTACK_STAND_POSTFIRE")] {
+            if let Some(name) = vm_seq(action) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+        }
+    }
     // the Grappling Hook's arms play their own grapple sequences (ACT_GRAPPLE_DRAW...: activities without a VM_), not its anim slot's
     if weapon_class == "tf_weapon_grapplinghook" {
         if let Some(set) = animations.as_ref() {

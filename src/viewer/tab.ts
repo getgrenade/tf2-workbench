@@ -2728,7 +2728,7 @@ export function createViewTab(els: Els) {
 
   /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
   const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab") {
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab" | "spinLoop" | "fireLoop") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
     // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
@@ -2747,6 +2747,17 @@ export function createViewTab(els: Els) {
     };
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
+    // the minigun's spin (CTFMinigun): spinning and firing loop until the next is played; the wind-up holds its last frame until then
+    if (action === "spinLoop" || action === "fireLoop") {
+      const name = action === "fireLoop" ? seqs.fire : seqs.fire2;
+      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token);
+      return;
+    }
+    if (action === "spinUp") {
+      const q = play(seqs.spinUp, false);
+      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token); }
+      return;
+    }
     // (inspectHold: brought up to look at, and held there, its inspect idle looping, until something else is played)
     const inspecting = action === "inspect" || action === "inspectHold";
     const q = action === "idle" ? null : play(inspecting ? seqs.inspectStart : seqs[action as keyof ViewmodelInfo["sequences"]], false);

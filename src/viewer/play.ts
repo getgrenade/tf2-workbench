@@ -88,7 +88,7 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect") => void;
+  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop") => void;
   /** The flamethrower's compression blast (mouse 2): its puff at the muzzle. */
   onAirblast?: (direction: THREE.Vector3) => void;
   /** A taunt (or a lunchbox's eating, drinking) starts or ends: from the player's eyes the game puts the camera behind him meanwhile. */
@@ -292,6 +292,8 @@ export class PlayController {
     return Math.max(windUp - 0.75, (now - this.firingAt) / 1000);
   }
   private windUpAt: number | null = null;
+  /** What the first-person arms were last told of the minigun's spin. */
+  private vmSpin: "spinUp" | "spinLoop" | "fireLoop" | null = null;
   private firingAt: number | null = null;
   private spin: "idle" | "starting" | "ready" = "idle";
   private spinTime = 0;
@@ -630,7 +632,7 @@ export class PlayController {
     this.weapon?.cancel(); this.weapon = null;
     this.host.onFiring?.(false);this.host.onHealing?.(this.aimDirection(),false);
     this.primaryDown = this.secondaryDown = this.scoped = false;
-    this.spin = "idle"; this.spinTime = 0;this.healing=false;
+    this.spin = "idle"; this.spinTime = 0;this.healing=false;this.vmSpin=null;
     this.barrelVelocity = this.barrelAngle = 0;
     this.host.actor.setWeaponBarrel?.(null);
   }
@@ -682,7 +684,7 @@ export class PlayController {
   }
 
   private updateWeaponInput(dt: number) {
-    if (this.weaponMode() !== "minigun") return;
+    if (this.weaponMode() !== "minigun") { this.vmSpin = null; return; }
     const held = this.primaryDown || this.secondaryDown;
     const transition = (starting: boolean) => {
       const seq = findMinigunTransition(this.seqNames, starting, this.motion.crouching);
@@ -706,6 +708,11 @@ export class PlayController {
         if (attack) attack.looping = true;
       } else if (!this.primaryDown && this.fight?.looping) this.fight = null;
     }
+    // the arms as the minigun sends them (CTFMinigun::WindUp, the SharedAttack states, WindDown): winding up, then spinning (ACT_VM_SECONDARYATTACK)
+    // or firing (ACT_VM_PRIMARYATTACK, which loops on), and winding down; each once as it starts
+    const vmState = this.spin === "idle" ? (this.vmSpin === null ? null : "spinDown") : this.spin === "starting" ? "spinUp"
+      : this.primaryDown && this.weapon?.hasAmmo !== false ? "fireLoop" : "spinLoop";
+    if (vmState !== this.vmSpin) { if (vmState) this.host.onViewmodel?.(vmState); this.vmSpin = vmState === "spinDown" ? null : vmState; }
     // CTFMinigun::UpdateBarrelMovement: target 20 rad/s, approach by 0.1 per rendered frame.
     const target = this.spin === "idle" ? 0 : 20;
     this.barrelVelocity += Math.max(-0.1, Math.min(0.1, target - this.barrelVelocity));
@@ -805,7 +812,8 @@ export class PlayController {
 
   private weaponEvent(event: WeaponEvent) {
     // (the viewmodel plays it too: the shot, each step of a reload)
-    this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
+    // (the minigun's arms go by its spin: see updateWeaponInput)
+    if (!(event.type === "shot" && this.weaponMode() === "minigun")) this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
       if (this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook") this.grappleShot = true;
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
