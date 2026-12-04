@@ -2798,7 +2798,7 @@ const MAP_MATERIAL_PARAMS: &[&str] = &[
     "$basetexturetransform2", "$selfillum", "$alpha", "$vertexalpha", "$maskedblending", "$surfaceprop", "$ssbump", "$envmap",
     "$envmaptint", "$basealphaenvmapmask", "$normalmapalphaenvmapmask", "$envmapcontrast", "$envmapsaturation", "$fresnelreflection",
     "$bumptransform", "$nodiffusebumplighting", "$selfillumtint", "$detailscale", "$detailblendfactor", "$detailblendmode", "$decal",
-    "$detailtexturetransform", "$phong", "$phongexponent", "$phongboost", "$phongfresnelranges", "$phongtint", "$basemapalphaphongmask",
+    "$detailtexturetransform", "$detailtint", "$phong", "$phongexponent", "$phongboost", "$phongfresnelranges", "$phongtint", "$basemapalphaphongmask",
     "$rimlight", "$rimlightexponent", "$rimlightboost", "$rimmask", "$selfillum", "$halflambert", "$phongalbedotint", "$invertphongmask",
     "$nofog", "$texture2transform",
     // Pyroland's pyro_vision shader

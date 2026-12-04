@@ -253,9 +253,11 @@ const fragmentShader = /* glsl */ `
   uniform sampler2D tEnvMask;
   uniform sampler2D tDetail;
   uniform bool uHasDetail;
-  uniform vec2 uDetailScale;
+  uniform mat3 uDetailTransform;
+  uniform vec3 uDetailTint;
   uniform float uDetailFactor;
   uniform int uDetailMode;
+  uniform bool uDetailPostLighting;
   uniform samplerCube tCube;
   uniform sampler2D tLightmap;
   uniform sampler2D tShadowDepth;
@@ -281,6 +283,8 @@ const fragmentShader = /* glsl */ `
   uniform int uEnvMask;
   uniform vec3 uEnvTint;
   uniform bool uEnvHdr;
+  uniform vec3 uEnvContrast;
+  uniform vec3 uEnvSaturation;
   uniform float uFresnel;
   uniform bool uUnlit;
   // how the map is lit: 0 by its baked light (as the game), 1 unlit: by the scene's own lights (its ambient and main light times uUnlitBrightness)
@@ -416,13 +420,23 @@ const fragmentShader = /* glsl */ `
     vec3 baseColor = albedo.rgb;
     if (uTexture2) albedo *= texture2D(tBase2, vUv2);
     else if (uHasBase2) albedo = mix(albedo, texture2D(tBase2, vUv2), b);
-    albedo.rgb *= uColor * uTint;
-    // the detail texture: modulate 2x (mode 0), or added (1)
+    // the detail texture, on the texture before it is tinted (TextureCombine, common_ps_fxc.h: $detailblendmode), at the material's
+    // texture coordinates through its detail transform
+    vec4 detail = vec4(0.0);
     if (uHasDetail) {
-      vec3 detail = texture2D(tDetail, vUv * uDetailScale).rgb;
-      if (uDetailMode == 1) albedo.rgb += detail * uDetailFactor;
-      else albedo.rgb *= mix(vec3(1.0), detail * 2.0, uDetailFactor);
+      detail = texture2D(tDetail, (uDetailTransform * vec3(vBaseUv, 1.0)).xy);
+      detail.rgb *= uDetailTint;
+      float f = uDetailFactor;
+      if (uDetailMode == 7) albedo.rgb *= mix(vec3(1.0), 2.0 * vec3(mix(detail.r, detail.a, albedo.a)), f);
+      else if (uDetailMode == 0) albedo.rgb *= mix(vec3(1.0), 2.0 * detail.rgb, f);
+      else if (uDetailMode == 1) albedo.rgb += f * detail.rgb;
+      else if (uDetailMode == 2) albedo.rgb = mix(albedo.rgb, detail.rgb, f * detail.a);
+      else if (uDetailMode == 3) albedo = mix(albedo, detail, f);
+      else if (uDetailMode == 4) { albedo.rgb = mix(albedo.rgb, detail.rgb, f * (1.0 - albedo.a)); albedo.a = detail.a; }
+      else if (uDetailMode == 8) albedo = mix(albedo, albedo * detail, f);
+      else if (uDetailMode == 9) albedo.a = mix(albedo.a, albedo.a * detail.a, f);
     }
+    albedo.rgb *= uColor * uTint;
     if (uAlphaTest > 0.0 && albedo.a < uAlphaTest) discard;
 
     // the normal map (tangent space; for a self-shadowed bump, the light of the three basis directions instead)
@@ -527,6 +541,14 @@ const fragmentShader = /* glsl */ `
       light = max(light, vec3(uPyroBase / max(uExposure, 1e-4)) * 0.5);
     }
     vec3 color = albedo.rgb * light;
+    // (and the ones added after the light, by VertexLitGeneric only: TextureCombinePostLighting, its self-illuminated detail)
+    if (uHasDetail && uDetailPostLighting) {
+      if (uDetailMode == 5) color += uDetailFactor * detail.rgb / max(uExposure, 1e-4);
+      else if (uDetailMode == 6) {
+        float f = uDetailFactor, mult = f >= 0.5 ? 1.0 / f : 4.0 * f, add = f >= 0.5 ? 1.0 - mult : -0.5 * mult;
+        color += clamp(mult * detail.rgb + add, 0.0, 1.0) / max(uExposure, 1e-4);
+      }
+    }
 
     #ifdef PROP
       vec4 expTexel = uHasExponent ? texture2D(tExponent, vUv) : vec4(0.0, 1.0, 0.0, 1.0);
@@ -555,15 +577,24 @@ const fragmentShader = /* glsl */ `
     // the reflection of the cubemap, under its mask
     if (uHasEnv) {
       vec3 R = reflect(-V, N);
-      float mask = uEnvMask == 1 ? texture2D(tEnvMask, vUv).r : uEnvMask == 2 ? 1.0 - albedo.a : uEnvMask == 3 ? bumpTexel.a : 1.0;
+      // (an $envmapmask masks each channel by its own: specularFactor *= tex2D(EnvmapMaskSampler).xyz)
+      vec3 mask = vec3(uEnvMask == 1 ? 1.0 : uEnvMask == 2 ? 1.0 - albedo.a : uEnvMask == 3 ? bumpTexel.a : 1.0);
+      if (uEnvMask == 1) mask = texture2D(tEnvMask, vUv).rgb;
       // (the skin shader's: the base texture's alpha, or with $normalmapalphaenvmapmask its phong mask; $invertphongmask turns either)
       if (uEnvMask >= 4) {
-        mask = uEnvMask == 4 && uPhongMask == 2 ? bumpTexel.a : albedo.a;
+        mask = vec3(uEnvMask == 4 && uPhongMask == 2 ? bumpTexel.a : albedo.a);
         if (uInvertPhongMask) mask = 1.0 - mask;
+      }
+      vec3 spec = textureCube(tCube, R).rgb * mask * uEnvTint;
+      // $envmapcontrast squares it, $envmapsaturation greys it (LightmappedGeneric and VertexLitGeneric; not the skin shader, nor a
+      // blend modulated by a texture: FANCY_BLENDING)
+      if (uEnvMask < 4 && !uHasBlendMod && !uMaskedBlending) {
+        spec = mix(spec, spec * spec, uEnvContrast);
+        spec = mix(vec3(dot(spec, vec3(0.299, 0.587, 0.114))), spec, uEnvSaturation);
       }
       float fresnel = mix(1.0, pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0), clamp(uFresnel, 0.0, 1.0));
       // (an HDR cubemap holds light, exposed as the scene's is; an LDR one the picture as it shows)
-      color += textureCube(tCube, R).rgb * uEnvTint * mask * fresnel / (uEnvHdr ? 1.0 : max(uExposure, 1e-4));
+      color += spec * fresnel / (uEnvHdr ? 1.0 : max(uExposure, 1e-4));
     }
 
     gl_FragColor = vec4(color * uExposure, albedo.a * uAlpha);
@@ -636,6 +667,20 @@ function textureTransform(value: string | undefined): THREE.Matrix3 {
   const [r] = num("rotate", 1, [0]);
   const [tx, ty] = num("translate", 2, [0, 0]);
   m.setUvTransform(tx, ty, sx || 1, sy || 1, (r * Math.PI) / 180, cx, cy);
+  return m;
+}
+
+/**
+ * The transform a detail texture is read through (CBaseVSShader::SetVertexShaderTextureScaledTransform): VertexLitGeneric's
+ * `$detailtexturetransform` (else its base texture's; LightmappedGeneric always the base texture's), its columns scaled by `$detailscale`
+ * (one number, or a vector of two; 4 when unset).
+ */
+function detailTransform(transform: string | undefined, scale: string | undefined): THREE.Matrix3 {
+  const m = textureTransform(transform);
+  const s = scale === undefined ? [4, 4] : scale.replace(/[[\]{}]/g, " ").trim().split(/\s+/).map(Number);
+  const [sx, sy] = [Number.isFinite(s[0]) ? s[0] : 4, Number.isFinite(s[1]) ? s[1] : Number.isFinite(s[0]) ? s[0] : 4];
+  const e = m.elements; // (column-major: row 0 is e[0], e[3], e[6]; row 1 is e[1], e[4], e[7])
+  e[0] *= sx; e[3] *= sy; e[1] *= sx; e[4] *= sy; e[6] *= sx; e[7] *= sy;
   return m;
 }
 
@@ -1340,9 +1385,11 @@ export class MapScene {
         tEnvMask: { value: null },
         tDetail: { value: null },
         uHasDetail: { value: false },
-        uDetailScale: { value: new THREE.Vector2(4, 4) },
+        uDetailTransform: { value: new THREE.Matrix3() },
+        uDetailTint: { value: new THREE.Vector3(1, 1, 1) },
         uDetailFactor: { value: 1 },
         uDetailMode: { value: 0 },
+        uDetailPostLighting: { value: false },
         tCube: { value: emptyCube },
         uHasBase: { value: false },
         uBlank: { value: 0.6 },
@@ -1360,6 +1407,8 @@ export class MapScene {
         uEnvMask: { value: 0 },
         uEnvTint: { value: new THREE.Vector3(1, 1, 1) },
         uEnvHdr: { value: false },
+        uEnvContrast: { value: new THREE.Vector3(0, 0, 0) },
+        uEnvSaturation: { value: new THREE.Vector3(1, 1, 1) },
         uFresnel: { value: 0 },
         uUnlit: { value: false },
         uAlphaTest: { value: 0 },
@@ -1479,7 +1528,8 @@ export class MapScene {
         faces[Number(env[1])] = tex;
         continue;
       }
-      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2" || t.slot === "colorbar";
+      // (a detail texture is read as sRGB but for the mod2x blend, as the shaders load it: LoadTexture with TEXTUREFLAGS_SRGB)
+      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2" || t.slot === "colorbar" || (t.slot === "detail" && Number(p["$detailblendmode"] ?? 0) !== 0);
       const tex = t.format && t.levels ? this.compressedTexture(buf, blob, t.format, t.width, t.height, t.levels, srgb) : this.dataTexture(buf, blob + t.offset, t.width, t.height, srgb);
       if (t.slot === "texture2") { u.tBase2.value = tex; u.uTexture2.value = true; }
       if (t.slot === "base") { u.tBase.value = tex; u.uHasBase.value = true; }
@@ -1493,13 +1543,16 @@ export class MapScene {
       if (t.slot === "illum") { u.tIllum.value = tex; u.uHasIllum.value = true; }
       if (t.slot === "colorbar") { tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; u.tColorbar.value = tex; }
       if (t.slot === "detail") {
+        // (10 and 11 light by the detail as a self-shadowed bump map: not drawn)
         const mode = Number(p["$detailblendmode"] ?? 0);
-        if (mode === 0 || mode === 1) {
+        if (mode >= 0 && mode <= 9) {
+          const vertexLit = /^(vertexlitgeneric|unlitgeneric)$/i.test(json.shader);
           u.tDetail.value = tex;
           u.uHasDetail.value = true;
           u.uDetailMode.value = mode;
-          const scale = vmtColor(p["$detailscale"], [4, 4, 4]);
-          (u.uDetailScale.value as THREE.Vector2).set(scale[0], scale[1]);
+          u.uDetailPostLighting.value = vertexLit;
+          u.uDetailTransform.value = detailTransform(vertexLit && p["$detailtexturetransform"] ? p["$detailtexturetransform"] : p["$basetexturetransform"], p["$detailscale"]);
+          (u.uDetailTint.value as THREE.Vector3).set(...vmtColor(p["$detailtint"], [1, 1, 1]));
           u.uDetailFactor.value = Number(p["$detailblendfactor"] ?? 1);
         }
       }
@@ -1522,6 +1575,8 @@ export class MapScene {
       (u.uEnvTint.value as THREE.Vector3).set(...vmtColor(p["$envmaptint"], [1, 1, 1]));
       if (skin) u.uEnvMask.value = flag("$normalmapalphaenvmapmask") ? 4 : 5;
       else if (!u.uEnvMask.value) u.uEnvMask.value = flag("$basealphaenvmapmask") ? 2 : flag("$normalmapalphaenvmapmask") && u.uHasBump.value ? 3 : 0;
+      (u.uEnvContrast.value as THREE.Vector3).set(...vmtColor(p["$envmapcontrast"], [0, 0, 0]));
+      (u.uEnvSaturation.value as THREE.Vector3).set(...vmtColor(p["$envmapsaturation"], [1, 1, 1]));
       u.uFresnel.value = p["$fresnelreflection"] !== undefined ? 1 - Number(p["$fresnelreflection"]) : 0;
     }
     // a colour texture the material names that did not load: the checkerboard too (water has none of its own: it is its fog colour)
