@@ -1,6 +1,6 @@
 import { hotkeyMatches } from "../hotkeys";
 import * as THREE from "three";
-import { blastPush, newWorldPlayer, tickPlayer, TICK, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
+import { blastPush, CONTENTS_WATER, newWorldPlayer, tickPlayer, TICK, WL_EYES, WL_FEET, WL_WAIST, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
 import type { Actor } from "./actor";
 import type { AnimState } from "./animUi";
@@ -112,7 +112,12 @@ export interface PlayHost {
    * A footstep (CBasePlayer::UpdateStepSound): the left or right foot, its loudness before the surface's (walking or running, crouched),
    * and the ray down from the feet to what they stand on (the view's space) that says what it sounds like.
    */
-  onFootstep?: (step: { right: boolean; walking: boolean; ducked: boolean; from: THREE.Vector3; to: THREE.Vector3 }) => void;
+  onFootstep?: (step: { right: boolean; walking: boolean; ducked: boolean; from: THREE.Vector3; to: THREE.Vector3; surface?: "wade" | "water"; volume?: number }) => void;
+  /**
+   * The player and the water (view space, at his feet): a splash going in ("Physics.WaterSplash"), the wade in or out ("Player.Wade"), a
+   * stroke swimming up ("Player.Swim"), the bubbles diving under ("water_playerdive") and the drips coming up ("water_playeremerge").
+   */
+  onWater?: (event: "splash" | "wade" | "swim" | "dive" | "emerge", at: THREE.Vector3) => void;
   onSecondary?: (direction:THREE.Vector3) => void;
   onHealing?: (direction:THREE.Vector3,attack:boolean) => boolean;
   onFiring?: (firing: boolean) => void;
@@ -1184,23 +1189,60 @@ export class PlayController {
    * the walking speed (30% of the class's speed, 25% crouched), a step every 400 ms walking (under 80%, 30% crouched) or 300 ms running,
    * 100 ms more crouched; the feet take turns.
    */
+  /** When the player went into the water (the clock), for the dive's bubbles (C_TFPlayer: under within half a second of going in). */
+  private waterEntry = -Infinity;
+  /**
+   * What the water does as the player's level in it changes (CTFGameMovement::PlayerMove's splash, CBasePlayer's wade, C_TFPlayer's dive
+   * and emerge effects) and his swim strokes.
+   */
+  private waterEvents(bridge: WorldBridge, p: WorldPlayer, oldLevel: number) {
+    const fire = this.host.onWater;
+    const events = p.events.splice(0);
+    if (!fire) return;
+    const feet = () => { const v = bridge.fromMap(p.pos); return new THREE.Vector3(v.x, v.y, v.z); };
+    for (const e of events) if (e === "swim") fire("swim", feet());
+    const level = p.waterLevel;
+    if (level === oldLevel) return;
+    if (oldLevel === 0 && level > 0) {
+      this.waterEntry = p.time;
+      // a splash falling in hard, or going into water deep enough to sink in (nothing solid 20 under the feet)
+      const deep = bridge.collision.trace(p.pos, [p.pos[0], p.pos[1], p.pos[2] - 20], [0, 0, 0], [0, 0, 0]).fraction >= 1;
+      if (p.vel[2] <= -200 || deep) fire("splash", feet());
+      if (p.waterType === CONTENTS_WATER) fire("wade", feet());
+    } else if (oldLevel > 0 && level === 0) fire("wade", feet());
+    if (level === WL_EYES && p.time - this.waterEntry < 0.5) fire("dive", feet());
+    else if (oldLevel === WL_EYES && level < WL_EYES) fire("emerge", feet());
+  }
+
   private stepSound(bridge: WorldBridge, p: WorldPlayer, maxSpeed: number) {
     this.stepOn(p.onGround, Math.hypot(p.vel[0], p.vel[1]), p.ducked, maxSpeed, TICK * 1000, () => {
       const at = p.pos;
       const from = bridge.fromMap([at[0], at[1], at[2] + 8]), to = bridge.fromMap([at[0], at[1], at[2] - 32]);
       return { from: new THREE.Vector3(from.x, from.y, from.z), to: new THREE.Vector3(to.x, to.y, to.z) };
-    });
+    }, p.waterLevel);
   }
   /** A footstep when it is time for one (see stepSound): `elapsed` ms since the last call, `where` the ray down to what the feet stand on. */
-  private stepOn(onGround: boolean, speed: number, ducked: boolean, maxSpeed: number, elapsed: number, where: () => { from: THREE.Vector3; to: THREE.Vector3 }) {
+  /** CBasePlayer::PlayStepSound's static iSkipStep: wading, a step in four is not heard. */
+  private wadeSkip = 0;
+  private stepOn(onGround: boolean, speed: number, ducked: boolean, maxSpeed: number, elapsed: number, where: () => { from: THREE.Vector3; to: THREE.Vector3 }, water = 0) {
     if (this.stepTime > 0) this.stepTime = Math.max(0, this.stepTime - elapsed);
     if (this.stepTime > 0 || !onGround) return;
     const velWalk = maxSpeed * (ducked ? 0.25 : 0.3), velRun = maxSpeed * (ducked ? 0.3 : 0.8);
     if (speed <= 0 || speed < velWalk) return;
     const walking = speed < velRun;
-    this.stepTime = (walking ? 400 : 300) + (ducked ? 100 : 0);
+    // in water to the waist, the "wade" surface's steps (0.65, every 600 ms); to the feet, the "water" surface's (0.2 walking, 0.5 running)
+    let surface: "wade" | "water" | undefined, volume: number | undefined;
+    if (water === WL_WAIST) {
+      if (this.wadeSkip === 0) { this.wadeSkip++; return; }
+      if (this.wadeSkip++ === 3) this.wadeSkip = 0;
+      surface = "wade"; volume = 0.65;
+      this.stepTime = 600 + (ducked ? 100 : 0);
+    } else {
+      if (water === WL_FEET) { surface = "water"; volume = walking ? 0.2 : 0.5; }
+      this.stepTime = (walking ? 400 : 300) + (ducked ? 100 : 0);
+    }
     this.stepRight = !this.stepRight;
-    this.host.onFootstep?.({ right: this.stepRight, walking, ducked, ...where() });
+    this.host.onFootstep?.({ right: this.stepRight, walking, ducked, ...where(), ...(surface ? { surface, volume } : {}) });
   }
 
   /**
@@ -1231,13 +1273,21 @@ export class PlayController {
       w.prev = [...p.pos];
       const f = bridge.dirToMap({ x: Math.sin(m.yaw), y: 0, z: Math.cos(m.yaw) });
       const r = bridge.dirToMap({ x: -Math.cos(m.yaw), y: 0, z: Math.sin(m.yaw) });
+      // (the view's own forward, pitch and all: what swimming goes along)
+      const pitch = (m.pitch * Math.PI) / 180;
+      const vf = bridge.dirToMap({ x: Math.sin(m.yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(m.yaw) * Math.cos(pitch) });
+      const oldLevel = p.waterLevel;
       tickPlayer(bridge.collision, p, {
         ...keys, jump: jump || !!keys.jumpHeld,
         forwardDir: [f[0], f[1], 0], rightDir: [r[0], r[1], 0],
+        viewForward: vf, viewRight: [r[0], r[1], 0],
+        // (the eyes: the class's, VEC_DUCK_VIEW ducked)
+        eyeHeight: p.ducked ? 45 : this.host.actor.viewHeight ?? 68,
         maxSpeed: run,
         airJumps: this.host.gameClass === "scout" ? 1 : 0,
       });
       jump = false;
+      this.waterEvents(bridge, p, oldLevel);
       this.stepSound(bridge, p, run);
     }
     // (a jump pressed between ticks waits for the next one)
@@ -1282,7 +1332,12 @@ export class PlayController {
     if (event && !this.jumping) { this.jumping = true; this.jumpStart = now; restart = true; }
     if (event === "double") { this.inAirWalk = false; this.jumpGesture("ACT_MP_DOUBLEJUMP"); }
     let want: Locomotion | null = null;
-    if (!m.crouching && (m.vy > 300 || this.inAirWalk)) {
+    // in the water: the jump is over once the feet are in it (CheckWater's SetJumping(false)); to the waist, swimming (HandleSwimming:
+    // ACT_MP_SWIM), unless ducked
+    const water = this.worldPlayer?.p.waterLevel ?? 0;
+    if (water >= WL_FEET) { this.jumping = false; this.inAirWalk = false; }
+    if (water >= WL_WAIST && !m.crouching) want = "swim";
+    else if (!m.crouching && (m.vy > 300 || this.inAirWalk)) {
       if (ground && this.inAirWalk) { this.inAirWalk = false; restart = true; this.jumpGesture("ACT_MP_JUMP_LAND"); }
       else if (!ground) { want = "airwalk"; this.inAirWalk = true; }
     } else if (this.jumping) {

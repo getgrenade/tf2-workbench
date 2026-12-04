@@ -313,6 +313,10 @@ export class Viewer {
   freezeHitReactions(){this.reactions?.freeze();}
   /** What bullets, blasts and flames treat as a character: not the props (they have a physics of their own). */
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}
+  /** A one-shot particle system of the game's where a player is (a point of the view): his splash into water, the drips as he comes out. */
+  waterEffect(system: string, at: THREE.Vector3) {
+    this.reactionSystem().effect(system, at.clone().applyMatrix4(VIEWER_TO_SOURCE));
+  }
   private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
     // (a body falls to the map's floor under it, not the scene's: one standing below it was thrown up out of the ground)
     this.reactions.worldOf=()=>this.projectileWorld();

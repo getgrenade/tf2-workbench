@@ -88,6 +88,8 @@ interface MapJson {
   triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
   /** Its trigger_hurts that hurt players (see triggerHurt.ts). */
   hurts?: HurtJson[];
+  /** Its water brushes (see MapLight::water_brushes): the planes a point in each is behind, and whether it is slime. */
+  water?: { planes: number[][]; slime: boolean }[];
   /** Where its cubemaps were taken (their pictures: `maps/<map>/c<x>_<y>_<z>`). */
   cubemaps?: V3[];
   /** Its rotating brushes, sprites and spotlight beams (see MapEffects). */
@@ -1224,6 +1226,7 @@ export class MapScene {
     });
     this.effects.setSpins(json.spins ?? []);
     this.hurts = new TriggerHurts(json.hurts ?? []);
+    this.water = json.water ?? [];
     this.triggers = (json.triggers ?? []).map((t) => ({ min: new THREE.Vector3(...t.min), max: new THREE.Vector3(...t.max), open: t.open, close: t.close, inside: false }));
     for (const m of json.meshes) {
       // the sky's faces are not drawn: the scene's sky (the World settings', made the map's) shows through them
@@ -2313,6 +2316,8 @@ export class MapScene {
   }
   private triggers: { min: THREE.Vector3; max: THREE.Vector3; open: string[]; close: string[]; inside: boolean }[] = [];
   private hurts = new TriggerHurts([]);
+  /** Its water brushes, for what a player swims in (WorldCollision.setWater). */
+  water: { planes: number[][]; slime: boolean }[] = [];
   /** The map has trigger_hurts that hurt players. */
   get hasHurts(): boolean { return this.hurts.hurts.length > 0; }
   /** The trigger_hurts think anew (a new life, a new Play session). */

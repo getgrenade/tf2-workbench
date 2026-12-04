@@ -7382,11 +7382,19 @@ export function createViewTab(els: Els) {
         const set = worn.reduce((n, it) => it.footsteps || n, 0);
         const jingle = worn.reduce((n, it) => n + (it.jingle ?? 0), 0);
         const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
-        void (map ? surfaceOf(surface) : surfaceNamed("concrete")).then((info) => {
-          const volume = stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
+        // (in water, its own surface's steps at its own volume: PlayStepSound's "wade" to the waist, "water" to the feet)
+        void (step.surface ? surfaceNamed(step.surface) : map ? surfaceOf(surface) : surfaceNamed("concrete")).then((info) => {
+          const volume = step.volume ?? stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
           void playSoundEntry(overrideStepSound(step.right ? info.stepRight : info.stepLeft, set), volume);
           if (jingle > 0 && !cloaked) void playSoundEntry(jingle === 1 ? "xmas.jingle" : "xmas.jingle_higher", 0.3 * volume);
         });
+      },
+      // the water: its sounds (the game's sound entries) and the dive's and emerge's particles where the player is
+      onWater: (event, at) => {
+        if (event === "splash") void playSoundEntry("Physics.WaterSplash", 1);
+        else if (event === "wade") void playSoundEntry("Player.Wade", 1);
+        else if (event === "swim") void playSoundEntry("Player.Swim", 1);
+        else viewer?.waterEffect(event === "dive" ? "water_playerdive" : "water_playeremerge", at);
       },
       onWeaponSound: (kind,on) => {
         // (a reload in first person: the viewmodel's own sound events, as the game's client leaves the world reload to the others, but for
@@ -12698,6 +12706,8 @@ export function createViewTab(els: Els) {
       void mapCollision(name).then((buffer) => {
         if (worldMap !== map || !buffer?.byteLength) return;
         const collision = new WorldCollision(buffer);
+        // (and its water, which a player swims in)
+        collision.setWater(map.water);
         // (the doors: in the way where they are, closed or open, as they move)
         collision.movers = map.doorSolids().filter((d) => d.tris.length >= 9).map((d) => ({ collision: WorldCollision.fromTriangles(d.tris), offset: d.offset }));
         worldSolid = { map, collision };

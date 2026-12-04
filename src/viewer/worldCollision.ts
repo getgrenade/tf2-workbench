@@ -15,6 +15,12 @@ export interface Trace {
   allSolid: boolean;
 }
 
+/** CONTENTS_SLIME, CONTENTS_WATER (bspflags.h): what a player swims in. */
+export const CONTENTS_SLIME = 0x10;
+export const CONTENTS_WATER = 0x20;
+/** WL_NotInWater, WL_Feet, WL_Waist, WL_Eyes. */
+export const WL_FEET = 1, WL_WAIST = 2, WL_EYES = 3;
+
 /** DIST_EPSILON: how far a trace stops short of a plane. */
 const EPS = 0.03125;
 /** The broadphase's cells (map units). */
@@ -109,6 +115,40 @@ export class WorldCollision {
         if (cell) cell.push(b); else this.grid.set(key, [b]);
       }
     }
+  }
+
+  /**
+   * The world's water and slime (see MapLight::water_brushes): each brush's planes (normal, distance: a point inside is behind them all) and
+   * bounds. Set from the map once it is read.
+   */
+  private waterBrushes: { planes: Float32Array; lo: Vec3; hi: Vec3; slime: boolean }[] = [];
+  setWater(list: readonly { planes: number[][]; slime: boolean }[]) {
+    this.waterBrushes = list.map((w) => {
+      const lo: Vec3 = [-Infinity, -Infinity, -Infinity], hi: Vec3 = [Infinity, Infinity, Infinity];
+      for (const [x, y, z, d] of w.planes) {
+        const n = [x, y, z];
+        for (let ax = 0; ax < 3; ax++) {
+          if (n[ax] === 1 && n[(ax + 1) % 3] === 0 && n[(ax + 2) % 3] === 0) hi[ax] = Math.min(hi[ax], d);
+          else if (n[ax] === -1 && n[(ax + 1) % 3] === 0 && n[(ax + 2) % 3] === 0) lo[ax] = Math.max(lo[ax], -d);
+        }
+      }
+      return { planes: Float32Array.from(w.planes.flat()), lo, hi, slime: w.slime };
+    });
+  }
+  /** Whether the map has any water. */
+  get hasWater(): boolean { return this.waterBrushes.length > 0; }
+
+  /** What a point is in, of the water (GetPointContents & MASK_WATER): CONTENTS_WATER, CONTENTS_SLIME, or 0. */
+  pointContents(p: Vec3): number {
+    for (const w of this.waterBrushes) {
+      if (p[0] < w.lo[0] || p[1] < w.lo[1] || p[2] < w.lo[2] || p[0] > w.hi[0] || p[1] > w.hi[1] || p[2] > w.hi[2]) continue;
+      let inside = true;
+      for (let i = 0; i < w.planes.length; i += 4) {
+        if (w.planes[i] * p[0] + w.planes[i + 1] * p[1] + w.planes[i + 2] * p[2] - w.planes[i + 3] > 0) { inside = false; break; }
+      }
+      if (inside) return w.slime ? CONTENTS_SLIME : CONTENTS_WATER;
+    }
+    return 0;
   }
 
   /**
@@ -280,6 +320,15 @@ export interface WorldPlayer {
   /** m_surfaceFriction, and the clock (gpGlobals->curtime). */
   surfaceFriction: number;
   time: number;
+  /** GetWaterLevel (0 out, 1 feet, 2 waist, 3 eyes) and GetWaterType (CONTENTS_WATER / CONTENTS_SLIME / 0), m_flWaterJumpTime (ms),
+   * m_vecWaterJumpVel, m_flSwimSoundTime (ms). */
+  waterLevel: number;
+  waterType: number;
+  waterJumpTime: number;
+  waterJumpVel: Vec3;
+  swimSoundTime: number;
+  /** What the tick did to be heard (cleared by the caller): the swim stroke (PlaySwimSound, "Player.Swim"). */
+  events: ("swim")[];
 }
 
 export interface WorldInput {
@@ -296,11 +345,17 @@ export interface WorldInput {
   maxSpeed: number;
   /** Air dashes the class has (tf_scout_air_dash_count: 1 for the Scout). */
   airJumps: number;
+  /** Where the view faces, pitch and all (AngleVectors of the view angles: what swimming goes along), and its right. Flat when left out. */
+  viewForward?: Vec3;
+  viewRight?: Vec3;
+  /** The eyes' height over the feet (GetViewOffset().z). */
+  eyeHeight?: number;
 }
 
 export const newWorldPlayer = (pos: Vec3): WorldPlayer => ({
   pos: [...pos], vel: [0, 0, 0], onGround: false, ducked: false, ducking: false, duckedLocal: false, duckTime: 0, duckFraction: 0,
   oldJump: false, oldDuck: false, airJumps: 0, airDucked: 0, duckTimer: 0, surfaceFriction: 1, time: 0,
+  waterLevel: 0, waterType: 0, waterJumpTime: 0, waterJumpVel: [0, 0, 0], swimSoundTime: 0, events: [],
 });
 
 const hullMax = (p: WorldPlayer) => (p.ducked ? DUCK_HULL_MAX : HULL_MAX);
@@ -320,6 +375,9 @@ interface Move {
   airDashes: number;
   clientMaxSpeed: number;
   speedCropped: boolean;
+  viewForward: Vec3;
+  viewRight: Vec3;
+  eyeHeight: number;
 }
 
 const trace = (m: Move, from: Vec3, to: Vec3, maxs = hullMax(m.p), mins: Vec3 = HULL_MIN) => m.w.trace(from, to, mins, maxs);
@@ -425,6 +483,7 @@ function traceForGround(m: Move, start: Vec3, end: Vec3): Trace | null {
 function categorizePosition(m: Move) {
   const p = m.p;
   p.surfaceFriction = 1;
+  checkWater(m);
   if (p.vel[2] > 250) { setGroundEntity(m, false); return; }
   const start: Vec3 = [...p.pos];
   const end: Vec3 = [p.pos[0], p.pos[1], p.pos[2] - 2];
@@ -564,6 +623,7 @@ function airMove(m: Move) {
 /** CTFGameMovement::CheckJumpButton (and AirDash, PreventBunnyJumping). */
 function checkJumpButton(m: Move) {
   const p = m.p;
+  if (!checkWaterJumpButton(m)) return;
   const onGround = p.onGround;
   if (p.ducked && !(m.airDashes > 0 && !onGround)) return;
   if ((p.ducking && p.ducked)) return;
@@ -687,6 +747,147 @@ function duck(m: Move) {
   }
 }
 
+// ---- In water: CTFGameMovement::CheckWater, CheckWaterJumpButton, WaterMove, CheckWaterJump, FullWalkMoveUnderwater; CGameMovement::WaterJump.
+
+/** TF_WATERJUMP_FORWARD, TF_WATERJUMP_UP, WATERJUMP_HEIGHT. */
+const WATERJUMP_FORWARD = 30;
+const WATERJUMP_UP = 300;
+const WATERJUMP_HEIGHT = 8;
+
+/** CTFGameMovement::CheckWater: the water at the feet (1 up from them), then the eyes, else the waist (12 over the hull's middle). */
+function checkWater(m: Move): boolean {
+  const p = m.p;
+  const maxs = hullMax(p);
+  const x = p.pos[0] + (HULL_MIN[0] + maxs[0]) / 2, y = p.pos[1] + (HULL_MIN[1] + maxs[1]) / 2;
+  let wl = 0, wt = 0;
+  const feet = m.w.pointContents([x, y, p.pos[2] + HULL_MIN[2] + 1]);
+  if (feet) {
+    wt = feet;
+    wl = WL_FEET;
+    if (m.w.pointContents([x, y, p.pos[2] + m.eyeHeight])) wl = WL_EYES;
+    else if (m.w.pointContents([x, y, p.pos[2] + (HULL_MIN[2] + maxs[2]) * 0.5 + 12])) wl = WL_WAIST;
+  }
+  p.waterLevel = wl;
+  p.waterType = wt;
+  return wl > WL_FEET;
+}
+const inWater = (p: WorldPlayer) => p.waterLevel > WL_FEET;
+
+/** CTFGameMovement::CheckWaterJumpButton: in water to the waist the jump swims up (100, slime 80), a stroke heard each second. */
+function checkWaterJumpButton(m: Move): boolean {
+  const p = m.p;
+  if (p.waterJumpTime) {
+    p.waterJumpTime = Math.max(0, p.waterJumpTime - m.dt);
+    return false;
+  }
+  if (p.waterLevel >= WL_WAIST) {
+    setGroundEntity(m, false);
+    if (p.waterType === CONTENTS_WATER) p.vel[2] = 100;
+    else if (p.waterType === CONTENTS_SLIME) p.vel[2] = 80;
+    if (p.swimSoundTime <= 0) { p.swimSoundTime = 1000; p.events.push("swim"); }
+    return false;
+  }
+  return true;
+}
+
+/** CTFGameMovement::WaterMove: along the view, pitch and all; up with the jump under water, sinking at 60 with no keys; 0.8 of the speed. */
+function waterMove(m: Move) {
+  const p = m.p;
+  const wishVel: Vec3 = [0, 1, 2].map((i) => m.viewForward[i] * m.forwardMove + m.viewRight[i] * m.sideMove) as Vec3;
+  if (m.jump) { if (p.waterLevel === WL_EYES) wishVel[2] += m.clientMaxSpeed; }
+  else if (!m.forwardMove && !m.sideMove) wishVel[2] -= 60;
+  let wishSpeed = Math.hypot(wishVel[0], wishVel[1], wishVel[2]);
+  if (wishSpeed > m.maxSpeed) {
+    for (let i = 0; i < 3; i++) wishVel[i] *= m.maxSpeed / wishSpeed;
+    wishSpeed = m.maxSpeed;
+  }
+  wishSpeed *= 0.8;
+  // water friction
+  const speed = Math.hypot(p.vel[0], p.vel[1], p.vel[2]);
+  let newSpeed = 0;
+  if (speed) {
+    newSpeed = speed - m.dt * speed * FRICTION * p.surfaceFriction;
+    if (newSpeed < 0.1) newSpeed = 0;
+    for (let i = 0; i < 3; i++) p.vel[i] *= newSpeed / speed;
+  }
+  // water acceleration
+  if (wishSpeed >= 0.1) {
+    const add = wishSpeed - newSpeed;
+    if (add > 0) {
+      const len = Math.hypot(wishVel[0], wishVel[1], wishVel[2]) || 1;
+      const accel = Math.min(ACCELERATE * wishSpeed * m.dt * p.surfaceFriction, add);
+      for (let i = 0; i < 3; i++) p.vel[i] += accel * (wishVel[i] / len);
+    }
+  }
+  // the move: as a step or a slope, pressed down from a step above, else along the way it goes
+  const dest: Vec3 = [p.pos[0] + p.vel[0] * m.dt, p.pos[1] + p.vel[1] * m.dt, p.pos[2] + p.vel[2] * m.dt];
+  const tr = trace(m, p.pos, dest);
+  if (tr.fraction === 1) {
+    const start: Vec3 = [dest[0], dest[1], dest[2] + STEP_SIZE + 1];
+    const down = trace(m, start, dest);
+    if (!down.startSolid && !down.allSolid) { p.pos = [...down.end]; return; }
+    tryPlayerMove(m);
+  } else {
+    if (!p.onGround) { tryPlayerMove(m); return; }
+    stepMove(m, dest, tr);
+  }
+}
+
+/** CTFGameMovement::CheckWaterJump: at the waist, against a wall with open ground over it at the eyes, the player leaps out (300 up, 2 s). */
+function checkWaterJump(m: Move) {
+  const p = m.p;
+  if (p.waterJumpTime) return;
+  if (p.vel[2] < -180) return;
+  const flatVel: Vec3 = [p.vel[0], p.vel[1], 0];
+  const curSpeed = Math.hypot(flatVel[0], flatVel[1]);
+  if (curSpeed) { flatVel[0] /= curSpeed; flatVel[1] /= curSpeed; }
+  const ff: Vec3 = [m.viewForward[0] * m.forwardMove + m.viewRight[0] * m.sideMove, m.viewForward[1] * m.forwardMove + m.viewRight[1] * m.sideMove, 0];
+  const fl = Math.hypot(ff[0], ff[1]);
+  if (fl) { ff[0] /= fl; ff[1] /= fl; }
+  if (curSpeed !== 0 && dot(flatVel, ff) < 0 && !m.jump) return;
+  const maxs = hullMax(p);
+  const start: Vec3 = [p.pos[0] + (HULL_MIN[0] + maxs[0]) / 2, p.pos[1] + (HULL_MIN[1] + maxs[1]) / 2, p.pos[2] + (HULL_MIN[2] + maxs[2]) / 2];
+  let end: Vec3 = [start[0] + ff[0] * WATERJUMP_FORWARD, start[1] + ff[1] * WATERJUMP_FORWARD, start[2]];
+  let tr = trace(m, start, end);
+  if (tr.fraction < 1) {
+    start[2] = p.pos[2] + m.eyeHeight + WATERJUMP_HEIGHT;
+    end = [start[0] + ff[0] * WATERJUMP_FORWARD, start[1] + ff[1] * WATERJUMP_FORWARD, start[2]];
+    p.waterJumpVel = [-50 * tr.normal[0], -50 * tr.normal[1], -50 * tr.normal[2]];
+    tr = trace(m, start, end);
+    if (tr.fraction === 1) {
+      const down = trace(m, end, [end[0], end[1], end[2] - 1024]);
+      if (down.fraction < 1 && down.normal[2] >= 0.7) {
+        p.vel[2] = WATERJUMP_UP;
+        p.oldJump = true;
+        p.waterJumpTime = 2000;
+      }
+    }
+  }
+}
+
+/** CGameMovement::WaterJump: the leap's sideways speed held for its time, ended out of the water. */
+function waterJump(m: Move) {
+  const p = m.p;
+  if (p.waterJumpTime > 10000) p.waterJumpTime = 10000;
+  if (!p.waterJumpTime) return;
+  p.waterJumpTime -= 1000 * m.dt;
+  if (p.waterJumpTime <= 0 || !p.waterLevel) p.waterJumpTime = 0;
+  p.vel[0] = p.waterJumpVel[0];
+  p.vel[1] = p.waterJumpVel[1];
+}
+
+/** CTFGameMovement::FullWalkMoveUnderwater. */
+function fullWalkMoveUnderwater(m: Move) {
+  const p = m.p;
+  if (p.waterLevel === WL_WAIST) checkWaterJump(m);
+  if (p.vel[2] < 0 && p.waterJumpTime) p.waterJumpTime = 0;
+  if (m.jump) checkJumpButton(m);
+  else p.oldJump = false;
+  waterMove(m);
+  categorizePosition(m);
+  if (p.onGround) p.vel[2] = 0;
+}
+
 /** Whether the hull at a point is in something solid. */
 export function solidAt(w: WorldCollision, pos: Vec3, maxs: Vec3): boolean {
   return w.trace(pos, pos, HULL_MIN, maxs).startSolid;
@@ -716,6 +917,7 @@ export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput,
     maxSpeed: TF_MAX_SPEED, forward: input.forwardDir, right: input.rightDir,
     jump: input.jump, duck: input.crouch, airDashes: input.airJumps,
     clientMaxSpeed: input.maxSpeed, speedCropped: false,
+    viewForward: input.viewForward ?? input.forwardDir, viewRight: input.viewRight ?? input.rightDir, eyeHeight: input.eyeHeight ?? (p.ducked ? 45 : 68),
   };
   // CheckParameters: the command's speed cut to the class's
   if (m.clientMaxSpeed !== 0) m.maxSpeed = Math.min(m.clientMaxSpeed, m.maxSpeed);
@@ -726,11 +928,24 @@ export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput,
   }
   // ReduceTimers
   if (p.duckTime > 0) p.duckTime = Math.max(0, p.duckTime - 1000 * dt);
+  if (p.swimSoundTime > 0) p.swimSoundTime = Math.max(0, p.swimSoundTime - 1000 * dt);
   // (sv_optimizedmovement: going up fast leaves the ground; else the position as the last tick left it)
   if (p.vel[2] > 250) setGroundEntity(m, false);
+  // (CategorizePosition's CheckWater at the start of the tick: the level the move goes by)
+  checkWater(m);
   duck(m);
-  // FullWalkMove
-  startGravity(m);
+  // FullWalkMove: gravity out of the water; a leap out of it; swimming in it; else walking or in the air
+  if (!inWater(p)) startGravity(m);
+  if (p.waterJumpTime) {
+    waterJump(m);
+    tryPlayerMove(m);
+    checkWater(m);
+    return;
+  }
+  if (inWater(p)) {
+    fullWalkMoveUnderwater(m);
+    return;
+  }
   if (m.jump) checkJumpButton(m);
   else p.oldJump = false;
   checkVelocity(m);
@@ -740,7 +955,7 @@ export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput,
     walkMove(m);
   } else airMove(m);
   categorizePosition(m);
-  finishGravity(m);
+  if (!inWater(p)) finishGravity(m);
   if (p.onGround) p.vel[2] = 0;
   checkVelocity(m);
 }
