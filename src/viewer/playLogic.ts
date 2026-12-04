@@ -2,7 +2,7 @@
 import type { HotkeyId } from "../hotkeys";
 
 /** The kinds of movement animation a player entity picks between (the sequence names are `<kind>_<weapon set>`). */
-export type Locomotion = "stand" | "crouch" | "run" | "crouch_walk" | "jump_start" | "jump_float" | "airwalk" | "taunt";
+export type Locomotion = "stand" | "crouch" | "run" | "crouch_walk" | "jump_start" | "jump_float" | "airwalk" | "swim" | "taunt";
 
 /** Running speed per class in Source units per second (tf_shareddefs: the classes' max speeds). */
 export const CLASS_SPEED: Record<string, number> = {
@@ -120,6 +120,7 @@ const FALLBACKS: Record<Locomotion, Locomotion[]> = {
   jump_start: ["jump_start", "jump_float", "airwalk"],
   jump_float: ["jump_float", "airwalk", "jump_start", "stand"],
   airwalk: ["airwalk", "jump_float", "jump_start", "stand"],
+  swim: ["swim", "airwalk", "jump_float", "stand"],
   taunt: ["stand"],
 };
 const GENERIC_SETS = ["primary", "secondary", "melee", "melee_allclass", "secondary2", "loser"];

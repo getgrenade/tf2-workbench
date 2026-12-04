@@ -2073,3 +2073,10 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .viewFrameError pre { margin: 6px 0; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; color: #f0b0b0; user-select: text; }
 .particleGenteel { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .particleGenteel[hidden] { display: none; }
+
+/* room under the browsers' search rows and the cosmetics' class / all-class / workshop row */
+#cosmeticsPane > h3 + .row2, #weaponsPane > h3 + .row2 { margin-bottom: 6px; }
+#itemScopes { margin-bottom: 8px; }
+/* Remove all takes everything off: tinted red */
+#itemsRemoveAll { background: color-mix(in srgb, var(--ui-red) 22%, transparent); border-color: color-mix(in srgb, var(--ui-red) 60%, transparent); color: var(--ui-red-text); }
+#itemsRemoveAll:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-red) 38%, transparent); border-color: var(--ui-red); }

@@ -159,3 +159,33 @@ test("a rocket at the feet pushes the Soldier up as TF2 does (DamageForce: 450 o
   blastPush(q, world, [q.pos[0], q.pos[1], q.pos[2]], { damage: 90, radius: 146, rocket: true, demo: false, soldier: true });
   assert.ok(Math.abs(q.vel[2] - 805) < 2, String(q.vel));
 });
+
+// ---- water (CTFGameMovement::CheckWater, WaterMove, CheckWaterJumpButton, CheckWaterJump)
+const pool = (() => {
+  // a pit 300 deep under the water's surface at 0, with a ledge at the edge to climb out on
+  const w = new WorldCollision(blob([
+    [[-3000, -3000, -364], [3000, 3000, -300]], // the pit's floor
+    [[400, -3000, -300], [3000, 3000, 0]], // the bank (its top at 0)
+  ]));
+  const box = (lo: Vec3, hi: Vec3) => [[1, 0, 0, hi[0]], [-1, 0, 0, -lo[0]], [0, 1, 0, hi[1]], [0, -1, 0, -lo[1]], [0, 0, 1, hi[2]], [0, 0, -1, -lo[2]]];
+  w.setWater([{ planes: box([-3000, -3000, -300], [400, 3000, -10]), slime: false }]);
+  return w;
+})();
+
+test("in deep water the player sinks slowly, swims up holding jump, and the water level says how deep he is", () => {
+  const p = newWorldPlayer([0, 0, -200]);
+  run(pool, p, 1, () => input([1, 0, 0]));
+  assert.equal(p.waterLevel, 3);
+  assert.ok(p.vel[2] < 0 && p.vel[2] > -80, `sinks slowly: ${p.vel[2]}`);
+  const z = p.pos[2];
+  run(pool, p, 1.5, () => input([1, 0, 0], { jump: true }));
+  assert.ok(p.pos[2] > z + 100, `swam up from ${z} to ${p.pos[2]}`);
+  assert.ok(p.waterLevel >= 2 && p.waterLevel <= 3);
+});
+
+test("swimming at the bank, the player leaps out onto it", () => {
+  const p = newWorldPlayer([300, 0, -60]);
+  run(pool, p, 3, () => input([1, 0, 0], { forward: 1, jump: true }));
+  assert.ok(p.pos[0] > 400 && p.pos[2] >= -0.1, `out on the bank: ${p.pos.map((x) => x.toFixed(1))}`);
+  assert.equal(p.waterLevel, 0);
+});

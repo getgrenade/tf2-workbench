@@ -10,6 +10,10 @@ import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
 import { itemImageFor, itemUsableBy, newestFirst, slotForClass, loadoutCategory, type ItemDb, type ItemInfo } from "./payload";
 
 import { UNUSUAL_ICON } from "./unusualIcon";
+import { OBJECTIVE_SLOT, objectiveFlag } from "./objectiveItems";
+import { propThumbnail } from "../props/propThumbs";
+import { PROP_DRAG_TYPE } from "../props/propPanel";
+import { mountMap } from "../api";
 
 export interface WeaponsEls {
   search: HTMLInputElement;
@@ -120,12 +124,14 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const slot = category;
     // newest first (a workshop taunt by its zip's date, the game's by item id), or by name
     const order = sorter.order() === "newest" ? newestFirst : (a: ItemInfo, b: ItemInfo) => a.displayName.localeCompare(b.displayName);
-    const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w)) && (!noReskins || !w.reskin) && (!q || w.displayName.toLowerCase().includes(q) || w.name.toLowerCase().includes(q));
+    // (the Objective tab's flags are everyone's: Hide multi-class leaves them; they are found by their map's name too)
+    const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w) || w.slot === OBJECTIVE_SLOT) && (!noReskins || !w.reskin) && (!q || w.displayName.toLowerCase().includes(q) || w.name.toLowerCase().includes(q) || (w.typeName ?? "").toLowerCase().includes(q) && w.slot === OBJECTIVE_SLOT);
     const matches = (category === "taunt"
       ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(order)
       : db.weapons
       .filter((w) => itemUsableBy(w, cls) && loadoutCategory(w, cls) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
-            .sort((a, b) => (SLOT_ORDER[loadoutCategory(a, cls)] ?? 9) - (SLOT_ORDER[loadoutCategory(b, cls)] ?? 9) || order(a, b)));
+            // (the flags in the order of their groups, as the wiki lists them)
+            .sort((a, b) => category === OBJECTIVE_SLOT ? a.id - b.id : (SLOT_ORDER[loadoutCategory(a, cls)] ?? 9) - (SLOT_ORDER[loadoutCategory(b, cls)] ?? 9) || order(a, b)));
 
     iconObserver = new IntersectionObserver(
       (entries) => {
@@ -134,6 +140,15 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
           const tile = e.target as HTMLElement;
           iconObserver?.unobserve(tile);
           const image = tile.dataset.image;
+          // (a flag has no backpack icon: a picture of its model, from the map it is packed in when it is one of a map's own)
+          const model = tile.dataset.model;
+          if (model) {
+            const map = tile.dataset.map;
+            void spinWhile(tile, (map ? mountMap(map).catch(() => undefined) : Promise.resolve()).then(() => propThumbnail(model))).then((url) => {
+              if (url && tile.isConnected) setTileImage(tile, url);
+            });
+            continue;
+          }
           if (!image) continue;
           void spinWhile(tile, tile.classList.contains("tauntTile") ? trimmedItemIcon(image) : itemIcon(image)).then((url) => {
             if (url && tile.isConnected) setTileImage(tile, url);
@@ -150,7 +165,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
         quality: w.workshop ? "#70b04a" : QUALITY_COLOR[w.quality] ?? QUALITY_COLOR.unique,
         on: current?.id === w.id || wornNow.some((x) => x.id === w.id) || hooks.otherHeld?.()?.id === w.id,
         name: w.displayName,
-        sub: category === "taunt" ? "taunt" : w.worn ? `${slotForClass(w, cls)} · worn` : slotForClass(w, cls),
+        sub: category === "taunt" ? "taunt" : w.slot === OBJECTIVE_SLOT ? w.typeName ?? "objective" : w.worn ? `${slotForClass(w, cls)} · worn` : slotForClass(w, cls),
         edited: editedItems.has(w.id),
         halloween: w.halloween,
         pyroland: w.pyroland,
@@ -165,7 +180,16 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
         };
       }
       const image = itemImageFor(w);
-      if (image) {
+      const flag = objectiveFlag(w);
+      if (flag && w.model) {
+        tile.dataset.model = w.model;
+        // (dragged into the view, it is put down there as a prop: see the view's drop)
+        const model = w.model;
+        tile.draggable = true;
+        tile.ondragstart = (ev) => { ev.dataTransfer?.setData(PROP_DRAG_TYPE, model); if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy"; };
+        if (flag.map) tile.dataset.map = flag.map;
+        iconObserver.observe(tile);
+      } else if (image) {
         tile.dataset.image = image;
         iconObserver.observe(tile);
       }
@@ -173,7 +197,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     }
     const hidden = [oneClass && "multi-class", noReskins && category !== "taunt" && "reskins"].filter(Boolean);
     const hiddenNote = () => (hidden.length ? ` (${hidden.join(", ")} hidden)` : "");
-    els.count.textContent = `${matches.length} ${category === "taunt" ? "taunt" : "weapon"}${matches.length === 1 ? "" : "s"}${hiddenNote()}`;
+    els.count.textContent = `${matches.length} ${category === "taunt" ? "taunt" : category === OBJECTIVE_SLOT ? "flag" : "weapon"}${matches.length === 1 ? "" : "s"}${hiddenNote()}`;
     renderEquipped();
   }
 
@@ -187,7 +211,11 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       card.innerHTML = `<div class="equipIcon"><b class="x" title="Take it off">✕</b></div><div class="equipName">${escapeText(w.displayName)}</div>`;
       card.title = `${w.displayName} (${slotForClass(w, hooks.gameClass())}, worn)`;
       const image = itemImageFor(w);
-      if (image) {
+      const flag = objectiveFlag(w);
+      if (flag && w.model) {
+        const icon = card.querySelector<HTMLElement>(".equipIcon")!, model = w.model;
+        void spinWhile(icon, (flag.map ? mountMap(flag.map).catch(() => undefined) : Promise.resolve()).then(() => propThumbnail(model))).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
+      } else if (image) {
         const icon = card.querySelector<HTMLElement>(".equipIcon")!;
         void spinWhile(icon, itemIcon(image)).then((url) => { if (url && card.isConnected) icon.style.backgroundImage = `url(${url})`; });
       }

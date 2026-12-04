@@ -110,16 +110,17 @@ export class ScreenOverlay {
   private asked = "";
 
   /**
-   * Every frame: the conditions of the player seen from his eyes (null: none), and the burn level (BurnLevel: in over 0.3 s, out by the
-   * end of the flames). Sets the present pass's uniforms.
+   * Every frame: the conditions of the player seen from his eyes (null: none), the burn level (BurnLevel: in over 0.3 s, out by the
+   * end of the flames), and the water's overlay when the eye is under it. Sets the present pass's uniforms.
    */
-  update(conditions: Readonly<Record<ConditionKey, boolean>> | null, team: number, burnLevel: number, time: number) {
+  update(conditions: Readonly<Record<ConditionKey, boolean>> | null, team: number, burnLevel: number, time: number, underwater: string | null = null) {
     const u = overlayUniforms;
     const on = conditions ? (Object.keys(conditions) as ConditionKey[]).filter((k) => conditions[k] && overlayMaterial(k, team)) : [];
     this.order = this.order.filter((k) => on.includes(k));
     for (const k of on) if (!this.order.includes(k)) this.order.push(k);
     const key = this.order.at(-1);
-    const path = key ? overlayMaterial(key, team) : null;
+    // (the water's own overlay under it, CViewRender::DrawUnderwaterOverlay, when no condition's is showing: one is drawn at a time here)
+    const path = key ? overlayMaterial(key, team) : underwater;
     if (!path) { this.shown = null; u.uOvMode.value = 0; return; }
     if (this.shown?.path !== path) {
       this.shown = { path, loaded: null };

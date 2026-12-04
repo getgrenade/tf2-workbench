@@ -1,7 +1,7 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { playSoundEntry, startSoundEntry, stepVolume, surfaceOf } from "./surfaces";
+import { overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
@@ -49,7 +49,7 @@ import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
 import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
-import { loadVoice, setSoundVolume, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
+import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
@@ -91,7 +91,8 @@ import { createWeatherUi } from "./weatherUi";
 import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
-import { MapScene } from "./mapScene";
+import { MapScene, type MapSurface } from "./mapScene";
+import { OBJECTIVE_ITEMS, OBJECTIVE_SLOT, flagStyles, objectiveFlag, objectiveMapOf } from "./objectiveItems";
 import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
@@ -120,7 +121,7 @@ import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
-import { PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
+import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
 import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
@@ -138,7 +139,7 @@ import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
-import { blankUnusuals, isGenteelSmoke, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
+import { blankUnusuals, isGenteelSmoke, loadParticleModel, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
 import { particleHelperMissing } from "./particles/native";
 import { DEFAULT_SHADOW, type ShadowParams } from "./shadowMath";
 import { parseStudio, studioAo, studioRigLights, DEFAULT_STUDIO, STUDIO_LABELS, STUDIO_ROLES, type StudioLight } from "./studioLight";
@@ -1364,7 +1365,14 @@ export function createViewTab(els: Els) {
     const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
     // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
     const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }) : [];
-    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...cigaretteEffects(e.actor.conditions),
+    // a carried flag's papers (CCaptureFlag::ManageTrailEffects: its flag_paper at the flag's origin, the class's flag attachment, while the
+    // carrier runs at 20% of his top speed or more)
+    const flagPapers = e.wornWeapons.filter((w) => itemUsableBy(w, gameClassOf(e.cls))).flatMap((w) => {
+      const paper = objectiveFlag(w)?.paper;
+      // (the papers of the flag he carries: the other team's)
+      return paper ? [{ item: null, system: e.team === 1 ? paper.red : paper.blu, attachment: "flag", file: paper.file, moving: 0.2 * (CLASS_SPEED[gameClassOf(e.cls)] ?? 300) }] : [];
+    });
+    const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...flagPapers, ...cigaretteEffects(e.actor.conditions),
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
       ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
     const chosen = e.unusuals;
@@ -1561,6 +1569,27 @@ export function createViewTab(els: Els) {
         for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
         continue;
       }
+      if (it.slot === OBJECTIVE_SLOT) {
+        // the Intelligence on the back (CCaptureFlag::PickUp): parented to the class's `flag` attachment with no offset, in its team's picked-up
+        // skin (its team's plus TF_FLAG_NUMBEROFSKINS, 3), playing its `idle` sequence; a map's own flag is read from the map, mounted
+        const flag = objectiveFlag(it);
+        if (flag?.map) await mountMap(flag.map).catch(() => undefined);
+        // (the flag a player carries is the other team's: a RED carrier has BLU's, which on Penguin Peak is a model of its own)
+        const flagTeam = team === 1 ? 0 : 1;
+        const flagPath = flagTeam === 1 && flag?.blu ? flag.blu : path;
+        const classInfo = await loadParticleModel(modelPath(e)).catch(() => null);
+        const at = classInfo?.attachments.find((a) => a.name.toLowerCase() === "flag");
+        const before = list.length;
+        const idle = await flagIdleClip(flagPath);
+        // its skins as styles (the first, the default, the team's picked-up one when it has them), once its model is read
+        if (!it.styles.length) {
+          const data = models.get(flagPath) ?? await loadModel(flagPath).then(parsePayload).then((d) => { models.set(flagPath, d); return d; }).catch(() => null);
+          if (data) it.styles = flagStyles(data.skinCount);
+        }
+        await add(flagPath, null, itemSkinFor(it, team, style) ?? flagTeam + 3, idle, it.id, !!idle, (idle?.frames ?? 0) > 1);
+        if (list.length > before && at) list[list.length - 1].followAttachment = { bone: at.bone, local: at.local };
+        continue;
+      }
       if (it.slot === "taunt") {
         // A prop with its own intro scene is a separate entity (tf_taunt_prop). One without replaces the weapon's world model,
         // which the engine bonemerges: it follows the class's prop bones and plays its own animation on the bones the class lacks.
@@ -1664,6 +1693,12 @@ export function createViewTab(els: Els) {
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
     e.actor.setHeldBodyState(weapon && !e.weaponHidden ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
+    // (the items' own body groups their styles set: the World Traveler's medal, by the map stamps bought)
+    for (const spec of list) {
+      const worn = spec.itemId === undefined ? undefined : everything.find((x) => x.item.id === spec.itemId);
+      const own = worn?.item.styles[worn.style]?.ownBodygroups;
+      if (own) spec.ownBodygroups = own;
+    }
     e.actor.setCosmetics(list);
     e.actor.setProp(prop);
     e.actor.setDoves(doves);
@@ -2693,7 +2728,7 @@ export function createViewTab(els: Els) {
 
   /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
   const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab") {
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab" | "spinLoop" | "fireLoop") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
     // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
@@ -2712,6 +2747,17 @@ export function createViewTab(els: Els) {
     };
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
+    // the minigun's spin (CTFMinigun): spinning and firing loop until the next is played; the wind-up holds its last frame until then
+    if (action === "spinLoop" || action === "fireLoop") {
+      const name = action === "fireLoop" ? seqs.fire : seqs.fire2;
+      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token);
+      return;
+    }
+    if (action === "spinUp") {
+      const q = play(seqs.spinUp, false);
+      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token); }
+      return;
+    }
     // (inspectHold: brought up to look at, and held there, its inspect idle looping, until something else is played)
     const inspecting = action === "inspect" || action === "inspectHold";
     const q = action === "idle" ? null : play(inspecting ? seqs.inspectStart : seqs[action as keyof ViewmodelInfo["sequences"]], false);
@@ -2757,6 +2803,28 @@ export function createViewTab(els: Els) {
       activityClips.set(key, clip);
     }
     return clip;
+  }
+
+  /**
+   * The view's eye under water or out of it (CUnderWaterView, the engine's dsp_water, C_BasePlayer::SetPlayerUnderwater's
+   * "Player.AmbientUnderWater"): the water's overlay over the picture, everything heard muffled, the ambience looping while under.
+   */
+  let underwaterAmbience: Promise<{ stop(): void } | null> | null = null;
+  function eyeUnderwater(under: { overlay: string | null } | null) {
+    if (viewer) viewer.underwaterOverlay = under?.overlay ?? null;
+    if (!!under === !!underwaterAmbience) return;
+    setUnderwaterSound(!!under);
+    if (under) underwaterAmbience = startSoundEntry("Player.AmbientUnderWater", 1, true);
+    else { const playing = underwaterAmbience; underwaterAmbience = null; void playing?.then((s) => s?.stop()); }
+  }
+
+  /** A flag's `idle` sequence, which it plays while carried (CCaptureFlag: "idle" held, "spin" on the ground); null when it has none. */
+  async function flagIdleClip(path: string): Promise<ClipData | null> {
+    try {
+      const info = parseAnimInfo(await listSequences(path));
+      const seq = info.sequences.find((s) => s.name.toLowerCase() === "idle") ?? info.sequences[0];
+      return seq ? await bakeClip(path, seq.index, info.poseParams.map((p) => p.default)) : null;
+    } catch { return null; }
   }
 
   /** The first frame of a worn item's own first sequence, for the item's bones that the class does not have (null when it has none). */
@@ -3896,6 +3964,7 @@ export function createViewTab(els: Els) {
     if ((v.following?.mode === "behind" || v.following?.mode === "first") && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
     v.setNavButtons();
     v.setHitReactions(pendingDamage ?? s.playHitReactions);
+    v.fixedWeaponSpreads = s.playFixedSpread;
   }
   onSettingsChange(() => {
     if (viewer) applyViewSettings(viewer);
@@ -4201,7 +4270,7 @@ export function createViewTab(els: Els) {
       if (e === selected) els.info.textContent = `Loading ${path}…`;
       try {
         // a boss only a map has (Saxton Hale) is read from that map's packed files
-        const map = bossOf(cls)?.map;
+        const map = bossOf(cls)?.map ?? objectiveMapOf(path);
         if (map) await mountMap(map);
         data = parsePayload(await loadModel(path));
         models.set(path, data);
@@ -6879,7 +6948,12 @@ export function createViewTab(els: Els) {
     const cls = gameClassOf(e.cls);
     if (!w || !itemUsableBy(w, cls)) return null;
     if (w.slot === "taunt") return "taunt";
-    return loadoutCategory(w, cls);
+    return playCategory(w, cls);
+  };
+  /** Play mode's slot of a weapon: its loadout category, the PASS Time JACK's the action slot it is in the game (listed under Objective). */
+  const playCategory = (w: ItemInfo, cls: string): PlaySlot | null => {
+    const c = loadoutCategory(w, cls);
+    return c === "objective" ? (w.slot === OBJECTIVE_SLOT ? null : "action") : c;
   };
 
   const weaponProfiles = new Map<string,Promise<WeaponProfile>>();
@@ -6899,7 +6973,8 @@ export function createViewTab(els: Els) {
     const bySlot = new Map<PlaySlot, ItemInfo[]>();
     for (const w of db.weapons) {
       if (!itemUsableBy(w, cls)) continue;
-      const slot = loadoutCategory(w, cls);
+      const slot = playCategory(w, cls);
+      if (!slot) continue;
       bySlot.set(slot, [...(bySlot.get(slot) ?? []), w]);
     }
     const defaults = new Map<PlaySlot, ItemInfo>();
@@ -7316,16 +7391,35 @@ export function createViewTab(els: Els) {
         if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
       onFootstep: (step) => {
-        // (what the feet stand on: its surface's step sounds, as loud as its game material says)
+        // (what the feet stand on: its surface's step sounds, as loud as its game material says; with no map, the floor is concrete)
         const map = worldMap;
-        if (!map) return;
-        const dir = step.to.clone().sub(step.from);
-        const hit = map.raycast(step.from, dir.clone().normalize(), dir.length());
-        if (!hit) return;
-        void surfaceOf(hit.surface).then((info) => {
-          const volume = stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
-          void playSoundEntry(step.right ? info.stepRight : info.stepLeft, volume);
+        let surface: MapSurface | undefined;
+        if (map) {
+          const dir = step.to.clone().sub(step.from);
+          const hit = map.raycast(step.from, dir.clone().normalize(), dir.length());
+          if (!hit) return;
+          surface = hit.surface;
+        }
+        // what is worn changes the steps (CALL_ATTRIB_HOOK_INT over everything equipped): a footstep set takes the step's place
+        // (GetOverrideStepSound: the Ball-Kicking Boots' cleats, the Sprinting Cephalopod's squelch), and jingles are added to it
+        // (OnEmitFootstepSound: the bells, 0.3 as loud for the player himself, none while cloaked)
+        const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item), ...e.wornWeapons, ...(e.held && !e.weaponHidden ? [e.held] : [])];
+        const set = worn.reduce((n, it) => it.footsteps || n, 0);
+        const jingle = worn.reduce((n, it) => n + (it.jingle ?? 0), 0);
+        const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
+        // (in water, its own surface's steps at its own volume: PlayStepSound's "wade" to the waist, "water" to the feet)
+        void (step.surface ? surfaceNamed(step.surface) : map ? surfaceOf(surface) : surfaceNamed("concrete")).then((info) => {
+          const volume = step.volume ?? stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
+          void playSoundEntry(overrideStepSound(step.right ? info.stepRight : info.stepLeft, set), volume);
+          if (jingle > 0 && !cloaked) void playSoundEntry(jingle === 1 ? "xmas.jingle" : "xmas.jingle_higher", 0.3 * volume);
         });
+      },
+      // the water: its sounds (the game's sound entries) and the dive's and emerge's particles where the player is
+      onWater: (event) => {
+        if (event === "splash") void playSoundEntry("Physics.WaterSplash", 1);
+        else if (event === "wade") void playSoundEntry("Player.Wade", 1);
+        else if (event === "swim") void playSoundEntry("Player.Swim", 1);
+        else void viewer?.waterEffect(e.actor, event === "dive" ? "water_playerdive" : "water_playeremerge");
       },
       onWeaponSound: (kind,on) => {
         // (a reload in first person: the viewmodel's own sound events, as the game's client leaves the world reload to the others, but for
@@ -7336,7 +7430,7 @@ export function createViewTab(els: Els) {
         }
         if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
       },
-      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined); speakWeaponFire(); },
+      onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined,{minigunSpin:play?.minigunSpin()}); speakWeaponFire(); },
       voiceMenu: (menu) => { void showVoiceMenu(menu); },
       onVoiceCommand: (menu,item) => {
         void (voiceMenuList ??= voiceMenus().catch(()=>[])).then(menus=>{
@@ -12658,7 +12752,7 @@ export function createViewTab(els: Els) {
     // the game's auto exposure, from the pictures drawn (a few times a second); the characters' light is asked again when it has moved
     let measured = 0, litExposure = 0, doorsAt = 0;
     v.onWorldFrame = (camera, shadows) => {
-      if (worldMap !== map || isPromoTab(activeTab)) return;
+      if (worldMap !== map || isPromoTab(activeTab)) { eyeUnderwater(null); return; }
       const t = performance.now();
       // the doors: open while a character is in a trigger that opens them
       map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.map((e) => e.actor.offset));
@@ -12672,6 +12766,8 @@ export function createViewTab(els: Els) {
         if (litExposure && Math.abs(map.exposure / litExposure - 1) > 0.05) lightAt.clear();
       }
       map.setEye(camera);
+      // the eye under the map's water: its overlay, the sound muffled, the underwater ambience
+      eyeUnderwater(map.underwater);
       const own = v.sceneLight;
       map.setSceneLight(own.ambient, own.dir, own.color, v.rigCount);
       map.tick(performance.now());
@@ -12744,6 +12840,8 @@ export function createViewTab(els: Els) {
       void mapCollision(name).then((buffer) => {
         if (worldMap !== map || !buffer?.byteLength) return;
         const collision = new WorldCollision(buffer);
+        // (and its water, which a player swims in)
+        collision.setWater(map.water);
         // (the doors: in the way where they are, closed or open, as they move)
         collision.movers = map.doorSolids().filter((d) => d.tris.length >= 9).map((d) => ({ collision: WorldCollision.fromTriangles(d.tris), offset: d.offset }));
         worldSolid = { map, collision };
@@ -12795,6 +12893,7 @@ export function createViewTab(els: Els) {
     if (viewer) viewer.worldTrace = null;
     mapStatus = "";
     viewer?.setWorld(null);
+    eyeUnderwater(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
     if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; }
@@ -13104,7 +13203,9 @@ export function createViewTab(els: Els) {
     restoreUi(e);
     renderEntities();
     recordAdd("Add prop", [{ kind: "character", id: String(e.id) }]);
-    await show(e, e.cls);
+    // (a flag put down plays "spin", as one at home or dropped does: CCaptureFlag's flag status)
+    const flag = OBJECTIVE_ITEMS.some((f) => f.model === path.toLowerCase()) || objectiveMapOf(path) !== undefined;
+    await show(e, e.cls, flag ? { seqName: "spin" } : undefined);
     // it stands on the floor, wherever the model keeps its origin
     v.placeActorAt(e.actor, place.x, place.y - e.actor.bindMinY, place.z);
     // and then by the pose it plays, not its reference pose: a character crouched in its idle (TF2 Classic's Civilian) is lower than

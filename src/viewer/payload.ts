@@ -301,6 +301,8 @@ export interface ItemStyleInfo {
   heldBody?: number;
   /** The style puts out the item's pipe smoke (use_smoke_particle_effect 0). */
   noSmoke?: boolean;
+  /** The item model's own body groups the style sets (name, lower case -> model): the World Traveler's medal, by the map stamps bought. */
+  ownBodygroups?: Record<string, number>;
 }
 
 export interface ItemInfo {
@@ -356,6 +358,10 @@ export interface ItemInfo {
    * numbered), or a particle system by name, at an attachment of the item's model.
    */
   particles?: { effect?: number; system?: string; attachment?: string }[];
+  /** `override footstep sound set` (CTFPlayer::GetOverrideStepSound): 1 soccer cleats, 9 the octopus' squelch. */
+  footsteps?: number;
+  /** `add jingle to footsteps` (CTFPlayer::OnEmitFootstepSound): 1 `xmas.jingle`, more `xmas.jingle_higher`. */
+  jingle?: number;
   /** Medals and badges (thousands of tournament / community medals); hidden by default in the browser. */
   medal: boolean;
   /** Worn only at Halloween or a full moon. */
@@ -481,7 +487,9 @@ export function itemImageFor(item: ItemInfo, style = 0): string | null {
  * The browser category of a loadout slot: the PDAs, sappers, toolboxes and the disguise kit are all "pda" (the PDA tab); the action
  * items (the canteens, the Secret Diary, the ConTracker, the Duck Badge, the Grappling Hook) "action".
  */
-export type WeaponCategory = "primary" | "secondary" | "melee" | "pda" | "action";
+/** The PASS Time JACK's item id (TF_WEAPON_PASSTIME_GUN). */
+export const PASS_TIME_JACK = 1155;
+export type WeaponCategory = "primary" | "secondary" | "melee" | "pda" | "action" | "objective";
 export function weaponCategory(slot: string): WeaponCategory {
   return slot === "pda" || slot === "pda2" || slot === "building" ? "pda" : (slot as WeaponCategory);
 }
@@ -491,6 +499,8 @@ export function weaponCategory(slot: string): WeaponCategory {
  * Primary and his sappers (`building`) his Secondary; everyone else's by their slot (see `weaponCategory`).
  */
 export function loadoutCategory(item: ItemInfo, gameClass: string): WeaponCategory {
+  // the PASS Time JACK (an action item in the game's loadout) is with the flags, in the Objective tab
+  if (item.id === PASS_TIME_JACK) return "objective";
   const slot = slotForClass(item, gameClass);
   if (gameClass === "spy") {
     if (slot === "secondary") return "primary" as WeaponCategory;
@@ -508,9 +518,18 @@ export function slotForClass(item: ItemInfo, gameClass: string): string {
  * Sequence names (lowercase) that show a held weapon's idle pose, best first: the weapon's `anim_slot` set, then
  * the set of its loadout slot (`stand_primary` ...). The engine builds the same names from the animation slot.
  */
+/**
+ * The animation set an `anim_slot` names, lower case: the PASS Time JACK's PASSTIME_BALL is the class models' PASSTIME set (stand_PASSTIME,
+ * run_PASSTIME...: ACT_MP_STAND_PASSTIME, played while the player has the ball).
+ */
+export function animSet(animSlot: string | undefined): string {
+  const anim = (animSlot ?? "").toLowerCase();
+  return anim === "passtime_ball" ? "passtime" : anim;
+}
+
 export function weaponIdleSequences(item: ItemInfo, gameClass: string): string[] {
   const names: string[] = [];
-  const anim = item.animSlot.toLowerCase();
+  const anim = animSet(item.animSlot);
   if (anim && anim !== "force_not_used") names.push(`stand_${anim}`);
   const slot = slotForClass(item, gameClass);
   names.push(`stand_${slot}`);

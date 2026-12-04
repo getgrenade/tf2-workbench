@@ -88,6 +88,8 @@ const SURF_BUMPLIGHT: i32 = 0x800;
 const CONTENTS_SOLID: i32 = 0x1;
 const CONTENTS_WINDOW: i32 = 0x2;
 const CONTENTS_GRATE: i32 = 0x8;
+const CONTENTS_SLIME: i32 = 0x10;
+const CONTENTS_WATER: i32 = 0x20;
 
 /// The triangles of one material.
 #[derive(Default)]
@@ -392,6 +394,13 @@ pub struct MapSpawn {
     pub summary: bool,
 }
 
+/// A brush of the world's water, or slime (CONTENTS_SLIME: swum slower): the planes a point in it is inside of (normal, distance).
+#[derive(Debug, Clone)]
+pub struct MapWater {
+    pub planes: Vec<[f32; 4]>,
+    pub slime: bool,
+}
+
 /// A `trigger_hurt` that hurts players (CTriggerHurt): its brushes (each the planes it is inside of: normal and distance, map units),
 /// their box, its damage a second (`damage`: half of it every half second, the first on touching), its `damagetype`, whether it pushes
 /// (`nodmgforce`), and the teams its filter lets it hurt (RED, BLU).
@@ -448,6 +457,8 @@ pub struct Map {
     pub triggers: Vec<MapTrigger>,
     /// Its `trigger_hurt`s that hurt players (pits, the saws, the train tracks), as the map starts.
     pub hurts: Vec<MapHurt>,
+    /// The world's water brushes (see MapLight::water_brushes): what a player swims in.
+    pub water: Vec<MapWater>,
     /// Its rotating brushes, sprites and spotlight beams.
     pub spins: Vec<MapSpin>,
     pub sprites: Vec<MapSprite>,
@@ -731,6 +742,35 @@ impl MapLight {
         for b in &brushes { out.extend_from_slice(&(b.0 as u32).to_le_bytes()); out.extend_from_slice(&(b.1 as u32).to_le_bytes()); }
         for plane in &sides { out.extend_from_slice(&(*plane as u32).to_le_bytes()); }
         for t in tris { for p in t { for v in p { out.extend_from_slice(&v.to_le_bytes()); } } }
+        out
+    }
+
+    /// The world's water (MASK_WATER: CONTENTS_WATER, CONTENTS_SLIME), as the game finds a point in it (GetPointContents): each brush the
+    /// planes it is inside of (normal, distance; bevels too) and whether it is slime.
+    pub fn water_brushes(&self) -> Vec<MapWater> {
+        let mut seen = vec![false; self.brushes.len()];
+        let mut stack = vec![self.head];
+        let mut out = Vec::new();
+        while let Some(n) = stack.pop() {
+            if n < 0 {
+                let Some(leaf) = self.leaves.get((-1 - n) as usize) else { continue };
+                for i in leaf.first_brush..leaf.first_brush + leaf.brush_count {
+                    let Some(&b) = self.leaf_brushes.get(i) else { continue };
+                    let b = b as usize;
+                    if seen.get(b).copied().unwrap_or(true) { continue; }
+                    seen[b] = true;
+                    let Some(&(contents, first, count, _)) = self.brushes.get(b) else { continue };
+                    if contents & (CONTENTS_WATER | CONTENTS_SLIME) == 0 { continue; }
+                    let planes: Vec<[f32; 4]> = (first..first + count)
+                        .filter_map(|k| self.sides.get(k).and_then(|&(p, _)| self.planes.get(p)))
+                        .map(|&(n, d)| [n[0], n[1], n[2], d])
+                        .collect();
+                    if !planes.is_empty() { out.push(MapWater { planes, slime: contents & CONTENTS_WATER == 0 }); }
+                }
+            } else if let Some(&(_, children)) = self.nodes.get(n as usize) {
+                stack.extend(children);
+            }
+        }
         out
     }
 
@@ -1718,7 +1758,11 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             _ => None,
         };
         let kit = kit_model.map(|d| e.get("powerup_model").filter(|m| m.ends_with(".mdl")).cloned().unwrap_or_else(|| d.to_string()));
-        let Some(model) = kit.as_ref().or_else(|| e.get("model")) else { continue };
+        // (the Intelligence: its flag_model, else TF_FLAG_MODEL (CCaptureFlag::GetFlagModel), at home in its team's skin (TeamNum - 2;
+        // 2, neutral, for one of no team) playing "spin", as a flag that is not held does)
+        let flag = class == "item_teamflag";
+        let flag_model = flag.then(|| e.get("flag_model").map(|m| m.trim().to_string()).filter(|m| m.ends_with(".mdl")).unwrap_or_else(|| "models/flag/briefcase.mdl".to_string()));
+        let Some(model) = kit.as_ref().or(flag_model.as_ref()).or_else(|| e.get("model")) else { continue };
         // (one that starts disabled is not drawn until something enables it: StartDisabled, EF_NODRAW; a map's finale, say, its
         // wreckage and the explosion that makes it)
         if e.get("startdisabled").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v != 0.0) {
@@ -1745,13 +1789,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 model: model.replace('\\', "/").to_ascii_lowercase(),
                 origin,
                 angles,
-                skin: e.get("skin").and_then(|s| s.parse().ok()).unwrap_or(0),
+                skin: if flag { match e.get("teamnum").and_then(|t| t.trim().parse::<i32>().ok()) { Some(t @ 2..=3) => t - 2, _ => 2 } } else { e.get("skin").and_then(|s| s.parse().ok()).unwrap_or(0) },
                 scale: e.get("modelscale").and_then(|s| s.parse().ok()).filter(|s: &f32| *s > 0.0).unwrap_or(1.0),
                 ambient: [[0.0; 3]; 6],
                 sunlit: false,
                 key: None,
                 lighting_origin: None,
-                animation: e.get("defaultanim").map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
+                animation: if flag { Some("spin".to_string()) } else { e.get("defaultanim").map(|a| a.trim().to_string()).filter(|a| !a.is_empty()) },
                 sky: false,
                 name: e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).filter(|n| !n.is_empty()),
                 door: None,
@@ -2403,7 +2447,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         let distance = control.and_then(|c| c.get("distance")).and_then(|d| d.trim().parse().ok()).filter(|d: &f32| *d > 0.0).unwrap_or(75.0);
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, spins, sprites, beams, vis_groups })
+    let water = light.water_brushes();
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups })
 }
 
 /// A displacement of the world: its flat quad (from the corner its grid starts at: the grid's y runs toward the second, x toward the

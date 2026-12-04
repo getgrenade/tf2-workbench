@@ -30,6 +30,8 @@ pub struct ItemStyle {
     /// The style puts out the item's pipe smoke (`use_smoke_particle_effect` 0: the `drg_pipe_smoke` of its particle effects is not
     /// shown, as CEconEntity::SetParticleSystemsVisible leaves it out).
     pub no_smoke: bool,
+    /// The item model's own body groups the style sets (name -> model): a code-controlled one's levels (the World Traveler's medal).
+    pub own_bodygroups: BTreeMap<String, i32>,
 }
 
 /// A particle effect an item always shows: the `attach particle effect` (`static`) attribute, an id in the game's table of attached
@@ -105,6 +107,11 @@ pub struct Item {
     pub material_override: Option<String>,
     /// The particle effects the item always shows (a pipe's smoke, the Earbuds' notes).
     pub particles: Vec<ItemParticle>,
+    /// `override footstep sound set` (CTFPlayer::GetOverrideStepSound): 1 the soccer cleats (the Ball-Kicking Boots), 9 the octopus (the
+    /// Sprinting Cephalopod); 0 none.
+    pub footsteps: i32,
+    /// `add jingle to footsteps` (CTFPlayer::OnEmitFootstepSound): 1 `xmas.jingle`, more `xmas.jingle_higher`, with every step; 0 none.
+    pub jingle: i32,
     /// `anim_slot`: which animation set the item uses (`PRIMARY`, `MELEE_ALLCLASS`, ...), uppercase. Empty when unset.
     pub anim_slot: String,
     /// `particle_suffix`: what an unusual weapon effect's system is named with on this weapon (`medigun`: the Hot effect is then
@@ -449,6 +456,7 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
                 held_body: None,
                 // (UseSmokeParticleEffect: `use_smoke_particle_effect`, true unless set, read as KeyValues' GetBool reads it)
                 no_smoke: get_str(s, "use_smoke_particle_effect").is_some_and(|v| v.trim().parse::<f64>().map(|n| n == 0.0).unwrap_or(false)),
+                own_bodygroups: BTreeMap::new(),
             }
         })
         .collect()
@@ -460,7 +468,7 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
 fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     let class = get_str(nodes, "item_class").unwrap_or("");
     let model = get_str(nodes, "model_player").unwrap_or("").replace('\\', "/").to_ascii_lowercase();
-    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false };
+    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false, own_bodygroups: BTreeMap::new() };
     if styles.is_empty() && class == "tf_weapon_breakable_sign" {
         styles = vec![ItemStyle { held_body: Some(0), ..plain("Whole") }, ItemStyle { held_body: Some(1), ..plain("Broken") }];
     }
@@ -681,6 +689,8 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             .map(|m| m.trim().replace('\\', "/"))
             .filter(|m| !m.is_empty()),
         particles: item_particles(nodes),
+        footsteps: attribute_number(nodes, "override footstep sound set").map_or(0, |v| v as i32),
+        jingle: attribute_number(nodes, "add jingle to footsteps").map_or(0, |v| v as i32),
         paintable: get_block(nodes, "capabilities").and_then(|c| get_str(c, "paintable")).is_some_and(|v| v.trim() != "0"),
     }
 }

@@ -22,7 +22,11 @@ export interface UnusualSettings {
    * The effects the worn items always show, each on its own item (`item` null: on the character's own model, the Spy's cigarette): by
    * effect id, or a system by name at an attachment. Not kept: worked out from what is worn.
    */
-  items?: { item: number | null; effect?: number; system?: string; attachment?: string; colors?: number[] }[];
+  items?: { item: number | null; effect?: number; system?: string; attachment?: string; colors?: number[];
+    /** The PCF the system is in, for one the catalog does not list (a map's own: a carried flag's papers). */
+    file?: string;
+    /** Emitted only while the character moves at this speed or more (units / s): a carried flag's papers (ManageTrailEffects). */
+    moving?: number }[];
   /** The Genteel Smoke (`drg_pipe_smoke`, effect 28) of the pipes, cigars and cigarettes worn is put out. */
   noGenteel?: boolean;
 }

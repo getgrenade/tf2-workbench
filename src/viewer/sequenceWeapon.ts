@@ -1,4 +1,4 @@
-import { itemUsableBy, slotForClass, type ItemInfo } from "./payload";
+import { animSet, itemUsableBy, slotForClass, type ItemInfo } from "./payload";
 
 /** The weapon each class holds in its class select menu animations (selectionMenu_...): the one of its picture there. */
 const SELECTION_MENU_WEAPONS: Record<string, number> = {
@@ -41,7 +41,7 @@ export function weaponForSequence(weapons: readonly ItemInfo[], sequence: string
  * the class; the Spy's sapper (a `building` item) plays SAPPER, the Engineer's destruction PDA (`pda2`) PDA.
  */
 export function animationSets(w: ItemInfo, gameClass: string): string[] {
-  const anim = w.animSlot?.toLowerCase();
+  const anim = animSet(w.animSlot);
   if (anim && anim !== "force_not_used") return [anim];
   const slot = slotForClass(w, gameClass).toLowerCase();
   return slot === "building" ? [slot, "sapper"] : slot === "pda2" ? [slot, "pda"] : [slot];

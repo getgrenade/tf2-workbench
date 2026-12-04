@@ -38,9 +38,25 @@ export function soundOutput(): AudioNode {
     const a = audio();
     master = a.createGain();
     master.gain.value = volume;
-    master.connect(a.destination);
+    // (through the underwater filter: open while the listener is out of water)
+    water = a.createBiquadFilter();
+    water.type = "lowpass";
+    water.frequency.value = 22050;
+    master.connect(water).connect(a.destination);
   }
   return master;
+}
+let water: BiquadFilterNode | null = null;
+/**
+ * The listener under water or not: everything heard muffled as the engine's underwater DSP (dsp_water, preset 14) muffles it, a low pass,
+ * eased in and out.
+ */
+export function setUnderwaterSound(on: boolean) {
+  soundOutput();
+  if (!water) return;
+  const a = audio();
+  water.frequency.cancelScheduledValues(a.currentTime);
+  water.frequency.setTargetAtTime(on ? 700 : 22050, a.currentTime, 0.08);
 }
 
 function audio(): AudioContext {

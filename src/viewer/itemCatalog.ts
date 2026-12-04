@@ -1,3 +1,4 @@
+import { OBJECTIVE_ITEMS } from "./objectiveItems";
 import { listItems } from "../api";
 import { parseItems, type ItemDb, type ItemInfo } from "./payload";
 import { applyWorkshopStyles } from "./workshopStyles";
@@ -19,8 +20,9 @@ export function loadItemDb(): Promise<ItemDb> {
     .then(parseItems)
     .then((db) => {
       rawWorkshop = db.items.filter((i) => i.workshop).map((i) => ({ ...i, styles: [...i.styles] }));
-      // the styles of workshop items (their own zips) go onto the items they are styles of
-      return applyWorkshopStyles(db);
+      // the styles of workshop items (their own zips) go onto the items they are styles of; the Objective tab's flags with the weapons
+      const out = applyWorkshopStyles(db);
+      return { ...out, weapons: [...out.weapons, ...OBJECTIVE_ITEMS] };
     })
     .catch((e) => {
       loading = null;
