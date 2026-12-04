@@ -95,7 +95,7 @@ export class ActorEffects {
         // or by the name of its system
         const config = lane.weapon ? catalog.find((e) => e.id === selected && e.kind === "weapon")
           : selected ? catalog.find((e) => e.id === selected && (!lane.chosen || e.kind === kind))
-          : lane.system ? catalog.find((e) => e.system === lane.system) ?? (lane.file ? { system: lane.system, file: lane.file, attachment: lane.attachment ?? "", root_bone: false, refire: 0 } : undefined) : UNUSUALS[id!];
+          : lane.system ? catalog.find((e) => e.system.toLowerCase() === lane.system!.toLowerCase()) ?? (lane.file ? { system: lane.system, file: lane.file, attachment: lane.attachment ?? "", root_bone: false, refire: 0 } : undefined) : UNUSUALS[id!];
         if (!config?.file) throw new Error(`Particle definition not installed for ${kind} effect ${selected !== undefined ? `#${selected}` : lane.system ?? id}`);
         const attachmentName = lane.attachment ?? ("attachment" in config ? config.attachment : "unusual");
         // an effect an item always shows plays where CEconEntity::UpdateSingleParticleSystem puts it: at the attachment named, else following the

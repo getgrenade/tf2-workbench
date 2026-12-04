@@ -482,21 +482,6 @@ fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     if styles.is_empty() && class == "tf_powerup_bottle" && !model.is_empty() {
         styles = ["Default", "Charged"].into_iter().enumerate().map(|(k, name)| ItemStyle { skin_red: Some(k as i32), skin_blu: Some(k as i32), ..plain(name) }).collect();
     }
-    // a body group the game sets itself (code_controlled_bodygroup, CalcBodyGroup): map_contributor, the World Traveler's medal, is
-    // min(the map stamps the wearer bought for the map / 25, 4): a style for each level its models have, the first none (the World
-    // Traveler's medal group has four: 0 to 75 stamps; the 4 of 100 or more names none, which SetBodygroup leaves as it was)
-    if styles.is_empty() {
-        let controlled = get_block(nodes, "visuals").and_then(|v| get_block(v, "code_controlled_bodygroup"));
-        if let Some(c) = controlled.filter(|c| get_str(c, "function").is_some_and(|f| f.trim().eq_ignore_ascii_case("map_contributor"))) {
-            if let Some(group) = get_str(c, "bodygroup").map(|g| g.trim().to_ascii_lowercase()).filter(|g| !g.is_empty()) {
-                styles = ["No map stamps", "25+ map stamps", "50+ map stamps", "75+ map stamps (most)"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(k, name)| ItemStyle { own_bodygroups: BTreeMap::from([(group.clone(), k as i32)]), ..plain(name) })
-                    .collect();
-            }
-        }
-    }
     if class == "tf_wearable_campaign_item" && styles.len() == 4 && styles.iter().all(|s| s.name.is_empty()) {
         for (s, name) in styles.iter_mut().zip(["Default", "Bronze", "Silver", "Gold"]) { s.name = name.to_string(); }
     }

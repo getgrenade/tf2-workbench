@@ -546,7 +546,9 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
     for path in vpk.search("particles/", usize::MAX).into_iter().filter(|p| p.ends_with(".pcf")) {
         if let Ok(bytes) = vpk.read(path) {
             if let Some(systems) = pcf_system_names(&bytes) {
-                for system in systems { files.insert(system, path.to_owned()); }
+                // (by the name in lower case, as the game finds a system (case-insensitively): the World Traveler's `stamp_spin` is
+                // `Stamp_spin` in its PCF; the name the PCF has kept with it)
+                for system in systems { files.insert(system.to_ascii_lowercase(), (path.to_owned(), system)); }
             }
         }
     }
@@ -561,13 +563,16 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
         };
         for entry in entries {
             let Ok(id) = entry.key.parse::<u32>() else { continue; };
-            let Some(system) = entry.block().and_then(|b| kv::find(b, "system")).and_then(kv::Node::as_str) else { continue; };
+            let Some(named_system) = entry.block().and_then(|b| kv::find(b, "system")).and_then(kv::Node::as_str) else { continue; };
+            // (the system as its PCF names it, which is what the definitions are looked up by)
+            let found = files.get(&named_system.to_ascii_lowercase()).or_else(|| files.get(&format!("{}_base", named_system.to_ascii_lowercase())));
+            let system = match files.get(&named_system.to_ascii_lowercase()) { Some((_, actual)) => actual.as_str(), None => named_system };
             let name = names.get(&format!("attrib_particle{id}")).cloned().unwrap_or_else(|| system.to_owned());
             let block = entry.block().unwrap();
             let value = |key| kv::find(block, key).and_then(kv::Node::as_str).unwrap_or("");
             result.push(UnusualEffectDto { id, name, system: system.to_owned(), kind: kind.to_owned(),
                 // (a weapon's effect is a system per kind of weapon, `<system>_<suffix>`: its file is the one with the base version)
-                file: files.get(system).or_else(|| files.get(&format!("{system}_base"))).cloned(),
+                file: found.map(|(path, _)| path.clone()),
                 attachment: value("attachment").to_owned(), root_bone: value("attach_to_rootbone") == "1", refire: value("refire_time").parse().unwrap_or(0.0),
                 update: origins.get(&id).map(|o| o.0.clone()), case: origins.get(&id).map(|o| o.1.clone()) });
         }
@@ -609,8 +614,10 @@ pub fn unusual_effects(vpk: &VpkSet) -> Result<Vec<UnusualEffectDto>, String> {
     named.insert(("cig_smoke".to_owned(), "cig_smoke".to_owned()));
     named.insert(("cig_burn".to_owned(), "cig_smoke".to_owned()));
     for (i, (system, attachment)) in named.into_iter().enumerate() {
-        if result.iter().any(|e| e.system == system) { continue; }
-        result.push(UnusualEffectDto { id: 1_000_000 + i as u32, name: system.clone(), kind: "other".to_owned(), file: files.get(&system).cloned(), attachment, root_bone: false, refire: 0.0, update: None, case: None, system });
+        if result.iter().any(|e| e.system.eq_ignore_ascii_case(&system)) { continue; }
+        let found = files.get(&system.to_ascii_lowercase());
+        let system = found.map_or(system, |(_, actual)| actual.clone());
+        result.push(UnusualEffectDto { id: 1_000_000 + i as u32, name: system.clone(), kind: "other".to_owned(), file: found.map(|(path, _)| path.clone()), attachment, root_bone: false, refire: 0.0, update: None, case: None, system });
     }
     result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     Ok(result)
