@@ -35,6 +35,7 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
             named(file!("soldier_andy_casual.mdl"), "Soldier casual poses (AndyO)", "Two casual poses, for no weapon in particular."),
         ],
         "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "" }],
+        "pyro_user_animations.mdl" => vec![named(file!("pyro_sit.mdl"), "pyro_sit", "")],
         "scout_user_animations.mdl" => vec![named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament.")],
         "medic_user_animations.mdl" => vec![named(file!("medic_andy_casual.mdl"), "Medic casual poses (AndyO)", "Frames 11 and 12 for the melee weapons; the rest for the syringe guns, or a casual stand with no weapon in mind.")],
         "scout_animations.mdl" => vec![
