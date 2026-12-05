@@ -4,6 +4,27 @@
 use source_formats::{anim::AnimSet, VpkSet};
 
 #[test]
+fn pyro_sit_is_bundled_for_the_pyro_user_animations() {
+    let extra =
+        source_formats::unofficial_poses::for_include("models/player/pyro_user_animations.mdl");
+    assert_eq!(extra.len(), 1);
+    assert!(extra[0].bytes.starts_with(b"IDST"));
+    assert_eq!(extra[0].name, Some("pyro_sit"));
+
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let vpk = VpkSet::open_folder(&tf).expect("tf");
+    let set = AnimSet::load(&vpk, "models/player/pyro.mdl").expect("pyro");
+    let sit = set
+        .sequences()
+        .into_iter()
+        .find(|s| s.name.eq_ignore_ascii_case("pyro_sit"))
+        .expect("pyro_sit");
+    assert!(set.is_unofficial(sit.index));
+}
+
+#[test]
 fn war_poses_are_new_sequences_and_held_poses() {
     let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
     let vpk = VpkSet::open_folder(&tf).expect("tf");
