@@ -412,7 +412,7 @@ pub struct AnimSet {
     poses: Vec<(usize, usize)>,
     pub pose_params: Vec<PoseParam>,
     autoplay: Vec<usize>,
-    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial, with a note on their frames.
+    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial, with notes.
     unofficial: Vec<(usize, &'static str)>,
     /// (while loading) the unofficial animation models to read once the game's files are in
     pending_unofficial: Vec<crate::unofficial_poses::Unofficial>,

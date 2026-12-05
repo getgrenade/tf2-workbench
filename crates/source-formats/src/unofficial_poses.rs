@@ -3,7 +3,8 @@
 //! read besides the game's, so its sequences come as new ones, and each pose it holds is listed on its own (a hold of one frame).
 
 /// An unofficial animation model: its bytes, and (for one that stands in for a sequence of the game's, `selectionMenu_StartPose` or
-/// `item_preview`) the name its sequence is listed by, so it comes as a new sequence besides the game's, with a note on its frames.
+/// `item_preview`) the name its sequence is listed by, so it comes as a new sequence besides the game's, with an optional note on its
+/// frames.
 pub struct Unofficial {
     pub bytes: &'static [u8],
     pub name: Option<&'static str>,
@@ -35,7 +36,11 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
             named(file!("soldier_andy_casual.mdl"), "Soldier casual poses (AndyO)", "Two casual poses, for no weapon in particular."),
         ],
         "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "" }],
-        "scout_user_animations.mdl" => vec![named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament.")],
+        "pyro_user_animations.mdl" => vec![named(file!("pyro_sit.mdl"), "pyro_sit", "")],
+        "scout_user_animations.mdl" => vec![
+            named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament."),
+            named(file!("scout_marketing_pose.mdl"), "Scout_marketing_pose", ""),
+        ],
         "medic_user_animations.mdl" => vec![named(file!("medic_andy_casual.mdl"), "Medic casual poses (AndyO)", "Frames 11 and 12 for the melee weapons; the rest for the syringe guns, or a casual stand with no weapon in mind.")],
         "scout_animations.mdl" => vec![
             named(file!("scout_andy.mdl"), "Scout poses (AndyO)", "Frame 0: Scout's melee weapons. 1: all-class melee weapons. 2: the scatterguns. 3: the Force-a-Nature and the Soda Popper. 4: the pistols (the Shortstop too)."),
@@ -54,6 +59,7 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
             named(file!("pyro_andy_shotgun.mdl"), "Pyro shotgun poses (AndyO)", "Only frames 4, 5, 6, 7 and 10."),
         ],
         "demo_animations.mdl" => vec![named(file!("demo_andy.mdl"), "Demoman poses (AndyO)", "Frames 0 and 1: the grenade launchers. 2 to 6: the swords and the axe (3: the Persian Persuader; 4: the Eyelander and the Half-Zatoichi; 5: the Claidheamh Mòr; 6: the Scotsman's Skullcutter). 7: the stickybomb launchers.")],
+        "heavy_user_animations.mdl" => vec![named(file!("heavy_marketing_pose.mdl"), "Heavy_marketing_pose", "")],
         "heavy_animations.mdl" => vec![named(file!("heavy_andy.mdl"), "Heavy poses (AndyO)", "Frames 0 and 1: the stock Minigun, Natascha and the Iron Curtain. 2 and 3: the Tomislav. 4: the minigun on the ground.")],
         "engineer_animations.mdl" => vec![
             named(file!("engineer_andy.mdl"), "Engineer poses (AndyO)", "Frames 0 and 1: the wrenches. 2 and 3: the primary weapons (1 and 3 fit the Texas Half-Pants). 4 to 9: the secondary weapons (4: the Pistol; 5: the Lugermorph; 6: the C.A.P.P.E.R)."),
@@ -86,25 +92,31 @@ pub struct Hold {
     pub ball: bool,
     /// What the pose holds in the other hand (on `weapon_bone_L`): the Engineer's toolbox (28) besides his wrench.
     pub left: Option<u32>,
+    /// A face flex to set when this pose is selected.
+    pub flex: Option<(&'static str, f32)>,
 }
 
 const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None }
+    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None }
+}
+
+const fn hold_with_flex(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, flex: (&'static str, f32)) -> Hold {
+    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: Some(flex) }
 }
 
 /// A pose of one of AndyO's sets, for a weapon (as told by Chickenman), listed by the weapon's name (numbered where a class has several).
 const fn andy(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None, flex: None }
 }
 
 /// A pose of one of AndyO's sets with something in the other hand too (the Engineer's toolbox).
 const fn andy_with(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>, left: u32) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left) }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left), flex: None }
 }
 
 /// A pose of the Scout's bat set with the Sandman's ball in his other hand.
 const fn ball(frame: f32, name: &'static str) -> Hold {
-    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None }
+    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None, flex: None }
 }
 
 /// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
@@ -120,6 +132,8 @@ pub const HOLDS: &[Hold] = &[
     hold("item_preview_demo", 9, "Demoman WAR pose 2", Some(207), &[]),
     hold("item_preview_demo", 10, "Demoman WAR pose 3", None, &[]),
     hold("item_preview_demo", 11, "Demoman WAR pose 4", None, &[]),
+    hold_with_flex("Scout_marketing_pose", 5, "Crazy Legs", Some(200), ("happyBig", 1.0)),
+    hold_with_flex("Heavy_marketing_pose", 5, "WAR! Update Pose", Some(202), ("happyBig", 1.0)),
     // AndyO's sets: the frames that are a weapon's pose (item ids: the stock weapons' upgradeable ones)
     andy("Scout poses (AndyO)", 0.0, "Bat pose 1", Some(190)),
     andy("Scout poses (AndyO)", 2.0, "Scattergun pose 1", Some(200)),

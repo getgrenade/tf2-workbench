@@ -235,6 +235,8 @@ export interface SequenceInfo {
   ball?: boolean;
   /** What an unofficial pose holds in the other hand (the Engineer's toolbox), an item id. */
   left?: number;
+  /** A face flex to set when this pose is selected. */
+  flex?: [string, number];
   /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
   weapon?: number;
   worn?: number[];
