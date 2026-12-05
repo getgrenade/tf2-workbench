@@ -974,8 +974,8 @@ export function createViewTab(els: Els) {
       if (e === selected) weapons.loadWorn(e.wornWeapons);
       await applyLoadout(e, e.applied);
     }
-    // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
-    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
+    // An unofficial pose or animation comes with its weapons.
+    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && (s.frames === 1 || s.weapon !== undefined));
     if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
     // a pose the program adds (the TF2 website pose, the main menu pose) comes with the class's weapon of its picture
     const website = specialPoses(modelPath(e)).find((p) => p.name === sequence)?.entry ?? null;
@@ -1031,7 +1031,7 @@ export function createViewTab(els: Els) {
     await applyLoadout(e, e.applied); // (the sequence picked stays: no idle is switched to)
   }
   /**
-   * Puts an unofficial pose's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
+   * Puts an unofficial pose or animation's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
    * puts away) and the ones it wears (in place of the worn weapons of their slots). A pose of none empties the hands of a stand-in.
    */
   async function holdPoseWeapons(e: Entity, pose: SequenceInfo) {
