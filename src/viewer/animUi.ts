@@ -26,6 +26,12 @@ export interface AnimEls {
 }
 
 const BIND_POSE = -1;
+
+/** Keeps marked sequences after the rest without changing the order of either group. */
+export function sequenceListOrder<T extends { sortLast?: boolean }>(sequences: readonly T[]): T[] {
+  return [...sequences.filter((s) => !s.sortLast), ...sequences.filter((s) => s.sortLast)];
+}
+
 /**
  * A pose the program adds to a class's list (the TF2 website pose, the main menu pose): its number in the list (under -1, the bind pose),
  * its name, the pose, and what it is (its tooltip).
@@ -254,11 +260,8 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     const q = els.search.value.trim().toLowerCase();
     markTabs();
     if (!cur.tabs && gameTab === "animation") els.list.add(new Option("(bind pose)", String(BIND_POSE)));
-    for (const s of info.sequences) {
-      // (each tab its own: the game's animations, the taunts, the poses; or the hands' of each slot)
-      if (tabFor(s) !== tabNow()) continue;
-      if (hiddenInList(s)) continue;
-      if (q && !s.name.toLowerCase().includes(q)) continue;
+    const sequences = info.sequences.filter((s) => tabFor(s) === tabNow() && !hiddenInList(s) && (!q || s.name.toLowerCase().includes(q)));
+    for (const s of sequenceListOrder(sequences)) {
       // (a still pose, one of an unofficial set's listed on its own, needs no frame count)
       const label = s.unofficial && s.frames === 1 ? s.name : `${s.name}${s.looping ? " ↻" : ""}  ·  ${s.frames}f`;
       const option = new Option(label, String(s.index));
