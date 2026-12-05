@@ -235,7 +235,9 @@ export interface SequenceInfo {
   ball?: boolean;
   /** What an unofficial pose holds in the other hand (the Engineer's toolbox), an item id. */
   left?: number;
-  /** What an unofficial sequence or pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
+  /** A face flex to set when this pose is selected. */
+  flex?: [string, number];
+  /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
   weapon?: number;
   worn?: number[];
   /** A pose the program adds to the list, not one of the model's (the TF2 website pose): what it is, for its tooltip. */

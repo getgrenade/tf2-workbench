@@ -135,6 +135,7 @@ import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
+import { applyPoseFaceFlex, clearPoseFaceFlex, type PoseFlexOverride } from "./poseFlex";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
@@ -480,6 +481,8 @@ interface Entity {
   facePending?: Promise<void>;
   /** The sliders' values from before a paused scene face was shown on them. */
   heldFlex?: Map<string, number>;
+  /** A pose's temporary face flex and whether the user changed it. */
+  poseFlex?: PoseFlexOverride;
   /** The game class the character was last shown as (the Spy's cigarette is lit when it becomes a Spy). */
   classSeen?: string;
   /** The flex sliders hold a face a random roll put there. */
@@ -964,6 +967,7 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    clearPoseFlex(e);
     // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
     if (e.autoWorn?.size || e.leftHeld || e.heldSwapped) {
       e.heldSwapped = false;
@@ -1035,6 +1039,7 @@ export function createViewTab(els: Els) {
    * puts away) and the ones it wears (in place of the worn weapons of their slots). A pose of none empties the hands of a stand-in.
    */
   async function holdPoseWeapons(e: Entity, pose: SequenceInfo) {
+    applyPoseFlex(e, pose);
     const db = await loadItemDb();
     const game = gameClassOf(e.cls);
     const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
@@ -1061,11 +1066,38 @@ export function createViewTab(els: Els) {
     }
     await applyLoadout(e, e.applied); // (the pose picked stays: no idle is switched to)
   }
-  const flex = createFlexUi(els.flex, (globals) => {
+  const flex = createFlexUi(els.flex, (globals, edited) => {
+    if (selected?.poseFlex && edited && (Array.isArray(edited) ? edited : [edited]).includes(selected.poseFlex.key)) selected.poseFlex.edited = true;
     selected?.actor.setFlexControllers(globals);
     selected?.face?.touch(); // paused, the sliders are the face; it is theirs now
     selected?.face?.invalidate(); // a scene face goes over the sliders
   }, (model) => { flexModel = model; syncFaceRig(); });
+
+  function currentFlex(e: Entity): Map<string, number> {
+    if (e !== selected) return new Map(e.flex);
+    return e.face?.showing() && e.heldFlex ? new Map(e.heldFlex) : flex.state();
+  }
+
+  function clearPoseFlex(e: Entity) {
+    const active = e.poseFlex;
+    if (!active) return;
+    const values = clearPoseFaceFlex(currentFlex(e), active);
+    e.poseFlex = undefined;
+    e.flex = values;
+    if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
+    e.actor.setFlexControllers(flexBase(e));
+  }
+
+  function applyPoseFlex(e: Entity, pose: SequenceInfo) {
+    if (!pose.flex) return;
+    clearFace(e);
+    const { values, override } = applyPoseFaceFlex(currentFlex(e), pose.flex[0], pose.flex[1]);
+    e.flex = values;
+    e.poseFlex = override;
+    if (override) e.rolledFlex = false;
+    if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
+    e.actor.setFlexControllers(flexBase(e));
+  }
 
   // --- the face rig of an HWM head (faceRig.ts): on-face controls in place of the sliders, switched on under the Flex tab ---
   let flexModel: ModelData | null = null;
@@ -8352,6 +8384,7 @@ export function createViewTab(els: Els) {
 
   function setRolledFlexes(e: Entity, values: Map<string, number>) {
     e.flex = values;
+    e.poseFlex = undefined;
     e.heldFlex = undefined;
     e.rolledFlex = values.size > 0;
     if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -8699,6 +8732,7 @@ export function createViewTab(els: Els) {
     if (!e?.face) return;
     const values = new Map(e.face.face(e.face.setup.clock(e.actor.playback)));
     e.flex = values;
+    e.poseFlex = undefined;
     e.heldFlex = undefined;
     e.face.release();
     flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -8847,6 +8881,7 @@ export function createViewTab(els: Els) {
         if (!e?.face) return;
         const values = new Map(e.face.face(voiceTime()));
         e.flex = values;
+        e.poseFlex = undefined;
         e.heldFlex = undefined;
         e.face.release();
         if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -9459,6 +9494,7 @@ export function createViewTab(els: Els) {
       }
       // the face it makes (the sliders hold it: a scene face of the animation is gone with the animation)
       e.flex = new Map(Object.entries(spec.flex ?? {}));
+      e.poseFlex = undefined;
       e.heldFlex = undefined;
       e.rolledFlex = false;
       if (e === selected) flex.restore(e.flex, models.get(modelPath(e)) ?? null);
@@ -11532,6 +11568,7 @@ export function createViewTab(els: Els) {
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
       if (s.building) e.fx = { ...s.building };
       e.flex = new Map(Object.entries(s.flex));
+      e.poseFlex = undefined;
       const cls = gameClassOf(e.cls);
       e.applied = loadout.filter((x) => itemUsableBy(x.item, cls));
       if (s.placement.placed) v.placeActor(e.actor, s.placement.x, s.placement.y, s.placement.z, s.placement.yaw);

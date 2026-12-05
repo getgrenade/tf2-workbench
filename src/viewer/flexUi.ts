@@ -21,7 +21,7 @@ export function flexGlobalsFor(model: ModelData | null, values: Map<string, numb
  * expression carries over when switching class, and bonemerged cosmetics read the same names.
  * Each slider spans its controller's own range (0..1 for most, -1..1 for the eyelids, -45..45 degrees for the eye aim).
  */
-export function createFlexUi(els: FlexEls, onChange: (globals: FlexGlobals) => void, onModel?: (model: ModelData | null) => void) {
+export function createFlexUi(els: FlexEls, onChange: (globals: FlexGlobals, edited?: string | string[]) => void, onModel?: (model: ModelData | null) => void) {
   /** Real controller values by lowercase name; unlisted controllers are at 0. */
   const values = new Map<string, number>();
   let model: ModelData | null = null;
@@ -60,7 +60,7 @@ export function createFlexUi(els: FlexEls, onChange: (globals: FlexGlobals) => v
       input.oninput = () => {
         values.set(flexKey(c.name), +input.value);
         output.value = (+input.value).toFixed(2);
-        onChange(globals());
+        onChange(globals(), flexKey(c.name));
       };
       input.ondblclick = () => {
         input.value = "0";
@@ -71,7 +71,7 @@ export function createFlexUi(els: FlexEls, onChange: (globals: FlexGlobals) => v
         const n = output.valueAsNumber;
         if (Number.isFinite(n)) {
           const v = Math.max(lo, Math.min(hi, n)); values.set(flexKey(c.name), v);
-          input.value = String(v); onChange(globals());
+          input.value = String(v); onChange(globals(), flexKey(c.name));
         }
         output.value = (values.get(flexKey(c.name)) ?? 0).toFixed(2);
       };
@@ -108,22 +108,25 @@ export function createFlexUi(els: FlexEls, onChange: (globals: FlexGlobals) => v
         row.input.value = String(v);
         row.output.value = v.toFixed(2);
       }
-      onChange(globals());
+      onChange(globals(), flexKey(name));
     },
     /** Sets several controllers (real values) at once and applies them together (a face rig control's flexes). */
     setMany(list: [string, number][]) {
+      const edited: string[] = [];
       for (const [name, real] of list) {
         const c = model?.flexControllers.find((x) => flexKey(x.name) === flexKey(name));
         if (!c) continue;
         const v = Math.min(Math.max(real, c.min), c.max);
-        values.set(flexKey(name), v);
+        const key = flexKey(name);
+        values.set(key, v);
+        edited.push(key);
         const row = rows.get(flexKey(name));
         if (row) {
           row.input.value = String(v);
           row.output.value = v.toFixed(2);
         }
       }
-      onChange(globals());
+      onChange(globals(), edited);
     },
     /** The value of one controller (real units; 0 when unset). */
     get(name: string): number {
