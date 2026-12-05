@@ -413,7 +413,7 @@ pub struct AnimSet {
     pub pose_params: Vec<PoseParam>,
     autoplay: Vec<usize>,
     /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial, with notes.
-    unofficial: Vec<(usize, &'static str)>,
+    unofficial: Vec<(usize, &'static str, bool, Option<u32>)>,
     /// (while loading) the unofficial animation models to read once the game's files are in
     pending_unofficial: Vec<crate::unofficial_poses::Unofficial>,
     /// The model's IK chains (`$ikchain`): what its animations' IK rules move (see [`IkRule`]).
@@ -562,7 +562,7 @@ impl AnimSet {
         for extra in std::mem::take(&mut set.pending_unofficial) {
             let gi = set.groups.len();
             if set.add_group_with(vpk, extra.bytes.to_vec(), false, false, extra.name).is_ok() {
-                set.unofficial.push((gi, extra.note));
+                set.unofficial.push((gi, extra.note, extra.sort_last, extra.weapon));
             }
         }
         set.ik_chains = set.read_ik_chains();
@@ -611,12 +611,25 @@ impl AnimSet {
 
     /// Whether a sequence is not the game's (an unofficial pose shipped with the program).
     pub fn is_unofficial(&self, seq: usize) -> bool {
-        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _)| u == g))
+        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _, _, _)| u == g))
     }
 
     /// An unofficial sequence's note on its frames (which weapons each pose is for), or "".
     pub fn unofficial_note(&self, seq: usize) -> &'static str {
-        self.seqs.get(seq).and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _)| u == g)).map_or("", |&(_, note)| note)
+        self.seqs.get(seq).and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _, _, _)| u == g)).map_or("", |&(_, note, _, _)| note)
+    }
+
+    /// Whether an unofficial sequence belongs after the rest of the animation list.
+    pub fn unofficial_sort_last(&self, seq: usize) -> bool {
+        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _, sort_last, _)| u == g && sort_last))
+    }
+
+    /// The weapon a bundled unofficial animation is for.
+    pub fn unofficial_weapon(&self, seq: usize) -> Option<u32> {
+        self.seqs
+            .get(seq)
+            .and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _, _, _)| u == g))
+            .and_then(|&(_, _, _, weapon)| weapon)
     }
 
     /// The unofficial poses of this model listed on their own, with the sequence each holds a frame of.

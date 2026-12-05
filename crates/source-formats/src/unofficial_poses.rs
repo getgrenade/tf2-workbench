@@ -9,6 +9,8 @@ pub struct Unofficial {
     pub bytes: &'static [u8],
     pub name: Option<&'static str>,
     pub note: &'static str,
+    pub sort_last: bool,
+    pub weapon: Option<u32>,
 }
 
 macro_rules! file {
@@ -16,7 +18,11 @@ macro_rules! file {
 }
 
 const fn named(bytes: &'static [u8], name: &'static str, note: &'static str) -> Unofficial {
-    Unofficial { bytes, name: Some(name), note }
+    Unofficial { bytes, name: Some(name), note, sort_last: false, weapon: None }
+}
+
+const fn named_last(bytes: &'static [u8], name: &'static str, note: &'static str, weapon: u32) -> Unofficial {
+    Unofficial { bytes, name: Some(name), note, sort_last: true, weapon: Some(weapon) }
 }
 
 /// The unofficial animation models read besides an animation file the class models include
@@ -30,12 +36,12 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
     let Some(file) = path.strip_prefix("player/") else { return Vec::new() };
     match file {
         "soldier_user_animations.mdl" => vec![
-            Unofficial { bytes: file!("soldier_war.mdl"), name: None, note: "" },
+            Unofficial { bytes: file!("soldier_war.mdl"), name: None, note: "", sort_last: false, weapon: None },
             named(file!("soldier_andy_rocketlauncher.mdl"), "Soldier rocket launcher pose (AndyO)", "Any rocket launcher. Scroll the frames for the pose."),
             named(file!("soldier_andy_shotgun.mdl"), "Soldier shotgun pose (AndyO)", "The shotguns; frame 50 for the Righteous Bison."),
             named(file!("soldier_andy_casual.mdl"), "Soldier casual poses (AndyO)", "Two casual poses, for no weapon in particular."),
         ],
-        "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "" }],
+        "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "", sort_last: false, weapon: None }],
         "pyro_user_animations.mdl" => vec![named(file!("pyro_sit.mdl"), "pyro_sit", "")],
         "scout_user_animations.mdl" => vec![
             named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament."),
@@ -59,7 +65,10 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
             named(file!("pyro_andy_shotgun.mdl"), "Pyro shotgun poses (AndyO)", "Only frames 4, 5, 6, 7 and 10."),
         ],
         "demo_animations.mdl" => vec![named(file!("demo_andy.mdl"), "Demoman poses (AndyO)", "Frames 0 and 1: the grenade launchers. 2 to 6: the swords and the axe (3: the Persian Persuader; 4: the Eyelander and the Half-Zatoichi; 5: the Claidheamh Mòr; 6: the Scotsman's Skullcutter). 7: the stickybomb launchers.")],
-        "heavy_user_animations.mdl" => vec![named(file!("heavy_marketing_pose.mdl"), "Heavy_marketing_pose", "")],
+        "heavy_user_animations.mdl" => vec![
+            named(file!("heavy_marketing_pose.mdl"), "Heavy_marketing_pose", ""),
+            named_last(file!("heavy_meet_the_heavy.mdl"), "Meet the Heavy", "", 202),
+        ],
         "heavy_animations.mdl" => vec![named(file!("heavy_andy.mdl"), "Heavy poses (AndyO)", "Frames 0 and 1: the stock Minigun, Natascha and the Iron Curtain. 2 and 3: the Tomislav. 4: the minigun on the ground.")],
         "engineer_animations.mdl" => vec![
             named(file!("engineer_andy.mdl"), "Engineer poses (AndyO)", "Frames 0 and 1: the wrenches. 2 and 3: the primary weapons (1 and 3 fit the Texas Half-Pants). 4 to 9: the secondary weapons (4: the Pistol; 5: the Lugermorph; 6: the C.A.P.P.E.R)."),
@@ -206,10 +215,10 @@ pub const HOLDS: &[Hold] = &[
     andy("Sniper poses (AndyO)", 2.0, "Huntsman pose", Some(56)),
     andy("Sniper poses 2 (AndyO)", 0.0, "Sniper Rifle pose 2", Some(201)),
     andy("Sniper poses 2 (AndyO)", 1.0, "Machina pose 2", Some(526)),
-    andy("Sniper poses 2 (AndyO)", 2.0, "AWPer Hand pose", Some(851)),
-    andy("Sniper poses 2 (AndyO)", 3.0, "Classic pose", Some(1098)),
-    andy("Sniper poses 2 (AndyO)", 4.0, "Bazaar Bargain pose", Some(402)),
-    andy("Sniper poses 2 (AndyO)", 5.0, "Shooting Star pose", Some(30665)),
+    andy("Sniper poses 2 (AndyO)", 2.0, "Sydney Sleeper pose", Some(230)),
+    andy("Sniper poses 2 (AndyO)", 3.0, "AWPer Hand pose", Some(851)),
+    andy("Sniper poses 2 (AndyO)", 4.0, "Classic pose", Some(1098)),
+    andy("Sniper poses 2 (AndyO)", 5.0, "Bazaar Bargan pose", Some(402)),
     andy("Sniper poses 2 (AndyO)", 6.0, "Sniper Rifle pose 3", Some(201)),
     andy("Sniper poses 2 (AndyO)", 7.0, "Sniper Rifle pose 4", Some(201)),
     andy("Spy poses (AndyO)", 0.0, "Revolver pose", Some(210)),
