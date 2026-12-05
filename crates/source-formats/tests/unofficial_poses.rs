@@ -25,6 +25,29 @@ fn pyro_sit_is_bundled_for_the_pyro_user_animations() {
 }
 
 #[test]
+fn marketing_animations_are_bundled_with_their_weapons() {
+    for (include, name, weapon) in [
+        ("models/player/scout_user_animations.mdl", "Crazy Legs", 200),
+        ("models/player/heavy_user_animations.mdl", "WAR! Update Pose", 202),
+    ] {
+        let extra = source_formats::unofficial_poses::for_include(include);
+        let pose = extra.iter().find(|pose| pose.name == Some(name)).expect(name);
+        assert!(pose.bytes.starts_with(b"IDST"));
+        assert_eq!(pose.weapon, Some(weapon));
+    }
+
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let vpk = VpkSet::open_folder(&tf).expect("tf");
+    for (class, name, weapon) in [("scout", "Crazy Legs", 200), ("heavy", "WAR! Update Pose", 202)] {
+        let set = AnimSet::load(&vpk, &format!("models/player/{class}.mdl")).expect(class);
+        let sequence = set.sequences().into_iter().find(|s| s.name == name).expect(name);
+        assert!(set.is_unofficial(sequence.index));
+        assert_eq!(sequence.frames, 16);
+        assert_eq!(set.unofficial_weapon(sequence.index), Some(weapon));
+    }
+}
+
+#[test]
 fn war_poses_are_new_sequences_and_held_poses() {
     let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
     let vpk = VpkSet::open_folder(&tf).expect("tf");

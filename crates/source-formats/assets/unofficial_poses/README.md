@@ -11,3 +11,5 @@ Poses that are not in the game, shipped with the program and marked unofficial i
   poses); each frame is a pose for some weapons. Here each comes as a new sequence named after the set ("Pyro melee poses (AndyO)"),
   with a note on what its frames are for (from his read-mes). See `src/unofficial_poses.rs`.
 - `pyro_sit.mdl`: the supplied Pyro sit animation, added as an unofficial sequence named `pyro_sit`.
+- `scout_marketing_pose.mdl`, `heavy_marketing_pose.mdl`: the supplied marketing animations, listed as "Crazy Legs" and "WAR! Update Pose"
+  with their Scattergun and Minigun equipped.

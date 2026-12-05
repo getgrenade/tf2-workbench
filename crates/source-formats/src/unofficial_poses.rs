@@ -3,11 +3,13 @@
 //! read besides the game's, so its sequences come as new ones, and each pose it holds is listed on its own (a hold of one frame).
 
 /// An unofficial animation model: its bytes, and (for one that stands in for a sequence of the game's, `selectionMenu_StartPose` or
-/// `item_preview`) the name its sequence is listed by, so it comes as a new sequence besides the game's, with a note on its frames.
+/// `item_preview`) the name its sequence is listed by, so it comes as a new sequence besides the game's, with a note on its frames and
+/// an optional weapon to equip when the sequence is selected.
 pub struct Unofficial {
     pub bytes: &'static [u8],
     pub name: Option<&'static str>,
     pub note: &'static str,
+    pub weapon: Option<u32>,
 }
 
 macro_rules! file {
@@ -15,7 +17,11 @@ macro_rules! file {
 }
 
 const fn named(bytes: &'static [u8], name: &'static str, note: &'static str) -> Unofficial {
-    Unofficial { bytes, name: Some(name), note }
+    Unofficial { bytes, name: Some(name), note, weapon: None }
+}
+
+const fn named_with_weapon(bytes: &'static [u8], name: &'static str, weapon: u32) -> Unofficial {
+    Unofficial { bytes, name: Some(name), note: "", weapon: Some(weapon) }
 }
 
 /// The unofficial animation models read besides an animation file the class models include
@@ -29,14 +35,17 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
     let Some(file) = path.strip_prefix("player/") else { return Vec::new() };
     match file {
         "soldier_user_animations.mdl" => vec![
-            Unofficial { bytes: file!("soldier_war.mdl"), name: None, note: "" },
+            Unofficial { bytes: file!("soldier_war.mdl"), name: None, note: "", weapon: None },
             named(file!("soldier_andy_rocketlauncher.mdl"), "Soldier rocket launcher pose (AndyO)", "Any rocket launcher. Scroll the frames for the pose."),
             named(file!("soldier_andy_shotgun.mdl"), "Soldier shotgun pose (AndyO)", "The shotguns; frame 50 for the Righteous Bison."),
             named(file!("soldier_andy_casual.mdl"), "Soldier casual poses (AndyO)", "Two casual poses, for no weapon in particular."),
         ],
-        "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "" }],
+        "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "", weapon: None }],
         "pyro_user_animations.mdl" => vec![named(file!("pyro_sit.mdl"), "pyro_sit", "")],
-        "scout_user_animations.mdl" => vec![named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament.")],
+        "scout_user_animations.mdl" => vec![
+            named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament."),
+            named_with_weapon(file!("scout_marketing_pose.mdl"), "Crazy Legs", 200),
+        ],
         "medic_user_animations.mdl" => vec![named(file!("medic_andy_casual.mdl"), "Medic casual poses (AndyO)", "Frames 11 and 12 for the melee weapons; the rest for the syringe guns, or a casual stand with no weapon in mind.")],
         "scout_animations.mdl" => vec![
             named(file!("scout_andy.mdl"), "Scout poses (AndyO)", "Frame 0: Scout's melee weapons. 1: all-class melee weapons. 2: the scatterguns. 3: the Force-a-Nature and the Soda Popper. 4: the pistols (the Shortstop too)."),
@@ -55,6 +64,7 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
             named(file!("pyro_andy_shotgun.mdl"), "Pyro shotgun poses (AndyO)", "Only frames 4, 5, 6, 7 and 10."),
         ],
         "demo_animations.mdl" => vec![named(file!("demo_andy.mdl"), "Demoman poses (AndyO)", "Frames 0 and 1: the grenade launchers. 2 to 6: the swords and the axe (3: the Persian Persuader; 4: the Eyelander and the Half-Zatoichi; 5: the Claidheamh Mòr; 6: the Scotsman's Skullcutter). 7: the stickybomb launchers.")],
+        "heavy_user_animations.mdl" => vec![named_with_weapon(file!("heavy_marketing_pose.mdl"), "WAR! Update Pose", 202)],
         "heavy_animations.mdl" => vec![named(file!("heavy_andy.mdl"), "Heavy poses (AndyO)", "Frames 0 and 1: the stock Minigun, Natascha and the Iron Curtain. 2 and 3: the Tomislav. 4: the minigun on the ground.")],
         "engineer_animations.mdl" => vec![
             named(file!("engineer_andy.mdl"), "Engineer poses (AndyO)", "Frames 0 and 1: the wrenches. 2 and 3: the primary weapons (1 and 3 fit the Texas Half-Pants). 4 to 9: the secondary weapons (4: the Pistol; 5: the Lugermorph; 6: the C.A.P.P.E.R)."),
