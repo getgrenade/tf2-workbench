@@ -553,6 +553,8 @@ export function styleLabel(item: ItemInfo, style: number): string {
 export function itemUsableBy(item: ItemInfo, gameClass: string): boolean {
   // The only stock melee with no world model is Heavy's fists (the hands are on the player).
   if (item.baseItem && item.slot === "melee" && item.model === null && Object.keys(item.perClass).length === 0) return item.classes.includes(gameClass);
+  // nor the Gunslinger: the Engineer's own arm, its player_bodygroups taking his hand for the gauntlet
+  if (item.slot === "melee" && item.model === null && Object.keys(item.perClass).length === 0 && Object.keys(item.bodygroups ?? {}).length > 0) return item.classes.includes(gameClass);
   // a taunt without a prop is only an animation: it needs no model, just a scene for the class
   if (item.slot === "taunt" && itemModelFor(item, gameClass) === null) return item.tauntScenes[gameClass] !== undefined && (item.classes.length === 0 || item.classes.includes(gameClass));
   if (item.classes.length === 0) return itemModelFor(item, gameClass) !== null;

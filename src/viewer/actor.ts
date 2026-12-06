@@ -2026,6 +2026,11 @@ export class Actor {
   liveSpeed = 0;
   /** How high a class's eyes are over its feet in the game (the first-person camera's height, standing); null: not a class (its face is used). */
   viewHeight: number | null = null;
+  /**
+   * Whether a prop is a physics prop in Play mode (falls, is shot and knocked about): true always (even one its model gives no mass, or
+   * one too heavy to move), false never; undefined: by its model (its .phy's mass), as before.
+   */
+  physics: boolean | undefined = undefined;
   /** Crouched (Play mode): the first-person camera is at the crouched eye height. */
   crouched = false;
   /**
