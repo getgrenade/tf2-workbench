@@ -199,6 +199,22 @@ fn fog_json(f: &source_formats::bsp::EntityFog, official: bool) -> Value {
     })
 }
 
+/// A door (or func_movelinear) as the viewer moves it: where and how it goes, its sounds, the props its opening animates, and what it
+/// needs to run its inputs and outputs as the game's.
+fn door_json(d: &source_formats::bsp::MapDoor) -> Value {
+    let mut v = json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "center": d.center, "cycle": d.cycle, "closedAt": d.closed_at, "idle": d.idle,
+        "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>(),
+        "sounds": d.sounds.as_ref().map(|s| json!({ "moving": s.moving, "arrived": s.arrived, "movingClosed": s.moving_closed, "arrivedClosed": s.arrived_closed, "loop": s.looping })) });
+    let more = json!({ "linear": d.linear, "wait": d.wait, "toggle": d.toggle, "locked": d.locked, "touch": d.touch, "forceClosed": d.force_closed, "obsoleteOpen": d.obsolete_open, "openedElsewhere": d.opened_elsewhere, "min": d.min, "max": d.max, "outputs": outputs_json(&d.outputs) });
+    if let (Some(a), Value::Object(b)) = (v.as_object_mut(), more) { a.extend(b); }
+    v
+}
+
+/// Entity outputs as the viewer runs them (see source_formats::bsp::MapOutput).
+fn outputs_json(outputs: &[source_formats::bsp::MapOutput]) -> Value {
+    Value::Array(outputs.iter().map(|o| json!({ "output": o.output, "target": o.target, "input": o.input, "param": o.param, "delay": o.delay, "times": o.times })).collect())
+}
+
 fn push_f32(blob: &mut Vec<u8>, v: &[f32]) -> usize {
     let at = blob.len();
     for x in v {
@@ -324,8 +340,10 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "fog": map.fog.map(|f| fog_json(&f, official)),
         "fogControllers": map.fog_controllers.iter().map(|(name, f)| json!({ "name": name, "fog": f.map(|f| fog_json(&f, official)) })).collect::<Vec<_>>(),
         "fogStart": map.fog_start,
-        "doors": map.doors.iter().map(|d| json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>(), "center": d.center, "cycle": d.cycle, "closedAt": d.closed_at, "idle": d.idle, "sounds": d.sounds.as_ref().map(|s| json!({ "moving": s.moving, "arrived": s.arrived, "movingClosed": s.moving_closed, "arrivedClosed": s.arrived_closed, "loop": s.looping })) })).collect::<Vec<_>>(),
-        "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close })).collect::<Vec<_>>(),
+        "doors": map.doors.iter().map(door_json).collect::<Vec<_>>(),
+        "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close, "name": t.name, "brushes": t.brushes, "outputs": outputs_json(&t.outputs), "teams": t.teams, "disabled": t.disabled, "wait": t.wait })).collect::<Vec<_>>(),
+        "relays": map.relays.iter().map(|r| json!({ "name": r.name, "outputs": outputs_json(&r.outputs), "disabled": r.disabled })).collect::<Vec<_>>(),
+        "autos": outputs_json(&map.autos),
         "water": map.water.iter().map(|w| json!({ "planes": w.planes, "slime": w.slime })).collect::<Vec<_>>(),
         "hurts": map.hurts.iter().map(|h| json!({ "min": h.min, "max": h.max, "brushes": h.brushes, "damage": h.damage, "damageType": h.damage_type, "damageCap": h.damage_cap, "doubling": h.doubling, "noForce": h.no_force, "teams": h.teams })).collect::<Vec<_>>(),
         "spins": map.spins.iter().map(|s| json!({ "origin": s.origin, "axis": s.axis, "speed": s.speed })).collect::<Vec<_>>(),

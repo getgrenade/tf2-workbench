@@ -126,7 +126,7 @@ import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
-import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -458,6 +458,8 @@ interface Entity {
   held: ItemInfo | null;
   /** The weapons worn besides it (a shield, the Razorback, the Gunboats: one a slot), as picked. */
   wornWeapons: ItemInfo[];
+  /** Play mode: the arm weapon equipped in his melee slot (the Gunslinger), shown as it is while another weapon is out (not saved). */
+  equippedArm?: ItemInfo | null;
   /** The style picked for a weapon or a worn weapon (item id: its index in the item's styles): the broken Neon Annihilator, a canteen's power-up. */
   weaponStyles?: Map<number, number>;
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
@@ -1565,7 +1567,9 @@ export function createViewTab(els: Els) {
     // (and the weapons worn besides the held one: a shield, the Razorback, worn as the cosmetics are)
     const styleOf = (w: ItemInfo) => e.weaponStyles?.get(w.id) ?? 0;
     const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: styleOf(w) }));
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons];
+    // (a weapon that is his own arm, equipped but not out: the Gunslinger's arm stays while Play mode's other weapons are held)
+    const armWeapons: Equipped[] = (e.equippedArm && e.equippedArm !== weapon && itemUsableBy(e.equippedArm, cls) ? [e.equippedArm] : []).map((w) => ({ item: w, paint: null, style: 0 }));
+    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...armWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons, ...armWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null, followBone?: string) => {
       let data = models.get(path);
@@ -1611,8 +1615,10 @@ export function createViewTab(els: Els) {
       if (it === weapon) e.heldSwapped = oldRevolver || guitar;
       const path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : guitar ? FRONTIER_JUSTICE_GUITAR : itemModelFor(it, cls, style);
       if (!path) {
-        // (an item with no model of its own, only one it brings: the Secret Diary's book)
+        // (an item with no model of its own, only one it brings: the Secret Diary's book; or one that is a body part of the wearer: the
+        // Gunslinger's arm, its player_bodygroups)
         for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
+        Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
         continue;
       }
       if (it.slot === OBJECTIVE_SLOT) {
@@ -2602,7 +2608,7 @@ export function createViewTab(els: Els) {
     if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; v.viewmodelFlipped = false; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
-    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null]);
+    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null, e.equippedArm?.id ?? null]);
     // (the same arms and weapon: only what goes on the weapon may have changed)
     if (key === vm.key && !force) { await vmExtras(e, held, vm.token); return; }
     vm.key = key;
@@ -2610,7 +2616,9 @@ export function createViewTab(els: Els) {
     const profile = held ? await getWeaponProfile(held.id, cls, e.team).catch(() => null) : null;
     if (token !== vm.token) return;
     const info = profile?.viewmodel ?? null;
-    const hands = vm.arms[cls] ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
+    // (the Gunslinger equipped, out or not: every weapon on its arms, as CTFWeaponBase::GetViewModel picks the hand model by it)
+    const armHands = cls === "engineer" && e.equippedArm && info?.attached !== false ? "models/weapons/c_models/c_engineer_gunslinger.mdl" : null;
+    const hands = vm.arms[cls] ?? armHands ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
     try {
       let data = models.get(hands);
       if (!data) { data = parsePayload(await loadModel(hands)); models.set(hands, data); }
@@ -7301,6 +7309,9 @@ export function createViewTab(els: Els) {
       // (the Engineer's PDAs follow what is in his hands: see engyPda below)
       engy?.switched(w);
       if (!item) playPicks.set(slot, w);
+      // (the Gunslinger equipped in his melee slot is his arm, whatever is out)
+      const melee = playPicks.get("melee") ?? defaults.get("melee");
+      e.equippedArm = melee && isArmWeapon(melee) ? melee : null;
       const generation=++weaponGeneration; weaponReady=false; weaponStage="putting on the loadout"; v.retireWeaponEffects(e.actor);
       // its sounds (the one put away is silenced)
       weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
@@ -7941,6 +7952,8 @@ export function createViewTab(els: Els) {
     // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
     if (e?.playTauntSeq) { e.playTauntSeq = null; void refreshTauntFx(e); void refreshFace(e); }
     e?.actor.clearPropTime();
+    // (Play mode's equipped Gunslinger: outside it, the arm goes with the weapon held)
+    if (e?.equippedArm) { e.equippedArm = null; void applyLoadout(e, e.applied); }
     ammoLabel.textContent="";
     if (e && viewer) {
       const a = e.actor;
@@ -13130,7 +13143,8 @@ export function createViewTab(els: Els) {
       if (worldMap !== map || isPromoTab(activeTab)) { eyeUnderwater(null); return; }
       const t = performance.now();
       // the doors: open while a character is in a trigger that opens them
-      map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.map((e) => e.actor.offset));
+      // (the players: the characters, not the buildings and props; each its team, as the doors' trigger filters ask)
+      map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.filter((e) => !isBuildingCls(e.cls) && !e.hidden).map((e) => ({ id: e.id, feet: e.actor.offset, team: e.team === 1 ? 3 as const : 2 as const })));
       doorsAt = t;
       // the pits and saws: the player in one is hurt, and killed
       playHazards(map, t);

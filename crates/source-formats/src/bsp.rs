@@ -214,6 +214,23 @@ pub struct MapDoor {
     pub closed_at: f32,
     /// It stays where it is until something opens or closes it (a func_movelinear no input has moved yet); a door goes to its place.
     pub idle: bool,
+    /// A func_movelinear (Open, Close, SetPosition; OnFullyOpen / OnFullyClosed) rather than a func_door.
+    pub linear: bool,
+    /// func_door: seconds it stays open before it closes by itself (wait; -1 never), whether it waits for the next input at each end
+    /// instead (spawnflag 32, no auto return), starts locked (2048), opens on a player's touch (1024), never turns back when blocked
+    /// (forceclosed), or uses the obsolete start-open flag (1: its full open / closed outputs swapped).
+    pub wait: f32,
+    pub toggle: bool,
+    pub locked: bool,
+    pub touch: bool,
+    pub force_closed: bool,
+    pub obsolete_open: bool,
+    /// Something the viewer does not run (the round's logic, a button) opens it: open, as the round has begun.
+    pub opened_elsewhere: bool,
+    /// Its box where it is closed (map units), and its outputs.
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub outputs: Vec<MapOutput>,
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +240,47 @@ pub struct DoorSounds {
     pub moving_closed: Option<String>,
     pub arrived_closed: Option<String>,
     pub looping: bool,
+}
+
+/// One output of an entity (`OnStartTouch` → `door_red,Open,,0,-1`): the output's name (lower case), the entities it targets (a name,
+/// maybe ending in `*`, or `!self`/`!activator`/`!caller`; lower case), the input it sends (lower case), its parameter, its delay
+/// (seconds) and how many times it fires (-1: every time).
+#[derive(Clone, Debug)]
+pub struct MapOutput {
+    pub output: String,
+    pub target: String,
+    pub input: String,
+    pub param: String,
+    pub delay: f32,
+    pub times: i32,
+}
+
+/// An entity's outputs (its keys starting with `on`, each value one per line: `target,input,parameter,delay,times`, commas or ESC).
+pub fn entity_outputs(e: &HashMap<String, String>) -> Vec<MapOutput> {
+    let mut out = Vec::new();
+    for (k, v) in e {
+        if !k.starts_with("on") { continue; }
+        for line in v.lines() {
+            let parts: Vec<&str> = line.split([',', '\u{1b}']).collect();
+            if parts.len() < 2 { continue; }
+            out.push(MapOutput {
+                output: k.clone(),
+                target: parts[0].trim().to_ascii_lowercase(),
+                input: parts[1].trim().to_ascii_lowercase(),
+                param: parts.get(2).map(|s| s.trim().to_string()).unwrap_or_default(),
+                delay: parts.get(3).and_then(|s| s.trim().parse().ok()).unwrap_or(0.0),
+                times: parts.get(4).and_then(|s| s.trim().parse().ok()).unwrap_or(-1),
+            });
+        }
+    }
+    out
+}
+
+/// A `logic_relay` (its OnTrigger, OnSpawn outputs; whether it starts disabled) for the doors' inputs and outputs to go through.
+pub struct MapRelay {
+    pub name: String,
+    pub outputs: Vec<MapOutput>,
+    pub disabled: bool,
 }
 
 /// Whether an entity's name is what an output targets (a name, or the start of names ending in `*`; lower case).
@@ -263,6 +321,14 @@ pub struct MapTrigger {
     pub max: [f32; 3],
     pub open: Vec<String>,
     pub close: Vec<String>,
+    /// Its name, its brushes (planes: normal, distance), its outputs, whether its filter lets RED, BLU players in (one the viewer cannot
+    /// tell lets them), whether it starts disabled, its wait (trigger_multiple: 0.2 when not given; trigger_once: -1).
+    pub name: String,
+    pub brushes: Vec<Vec<[f32; 4]>>,
+    pub outputs: Vec<MapOutput>,
+    pub teams: [bool; 2],
+    pub disabled: bool,
+    pub wait: f32,
 }
 
 /// The 3D skybox: a small copy of the scenery around the map, built somewhere out of the way in the map. The game draws it first, seen
@@ -465,6 +531,9 @@ pub struct Map {
     /// Its sliding doors and the triggers that open them.
     pub doors: Vec<MapDoor>,
     pub triggers: Vec<MapTrigger>,
+    /// The logic_relays, and what logic_auto fires as the map starts.
+    pub relays: Vec<MapRelay>,
+    pub autos: Vec<MapOutput>,
     /// Its `trigger_hurt`s that hurt players (pits, the saws, the train tracks), as the map starts.
     pub hurts: Vec<MapHurt>,
     /// The world's water brushes (see MapLight::water_brushes): what a player swims in.
@@ -1570,6 +1639,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     // something other than a trigger opens
     let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>, Option<DoorSounds>, [f32; 3])> = Vec::new();
     let mut trigger_ents: Vec<(usize, [f32; 3], Vec<String>, Vec<String>)> = Vec::new();
+    // (each door's and trigger's own keys for running their inputs and outputs, by brush model; the relays; logic_auto's map start)
+    #[allow(clippy::type_complexity)]
+    let mut door_extra: HashMap<usize, (f32, bool, bool, bool, bool, bool, Vec<MapOutput>)> = HashMap::new();
+    #[allow(clippy::type_complexity)]
+    let mut trigger_extra: HashMap<usize, (String, Vec<MapOutput>, Option<String>, bool, f32)> = HashMap::new();
+    let mut relays: Vec<MapRelay> = Vec::new();
+    let mut autos: Vec<MapOutput> = Vec::new();
     #[allow(clippy::type_complexity)]
     let mut hurt_ents: Vec<(usize, [f32; 3], f32, i32, f32, bool, bool, Option<String>)> = Vec::new();
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -1743,6 +1819,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     looping: num("loopmovesound").is_some_and(|v| v != 0.0),
                 });
                 door_ents.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), num("lip").unwrap_or(0.0), start_open, anims, sounds, origin));
+                let flags = num("spawnflags").map_or(0, |f| f as i64);
+                door_extra.insert(n, (num("wait").unwrap_or(0.0), flags & 32 != 0, flags & 2048 != 0, flags & 1024 != 0, num("forceclosed").is_some_and(|v| v != 0.0), flags & 1 != 0, entity_outputs(e)));
             }
             // a func_movelinear (CFuncMoveLinear): along movedir by movedistance at speed, from its start position (startposition, 0..1);
             // its Open moves it to the far end, Close back; its StartSound / StopSound as a door's moving / arrived sounds
@@ -1767,6 +1845,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     looping: false,
                 });
                 movers.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), distance, start, cycle, sounds, origin));
+                door_extra.insert(n, (0.0, false, false, false, false, false, entity_outputs(e)));
             }
             ("trigger_hurt", Some(n)) => {
                 let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
@@ -1782,10 +1861,26 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             ("trigger_multiple" | "trigger_once", Some(n)) => {
                 let open = targets(&["onstarttouch", "ontrigger"], "open");
                 let close = targets(&["onendtouch"], "close");
-                if !open.is_empty() {
+                let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
+                let flags = num("spawnflags").unwrap_or(0.0) as i64;
+                let outputs = entity_outputs(e);
+                // (one players set off: SF_TRIGGER_ALLOW_CLIENTS or _ALL, not only those in vehicles)
+                if flags & (0x01 | 0x40) != 0 && flags & 0x20 == 0 && !outputs.is_empty() {
+                    let name = e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).unwrap_or_default();
+                    let filter = e.get("filtername").map(|f| f.trim().to_ascii_lowercase()).filter(|f| !f.is_empty());
+                    // (CTriggerMultiple::Spawn: no wait is 0.2; CTriggerOnce's -1)
+                    let wait = if class == "trigger_once" { -1.0 } else { num("wait").filter(|w| *w != 0.0).unwrap_or(0.2) };
+                    trigger_extra.insert(n, (name, outputs, filter, num("startdisabled").is_some_and(|v| v != 0.0), wait));
                     trigger_ents.push((n, origin, open, close));
                 }
             }
+            ("logic_relay", _) => {
+                let name = e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).unwrap_or_default();
+                relays.push(MapRelay { name, outputs: entity_outputs(e), disabled: e.get("startdisabled").is_some_and(|v| v.trim() != "0") });
+                opened_elsewhere.extend(targets(&["on"], "open"));
+            }
+            // (logic_auto: what it fires as a multiplayer map starts, OnMapSpawn, OnMultiNewMap, OnMultiNewRound; run by the viewer)
+            ("logic_auto", _) => autos.extend(entity_outputs(e).into_iter().filter(|o| matches!(o.output.as_str(), "onmapspawn" | "onmultinewmap" | "onmultinewround"))),
             _ => opened_elsewhere.extend(targets(&["on"], "open")),
         }
         // (the health and ammo kits have no model key: CTFPowerup::GetPowerupModel, its powerup_model, else the kit's own)
@@ -2065,7 +2160,12 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             && !opened_by_trigger.iter().any(|t| name_matches(name, t));
         door_of.insert(*n, doors.len());
         let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
-        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false, closed_at: 0.0, idle: false });
+        let (wait, toggle, locked, touch, force_closed, obsolete_open, outputs) = door_extra.remove(n).unwrap_or_default();
+        doors.push(MapDoor {
+            name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false, closed_at: 0.0, idle: false,
+            linear: false, wait, toggle, locked, touch, force_closed, obsolete_open, opened_elsewhere: gate,
+            min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], outputs,
+        });
     }
     for (n, name, movedir, speed, distance, start, cycle, sounds, origin) in &movers {
         let Some((lo, hi)) = model_box(*n) else { continue };
@@ -2081,6 +2181,9 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             closed_at: -distance * start,
             // (another's Open sends it to its far end at once: InputOpen's MoveTo(m_vecPosition2))
             idle: !opened,
+            linear: true, wait: 0.0, toggle: false, locked: false, touch: false, force_closed: false, obsolete_open: false, opened_elsewhere: opened,
+            min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]],
+            outputs: door_extra.remove(n).map(|x| x.6).unwrap_or_default(),
         });
     }
     for (n, parent) in prop_parents {
@@ -2090,7 +2193,17 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         .into_iter()
         .filter_map(|(n, origin, open, close)| {
             let (lo, hi) = model_box(n)?;
-            Some(MapTrigger { min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], open, close })
+            let head = models.data.get(n * 48..n * 48 + 48).and_then(|m| i32_at(m, 36))?;
+            let (name, outputs, filter, disabled, wait) = trigger_extra.remove(&n).unwrap_or_default();
+            // (a filter it names: which teams pass it; one the viewer cannot tell lets players in)
+            let teams = match &filter {
+                None => [true, true],
+                Some(f) => [2, 3].map(|team| filter_passes(&entities, f, team, 0).unwrap_or(true)),
+            };
+            Some(MapTrigger {
+                min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], open, close,
+                name, brushes: light.model_brushes(head, origin), outputs, teams, disabled, wait,
+            })
         })
         .collect();
     let hurts: Vec<MapHurt> = hurt_ents
@@ -2507,7 +2620,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
     let water = light.water_brushes();
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups, windows })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups, windows, relays, autos })
 }
 
 /// An area portal window (func_areaportalwindow): its portal's key; the box of its picture (its target brush, which it draws in place of
