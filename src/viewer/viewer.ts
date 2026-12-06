@@ -2010,8 +2010,11 @@ void main() {
   /** Each character's last shot with a gun (for its spread: CTFWeaponBaseGun's m_flLastFireTime and m_iConsecutiveShots). */
   private readonly lastShots=new Map<Actor,{item:number;at:number;consecutive:number}>();
   private tracerCount=0;
-  /** tf_use_fixed_weaponspreads: every buckshot weapon's pellets in the fixed pattern, as Valve's casual and competitive matches have it. */
-  private readonly fixedWeaponSpreads=true;
+  /**
+   * tf_use_fixed_weaponspreads: off, as the game has it offline, on community servers and in Casual (only competitive matches and
+   * Mannpower turn it on): a shotgun's pellets scatter at random; a weapon with a fixed pattern of its own (the Panic Attack) keeps it.
+   */
+  private readonly fixedWeaponSpreads=false;
   /**
    * What a flamethrower sets alight: the flame manager traces a box of tf_flamethrower_boxsize (12) along the stream out to
    * tf_flamethrower_maxdamagedist (350). Burning lasts the initial afterburn (3 s) after the last touch; a Pyro shows it for a
