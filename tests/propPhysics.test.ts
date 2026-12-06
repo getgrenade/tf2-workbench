@@ -85,3 +85,11 @@ test("the player is pushed out of a heavy box and pushes a light one", () => {
   const high = world.pushOut(new THREE.Vector3(-10, 60, 0), 22, 82, new THREE.Vector3(0, 0, 0));
   assert.equal(high.x, -10);
 });
+
+for (const tilt of [0, 0.3, 1.2, Math.PI / 2]) test(`a light, thin prop comes to rest on the floor (tilted ${tilt.toFixed(1)})`, () => {
+  const world = new PropWorld();
+  const body = world.add({ center: new THREE.Vector3(0, 40, 0), quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0.3).normalize(), tilt), half: new THREE.Vector3(1.5, 5, 1.5), mass: 0.5 });
+  body.v.set(60, 0, 20); body.w.set(3, 1, 2);
+  for (let t = 0; t < 3 && !body.sleeping; t += 1 / 60) world.step(1 / 60);
+  assert.equal(body.sleeping, true);
+});

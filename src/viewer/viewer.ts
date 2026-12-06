@@ -1061,6 +1061,9 @@ void main() {
       if (this.floorGrid.visible) this.floorGrid.update(this.center.x, this.center.z, floorY, this.radius);
       this.facingMarker.position.y = floorY + 0.14;
       this.ground.update(world ? { ...this.groundState, enabled: false } : this.groundState, this.center.x, this.center.z, floorY, Math.max(1, this.actorList.reduce((h, a) => Math.max(h, a.bindHeight), 0)));
+      // (the rain lands on the map's roofs and floors, where one is shown)
+      const rainGround = this.world?.visible && this.worldRaycast ? this.rainGround : null;
+      if (this.precipitation.ground !== rainGround) { this.precipitation.ground = rainGround; this.precipitation.resetGround(); }
       this.precipitation.update(this.camera, dt, floorY);
       // (seen from his eyes, the player's own body casts its shadow, not the viewmodel's arms: see shadowPass)
       this.shadowView(() => this.updateShadows(floorY, moved));
@@ -2140,6 +2143,8 @@ void main() {
   }
   /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
   private readonly bulletHoles=new Map<string,BloodDecals>();
+  /** What a raindrop falling at (x, z) of the view lands on: the map's first surface below `fromY`. */
+  private readonly rainGround=(x:number,z:number,fromY:number)=>this.worldRaycast?.(new THREE.Vector3(x,fromY,z),new THREE.Vector3(0,-1,0),8192)?.point.y ?? null;
   /** Which layer each bullet hole went to, oldest first (for the shared limit). */
   private holeOrder:BloodDecals[]=[];
   /** What bullets knock off the map (see ImpactDebris). */
@@ -4269,6 +4274,7 @@ void main() {
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
     this.impactDebris.clear();
+    this.precipitation?.resetGround();
     this.holeOrder=[];
     for (const layer of this.bulletHoles.values()) layer.dispose();
     this.bulletHoles.clear();
