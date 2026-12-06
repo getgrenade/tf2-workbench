@@ -115,6 +115,8 @@ export interface MapFog { color: V3; start: number; end: number; max: number; ra
 interface MaterialJson {
   shader: string;
   params: Record<string, string>;
+  /** Its base texture's reflectivity (linear; the VTF header's), when it has one. */
+  reflectivity?: [number, number, number] | null;
   /** RGBA at `offset` (half floats with `hdr`: an HDR cubemap's faces); or DXT blocks (`format`), a level each in `levels` (the
    *  largest first, down to 1 x 1). */
   textures: { slot: string; width: number; height: number; offset: number; hdr?: boolean; format?: "dxt1" | "dxt3" | "dxt5"; levels?: { offset: number; size: number }[] }[];
@@ -1082,6 +1084,10 @@ export class MapScene {
     }
   }
 
+  private readonly reflectivities = new Map<string, [number, number, number]>();
+  /** A brush material's reflectivity (its base texture's average colour, linear), once it is loaded; null: not known. */
+  reflectivity(material: string): [number, number, number] | null { return this.reflectivities.get(material.toLowerCase()) ?? null; }
+
   /** A point of the view in the map's own units and axes (z up). */
   toMap(p: THREE.Vector3): THREE.Vector3 {
     return p.clone().applyMatrix4(this.inverse);
@@ -1540,6 +1546,7 @@ export class MapScene {
     }
     if (this.disposed) return;
     const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
+    if (json.reflectivity) this.reflectivities.set(name.toLowerCase(), json.reflectivity);
     const p = json.params;
     const flag = (k: string) => Number(p[k] ?? 0) !== 0;
     const u = m.uniforms;

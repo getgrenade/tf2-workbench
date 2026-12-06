@@ -8,6 +8,7 @@ import { impactDecalsOf, playSoundEntry, surfaceNamed, surfaceOf } from "./surfa
 import {HitReactions} from "./hitReactions";
 import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { bulletDirections } from "./spread";
+import { ImpactDebris } from "./particles/impactDebris";
 import { SOURCE_TO_VIEWER } from "./animator";
 
 const VIEWER_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -1003,6 +1004,8 @@ void main() {
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
       this.waterParticles.step(dt, this.camera);
+      if (!this.impactDebris.group.parent) this.scene.add(this.impactDebris.group);
+      this.impactDebris.step(dt, this.camera);
       for (const [actor, left] of [...this.waterTimers]) {
         if (left - dt > 0) { this.waterTimers.set(actor, left - dt); continue; }
         this.waterTimers.delete(actor);
@@ -1996,7 +1999,7 @@ void main() {
             else struck.set(hit.actor,{amount,force,point:hit.point,bone:hit.bone,group,direction:way});
           }
         }
-        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds);
+        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds,way);
         if(traced)effect.tracer(way,hit?.point ?? wall?.point ?? null,reach);
       }
       for(const [victim,s] of struck)this.hurtActor(victim,s.amount,{kind:"generic",direction:s.direction,point:s.point,force:s.force,bone:s.bone,floor:this.floorLevel(),group:s.group});
@@ -2113,22 +2116,37 @@ void main() {
   }
   /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
   private readonly bulletHoles=new Map<string,BloodDecals>();
+  /** What bullets knock off the map (see ImpactDebris). */
+  private readonly impactDebris=new ImpactDebris();
+  /**
+   * The colour of a surface where a bullet struck it (Source space), as GetColorForSurface takes it: its texture's reflectivity in the
+   * light there (gamma-space, 0-1); null: not known. Set by the map.
+   */
+  surfaceColor:((point:THREE.Vector3,normal:THREE.Vector3,surface:MapSurface|undefined)=>Promise<[number,number,number]|null>)|null=null;
   /**
    * A bullet's impact on the map (UTIL_ImpactTrace): the decal of what it struck (its surface's game material: Impact.Concrete, .Wood,
    * .Metal...; none on what the game leaves none) and its bullet impact sound, quieter the farther it is.
    */
-  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[]) {
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[],way?:THREE.Vector3) {
     const world=this.world;
     // (the floor with no map: concrete, as the steps on it)
     void (surface==="floor" ? surfaceNamed("concrete") : surfaceOf(surface)).then(async(info)=>{
       if(this.world!==world) return;
-      // (the bullets of one shot sound as one: ImpactSoundGroup leaves out an impact sound the same as one within 300 units of it)
+      // what it knocks off the surface (PerformCustomEffects: flecks and dust, sparks on metal), in the surface's colour
+      if(way){
+        const tint=surface==="floor" || !this.surfaceColor ? null : await this.surfaceColor(point,normal,surface).catch(()=>null);
+        if(this.world===world) this.impactDebris.impact(point,normal,way,info.material,tint ?? [0.5,0.5,0.5]);
+      }
+      // (TF's ImpactCallback: no impact sound farther than 1024 units from the view; the bullets of one shot sound as one: ImpactSoundGroup
+      // leaves out an impact sound the same as one within 300 units of it; a ricochet three times in ten)
+      const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
+      const near=eye.distanceToSquared(point)<1024*1024;
       const heard=grouped?.some(g=>g.name.toLowerCase()===info.bulletImpact.toLowerCase() && g.at.distanceToSquared(point)<300*300);
-      if(!heard){
+      if(near && !heard){
         grouped?.push({name:info.bulletImpact,at:point.clone()});
-        const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
         void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
       }
+      if(near && way && Math.random()<0.3) void playSoundEntry("Bounce.Shrapnel",1);
       const materials=await impactDecalsOf(info.material);
       if(!materials.length || this.world!==world) return;
       // (on a door: a layer of its own that moves with it, the hole kept where it is on the door)
@@ -4208,6 +4226,7 @@ void main() {
   worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
+    this.impactDebris.clear();
     for (const layer of this.bulletHoles.values()) layer.dispose();
     this.bulletHoles.clear();
     this.doorDecals.length = 0;
