@@ -128,6 +128,9 @@ pub struct Model {
     /// The LOD these meshes are (0 is the full model) and how many the model has; a request past the last one gets the last.
     pub lod: usize,
     pub lod_count: usize,
+    /// Each world LOD's switch point ($lod's distance in the QC, ModelLODHeader_t::switchPoint; the first is 0): the LOD metric past which
+    /// it is drawn (studiohwdata_t::GetLODForMetric).
+    pub lod_switch: Vec<f32>,
 }
 
 /// Loads `models/.../x.mdl` with its `.vvd` and `.dx90.vtx` from the VPKs.
@@ -157,13 +160,15 @@ pub fn load_lod(vpk: &VpkSet, mdl_path: &str, lod: usize) -> Result<Model, Model
     let vvd = vvd::parse(&vvd_bytes, 0).map_err(parse_err(&format!("{stem}.vvd")))?;
     // the LODs drawn in the world: a shadow LOD (negative switch point) comes last and is left out
     let total = vtx::lod_count(&vtx_bytes).map_err(parse_err(&vtx_path))?.max(1);
-    let lod_count = vtx::lod_switch_points(&vtx_bytes).map(|p| p.iter().take_while(|s| **s >= 0.0).count()).unwrap_or(total).clamp(1, total);
+    let switch = vtx::lod_switch_points(&vtx_bytes).ok();
+    let lod_count = switch.as_ref().map(|p| p.iter().take_while(|s| **s >= 0.0).count()).unwrap_or(total).clamp(1, total);
     let lod = lod.min(lod_count - 1);
     let vtx = vtx::parse(&vtx_bytes, lod).map_err(parse_err(&vtx_path))?;
     let resolve = |name: &str, cds: &[String]| resolve_material(vpk, name, cds);
     let mut model = build(mdl_path, &mdl, &vvd, &vtx, &resolve).map_err(parse_err(mdl_path))?;
     model.lod = lod;
     model.lod_count = lod_count;
+    model.lod_switch = switch.map(|p| p.into_iter().take(lod_count).collect()).unwrap_or_else(|| vec![0.0]);
     if lod > 0 { drop_unflexed(&mut model, &vtx); }
     Ok(model)
 }
@@ -340,6 +345,7 @@ pub fn build(
             .map(|a| EyeAttachment { bone: a.bone, local: a.local }),
         lod: 0,
         lod_count: 1,
+        lod_switch: vec![0.0],
     })
 }
 

@@ -185,6 +185,7 @@ struct ModelJson<'a> {
     skin_count: usize,
     lod: usize,
     lod_count: usize,
+    lod_switch: &'a [f32],
     eye_attachment: Option<EyeAttachmentJson>,
 }
 
@@ -286,6 +287,7 @@ pub fn encode(model: &Model) -> Vec<u8> {
         skin_count: model.skin_count,
         lod: model.lod,
         lod_count: model.lod_count,
+        lod_switch: &model.lod_switch,
         eye_attachment: model.eye_attachment.as_ref().map(|a| EyeAttachmentJson { bone: a.bone, local: a.local }),
     })
     .expect("model json");

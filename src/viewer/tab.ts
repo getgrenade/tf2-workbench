@@ -266,6 +266,7 @@ interface Els {
   classes: HTMLElement;
   wire: HTMLInputElement;
   jiggle: HTMLInputElement;
+  worldLods: HTMLInputElement;
   fov: HTMLInputElement;
   info: HTMLElement;
   azimuth: HTMLInputElement;
@@ -474,6 +475,12 @@ interface Entity {
   showToken: number;
   /** The level of detail the character and its cosmetics are drawn at (0 is the full model). */
   lod: number;
+  /** With the World panel's LODs on: the LOD metric it was last drawn for (see Viewer.lodMetric), the LODs that gave (its class model's
+   *  and each of its items'), and the models of its items (each at its own LOD for that metric). */
+  lodMetric?: number | null;
+  lodSig?: string;
+  lodItems?: Set<string>;
+  lodBusy?: boolean;
   /** What drives the face now (the scene of the animation, a taunt's); see faceDriver.ts. */
   face?: FaceDriver | null;
   faceToken?: number;
@@ -1571,7 +1578,10 @@ export function createViewTab(els: Els) {
         }
       }
       // at a lower LOD every item is drawn at that LOD too (one with fewer LODs at its own last)
-      if (e.lod > 0) data = await modelAtLod(path, e.lod).catch(() => data!);
+      // (with the World panel's LODs: each at its own, by its own switch points for the character's distance)
+      (e.lodItems ??= new Set()).add(path);
+      const itemLod = lodOfModel(e, data);
+      if (itemLod > 0) data = await modelAtLod(path, itemLod).catch(() => data!);
       // a worn item's model swapped for the user's own (the Textures panel's Model row)
       const swapped = itemId !== undefined ? await swappedModel(path, e.cls, data!) : null;
       if (swapped) data = swapped;
@@ -4801,15 +4811,26 @@ export function createViewTab(els: Els) {
   }
 
   /** Draws the class of a character at its LOD (the cosmetics follow through applyLoadout). */
+  /** studiohwdata_t::GetLODForMetric: the last LOD whose switch point the metric has reached. */
+  const lodForMetric = (sw: number[] | undefined, metric: number) => {
+    if (!sw || sw.length < 2) return 0;
+    for (let i = 0; i < sw.length - 1; i++) if (sw[i + 1] > metric) return i;
+    return sw.length - 1;
+  };
+  /** The LOD a model of a character is drawn at: by its own switch points for the character's distance (the World panel's LODs), else the one picked. */
+  const lodOfModel = (e: Entity, base: ModelData | null | undefined) =>
+    els.worldLods.checked && e.lodMetric != null ? lodForMetric(base?.lodSwitch, e.lodMetric) : e.lod;
+  const classLodOf = (e: Entity) => lodOfModel(e, models.get(modelPath(e)));
+
   async function applyClassLod(e: Entity) {
     const path = modelPath(e);
-    const lod = e.lod;
+    const lod = classLodOf(e);
     if (lod <= 0) { e.actor.setClassLod(null); if (e === selected) renderLod(); return; }
     try {
       const data = await modelAtLod(path, lod);
       await ensureClassMaterials(e, data);
       await ensureGroupMaterials(e, { ...e.bodyItems, ...Object.fromEntries(e.bodyManual) });
-      if (e.lod === lod && entities.includes(e)) e.actor.setClassLod(data);
+      if (classLodOf(e) === lod && entities.includes(e)) e.actor.setClassLod(data);
     } catch (err) {
       console.error("Could not read the LOD of", path, err);
     }
@@ -7645,17 +7666,11 @@ export function createViewTab(els: Els) {
     if (!p) return;
     play = null;
     playActor = null;
-    // the camera behind or in the eyes of the player is Play mode's: the view lets go of it (where it is), and its own field of view comes back
+    // the view stays as it is: in the player's eyes it stays in them; the camera behind him (Play mode's own) lets go of him where it is.
+    // (It used to go back to the view before Play mode, which jumped the camera somewhere else on leaving.)
     const followed = viewer?.following;
-    if (followed && followed.mode !== "static" && !keepView) viewer?.stopFollowing();
-    // the view as it was before Play mode (followed as it was then, or where it stood)
-    const back = keepView ? null : playReturn;
+    if (followed && followed.mode === "behind" && !keepView) viewer?.stopFollowing();
     playReturn = null;
-    if (back && viewer) {
-      // (in its eyes again when it was; otherwise the view exactly where it was, as near or as far: framing it again would zoom in)
-      if (back.follow?.mode === "first" && entities.some((x) => x.actor === back.follow!.actor)) viewer.focusActor(back.follow.actor, "first");
-      else viewer.glideBack(back.view);
-    }
     syncFollowChip();
     viewer?.stopProps();
     viewer?.setFacingMarker(null);viewer?.freezeHitReactions();viewer?.setConditionsPaused(true);
@@ -11446,6 +11461,7 @@ export function createViewTab(els: Els) {
       ...(worldBackdrop ? { backdrop: worldBackdrop } : {}),
       wireframe: els.wire.checked,
       jiggle: els.jiggle.checked,
+      lods: els.worldLods.checked,
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
       // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
@@ -11653,6 +11669,7 @@ export function createViewTab(els: Els) {
     v.setWireframe(scene.wireframe);
     syncWireButton();
     els.jiggle.checked = scene.jiggle;
+    if (els.worldLods.checked !== !!scene.lods) { els.worldLods.checked = !!scene.lods; els.worldLods.onchange?.(new Event("change")); }
     v.setJiggle(scene.jiggle);
 
     for (const s of scene.entities) entities.push(buildEntity(s, byId, paints));
@@ -11883,6 +11900,7 @@ export function createViewTab(els: Els) {
       input.oninput?.(new Event("input"));
     }
     els.jiggle.checked = els.jiggle.defaultChecked;
+    if (els.worldLods.checked) { els.worldLods.checked = false; els.worldLods.onchange?.(new Event("change")); }
     els.jiggle.onchange?.(new Event("change"));
     els.wire.checked = false;
     viewer?.setWireframe(false);
@@ -14040,6 +14058,29 @@ export function createViewTab(els: Els) {
     els.fov.oninput?.(new Event("input"));
   };
   els.jiggle.onchange = () => viewer?.setJiggle(els.jiggle.checked);
+  // LODs: every character, cosmetic, weapon and prop at the LOD the engine picks for it (CModelRender::ComputeLOD), each by its own
+  // model's switch points; looked at a few times a second, a character redrawn when one of its models crosses one
+  const relod = async (e: Entity) => {
+    if (e.lodBusy) return;
+    e.lodBusy = true;
+    try { await applyClassLod(e); await applyLoadout(e, e.applied); } finally { e.lodBusy = false; }
+  };
+  els.worldLods.onchange = () => {
+    for (const e of entities) { e.lodSig = ""; e.lodMetric = null; if (!els.worldLods.checked) void relod(e); }
+  };
+  window.setInterval(() => {
+    const v = viewer;
+    if (!v || !els.worldLods.checked || document.getElementById("view")?.hidden) return;
+    for (const e of entities) {
+      if (e.lodBusy) continue;
+      const metric = v.lodMetric(e.actor.offset);
+      const sig = [lodForMetric(models.get(modelPath(e))?.lodSwitch, metric), ...[...(e.lodItems ?? [])].map((p) => lodForMetric(models.get(p)?.lodSwitch, metric))].join(",");
+      if (sig === e.lodSig) continue;
+      e.lodSig = sig;
+      e.lodMetric = metric;
+      void relod(e);
+    }
+  }, 200);
   els.wire.onchange = () => {
     viewer?.setWireframe(els.wire.checked);
     syncWireButton();

@@ -315,7 +315,7 @@ app.innerHTML = `
           <div id="worldBackdrop" class="worldBackdrop" title="What is behind the scene: a colour, a gradient or a picture (a skybox covers it)"></div>
           <label class="slider" title="How far apart the characters stand">Spacing <output></output><input type="range" id="entSpacing" min="30" max="200" step="1" value="37" /></label>
           <label class="slider" title="Horizontal field of view in degrees, as a camera's own setting">Field of view <output></output><input type="range" id="fov" min="10" max="100" step="1" value="30" /></label>
-          <div class="checks"><label title="The hair, scarves and other loose parts of the characters swing with their movement"><input type="checkbox" id="jiggle" checked /> Jiggle bones</label></div>
+          <div class="checks"><label title="The hair, scarves and other loose parts of the characters swing with their movement"><input type="checkbox" id="jiggle" checked /> Jiggle bones</label><label title="Each model drawn at the level of detail the game draws it at for its size on screen: the characters, their cosmetics and weapons, and props each switch at their own QC's $lod distances as the camera moves away"><input type="checkbox" id="worldLods" /> LODs</label></div>
         </section>
         <section class="lightCol" hidden>
           <h3>Light <button id="lightReset" title="Reset light">Reset</button></h3>
@@ -376,6 +376,7 @@ const viewTab = createViewTab({
   classes: $("cls"),
   wire: $<HTMLInputElement>("wire"),
   jiggle: $<HTMLInputElement>("jiggle"),
+  worldLods: $<HTMLInputElement>("worldLods"),
   fov: $<HTMLInputElement>("fov"),
   info: $("info"),
   azimuth: $<HTMLInputElement>("azimuth"),

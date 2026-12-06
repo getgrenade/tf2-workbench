@@ -81,6 +81,8 @@ export interface ModelData {
   /** The LOD these meshes are (0: the full model) and how many the model has. */
   lod: number;
   lodCount: number;
+  /** Each LOD's switch point (the QC's $lod distance; the first 0): the LOD metric past which it is drawn. */
+  lodSwitch?: number[];
 }
 
 interface MeshJson {
@@ -138,6 +140,7 @@ export function parsePayload(buf: ArrayBuffer): ModelData {
     includeModels: json.includeModels,
     lod: json.lod ?? 0,
     lodCount: json.lodCount ?? 1,
+    lodSwitch: json.lodSwitch ?? [0],
     bodyParts: json.bodyParts.map((bp: { name: string; models: { name: string; meshes: MeshJson[]; eyeballs: EyeballData[] }[] }) => ({
       name: bp.name,
       models: bp.models.map((m) => ({ name: m.name, meshes: m.meshes.map(mesh), eyeballs: m.eyeballs })),
