@@ -1374,6 +1374,8 @@ void main() {
   viewmodelOn = false;
   /** The viewmodel's field of view (Source's viewmodel_fov: horizontal degrees at 4:3). */
   viewmodelFov = 54;
+  /** The viewmodel drawn mirrored across the view (the held item's flip_viewmodel, C_BaseCombatWeapon::m_bFlipViewModel). */
+  viewmodelFlipped = false;
   /** The viewmodel's own character (not one of the scene's: it is in no list), made at first use. */
   viewmodelActor(): Actor {
     if (!this.vmActor) {
@@ -1428,6 +1430,9 @@ void main() {
   private inViewmodelDepth(mesh: THREE.Object3D) {
     if (mesh.userData.vmDepth) return;
     mesh.userData.vmDepth = true;
+    // (and after everything else, as the game draws the viewmodel after the world: a see-through part of it, a Jarate jar, is not drawn
+    // under the map's see-through overlays, which come after the other see-through things)
+    mesh.renderOrder = 1000;
     const gl = this.renderer.getContext(), viewer = this;
     // (along with the hooks it has: the map's light on it sets one too, and either may come first)
     const before = mesh.onBeforeRender, after = mesh.onAfterRender;
@@ -1471,9 +1476,11 @@ void main() {
     // the bob of walking (CTFWeaponBase::CalcViewmodelBob / AddViewmodelBob)
     const bob = this.viewmodelBob(dt, this.firstPersonActor!.liveSpeed);
     // (the model's forward is the view's -z, its left the view's -x: half a turn about the vertical)
-    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k, k, -1));
+    // (a weapon whose item has flip_viewmodel, the Huntsman, is drawn mirrored across the view: C_BaseViewModel::ShouldFlipViewModel)
+    const flip = this.viewmodelFlipped ? -1 : 1;
+    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k * flip, k, -1));
     // (its jiggle bones swing in the world, the Holy Mackerel's fish with the player's running and turning: the same place, unsqueezed)
-    (a.jiggleWorld ??= new THREE.Matrix4()).copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-1, 1, -1));
+    (a.jiggleWorld ??= new THREE.Matrix4()).copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-flip, 1, -1));
     a.step(dt);
     a.poseBones();
     const pb = a.playback;
