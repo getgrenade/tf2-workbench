@@ -3235,6 +3235,10 @@ void main() {
   private pickTarget: THREE.WebGLRenderTarget | null = null;
 
   /** The character under a client position (and the cosmetic item of the mesh hit, if it is one), or null. */
+  /** The character or prop drawn under a point of the screen (null: none). */
+  actorAt(clientX: number, clientY: number): Actor | null {
+    return this.pickAt(clientX, clientY)?.actor ?? null;
+  }
   private pickAt(clientX: number, clientY: number): { actor: Actor; item: number | null } | null {
     if (this.actorList.length === 0) return null;
     const el = this.renderer.domElement;

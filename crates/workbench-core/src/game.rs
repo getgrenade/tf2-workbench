@@ -102,7 +102,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     let brass = kv::find(&item,"brass_eject_model").and_then(kv::Node::as_str).unwrap_or_else(|| kv::find(&script,"BrassModel").and_then(kv::Node::as_str).unwrap_or(""));
     let role = value(&item,"anim_slot").to_uppercase();
     let role = if role.is_empty() {value(&script,"WeaponType").to_uppercase()} else {role};
-    let hands = value(&class_data,"model_hands");
+    // (whether the item has an attribute of a class, in its attributes or its static ones)
+    let has_attribute_class = |wanted: &str| ["attributes","static_attrs"].iter().any(|section| kv::find(&item,section).and_then(kv::Node::block)
+        .is_some_and(|b| b.iter().any(|n| attributes.iter().find(|a| a.key==n.key || a.block().is_some_and(|b| value(b,"name")==n.key))
+            .and_then(kv::Node::block).is_some_and(|b| value(b,"attribute_class")==wanted))));
+    // the class's arms; with the Gunslinger, its own (CTFWeaponBase::GetViewModel: the hand model index from wrench_builds_minisentry,
+    // g_HACK_GunslingerEngineerArmsOverride)
+    let hands = if class=="engineer" && has_attribute_class("wrench_builds_minisentry") {"models/weapons/c_models/c_engineer_gunslinger.mdl".to_owned()} else {value(&class_data,"model_hands")};
     let animations = hands_anims(&hands);
     let seqs = animations.as_ref().map(|a| a.sequences()).unwrap_or_default();
     let activity = |action: &str| {

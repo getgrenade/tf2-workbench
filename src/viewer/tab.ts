@@ -2619,6 +2619,10 @@ export function createViewTab(els: Els) {
       const actor = v.viewmodelActor();
       actor.setSkin(e.team);
       v.setViewmodelModel(data, materials);
+      // (the Short Circuit out: the arms' own right hand put away, its own taking its place: CTFMechanicalArm::UpdateBodygroups sets the
+      // viewmodel's body group 1 to 1 while it is the active weapon)
+      const rightArm = data.bodyParts[1]?.name;
+      if (rightArm) actor.setBodygroups({ [rightArm.toLowerCase()]: profile?.weaponClass === "tf_weapon_mechanical_arm" ? 1 : 0 });
       // the weapon on the arms, with what goes with it (see vmExtras)
       vm.extrasKey = "";
       vm.attached = info?.attached ?? true;
@@ -11390,11 +11394,26 @@ export function createViewTab(els: Els) {
     const mapProp = pickedMapProp !== null && under.includes(pickedMapProp) ? pickedMapProp : (under[0] ?? null);
     if (mapProp !== null) pickMapProp(mapProp);
     const mapPropModel = mapProp !== null ? worldMap?.propPlacement(mapProp)?.model : undefined;
+    // a prop of the scene under the pointer (one put in, or one of the map's made movable): whether Play mode moves it
+    const hitActor = viewer?.actorAt(x, y) ?? null;
+    const sceneProp = hitActor ? entities.find((p) => p.actor === hitActor && isPropEntity(p)) ?? null : null;
+    const propName = (model: string) => model.replace(/^models\//, "").replace(/\.mdl$/, "");
     openMenu({ x, y }, [
       animationMenu(ents),
-      ...(mapProp !== null && mapPropModel
-        ? [{ label: "Make this prop movable", icon: "move" as const, hint: mapPropModel.replace(/^models\//, "").replace(/\.mdl$/, ""), separator: true, run: () => void moveMapProp(mapProp) }]
-        : []),
+      ...(sceneProp
+        ? [{
+            label: sceneProp.actor.physics ? "Stop being a physics prop" : "Make physics prop",
+            icon: "move" as const,
+            hint: sceneProp.actor.physics ? "stands still in Play mode" : "falls and is knocked about in Play mode",
+            separator: true,
+            run: () => setPropPhysics(sceneProp, !sceneProp.actor.physics),
+          }]
+        : mapProp !== null && mapPropModel
+          ? [
+              { label: "Make this prop movable", icon: "move" as const, hint: propName(mapPropModel), separator: true, run: () => void moveMapProp(mapProp) },
+              { label: "Make physics prop", icon: "move" as const, hint: propName(mapPropModel), run: () => void moveMapProp(mapProp).then((p) => { if (p) setPropPhysics(p, true); }) },
+            ]
+          : []),
       {
         label: ents.length > 1 ? `Random face for ${ents.length} characters` : "Random face",
         icon: "shuffle",
@@ -11747,6 +11766,7 @@ export function createViewTab(els: Els) {
         ...(e.name ? { name: e.name } : {}),
         ...(e.group ? { group: e.group } : {}),
         ...(e.hidden ? { hidden: true } : {}),
+        ...(e.actor.physics !== undefined ? { physics: e.actor.physics } : {}),
         placement: { x: e.actor.offset.x, y: e.actor.offset.y, z: e.actor.offset.z, yaw: e.actor.yaw, ...(e.actor.pitch !== 0 ? { pitch: e.actor.pitch } : {}), ...(e.actor.roll !== 0 ? { roll: e.actor.roll } : {}), scale: e.actor.scale.toArray() as [number, number, number], placed: v.isPlaced(e.actor) },
         loadout: e.items.loadout.map((l) => ({ item: l.item.id, paint: l.paint?.id ?? null, style: l.style, ...(l.hidden ? { hidden: true } : {}), ...(l.skin !== undefined ? { skin: l.skin } : {}), ...(l.pose ? { pose: l.pose } : {}) })),
         activeItem: e.items.activeId,
@@ -11830,6 +11850,7 @@ export function createViewTab(els: Els) {
       e.name = s.name;
       e.group = s.group;
       e.hidden = s.hidden === true;
+      e.actor.physics = s.physics;
       e.unusuals = parseUnusualSettings(s.unusuals);
       e.actor.setInspectOnly(s.inspectOnly === true);
       e.actor.setHandMaskState(s.bodyTris);
@@ -13578,11 +13599,19 @@ export function createViewTab(els: Els) {
     if (Math.abs(dy) > 0.01) viewer.placeActorAt(e.actor, e.actor.offset.x, e.actor.offset.y + dy, e.actor.offset.z);
   }
 
-  /** Swaps a prop of the map for a prop of the scene in its place (same model, skin, turn and size), which can be moved. */
-  async function moveMapProp(n: number) {
+  /** Makes a prop of the scene a physics prop in Play mode, or not one (one step to undo). */
+  function setPropPhysics(e: Entity, on: boolean) {
+    const before = e.actor.physics;
+    const set = (value: boolean | undefined) => { e.actor.physics = value; if (play?.active) void viewer?.startProps(); };
+    set(on);
+    editHistory.push({ label: on ? "Make physics prop" : "Stop physics prop", undo: () => set(before), redo: () => set(on) });
+  }
+
+  /** Swaps a prop of the map for a prop of the scene in its place (same model, skin, turn and size), which can be moved; returns it. */
+  async function moveMapProp(n: number): Promise<Entity | null> {
     const map = worldMap;
     const info = map?.propPlacement(n);
-    if (!map || !info) return;
+    if (!map || !info) return null;
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
@@ -13614,6 +13643,7 @@ export function createViewTab(els: Els) {
     });
     await show(e, e.cls);
     place();
+    return e;
   }
 
   async function addBuilding(kind: BuildingKind, at?: { clientX: number; clientY: number }) {

@@ -45,6 +45,8 @@ export interface SceneEntity {
   group?: string;
   /** Hidden by its eye in the hierarchy. */
   hidden?: boolean;
+  /** A prop made a physics prop (true) or not one (false) in Play mode by hand; none: by its model. */
+  physics?: boolean;
   placement: { x: number; y: number; z: number; yaw: number; /** Tip of a character that is not upright (radians). */ pitch?: number; roll?: number; scale?: [number, number, number]; /** Placed by hand (the spacing slider leaves it alone). */ placed: boolean };
   loadout: { item: number; paint: number | null; style: number; /** Hidden with its eye: in the loadout, not worn. */ hidden?: boolean; /** Worn in this team's skin whatever the character's. */ skin?: 0 | 1; /** The Hotrod's mask down (see Equipped.pose). */ pose?: "down" }[];
   /** The cosmetic the paint palette edits. */

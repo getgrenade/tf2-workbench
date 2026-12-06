@@ -825,6 +825,8 @@ pub fn load_english(vpk: &VpkSet) -> HashMap<String, String> {
 fn is_held_weapon(item: &Item) -> bool {
     // Stock fists use the Heavy's own hands, without a separate world model.
     if item.base_item && item.item_class == "tf_weapon_fists" { return true; }
+    // The Gunslinger is the Engineer's own arm (its player_bodygroups rightarm), with no model of its own either.
+    if item.item_class == "tf_weapon_robot_arm" { return true; }
     if item.item_class.starts_with("tf_wearable") {
         return false;
     }

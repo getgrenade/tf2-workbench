@@ -12,6 +12,16 @@ import { PropWorld, type PropBody } from "./propPhysics";
 /** Above this many kilograms a prop stays where it is (a dumpster is not pushed about by bullets and walkers). */
 const IMMOVABLE_MASS = 2000;
 
+/**
+ * The mass of a box (Source units) of wood (VPhysics' "wood" surface: 0.5 g/cm³ — but props are mostly hollow, so a quarter of that), at
+ * least 1 kg: for a prop made a physics prop whose model has no collision mass.
+ */
+export function forcedMass(box: THREE.Box3): number {
+  const s = box.getSize(new THREE.Vector3());
+  const litres = s.x * s.y * s.z * 0.016387; // (cubic inches)
+  return Math.max(1, litres * 0.5 * 0.25);
+}
+
 interface Entry {
   actor: Actor;
   /** The middle of the box in the model's own frame (scaled), so that the model's origin can be found from the box's. */
@@ -56,14 +66,18 @@ export class PropSim {
       return m;
     };
     for (const actor of actors) {
-      if (!actor.sourceBind || !actor.modelPath) continue;
-      const mass = await massOf(actor.modelPath);
+      if (!actor.sourceBind || !actor.modelPath || actor.physics === false) continue;
       const box = actor.modelBox;
-      if (mass <= 0 || box.isEmpty()) continue;
+      if (box.isEmpty()) continue;
+      const forced = actor.physics === true;
+      let mass = await massOf(actor.modelPath);
+      // (made a physics prop by hand: one its model gives no mass weighs as much as its box of wood would, and none is too heavy to move)
+      if (forced) mass = Math.min(mass > 0 ? mass : forcedMass(box), IMMOVABLE_MASS);
+      if (mass <= 0) continue;
       const local = box.getCenter(new THREE.Vector3());
       const q = new THREE.Quaternion().setFromEuler(euler.set(actor.pitch, actor.yaw, actor.roll, "YXZ"));
       const center = local.clone().applyQuaternion(q).add(actor.offset);
-      const body = sim.world.add({ center, quaternion: q, half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5), mass: Math.min(mass, 5000), fixed: mass > IMMOVABLE_MASS, data: actor });
+      const body = sim.world.add({ center, quaternion: q, half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5), mass: Math.min(mass, 5000), fixed: !forced && mass > IMMOVABLE_MASS, data: actor });
       sim.entries.set(body, { actor, local, origin: { offset: actor.offset.clone(), yaw: actor.yaw, pitch: actor.pitch, roll: actor.roll } });
     }
     for (const o of others) {
