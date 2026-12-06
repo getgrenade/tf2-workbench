@@ -11,7 +11,7 @@ import { NativeSimulation, NativeRenderNode, nativeControlPoint } from "./native
 import { ParticleRopeDraw } from "./rope";
 import type { WeaponParticleSnapshot } from "./weaponSnapshot";
 
-export interface ProjectileMotion { position: THREE.Vector3; velocity: THREE.Vector3; rotation: THREE.Quaternion; angular: THREE.Vector3; age: number; active: boolean; settled?:boolean; impactNormal?:THREE.Vector3 }
+export interface ProjectileMotion { position: THREE.Vector3; velocity: THREE.Vector3; rotation: THREE.Quaternion; angular: THREE.Vector3; age: number; active: boolean; settled?:boolean; impactNormal?:THREE.Vector3; /** It burst on a character (who takes no scorch mark). */ hitCharacter?:boolean }
 /** Source VectorAngles with zero roll, including vertical aim. */
 export function projectileRotation(direction:THREE.Vector3) {
   const yaw=Math.atan2(direction.y,direction.x), pitch=-Math.atan2(direction.z,Math.hypot(direction.x,direction.y));
@@ -65,7 +65,7 @@ export function stepProjectile(m: ProjectileMotion, profile: ProjectileProfile, 
   if (m.age >= profile.lifetime) m.active = false;
 }
 
-export interface ProjectileInteractions {hit:(start:THREE.Vector3,end:THREE.Vector3)=>THREE.Vector3|null;/** An arrow's own test: it also leaves the arrow in whatever it strikes (given the flying arrow, to copy). */arrow?:(start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D)=>THREE.Vector3|null;explosion:(position:THREE.Vector3,radius:number)=>void;/** The map's solid world, when one is in the scene: where a box (half-size `radius`) swept from start to end first meets it, with the surface's normal (null: it does not). Its floor and walls are then the projectile's, in place of the scene's floor and bounds. */world?:()=>((start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{point:THREE.Vector3;normal:THREE.Vector3}|null)|null;/** A jar burst at this point; everything within the radius gets wet. */splash?:(position:THREE.Vector3,radius:number)=>void}
+export interface ProjectileInteractions {hit:(start:THREE.Vector3,end:THREE.Vector3)=>THREE.Vector3|null;/** An arrow's own test: it also leaves the arrow in whatever it strikes (given the flying arrow, to copy). */arrow?:(start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D)=>THREE.Vector3|null;explosion:(position:THREE.Vector3,radius:number)=>void;/** A scorch mark where it burst (UTIL_DecalTrace "Scorch"): the point and the surface's normal. */scorch?:(point:THREE.Vector3,normal:THREE.Vector3)=>void;/** The map's solid world, when one is in the scene: where a box (half-size `radius`) swept from start to end first meets it, with the surface's normal (null: it does not). Its floor and walls are then the projectile's, in place of the scene's floor and bounds. */world?:()=>((start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{point:THREE.Vector3;normal:THREE.Vector3}|null)|null;/** A jar burst at this point; everything within the radius gets wet. */splash?:(position:THREE.Vector3,radius:number)=>void}
 interface Slot { group: THREE.Group; matrix: THREE.Matrix4; motion: ProjectileMotion | null; action: number; stopped: number; model: string; team: number; profile?:ProjectileProfile; pulseAction?:number; pulsed?:boolean; trailStopped?:boolean; /** why it ended (for the report) */ ended?: string }
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 /** No floor or walls of the scene's own (a map's world takes their place). */
@@ -235,7 +235,7 @@ export class WeaponProjectiles {
         if (wasActive && !motion.active) slot.ended = motion.age >= (slot.profile ?? this.profile).lifetime ? "its lifetime ran out" : world ? "it left the map" : "it met the scene's floor or bounds";
         if(world && !wasSettled && this.hitWorld(motion,slot.profile ?? this.profile,world,start)) { if (!motion.active) slot.ended = "it hit the map"; remaining -= h;continue;}
         const hit=motion.settled || this.profile.kind==="sticky" ? null : this.profile.kind==="arrow" && this.interactions?.arrow ? this.interactions.arrow(start,motion.position,motion.velocity,slot.group) : this.interactions?.hit(start,motion.position) ?? null;
-        if(hit){motion.position.copy(hit);motion.impactNormal=motion.velocity.clone().negate().normalize();motion.active=false;slot.ended="it hit a character or prop";}
+        if(hit){motion.position.copy(hit);motion.impactNormal=motion.velocity.clone().negate().normalize();motion.hitCharacter=true;motion.active=false;slot.ended="it hit a character or prop";}
         remaining -= h; }
       this.sync(slot);
       if(this.profile.kind==="sticky") {
@@ -244,6 +244,19 @@ export class WeaponProjectiles {
       }
       if (!motion.active) this.remove(slot,this.profile.kind!=="arrow" && this.profile.kind!=="syringe");
     }
+  }
+  /**
+   * Where a burst leaves its scorch mark, as the game puts it (UTIL_DecalTrace "Scorch"; never on a player): a rocket's on what it struck
+   * (CTFBaseRocket::Explode: none when it burst in the air or on a character); a grenade's, a sticky's or a cannonball's where a line 32
+   * units down from 8 above it meets something (CTFWeaponBaseGrenadeProj::Detonate), so one stuck to a wall high up leaves none.
+   */
+  private scorchAt(motion:ProjectileMotion):{point:THREE.Vector3;normal:THREE.Vector3}|null {
+    if(this.profile.kind==="rocket") return motion.impactNormal && !motion.hitCharacter ? {point:motion.position.clone(),normal:motion.impactNormal.clone()} : null;
+    const from=motion.position.clone().add(new THREE.Vector3(0,0,8)),to=from.clone().add(new THREE.Vector3(0,0,-32));
+    const world=this.interactions?.world?.() ?? null;
+    if(world) return world(from,to,0);
+    // (no map: the scene's floor)
+    return to.z<=this.floor && from.z>=this.floor ? {point:new THREE.Vector3(from.x,from.y,this.floor),normal:new THREE.Vector3(0,0,1)} : null;
   }
   detonate(origin:THREE.Vector3,direction:THREE.Vector3) {
     if(this.profile.kind!=="sticky") return;
@@ -256,7 +269,11 @@ export class WeaponProjectiles {
   private remove(slot:Slot,explode:boolean) {
     const motion=slot.motion;if(!motion) return;
     if(explode) {
-      if(["rocket","grenade","cannon","sticky"].includes(this.profile.kind))this.interactions?.explosion(motion.position.clone(),this.profile.damageRadius ?? 146);
+      if(["rocket","grenade","cannon","sticky"].includes(this.profile.kind)){
+        this.interactions?.explosion(motion.position.clone(),this.profile.damageRadius ?? 146);
+        const mark=this.scorchAt(motion);
+        if(mark)this.interactions?.scorch?.(mark.point,mark.normal);
+      }
       else if(this.profile.kind==="jar")this.interactions?.splash?.(motion.position.clone(),this.profile.damageRadius ?? 200);
       const name=motion.impactNormal ? this.profile.impact : this.profile.impactAir;
       const impacts=(name && this.impacts.get(name)) || (this.profile.impact && this.impacts.get(this.profile.impact));

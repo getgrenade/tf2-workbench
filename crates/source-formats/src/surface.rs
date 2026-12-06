@@ -70,6 +70,16 @@ pub fn impact_decals(text: &str) -> BTreeMap<char, Vec<String>> {
         .collect()
 }
 
+/// The decal groups of decals_subrect.txt by name (lower case): what the game's code puts by name, UTIL_DecalTrace's "Scorch" say.
+pub fn decal_groups(text: &str) -> BTreeMap<String, Vec<String>> {
+    let Ok(nodes) = kv::parse(text) else { return BTreeMap::new() };
+    nodes.iter()
+        .filter(|n| !n.key.eq_ignore_ascii_case("TranslationData"))
+        .filter_map(|n| n.block().map(|b| (n.key.to_ascii_lowercase(), b.iter().map(|m| m.key.replace('\\', "/").to_ascii_lowercase()).collect::<Vec<_>>())))
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +109,15 @@ mod tests {
         assert_eq!(d[&'C'], vec!["decals/concrete/shot1_subrect", "decals/concrete/shot2_subrect"]);
         assert_eq!(d[&'V'], d[&'M']);
         assert!(!d.contains_key(&'-'));
+    }
+
+    #[test]
+    fn decal_groups_by_name() {
+        let g = decal_groups(
+            r#""TranslationData" { "C" "Impact.Concrete" }
+               "Scorch" { "decals/scorch1_subrect" "1" "decals/scorch2_subrect" "1" }"#,
+        );
+        assert_eq!(g["scorch"], vec!["decals/scorch1_subrect", "decals/scorch2_subrect"]);
+        assert!(!g.contains_key("translationdata"));
     }
 }

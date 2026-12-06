@@ -346,11 +346,13 @@ pub fn impact_data(state: &AppState) -> Result<Value, String> {
         .filter(|f| !f.is_empty()).unwrap_or_else(|| vec!["scripts/surfaceproperties.txt".into()]);
     let texts: Vec<String> = files.iter().filter_map(|f| text(f)).collect();
     let surfaces = source_formats::surface::parse_surfaces(&texts.iter().map(String::as_str).collect::<Vec<_>>());
-    let decals = text("scripts/decals_subrect.txt").map(|t| source_formats::surface::impact_decals(&t)).unwrap_or_default();
+    let decal_text = text("scripts/decals_subrect.txt");
+    let decals = decal_text.as_deref().map(source_formats::surface::impact_decals).unwrap_or_default();
+    let groups = decal_text.as_deref().map(source_formats::surface::decal_groups).unwrap_or_default();
     let surfaces: serde_json::Map<String, Value> = surfaces.into_iter().map(|(k, s)| (k, json!({
         "material": s.game_material.to_string(), "stepLeft": s.step_left, "stepRight": s.step_right, "bulletImpact": s.bullet_impact }))).collect();
     let decals: serde_json::Map<String, Value> = decals.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
-    Ok(json!({ "surfaces": surfaces, "decals": decals }))
+    Ok(json!({ "surfaces": surfaces, "decals": decals, "groups": groups }))
 }
 
 /// A model's surface property (its QC's `$surfaceprop`: studiohdr_t's surfacepropindex), "" when it has none.

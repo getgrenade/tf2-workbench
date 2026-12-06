@@ -8,14 +8,14 @@ import { parseMaterial } from "./payload";
 import type { MapSurface } from "./mapScene";
 import { audioContext, loadVoice, soundOutput, voiceMuted } from "./voicePlayer";
 
-type Tables = { surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> };
+type Tables = { surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]>; groups?: Record<string, string[]> };
 let tables: Promise<Tables> | null = null;
 /** The surface and decal tables (read once). */
 export function impactTables(): Promise<Tables> {
   tables ??= impactData().catch((err) => {
     console.warn("surface properties", err);
     tables = null;
-    return { surfaces: {}, decals: {} };
+    return { surfaces: {}, decals: {}, groups: {} };
   });
   return tables;
 }
@@ -56,6 +56,11 @@ export async function surfaceNamed(name: string): Promise<SurfaceInfo> {
 /** The impact decal materials of a game material (none: no decal, as the game leaves none on it). */
 export async function impactDecalsOf(material: string): Promise<string[]> {
   return (await impactTables()).decals[material] ?? [];
+}
+
+/** A decal group of decals_subrect.txt by its name (the game's code puts "Scorch" by name): its materials. */
+export async function decalGroup(name: string): Promise<string[]> {
+  return (await impactTables()).groups?.[name.toLowerCase()] ?? [];
 }
 
 const entries = new Map<string, Promise<SoundEntry | null>>();
