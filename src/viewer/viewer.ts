@@ -2867,6 +2867,19 @@ void main() {
     if (actor === this.selectedActor) this.selectionTouched = true;
   }
 
+  /**
+   * The LOD metric of a model at `point` (the view's space), as the engine works it out to pick its LOD (CModelRender::ComputeLOD):
+   * 100 over the width on screen, in pixels, of a sphere half a unit across there (ComputePixelWidthOfSphere(origin, 0.5) and
+   * studiohwdata_t::LODMetric): larger the farther away, the narrower the field of view the smaller.
+   */
+  lodMetric(point: THREE.Vector3): number {
+    const cam = this.camera as THREE.PerspectiveCamera;
+    const height = this.renderer.domElement.height || 1;
+    const distance = Math.max(1e-3, cam.position.distanceTo(point));
+    const pixels = (2 * 0.5 * height) / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * distance);
+    return pixels > 0 ? 100 / pixels : 0;
+  }
+
   /** Turns jiggle bone physics on or off (off: jiggle bones sit on their animated goal). */
   setJiggle(on: boolean) {
     this.jiggleEnabled = on;

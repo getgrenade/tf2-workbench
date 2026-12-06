@@ -154,6 +154,8 @@ export interface SceneFile {
   backdrop?: Backdrop;
   wireframe: boolean;
   jiggle: boolean;
+  /** Models at the LOD the game draws them at for their distance (see the World panel's LODs). */
+  lods?: boolean;
   /** Index of the selected character. */
   selected: number;
   /** The groups of the characters hierarchy. */
@@ -284,6 +286,7 @@ export function parseScene(text: string): SceneFile {
     backdrop: parseBackdrop(raw.backdrop),
     wireframe: raw.wireframe === true,
     jiggle: raw.jiggle !== false,
+    lods: raw.lods === true,
     selected: isNum(raw.selected) ? Math.min(Math.max(Math.floor(raw.selected), 0), entities.length - 1) : 0,
     groups: parseGroups(raw.groups),
     entities,

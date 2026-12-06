@@ -55,6 +55,7 @@ export class WeaponEffects {
     stage(`reading the weapon model's attachments (${weapon.path})`);
     const attachments = await loadParticleModel(weapon.path);
     const effect = new WeaponEffects(actor,profile,weapon.path,attachments,floor);
+    effect.world = interactions?.world;
     try {
       for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
@@ -315,6 +316,43 @@ export class WeaponEffects {
     const angular=new THREE.Vector3(random(-512,511),random(-255,255),random(-255,255)).multiplyScalar(Math.PI/180);
     this.shells.push({model:this.shellModel,group,velocity,angular,age:0,settled:false,fading:[]}); this.group.add(group);
   }
+  /**
+   * A casing's frame as C_LocalTempEntity::Frame moves it (FTENT_GRAVITY | FTENT_COLLIDEALL | FTENT_ROTATE): along its velocity, turning;
+   * through what it passes (a line, MASK_SOLID: the map's world, else the scene's floor) it stops there and bounces off, half as fast
+   * (bounceFactor 1, halved for gravity), its yaw flipped and its angles eased; landing on a floor (normal up over 0.9) falling slower than
+   * three frames of gravity it stops for good, lying flat (no pitch or roll) and turning no more. Gravity (sv_gravity 800) only when it
+   * met nothing that frame.
+   */
+  private moveShell(s:Shell,dt:number) {
+    const gravity=-dt*800;
+    const from=s.group.position.clone();
+    s.group.position.addScaledVector(s.velocity,dt);
+    s.group.rotation.x+=s.angular.z*dt;s.group.rotation.y+=s.angular.x*dt;s.group.rotation.z+=s.angular.y*dt;
+    let hit:{point:THREE.Vector3;normal:THREE.Vector3}|null=null;
+    const world=this.world?.();
+    if(world) hit=world(from,s.group.position,0);
+    else if(s.group.position.z<this.floor && from.z>=this.floor-1e-3) {
+      const t=(from.z-this.floor)/Math.max(1e-6,from.z-s.group.position.z);
+      hit={point:from.clone().lerp(s.group.position,t),normal:new THREE.Vector3(0,0,1)};
+    }
+    if(!hit) { s.velocity.z+=gravity; return; }
+    s.group.position.copy(hit.point);
+    let damp=0.5;
+    if(hit.normal.z>0.9 && s.velocity.z<=0 && s.velocity.z>=gravity*3) {
+      damp=0;
+      s.settled=true;
+      s.group.rotation.x=s.group.rotation.y=0;
+      s.velocity.set(0,0,0);
+      return;
+    }
+    const proj=s.velocity.dot(hit.normal);
+    s.velocity.addScaledVector(hit.normal,-proj*2);
+    s.group.rotation.z=-s.group.rotation.z;
+    s.velocity.multiplyScalar(damp);
+    s.group.rotation.x*=0.9;s.group.rotation.y*=0.9;s.group.rotation.z*=0.9;
+  }
+  /** The map's solid world, when one is in the scene (see ProjectileInteractions.world): what the casings land on. */
+  private world:ProjectileInteractions["world"]|undefined;
   private removeShell(shell: Shell) {shell.group.removeFromParent();for(const material of shell.fading) material.dispose();}
   private fadeShell(s:Shell) {
     if(s.age<10) return;
@@ -334,12 +372,7 @@ export class WeaponEffects {
     for(let i=this.shells.length-1;i>=0;i--) { const s=this.shells[i]; s.age+=dt;
       if(s.age>=12) {this.removeShell(s);this.shells.splice(i,1);continue;}
       this.fadeShell(s);
-      if(!s.settled) {s.group.position.addScaledVector(s.velocity,dt);s.velocity.z-=320*dt;
-        s.group.rotation.x+=s.angular.z*dt;s.group.rotation.y+=s.angular.x*dt;s.group.rotation.z+=s.angular.y*dt;
-        if(s.group.position.z<this.floor) {s.group.position.z=this.floor;
-          if(s.velocity.z>=-320*dt*3) {s.settled=true;s.group.rotation.x=s.group.rotation.y=0;} else {s.velocity.z=-s.velocity.z*.5;s.velocity.x*=.5;s.velocity.y*=.5;}
-        }
-      }
+      if(!s.settled) this.moveShell(s,dt);
     }
     // the muzzle flash on the muzzle as it moves (walking, turning): its particles are locked to it, and the helper's answer is a moment late
     for(const sim of this.muzzleSims) {
