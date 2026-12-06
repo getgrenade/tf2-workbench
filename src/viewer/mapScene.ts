@@ -1565,7 +1565,8 @@ export class MapScene {
 
   /** A sprite's picture (its material's base texture, in sRGB) and size. */
   private async spritePicture(name: string): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {
-    const buf = await loadMapMaterial(name, TEXTURE_SIZE);
+    // (a material's name under materials/, as loadMapMaterial reads it: without that folder or the extension)
+    const buf = await loadMapMaterial(name.replace(/\\/g, "/").replace(/^\/?materials\//i, "").replace(/\.vmt$/i, ""), TEXTURE_SIZE);
     if (this.disposed) return null;
     const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
     const t = json.textures.find((x) => x.slot === "base");
