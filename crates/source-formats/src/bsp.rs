@@ -46,6 +46,9 @@ const LUMP_PLANES: usize = 1;
 const LUMP_VISIBILITY: usize = 4;
 const LUMP_NODES: usize = 5;
 const LUMP_LEAFS: usize = 10;
+const LUMP_AREAS: usize = 20;
+const LUMP_AREAPORTALS: usize = 21;
+const LUMP_CLIPPORTALVERTS: usize = 41;
 const LUMP_LEAFFACES: usize = 16;
 const LUMP_LEAF_BRUSHES: usize = 17;
 const LUMP_BRUSHES: usize = 18;
@@ -122,6 +125,8 @@ pub struct MapMesh {
     pub tint: Option<[f32; 3]>,
     /// Part of a rotating brush (an index into [`Map::spins`]): it turns with it.
     pub spin: Option<usize>,
+    /// The picture of an area portal window (an index into [`Map::windows`]): drawn fading in with distance, opaque once the portal shuts.
+    pub window: Option<usize>,
     /// What of it the game draws from where: runs of `indices` (start, count) and the visibility group (an index into
     /// [`Map::vis_groups`]: the clusters of the leaves they are in) of each; none when it is always drawn (a brush entity's, the 3D
     /// skybox's). The indices are ordered by group.
@@ -470,6 +475,8 @@ pub struct Map {
     pub beams: Vec<MapBeam>,
     /// The clusters of each visibility group of the world's faces (see [`MapMesh::vis_runs`]).
     pub vis_groups: Vec<Vec<u32>>,
+    /// The area portal windows (func_areaportalwindow) whose picture it draws.
+    pub windows: Vec<MapWindow>,
 }
 
 impl Map {
@@ -498,6 +505,10 @@ pub struct MapLight {
     /// The potentially visible set (vvis): how many clusters, and per cluster a row of bits of those seen from it, decompressed.
     clusters: usize,
     pvs: Vec<u8>,
+    /// Each area's portals (dareaportal_t): the portal's key (its func_areaportal's portalnumber), the area on its other side, and where
+    /// its outline's points start and how many there are in `portal_verts`.
+    areas: Vec<Vec<[u32; 4]>>,
+    portal_verts: Vec<f32>,
     pub sun: Option<MapSun>,
     /// The solid displacements (the terrain, which blocks light as brushes do): their bounds and triangles.
     disps: Vec<([f32; 3], [f32; 3], Vec<[[f32; 3]; 3]>)>,
@@ -652,6 +663,11 @@ pub struct MapVis {
     pub clusters: usize,
     pub row: usize,
     pub pvs: Vec<u8>,
+    /// Each leaf's area (0: none, outside the map or in a solid), and each area's portals: (portal key, the area on its other side).
+    pub leaf_areas: Vec<u32>,
+    pub areas: Vec<Vec<[u32; 4]>>,
+    /// The portals' outlines (x, y, z each).
+    pub portal_verts: Vec<f32>,
 }
 
 /// The visibility lump: the cluster count, then per cluster the offsets of its PVS and PAS; each a row of bits run-length coded (a zero
@@ -837,6 +853,9 @@ impl MapLight {
             clusters: self.clusters,
             row: self.clusters.div_ceil(8),
             pvs: self.pvs.clone(),
+            leaf_areas: self.leaves.iter().map(|l| l.area as u32).collect(),
+            areas: self.areas.clone(),
+            portal_verts: self.portal_verts.clone(),
         })
     }
 
@@ -1298,7 +1317,14 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32], disps: Vec<(
     // the sun: the map's sky light (its colour as the compile made it), else light_environment's
     let sun = lights.iter().find(|l| l.kind == EMIT_SKYLIGHT).map(|l| MapSun { dir: normalize(l.normal.map(|v| -v)), color: l.intensity }).or(sun);
     let (clusters, pvs) = decompress_pvs(&bsp.lump(LUMP_VISIBILITY).data);
-    MapLight { planes, nodes, head, leaves, clusters, pvs, leaf_brushes, brushes, sides, samples, lights, sun, disps, solid_models: Vec::new(), entity_tris: Vec::new(), props: Occluders::default() }
+    // the areas (darea_t: portal count, first portal) and their portals (dareaportal_t: key, other area, clip verts, plane: 12 bytes)
+    let portals: Vec<[u32; 4]> = bsp.lump(LUMP_AREAPORTALS).data.chunks_exact(12).map(|p| [0, 2, 4, 6].map(|o| u16_at(p, o).unwrap_or(0) as u32)).collect();
+    let areas = bsp.lump(LUMP_AREAS).data.chunks_exact(8).map(|a| {
+        let (n, first) = (i32_at(a, 0).unwrap_or(0).max(0) as usize, i32_at(a, 4).unwrap_or(0).max(0) as usize);
+        portals.get(first..first + n).map(<[[u32; 4]]>::to_vec).unwrap_or_default()
+    }).collect();
+    let portal_verts = bsp.lump(LUMP_CLIPPORTALVERTS).data.chunks_exact(4).map(|f| f32::from_le_bytes([f[0], f[1], f[2], f[3]])).collect();
+    MapLight { areas, portal_verts, planes, nodes, head, leaves, clusters, pvs, leaf_brushes, brushes, sides, samples, lights, sun, disps, solid_models: Vec::new(), entity_tris: Vec::new(), props: Occluders::default() }
 }
 
 /// A light's reach as the engine sets it when it loads the map (ComputeLightRadius): its own, else where it falls below the least light
@@ -1564,6 +1590,16 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         .filter(|e| e.get("classname").is_some_and(|c| c == "func_areaportalwindow"))
         .filter_map(|e| e.get("target").map(|t| t.to_ascii_lowercase()))
         .collect();
+    // the windows, by the name of the brush they draw (its model's box filled in below)
+    let mut windows: Vec<MapWindow> = Vec::new();
+    let mut window_of_name: HashMap<String, usize> = HashMap::new();
+    for e in entities.iter().filter(|e| e.get("classname").is_some_and(|c| c == "func_areaportalwindow")) {
+        let num = |k: &str, d: f32| e.get(k).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(d);
+        let (Some(target), Some(key)) = (e.get("target"), e.get("portalnumber").and_then(|v| v.trim().parse::<u32>().ok())) else { continue };
+        window_of_name.insert(target.to_ascii_lowercase(), windows.len());
+        windows.push(MapWindow { key, mins: [f32::MAX; 3], maxs: [f32::MIN; 3], fade_start: num("fadestartdist", 128.0), fade_dist: num("fadedist", 512.0), limit: num("translucencylimit", 0.2) });
+    }
+    let mut window_models: HashMap<usize, usize> = HashMap::new();
     for e in &entities {
         // the outputs that set the auto exposure's limits (target, input, parameter, delay, times; split by commas or ESC): only those
         // fired as the map starts (logic_auto's), not a relay's (sd_doomsday's flash sets them to 8..10 for a moment)
@@ -1792,6 +1828,16 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             let portal_picture = e.get("targetname").is_some_and(|n| portal_pictures.contains(&n.to_ascii_lowercase()));
             if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && !portal_picture {
                 if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e))); }
+            }
+            // (a window's picture: drawn by the window, whatever the brush is; its box is the model's, where the brush stands)
+            if let (true, Some(w), Ok(m)) = (portal_picture, e.get("targetname").and_then(|t| window_of_name.get(&t.to_ascii_lowercase())).copied(), n.parse::<usize>()) {
+                if let Some(md) = bsp.lump(LUMP_MODELS).data.get(m * 48..m * 48 + 48) {
+                    let (lo, hi) = (vec3(md, 0), vec3(md, 12));
+                    windows[w].mins = [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]];
+                    windows[w].maxs = [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]];
+                    window_models.insert(m, w);
+                    shown_models.push((m, origin, angles, render_tint(e)));
+                }
             }
         } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
             props.push(MapProp {
@@ -2091,7 +2137,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     };
     let face_group: Vec<u32> = face_clusters.into_iter().map(|c| if c.is_empty() { BY_BOX } else { intern(c) }).collect();
     // the faces of the shown models, by material
-    let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>), MapMesh> = HashMap::new();
+    let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>, Option<usize>), MapMesh> = HashMap::new();
     // the displacements of the world, by face: the overlays on them follow their surface
     let mut disp_grids: HashMap<usize, DispGrid> = HashMap::new();
     let mut bounds = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
@@ -2101,6 +2147,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         let rotate = rotation(angles);
         let door = door_of.get(&model).copied();
         let spin = spin_models.iter().find(|(m, _)| *m == model).map(|(_, s)| *s);
+        let window = window_models.get(&model).copied();
         let place = |p: [f32; 3]| -> [f32; 3] {
             let r = mul3(&rotate, p);
             [r[0] + origin[0], r[1] + origin[1], r[2] + origin[2]]
@@ -2129,7 +2176,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     in_sky([c[0] + n[0] * 2.0, c[1] + n[1] * 2.0, c[2] + n[2] * 2.0])
                 }
             };
-            let mesh = by_material.entry((material.clone(), sky, door, tint, spin)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, ..Default::default() });
+            let mesh = by_material.entry((material.clone(), sky, door, tint, spin, window)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, window, ..Default::default() });
             // (the world's faces by the leaves they are in; a brush entity's always: the game draws those by the entity's box)
             mesh.marks.push((mesh.indices.len() as u32, if model == 0 && !sky && door.is_none() && spin.is_none() { face_group[i] } else { ALWAYS }));
             if !sky_face {
@@ -2294,7 +2341,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             [p[0] + normal[0] * 0.25, p[1] + normal[1] * 0.25, p[2] + normal[2] * 0.25]
         }).collect();
         let uvs = [[u[0], v[0]], [u[0], v[1]], [u[1], v[1]], [u[1], v[0]]];
-        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, ..Default::default() });
+        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None, None)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, ..Default::default() });
         mesh.marks.push((mesh.indices.len() as u32, if sky { ALWAYS } else { BY_BOX }));
         let ts = bu;
         let tt = bv.map(|c| -c);
@@ -2460,7 +2507,21 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
     let water = light.water_brushes();
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups, windows })
+}
+
+/// An area portal window (func_areaportalwindow): its portal's key; the box of its picture (its target brush, which it draws in place of
+/// it), what the viewer's distance is measured to (CollisionProp()->CalcDistanceFromPoint); FadeStartDist and FadeDist, between which the
+/// picture goes from TranslucencyLimit to opaque (C_FuncAreaPortalWindow::GetDistanceBlend); past FadeDist (and 10 more) the portal shuts
+/// (CFuncAreaPortalWindow::IsWindowOpen).
+#[derive(Clone, Debug)]
+pub struct MapWindow {
+    pub key: u32,
+    pub mins: [f32; 3],
+    pub maxs: [f32; 3],
+    pub fade_start: f32,
+    pub fade_dist: f32,
+    pub limit: f32,
 }
 
 /// A displacement of the world: its flat quad (from the corner its grid starts at: the grid's y runs toward the second, x toward the

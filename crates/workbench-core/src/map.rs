@@ -83,6 +83,35 @@ fn box_triangles(lo: [f32; 3], hi: [f32; 3]) -> Vec<[[f32; 3]; 3]> {
         .collect()
 }
 
+/// A map's area portals as their entities say (func_areaportal, func_areaportalwindow): the portal's key (its portalnumber, what vbsp gave
+/// the portal between two areas), the door it opens and closes with (its target: CBaseDoor's UpdateAreaPortals opens it as the door opens
+/// and closes it once the door is shut), whether it starts open (StartOpen, 1 unless it says), whether something else opens or closes it
+/// (an output of the map's aimed at its name: what it does then is not known here) and whether it is a window (open or not by the
+/// distance of the one looking).
+fn map_area_portals(ents: &[std::collections::HashMap<String, String>]) -> Vec<Value> {
+    let get = |e: &std::collections::HashMap<String, String>, k: &str| e.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    // the names the map's outputs are aimed at ("target,input,..." with commas or ESC between)
+    let mut aimed = std::collections::HashSet::new();
+    for e in ents {
+        for (k, v) in e {
+            if !k.starts_with("on") { continue; }
+            for line in v.lines() {
+                if let Some(t) = line.split(|c| c == ',' || c == '\u{1b}').next() { aimed.insert(t.trim().to_ascii_lowercase()); }
+            }
+        }
+    }
+    ents.iter()
+        .filter_map(|e| {
+            let class = get(e, "classname")?.to_ascii_lowercase();
+            let window = match class.as_str() { "func_areaportal" => false, "func_areaportalwindow" => true, _ => return None };
+            let key: u32 = get(e, "portalnumber")?.parse().ok()?;
+            let name = get(e, "targetname").map(|n| n.to_ascii_lowercase());
+            let toggled = name.as_ref().is_some_and(|n| aimed.contains(n) || aimed.iter().any(|a| a.ends_with('*') && n.starts_with(&a[..a.len() - 1])));
+            Some(json!({ "key": key, "door": get(e, "target").map(|t| t.to_ascii_lowercase()), "startOpen": get(e, "startopen").map_or(true, |v| v != "0"), "toggled": toggled, "window": window }))
+        })
+        .collect()
+}
+
 /// A map's ropes as CRopeKeyframe makes them from its move_rope and keyframe_rope entities (rope.cpp): each entity with a next key
 /// (`NextKey`) is a rope from it to that one; one that dangles (`Dangling` 1) hangs from it with no end held. Its keys as the entity reads
 /// them: Slack, Width (2), TextureScale (4), Subdiv (2), Type (segments: 0 ten, 1 four, 2 two; five when not given), RopeMaterial
@@ -227,7 +256,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
             for i in &m.indices {
                 blob.extend_from_slice(&i.to_le_bytes());
             }
-            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "texSize": m.tex_size, "visRuns": vis_runs, "visRunCount": m.vis_runs.len() })
+            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "window": m.window, "texSize": m.tex_size, "visRuns": vis_runs, "visRunCount": m.vis_runs.len() })
         })
         .collect();
     let lightmap = blob.len();
@@ -249,7 +278,11 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         blob.extend_from_slice(&at.to_le_bytes());
         let group_clusters = blob.len();
         for g in &map.vis_groups { for c in g { blob.extend_from_slice(&c.to_le_bytes()); } }
-        json!({ "groups": map.vis_groups.len(), "groupStarts": group_starts, "groupClusters": group_clusters, "planes": planes, "planeCount": v.planes.len() / 4, "nodes": nodes, "nodeCount": v.nodes.len() / 3, "head": v.head, "leaves": leaves, "leafCount": v.leaf_clusters.len(), "clusters": v.clusters, "row": v.row, "pvs": pvs })
+        // each leaf's area (u32), and each area's portals as JSON (portal key, the other area)
+        let leaf_areas = blob.len();
+        for a in &v.leaf_areas { blob.extend_from_slice(&a.to_le_bytes()); }
+        let portal_verts = push_f32(&mut blob, &v.portal_verts);
+        json!({ "leafAreas": leaf_areas, "areas": v.areas, "portalVerts": portal_verts, "portalVertCount": v.portal_verts.len() / 3, "groups": map.vis_groups.len(), "groupStarts": group_starts, "groupClusters": group_clusters, "planes": planes, "planeCount": v.planes.len() / 4, "nodes": nodes, "nodeCount": v.nodes.len() / 3, "head": v.head, "leaves": leaves, "leafCount": v.leaf_clusters.len(), "clusters": v.clusters, "row": v.row, "pvs": pvs })
     });
     // the average light of the lit faces (linear), to set the exposure by, as the game's auto exposure does
     let page = (map.lightmap_width * map.lightmap_height * 4) as usize;
@@ -266,6 +299,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team, "disabled": s.disabled, "classes": s.classes, "summary": s.summary })).collect();
     let ents = source_formats::bsp::entities(&bytes).unwrap_or_default();
     let ropes = map_ropes(&ents);
+    let area_portals = map_area_portals(&ents);
     // (whether its ropes may carry holiday lights: tf_gamerules' ropes_holiday_lights_allowed, 1 unless the map says)
     let rope_lights = !ents.iter().any(|e| e.get("classname").is_some_and(|c| c.eq_ignore_ascii_case("tf_gamerules"))
         && e.iter().any(|(k, v)| k.eq_ignore_ascii_case("ropes_holiday_lights_allowed") && v.trim() == "0"));
@@ -273,6 +307,8 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
         "ropeLights": rope_lights,
+        "areaPortals": area_portals,
+        "windows": map.windows.iter().map(|w| json!({ "key": w.key, "mins": w.mins, "maxs": w.maxs, "fadeStart": w.fade_start, "fadeDist": w.fade_dist, "limit": w.limit })).collect::<Vec<_>>(),
         "particles": particles,
         "name": name,
         "meshes": meshes,
