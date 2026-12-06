@@ -27,7 +27,7 @@ pub struct Settings {
     pub restore_viewport_on_camera_exit: bool,
     pub play_hit_reactions: bool,
     /// Play mode fires the pellets of shotguns and scatterguns in the fixed pattern of Valve's casual and competitive servers
-    /// (tf_use_fixed_weaponspreads; on by default); off: at random, as a community server.
+    /// (tf_use_fixed_weaponspreads); off (the cvar's default, a server of your own's): at random.
     pub play_fixed_spread: bool,
     /// Play mode says over the view why a weapon does not fire and what its projectiles did (off by default: for finding faults).
     pub play_weapon_reports: bool,
@@ -98,7 +98,7 @@ impl Default for Settings {
             orbit_inertia: false,
             restore_viewport_on_camera_exit: false,
             play_hit_reactions: true,
-            play_fixed_spread: true,
+            play_fixed_spread: false,
             play_weapon_reports: false,
             play_respawn_waves: true,
             scroll_strength: 1.0,
