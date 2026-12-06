@@ -2792,6 +2792,9 @@ export function createViewTab(els: Els) {
     if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
     void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
+    // (a shell-by-shell reload, a scattergun's: each shell's reload holds its last frame until the next shell's or the reload's end comes,
+    // as the weapon sends ACT_VM_RELOAD per shell and ACT_RELOAD_FINISH at the end; going back to the idle between two shells flickered)
+    if (action === "reload" && seqs.reloadStart && seqs.reloadEnd) return;
     const next = inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
