@@ -1890,6 +1890,8 @@ void main() {
   }
   // --- the physics of the props in play mode ---
   private propSim: import("../props/propSim").PropSim | null = null;
+  /** The map's physics props as bodies (set by the map): see startProps. */
+  mapPhysicsProps: (() => import("../props/propSim").OtherBody[]) | null = null;
   private propSimToken = 0;
   /** Starts the physics of the props (those with collision); they are put back by `stopProps`. */
   async startProps() {
@@ -1897,7 +1899,10 @@ void main() {
     const token = ++this.propSimToken;
     const { PropSim } = await import("../props/propSim");
     const floor = this.actorList.reduce((y, a) => Math.min(y, a.floorY), Infinity);
-    const sim = await PropSim.start(this.actorList, Number.isFinite(floor) ? floor : 0);
+    // the map's physics props (prop_physics: the bottles on a shelf) fall and are shot about too, standing on the map's own floors
+    const others = this.world?.visible ? this.mapPhysicsProps?.() ?? [] : [];
+    const ground = this.world?.visible && this.worldRaycast ? (p: THREE.Vector3) => this.worldRaycast!(p, new THREE.Vector3(0, -1, 0), 4096)?.point.y ?? null : null;
+    const sim = await PropSim.start(this.actorList, Number.isFinite(floor) ? floor : 0, others, ground);
     if (token !== this.propSimToken) return;
     this.propSim = sim.size ? sim : null;
   }

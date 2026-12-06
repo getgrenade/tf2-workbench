@@ -47,6 +47,8 @@ export class PropBody {
   readonly data: unknown;
   sleeping = false;
   rest = 0;
+  /** The height of what it stands over (see PropWorld.ground), found again each step. */
+  floor = 0;
   /** Whether the body moved since the last time `consumeMoved` was asked. */
   moved = false;
   /** The radius of a sphere that holds the box. */
@@ -114,6 +116,11 @@ export class PropWorld {
   readonly bodies: PropBody[] = [];
   /** The height of the floor. */
   floor = 0;
+  /**
+   * With a map: the height of what is under a point (the map's floor or shelf straight below it; null: nothing near), in place of the flat
+   * floor.
+   */
+  ground: ((point: THREE.Vector3) => number | null) | null = null;
   private remainder = 0;
   private readonly cornersA: THREE.Vector3[] = [];
   private readonly cornersB: THREE.Vector3[] = [];
@@ -159,6 +166,8 @@ export class PropWorld {
       if (angle > 1e-9) b.q.premultiply(Q.setFromAxisAngle(A.copy(b.w).normalize(), angle)).normalize();
       b.moved = true;
     }
+    // (what each stands over: the map's floor under its middle, else the flat one)
+    for (const b of this.bodies) if (!b.fixed && !b.sleeping) b.floor = this.ground ? this.ground(b.p) ?? -1e9 : this.floor;
     // a few rounds, so that a box resting on its corners settles
     for (let pass = 0; pass < 4; pass++) {
       for (const b of this.bodies) if (!b.fixed && !b.sleeping) this.floorContacts(b, pass === 0);
@@ -179,10 +188,11 @@ export class PropWorld {
   private floorContacts(b: PropBody, correct: boolean) {
     const corners = b.corners(this.cornersA);
     let deepest = 0, touching = 0;
-    for (const c of corners) if (this.floor - c.y > 0) touching++;
+    const floor = b.floor;
+    for (const c of corners) if (floor - c.y > 0) touching++;
     // the corners that touch share the work (taken one after the other each would throw the box off to its side)
     for (const c of corners) {
-      const depth = this.floor - c.y;
+      const depth = floor - c.y;
       if (depth <= 0) continue;
       deepest = Math.max(deepest, depth);
       this.resolve(b, null, c, UP, depth, 1 / Math.max(touching, 1) * 1.6);

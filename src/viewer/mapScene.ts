@@ -140,7 +140,7 @@ function split(buf: ArrayBuffer) {
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
 export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** A prop_physics: it falls and is knocked about in Play mode. */ physics?: boolean; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
 
 /** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
 const CUBE_SUFFIX = /#c(\d+)$/;
@@ -1666,9 +1666,10 @@ export class MapScene {
     // over 1 kept), the lightmapped ones as it is
     // (on a model, a prop's, $color is the entity's render colour: studiorender's ColorModulate sets it to that before each draw, so what
     // the material file says of it is never seen: the red $color of koth_king's rollupdoor001b is not drawn. A prop's rendercolor is its tint.)
-    const model = key[0] === "p";
+    // (a prop's material: "p", or "s" with its light baked into its vertices, as most static props are)
+    const model = key[0] === "p" || key[0] === "s";
     const c1 = model ? [1, 1, 1] : vmtColor(p["$color"], [1, 1, 1]), c2 = vmtColor(p["$color2"], [1, 1, 1]);
-    const vertexLit = model || key[0] === "s" || shader === "vertexlitgeneric" || shader === "unlitgeneric";
+    const vertexLit = model || shader === "vertexlitgeneric" || shader === "unlitgeneric";
     (u.uColor.value as THREE.Color).setRGB(...([0, 1, 2].map((i) => { const c = c1[i] * c2[i]; return vertexLit && c <= 1 ? Math.pow(c, 2.2) : c; }) as [number, number, number]));
     u.uUnlit.value = shader === "unlitgeneric" || shader === "sprite" || shader === "unlittwotexture";
     if (shader === "water") {
@@ -2114,6 +2115,57 @@ export class MapScene {
   propOutlineParts(n: number): { obj: THREE.Object3D; i: number }[] {
     if (this.hiddenProps.has(n)) return [];
     return (this.propParts.get(n) ?? []).map((part) => (part.inst ? { obj: part.inst, i: part.i } : { obj: part.mesh!, i: 0 }));
+  }
+
+  /**
+   * The map's physics props as bodies of Play mode's prop world (see PropSim): each its model's box (its meshes' bounds, in its own space,
+   * sized), where it stands in the view, its model following the body. They are taken out of the map's solid triangles meanwhile (what
+   * shots and the camera meet), and all put back by `restore`.
+   */
+  physicsBodies(): import("../props/propSim").OtherBody[] {
+    const out: import("../props/propSim").OtherBody[] = [];
+    const inverse = this.group.matrix.clone().invert();
+    const taken: number[] = [];
+    for (const [n, parts] of this.propParts) {
+      const p = this.props[n];
+      if (!p?.physics || p.sky || this.hiddenProps.has(n) || !parts.length) continue;
+      const box = new THREE.Box3();
+      for (const part of parts) {
+        const geo = ((part.inst ?? part.mesh) as THREE.Mesh | undefined)?.geometry;
+        if (!geo) continue;
+        geo.computeBoundingBox();
+        if (geo.boundingBox) box.union(geo.boundingBox);
+      }
+      if (box.isEmpty()) continue;
+      const world = this.group.matrix.clone().multiply(MapScene.propMatrix(p));
+      const position = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+      world.decompose(position, q, s);
+      const local = box.getCenter(new THREE.Vector3());
+      const center = local.clone().applyMatrix4(world);
+      const half = box.getSize(new THREE.Vector3()).multiply(s).multiplyScalar(0.5);
+      const place = (m: THREE.Matrix4) => {
+        for (const part of parts) {
+          if (part.inst) { part.inst.setMatrixAt(part.i, m); part.inst.instanceMatrix.needsUpdate = true; part.inst.computeBoundingSphere(); }
+          else if (part.mesh) { part.mesh.matrix.copy(m); part.mesh.matrixWorldNeedsUpdate = true; }
+        }
+      };
+      taken.push(n);
+      out.push({
+        center, quaternion: q, half, model: p.model,
+        move: (c, rot) => place(inverse.clone().multiply(new THREE.Matrix4().compose(c, rot, s).multiply(new THREE.Matrix4().makeTranslation(-local.x, -local.y, -local.z)))),
+        restore: () => { place(MapScene.propMatrix(p)); this.setPropsSolid([n], true); },
+      });
+    }
+    this.setPropsSolid(taken, false);
+    return out;
+  }
+  /** Takes props out of the map's solid triangles (or puts them back). */
+  private setPropsSolid(ns: number[], solid: boolean) {
+    if (!ns.length) return;
+    for (const n of ns) for (const part of this.propParts.get(n) ?? []) {
+      if (part.collider?.matrices) part.collider.matrices[part.i] = solid ? MapScene.propMatrix(this.props[n]) : new THREE.Matrix4().makeScale(0, 0, 0);
+    }
+    this.buildColliders();
   }
 
   /** Hides a prop of the map (or shows it again): a movable copy of it takes its place. */

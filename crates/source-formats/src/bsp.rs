@@ -347,6 +347,8 @@ pub struct MapProp {
     pub solid: u8,
     /// The colour a prop entity tints it by (`rendercolor`, linear), when not white.
     pub tint: Option<[f32; 3]>,
+    /// A physics prop (prop_physics, _override, _multiplayer) that stands on its own: it falls and is knocked about.
+    pub physics: bool,
     /// The leaves a static prop is in (the map lists them: where its bounds reach, not only its origin; what the game draws it by).
     pub leaves: Vec<u16>,
     /// Where it fades out (min, max: Source units from the view; drawn whole nearer than min, not at all past max), when it does.
@@ -1802,6 +1804,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 // (its Solid key: 6, VPhysics, unless it says; a prop_physics is always solid; one attached to something moves with it)
                 solid: if e.get("parentname").is_some_and(|p| !p.is_empty()) { 0 } else if class.starts_with("prop_physics") { 6 } else if class.starts_with("prop_dynamic") || class == "prop_static" { e.get("solid").and_then(|v| v.trim().parse().ok()).unwrap_or(6) } else { 0 },
                 tint: render_tint(e).map(linear_tint),
+                physics: class.starts_with("prop_physics") && !e.get("parentname").is_some_and(|p| !p.is_empty()),
                 fade: fade_range(e.get("fademindist").and_then(|v| v.trim().parse().ok()).unwrap_or(-1.0), e.get("fademaxdist").and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)),
                 leaves: Vec::new(),
             });
@@ -2712,7 +2715,7 @@ fn static_props(bsp: &Bsp) -> Vec<MapProp> {
             let flags = if version == 10 && stride == 72 { u32_at(p, 64).unwrap_or(0) } else { p[31] as u32 };
             out.push(MapProp { static_index: Some(k as u32), model: model.clone(), origin: vec3(p, 0), angles: vec3(p, 12), skin: i32_at(p, 32).unwrap_or(0), scale, ambient: [[0.0; 3]; 6], sunlit: false, key: None, door: None, name: None,
                 // (flag 2: STATIC_PROP_USE_LIGHTING_ORIGIN)
-                lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false, solid: p[30], tint: None,
+                lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false, solid: p[30], tint: None, physics: false,
                 leaves: { let (first, n) = (u16_at(p, 26).unwrap_or(0) as usize, u16_at(p, 28).unwrap_or(0) as usize); leaf_list.get(first..first + n).map(<[u16]>::to_vec).unwrap_or_default() },
                 // (m_FadeMinDist, m_FadeMaxDist: after the skin in every version)
                 fade: fade_range(f32_at(p, 36).unwrap_or(0.0), f32_at(p, 40).unwrap_or(0.0)) });

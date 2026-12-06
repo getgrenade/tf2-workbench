@@ -22,14 +22,30 @@ interface Entry {
 const euler = new THREE.Euler(0, 0, 0, "YXZ");
 const turned = new THREE.Vector3();
 
+/** A body of something other than a scene prop (a map's physics prop): where it starts, and how its model follows it and goes back. */
+export interface OtherBody {
+  center: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  half: THREE.Vector3;
+  /** Its model's collision (its .phy) for its mass. */
+  model: string;
+  move: (center: THREE.Vector3, q: THREE.Quaternion) => void;
+  restore: () => void;
+}
+
 export class PropSim {
   readonly world = new PropWorld();
   private readonly entries = new Map<PropBody, Entry>();
+  private readonly others = new Map<PropBody, OtherBody>();
 
-  /** The world for the props among `actors` (those that have collision). */
-  static async start(actors: Actor[], floor: number): Promise<PropSim> {
+  /**
+   * The world for the props among `actors` (those that have collision), and `others` (a map's physics props); `ground`: what is under a
+   * point, with a map (see PropWorld.ground).
+   */
+  static async start(actors: Actor[], floor: number, others: OtherBody[] = [], ground: PropWorld["ground"] = null): Promise<PropSim> {
     const sim = new PropSim();
     sim.world.floor = floor;
+    sim.world.ground = ground;
     const cache = new Map<string, Promise<number>>();
     const massOf = (path: string) => {
       let m = cache.get(path);
@@ -50,15 +66,23 @@ export class PropSim {
       const body = sim.world.add({ center, quaternion: q, half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5), mass: Math.min(mass, 5000), fixed: mass > IMMOVABLE_MASS, data: actor });
       sim.entries.set(body, { actor, local, origin: { offset: actor.offset.clone(), yaw: actor.yaw, pitch: actor.pitch, roll: actor.roll } });
     }
+    for (const o of others) {
+      const mass = await massOf(o.model);
+      if (mass <= 0) continue;
+      const body = sim.world.add({ center: o.center, quaternion: o.quaternion, half: o.half, mass: Math.min(mass, 5000), fixed: mass > IMMOVABLE_MASS, data: o });
+      sim.others.set(body, o);
+    }
     return sim;
   }
 
-  get size() { return this.entries.size; }
+  get size() { return this.entries.size + this.others.size; }
 
   /** Advances the world and moves the models of the bodies that moved. */
   step(dt: number) {
     this.world.step(dt);
     for (const body of this.world.consumeMoved()) {
+      const other = this.others.get(body);
+      if (other) { other.move(body.p, body.q); continue; }
       const entry = this.entries.get(body);
       if (!entry) continue;
       euler.setFromQuaternion(body.q, "YXZ");
@@ -70,6 +94,7 @@ export class PropSim {
 
   /** Puts every prop back where the artist put it. */
   restore() {
+    for (const o of this.others.values()) o.restore();
     for (const { actor, origin } of this.entries.values()) {
       actor.setPlacement(origin.offset.x, origin.offset.y, origin.offset.z, origin.yaw);
       actor.setTilt(origin.pitch, origin.roll);
