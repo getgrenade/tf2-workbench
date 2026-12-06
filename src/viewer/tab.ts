@@ -40,6 +40,8 @@ import { askConfirm } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
+import { particleSystemFile } from "../api";
+import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
@@ -7053,12 +7055,37 @@ export function createViewTab(els: Els) {
    * Asks for the play data of a character's weapons (its class's stock ones, the one it holds) and has play mode's own shaders compiled
    * while nothing else is going on, so play mode starts at once: it waits for the data.
    */
+  const preloaded = new Set<string>();
+  async function preloadWeapon(w: ItemInfo, cls: string, team: number, profile: WeaponProfile) {
+    const key = `${w.id}|${cls}|${team}`;
+    if (preloaded.has(key)) return;
+    preloaded.add(key);
+    const quiet = <T,>(p: Promise<T>) => p.catch(() => undefined);
+    const path = itemModelFor(w, cls, 0);
+    const jobs: Promise<unknown>[] = [];
+    if (path) jobs.push(quiet((async () => {
+      let data = models.get(path);
+      if (!data) { data = parsePayload(await loadModel(path)); models.set(path, data); }
+      await ensureMaterials(data, team < data.skinCount ? team : 0);
+    })()));
+    if (profile.sounds) jobs.push(quiet(new WeaponSounds(profile.sounds).load()));
+    for (const shell of [profile.brass, profile.projectile?.model]) if (shell) jobs.push(quiet(loadWeaponShell(shell)));
+    for (const system of [profile.muzzle, profile.tracer, profile.projectile?.trail, profile.projectile?.impact, profile.projectile?.impactAir]) {
+      if (system) jobs.push(quiet(particleSystemFile(system).then((file) => loadDefinitions(file))));
+    }
+    // the hands it is held in first person
+    const hands = profile.viewmodel?.hands;
+    if (hands) jobs.push(quiet((async () => { if (!models.get(hands)) models.set(hands, parsePayload(await loadModel(hands))); await ensureMaterials(models.get(hands)!, team); })()));
+    await Promise.all(jobs);
+  }
   function warmPlay(e: Entity) {
     const run = () => void loadItemDb().then((db) => {
       if (isBuildingCls(e.cls) || !entities.includes(e)) return;
       const cls = gameClassOf(e.cls);
       const weapons = [...playDefaults(db, cls).values(), ...(e.held && e.held.slot !== "taunt" ? [e.held] : [])];
-      for (const w of weapons) weaponProfileOf(w.id, cls, e.team).catch(() => {});
+      // each weapon read ahead, so taking it out in Play mode loads nothing: its script, its model and materials, its sounds, its shell and
+      // projectile models, the particle systems its effects start
+      for (const w of weapons) void weaponProfileOf(w.id, cls, e.team).then((profile) => preloadWeapon(w, cls, e.team, profile)).catch(() => {});
       viewer?.warmPlayShaders();
     }).catch(() => {});
     if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 3000 }); else setTimeout(run, 500);
@@ -7161,6 +7188,8 @@ export function createViewTab(els: Els) {
       try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
     }));
     if (selected!==e || play?.active) return;
+    // (every weapon it can take out read ahead: see preloadWeapon)
+    for (const w of [...defaults.values(),...playPicks.values()]) { const p=profiles.get(w.id); if (p) void preloadWeapon(w, cls, e.team, p); }
     let weaponReady=false, weaponGeneration=0;
     // (how far the held weapon got in being made ready to fire: told in the status line when it is fired before it is)
     let weaponStage="not started", notReadyShown=0;

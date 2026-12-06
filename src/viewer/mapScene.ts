@@ -1664,8 +1664,11 @@ export class MapScene {
     // the modulation colour: $color times $color2 (ComputeModulationColor, ApplyColor2Factor); the vertex lit shaders (a model's, and
     // UnlitGeneric's on a brush too) take it as gamma and make it linear (SetModulationPixelShaderDynamicState_LinearColorSpace: what is
     // over 1 kept), the lightmapped ones as it is
-    const c1 = vmtColor(p["$color"], [1, 1, 1]), c2 = vmtColor(p["$color2"], [1, 1, 1]);
-    const vertexLit = key[0] === "p" || key[0] === "s" || shader === "vertexlitgeneric" || shader === "unlitgeneric";
+    // (on a model, a prop's, $color is the entity's render colour: studiorender's ColorModulate sets it to that before each draw, so what
+    // the material file says of it is never seen: the red $color of koth_king's rollupdoor001b is not drawn. A prop's rendercolor is its tint.)
+    const model = key[0] === "p";
+    const c1 = model ? [1, 1, 1] : vmtColor(p["$color"], [1, 1, 1]), c2 = vmtColor(p["$color2"], [1, 1, 1]);
+    const vertexLit = model || key[0] === "s" || shader === "vertexlitgeneric" || shader === "unlitgeneric";
     (u.uColor.value as THREE.Color).setRGB(...([0, 1, 2].map((i) => { const c = c1[i] * c2[i]; return vertexLit && c <= 1 ? Math.pow(c, 2.2) : c; }) as [number, number, number]));
     u.uUnlit.value = shader === "unlitgeneric" || shader === "sprite" || shader === "unlittwotexture";
     if (shader === "water") {
