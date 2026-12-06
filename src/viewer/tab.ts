@@ -25,7 +25,7 @@ import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { pyrolandMaps } from "../api";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, refreshCustomContent, mountMap } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
@@ -12770,6 +12770,26 @@ export function createViewTab(els: Els) {
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
     v.worldRaycast = (o, d, max) => map.raycast(o, d, max);
+    // GetColorForSurface: the surface's reflectivity, by the light where it was struck (its ambient cube's side facing out of the surface,
+    // gamma-corrected), for the debris a bullet knocks off it
+    const impactLight = new Map<string, Promise<MapLightAt | null>>();
+    v.surfaceColor = async (point, normal, surface) => {
+      const refl = surface?.material ? map.reflectivity(surface.material) : null;
+      if (!refl) return null;
+      const at = point.clone().applyMatrix4(SOURCE_TO_VIEWER), out = at.clone().add(normal.clone().transformDirection(SOURCE_TO_VIEWER));
+      const p = map.toMap(at), n = map.toMap(out).sub(p).normalize();
+      // (the light asked once per 16 units: a minigun's bullets land in the same few places)
+      const q = [p.x + n.x * 2, p.y + n.y * 2, p.z + n.z * 2].map((v) => Math.round(v / 16) * 16) as [number, number, number];
+      const key = q.join(",");
+      let asked = impactLight.get(key);
+      if (!asked) { asked = mapLightAt(map.name, [q]).then((r) => r?.[0] ?? null); impactLight.set(key, asked); if (impactLight.size > 512) impactLight.delete(impactLight.keys().next().value!); }
+      const light = await asked;
+      if (!light) return null;
+      const c = light.cube, w = [n.x * n.x, n.y * n.y, n.z * n.z];
+      const side = (axis: number) => c[axis * 2 + ((axis === 0 ? n.x : axis === 1 ? n.y : n.z) >= 0 ? 0 : 1)];
+      const diffuse = [0, 1, 2].map((ch) => w[0] * side(0)[ch] + w[1] * side(1)[ch] + w[2] * side(2)[ch]);
+      return [0, 1, 2].map((ch) => Math.min(1, Math.pow(Math.max(0, diffuse[ch]), 1 / 2.2) * refl[ch])) as [number, number, number];
+    };
     v.doorOffset = (i) => map.doorOffset(i);
     // (a door's sounds: SNDLVL_NORM, 75 dB, as loud as the camera's distance from the door makes it when it starts)
     map.onDoorSound = (name, at, loop) => {
@@ -12927,7 +12947,7 @@ export function createViewTab(els: Els) {
     eyeUnderwater(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
-    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; }
+    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; viewer.surfaceColor = null; }
     if (propsKind === "map") propsKind = "character";
     syncMapRow();
     if (skyBeforeMap) {

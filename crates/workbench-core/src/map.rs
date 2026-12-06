@@ -368,7 +368,12 @@ pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: 
         textures.push(json!({ "slot": format!("env{i}"), "width": w, "height": h, "hdr": true, "offset": put(&bytes) }));
     }
     let proxies: Vec<_> = m.proxies.iter().map(|p| json!({ "name": p.name, "params": p.params })).collect();
-    let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies, "mapping": m.mapping })).map_err(|e| e.to_string())?;
+    // its base texture's reflectivity: the colour the game gives the debris a bullet knocks off it (GetColorForSurface)
+    let reflectivity = m.params.get("$basetexture").and_then(|t| {
+        let t = t.replace('\\', "/").to_lowercase();
+        vpk.read(&format!("materials/{}.vtf", t.trim_end_matches(".vtf"))).ok()
+    }).and_then(|b| source_formats::vtf::reflectivity(&b));
+    let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies, "mapping": m.mapping, "reflectivity": reflectivity })).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(8 + header.len() + blob.len());
     out.extend_from_slice(&(header.len() as u32).to_le_bytes());
     out.extend_from_slice(&header);
