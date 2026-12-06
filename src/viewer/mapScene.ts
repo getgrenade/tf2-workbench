@@ -5,6 +5,7 @@ import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, 
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
 import { RopeLights } from "./ropeLights";
 import { kitModel, type Holiday } from "./holiday";
+import { floodAreas, portalOutline } from "./areas";
 export type { Holiday } from "./holiday";
 import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
@@ -69,7 +70,7 @@ type V3 = [number, number, number];
 
 interface MapJson {
   name: string;
-  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; texSize?: [number, number] | null; /** Offset in the blob of its runs of indices by visibility group (start, count, group: u32 each). */ visRuns?: number | null; visRunCount?: number }[];
+  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; /** The area portal window whose picture it is (an index into windows). */ window?: number | null; texSize?: [number, number] | null; /** Offset in the blob of its runs of indices by visibility group (start, count, group: u32 each). */ visRuns?: number | null; visRunCount?: number }[];
   props: MapProp[];
   spawns: MapSpawn[];
   lightmap: { width: number; height: number; pages: number; offset: number; range: number; average: number };
@@ -107,7 +108,11 @@ interface MapJson {
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
   /** Its PVS (see MapVis in bsp.rs): offsets into the blob of the tree's planes (4 f32 each) and nodes (3 i32), the leaves' clusters (i32), the rows. */
-  vis?: { groups: number; groupStarts: number; groupClusters: number; planes: number; planeCount: number; nodes: number; nodeCount: number; head: number; leaves: number; leafCount: number; clusters: number; row: number; pvs: number } | null;
+  vis?: { groups: number; groupStarts: number; groupClusters: number; planes: number; planeCount: number; nodes: number; nodeCount: number; head: number; leaves: number; leafCount: number; clusters: number; row: number; pvs: number; /** Each leaf's area (u32 in the blob). */ leafAreas?: number; /** Each area's portals: [portal key, the area beyond, its outline's first point, its point count]. */ areas?: [number, number, number, number][][]; /** The portals' outlines (f32 x, y, z in the blob). */ portalVerts?: number; portalVertCount?: number } | null;
+  /** Its area portals' entities (see AreaPortalJson). */
+  areaPortals?: AreaPortalJson[];
+  /** Its area portal windows (see MapWindowJson). */
+  windows?: MapWindowJson[];
 }
 
 /**
@@ -620,6 +625,18 @@ const fragmentShader = /* glsl */ `
 /** A door's sounds (CBaseDoor: noise1 / noise2, startclosesound / closesound, loopmovesound). */
 export interface DoorSoundsJson { moving: string; arrived: string; movingClosed?: string | null; arrivedClosed?: string | null; loop: boolean }
 /** A sliding door of the map (see MapScene.updateDoors): its triangles (map units, where it is closed) move with its group. */
+/**
+ * An area portal's entity: its key, the door it opens and closes with, whether it starts open, whether the map's outputs open or close it
+ * (what they do is not known here: it is taken as open) and whether it is a window (taken as open).
+ */
+/**
+ * An area portal window: its portal's key, the box of its picture (map units), the distances its picture fades in between (from `limit`
+ * to opaque: C_FuncAreaPortalWindow::GetDistanceBlend); past fadeDist + 10 its portal shuts (CFuncAreaPortalWindow::IsWindowOpen).
+ */
+interface MapWindowJson { key: number; mins: V3; maxs: V3; fadeStart: number; fadeDist: number; limit: number }
+
+interface AreaPortalJson { key: number; door: string | null; startOpen: boolean; toggled: boolean; window: boolean }
+
 interface MapDoor {
   name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null; cycle: boolean; closedAt: number; idle: boolean;
   anims: { on: string; target: string; sequence: string }[];
@@ -1003,18 +1020,20 @@ export class MapScene {
    * The world's faces as the game draws them (R_DrawWorldLists after Map_VisSetup): those in a leaf whose cluster the eye's cluster sees,
    * each material's still in one draw. Done again only when the eye goes into another cluster: the index buffers are written then.
    */
-  private updateWorldVis(cluster: number) {
+  private updateWorldVis(cluster: number, areasChanged = false) {
     const v = this.vis;
     if (!v || !this.visMeshes.length) return;
     if (!this.worldVis) cluster = -1;
-    if (cluster === this.worldCluster) return;
+    if (cluster === this.worldCluster && !areasChanged) return;
     this.worldCluster = cluster;
     const seen = this.groupSeen, starts = v.groupStarts, clusters = v.groupClusters!;
+    // (and in an area reached through the open portals)
+    const ok = this.areaVis?.clusterOk;
     if (cluster >= 0) {
       const row = cluster * v.row;
       for (let g = 0; g < seen.length; g++) {
         let s = 0;
-        for (let k = starts[g]; k < starts[g + 1]; k++) { const c = clusters[k]; if (v.pvs[row + (c >> 3)] & (1 << (c & 7))) { s = 1; break; } }
+        for (let k = starts[g]; k < starts[g + 1]; k++) { const c = clusters[k]; if (v.pvs[row + (c >> 3)] & (1 << (c & 7)) && (!ok || ok[c])) { s = 1; break; } }
         seen[g] = s;
       }
     }
@@ -1041,6 +1060,12 @@ export class MapScene {
 
   /** The cluster a point (map units) is in (CM_PointLeafnum, then its leaf's cluster): -1 in a solid leaf or out of the map. */
   private clusterAt(p: THREE.Vector3): number {
+    const leaf = this.leafAt(p);
+    return leaf >= 0 ? this.vis!.leaves[leaf] ?? -1 : -1;
+  }
+
+  /** The leaf a point (map units) is in (CM_PointLeafnum; -1: no tree). */
+  private leafAt(p: THREE.Vector3): number {
     const v = this.vis;
     if (!v) return -1;
     let node = v.head;
@@ -1048,7 +1073,83 @@ export class MapScene {
       const plane = v.nodes[node * 3], o = plane * 4;
       node = p.x * v.planes[o] + p.y * v.planes[o + 1] + p.z * v.planes[o + 2] - v.planes[o + 3] >= 0 ? v.nodes[node * 3 + 1] : v.nodes[node * 3 + 2];
     }
-    return node < 0 ? v.leaves[-1 - node] ?? -1 : -1;
+    return node < 0 ? -1 - node : -1;
+  }
+
+  /**
+   * The map's areas and their portals (vbsp's func_areaportal), and which the eye reaches: the game draws only the leaves of the areas
+   * reached from the eye's through portals that are open (the client's area bits, CM_FloodAreaConnections; a closed door's portal shuts
+   * what is behind it). `clusterOk`: whether a cluster is in an area reached (its leaves' areas, any of them).
+   */
+  private readonly areaMatrix = new THREE.Matrix4();
+  /** The area portal windows (their boxes), and the meshes of their pictures. */
+  private windows: (MapWindowJson & { box: THREE.Box3 })[] = [];
+  private readonly windowMeshes: { mesh: THREE.Mesh; window: number }[] = [];
+  private readonly ownMaterials: THREE.Material[] = [];
+  /** How much nearer a narrow view brings things (GetFOVDistanceAdjustFactor), as of the last frame. */
+  private fovFactor = 1;
+
+  /** The windows' pictures: each as opaque as the eye's distance to it makes it (none of it nearer than its fade start, past its limit). */
+  private updateWindows(eye: THREE.Vector3) {
+    for (const { mesh, window } of this.windowMeshes) {
+      const w = this.windows[window];
+      if (!w) continue;
+      const d = w.box.distanceToPoint(eye) * this.fovFactor;
+      const t = w.fadeDist > w.fadeStart ? Math.min(1, Math.max(0, (d - w.fadeStart) / (w.fadeDist - w.fadeStart))) : d >= w.fadeDist ? 1 : 0;
+      const alpha = w.limit + (1 - w.limit) * t;
+      const u = (mesh.material as THREE.ShaderMaterial).uniforms?.uAlpha;
+      if (u) u.value = alpha;
+      mesh.visible = alpha > 0.001;
+    }
+  }
+
+  private areaVis: { leafAreas: Uint32Array; clusterAreas: number[][]; areas: [number, number, number, number][][]; portalVerts: Float32Array; portals: AreaPortalJson[]; reached: Uint8Array; clusterOk: Uint8Array; sig: string } | null = null;
+
+  /**
+   * Whether an area portal is open: as its door is (open, or moving: it opens as the door starts to and shuts once it is closed); without
+   * one, as it starts unless the map's outputs work it (then, not knowing, open); a window, and a portal with no entity, open.
+   */
+  private portalOpen(key: number): boolean {
+    const ents = this.areaVis!.portals.filter((p) => p.key === key);
+    if (!ents.length) return true;
+    return ents.some((p) => {
+      // (a window: open while the eye is within its fade distance, and 10 more)
+      if (p.window) {
+        const w = this.windows.find((x) => x.key === key);
+        const eye = this.shared.uSrcEye.value as THREE.Vector3;
+        return !w || w.box.distanceToPoint(eye) * this.fovFactor <= w.fadeDist + 10;
+      }
+      if (p.door) {
+        const doors = this.doors.filter((d) => nameMatches(d.name.toLowerCase(), p.door!));
+        if (doors.length) return doors.some((d) => d.open || d.moving);
+      }
+      return p.toggled || p.startOpen;
+    });
+  }
+
+  /**
+   * Floods the areas from the eye's leaf through the open portals (none: from no area, all of them, as from outside the map), and marks
+   * the clusters in them; returns whether that changed.
+   */
+  private updateAreas(eye: THREE.Vector3, camera: THREE.Camera): boolean {
+    const a = this.areaVis;
+    if (!a) return false;
+    const leaf = this.worldVis || this.propVis ? this.leafAt(eye) : -1;
+    const start = leaf >= 0 ? a.leafAreas[leaf] : 0;
+    const open = new Map<number, boolean>();
+    const isOpen = (key: number) => { let o = open.get(key); if (o === undefined) { o = this.portalOpen(key); open.set(key, o); } return o; };
+    const reached = a.reached;
+    // (the map's units to the screen: through the portals only as far as each shows on it)
+    camera.updateMatrixWorld();
+    const m = this.areaMatrix.multiplyMatrices((camera as THREE.PerspectiveCamera).projectionMatrix, camera.matrixWorldInverse).multiply(this.world.matrixWorld).elements;
+    const verts = a.portalVerts;
+    floodAreas(start, a.areas, isOpen, reached, verts.length ? (first, count, within) => portalOutline(verts, first, count, m, within) : null);
+    let sig = `${start}`;
+    if (start > 0) for (let i = 0; i < reached.length; i++) sig += reached[i] ? "1" : "0";
+    if (sig === a.sig) return false;
+    a.sig = sig;
+    a.clusterAreas.forEach((list, c) => { a.clusterOk[c] = start <= 0 || !list.length || list.some((x) => reached[x]) ? 1 : 0; });
+    return true;
   }
 
   /**
@@ -1063,9 +1164,13 @@ export class MapScene {
     // (the game's FOV is across a 4:3 picture)
     const fov = view.isPerspectiveCamera ? 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) * 4 / 3) : Math.PI / 2;
     const k = Math.min(1, fov / (Math.PI / 2)), k2 = k * k;
+    this.fovFactor = k;
+    this.updateWindows(eye);
     // the clusters seen from the eye's (Map_VisSetup: from a solid leaf, or outside the map, all of it)
     const here = this.propVis || this.worldVis ? this.clusterAt(eye) : -1;
-    this.updateWorldVis(here);
+    const areasChanged = this.updateAreas(eye, camera);
+    this.updateWorldVis(here, areasChanged);
+    const areaOk = here >= 0 ? this.areaVis?.clusterOk : undefined;
     const cluster = this.propVis ? here : -1;
     const v = this.vis, row = cluster >= 0 && v ? cluster * v.row : -1;
     for (const f of this.fading) {
@@ -1074,7 +1179,7 @@ export class MapScene {
         let a = 1;
         if (row >= 0 && it.clusters) {
           let seen = false;
-          for (const c of it.clusters) if (v!.pvs[row + (c >> 3)] & (1 << (c & 7))) { seen = true; break; }
+          for (const c of it.clusters) if (v!.pvs[row + (c >> 3)] & (1 << (c & 7)) && (!areaOk || areaOk[c])) { seen = true; break; }
           if (!seen) a = 0;
         }
         if (a > 0 && this.propFade && it.max2 !== Infinity) {
@@ -1231,6 +1336,17 @@ export class MapScene {
         groupStarts: new Uint32Array(buf.slice(blob + v.groupStarts, blob + v.groupStarts + (v.groups + 1) * 4)) };
       this.vis.groupClusters = new Uint32Array(buf.slice(blob + v.groupClusters, blob + v.groupClusters + this.vis.groupStarts[v.groups] * 4));
       this.groupSeen = new Uint8Array(v.groups);
+      // the areas: each leaf's, each cluster's (those of its leaves), their portals and the entities that open and close them
+      if (v.leafAreas != null && v.areas?.length) {
+        const leafAreas = new Uint32Array(buf.slice(blob + v.leafAreas, blob + v.leafAreas + v.leafCount * 4));
+        const clusterAreas: number[][] = Array.from({ length: v.clusters }, () => []);
+        for (let l = 0; l < v.leafCount; l++) {
+          const c = this.vis.leaves[l], a = leafAreas[l];
+          if (c >= 0 && c < v.clusters && a > 0 && !clusterAreas[c].includes(a)) clusterAreas[c].push(a);
+        }
+        const portalVerts = v.portalVerts != null && v.portalVertCount ? new Float32Array(buf.slice(blob + v.portalVerts, blob + v.portalVerts + v.portalVertCount * 12)) : new Float32Array(0);
+        this.areaVis = { leafAreas, clusterAreas, areas: v.areas, portalVerts, portals: json.areaPortals ?? [], reached: new Uint8Array(v.areas.length), clusterOk: new Uint8Array(v.clusters).fill(1), sig: "" };
+      }
     }
     this.fog = json.fog ?? null;
     this.mapFogs.fog = this.fog;
@@ -1325,6 +1441,12 @@ export class MapScene {
         door.tris = concatFloats(door.tris, triangles(geo));
         continue;
       }
+      // (a window's picture: not solid, drawn fading with distance, see updateWindows)
+      if (m.window != null && json.windows?.[m.window]) {
+        this.windowMeshes.push({ mesh, window: m.window });
+        this.world.add(mesh);
+        continue;
+      }
       if (!m.material.startsWith(OVERLAY_PREFIX)) this.colliders.push({ geo, matrices: null, key: `w:${m.material}`, surface: { material: m.material } });
       this.world.add(mesh);
     }
@@ -1339,6 +1461,17 @@ export class MapScene {
       progress(`${this.name}: textures ${++done}/${keys.length}`);
     }, () => this.disposed);
     this.buildColliders();
+    this.windows = (json.windows ?? []).map((w) => ({ ...w, box: new THREE.Box3(new THREE.Vector3(...w.mins), new THREE.Vector3(...w.maxs)) }));
+    // (each picture its own material, now that it is filled: it fades on its own; the scene's uniforms stay shared)
+    for (const wm of this.windowMeshes) {
+      const shared = wm.mesh.material as THREE.ShaderMaterial;
+      const own = shared.clone();
+      for (const k of Object.keys(this.shared)) own.uniforms[k] = (this.shared as Record<string, THREE.IUniform>)[k];
+      own.transparent = true;
+      own.depthWrite = false;
+      wm.mesh.material = own;
+      this.ownMaterials.push(own);
+    }
     this.cubemaps = json.cubemaps ?? [];
     this.particles = json.particles ?? [];
     await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
@@ -2624,6 +2757,7 @@ export class MapScene {
     this.group.removeFromParent();
     this.skybox.removeFromParent();
     this.ropeLights?.dispose();
+    for (const m of this.ownMaterials) m.dispose();
     for (const g of this.geometries) g.dispose();
     for (const t of this.textures) t.dispose();
     for (const m of this.materials.values()) m.dispose();
