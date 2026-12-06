@@ -6,6 +6,7 @@ import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
 import { RopeLights } from "./ropeLights";
 import { kitModel, type Holiday } from "./holiday";
 import { floodAreas, portalOutline } from "./areas";
+import { MapIO, type IoDoorDef, type IoOutput, type IoRelayDef, type IoTriggerDef } from "./mapIO";
 export type { Holiday } from "./holiday";
 import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
@@ -88,8 +89,11 @@ interface MapJson {
   fogControllers?: { name: string; fog: MapFog | null }[];
   fogStart?: number | null;
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
-  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean }[];
-  triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
+  doors?: ({ name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean } & Partial<Omit<IoDoorDef, "name" | "dir" | "distance" | "speed" | "startOpen" | "closedAt">>)[];
+  /** Its logic_relays and what logic_auto fires as it starts (see mapIO.ts). */
+  relays?: IoRelayDef[];
+  autos?: IoOutput[];
+  triggers?: ({ min: V3; max: V3; open: string[]; close: string[] } & Partial<Omit<IoTriggerDef, "min" | "max">>)[];
   /** Its trigger_hurts that hurt players (see triggerHurt.ts). */
   hurts?: HurtJson[];
   /** Its water brushes (see MapLight::water_brushes): the planes a point in each is behind, and whether it is slime. */
@@ -1121,7 +1125,7 @@ export class MapScene {
       }
       if (p.door) {
         const doors = this.doors.filter((d) => nameMatches(d.name.toLowerCase(), p.door!));
-        if (doors.length) return doors.some((d) => d.open || d.moving);
+        if (doors.length) return doors.some((d) => this.io?.isOpen(this.doors.indexOf(d)) ?? (d.open || d.moving));
       }
       return p.toggled || p.startOpen;
     });
@@ -1389,7 +1393,22 @@ export class MapScene {
     this.effects.setSpins(json.spins ?? []);
     this.hurts = new TriggerHurts(json.hurts ?? []);
     this.water = json.water ?? [];
-    this.triggers = (json.triggers ?? []).map((t) => ({ min: new THREE.Vector3(...t.min), max: new THREE.Vector3(...t.max), open: t.open, close: t.close, inside: false }));
+    // the doors' inputs and outputs, as the game runs them (see mapIO.ts): its func_doors and func_movelinears, its triggers and relays
+    const doorDefs: IoDoorDef[] = (json.doors ?? []).map((d) => ({
+      name: d.name, linear: !!d.linear, dir: d.dir, distance: d.distance, speed: d.speed, closedAt: d.closedAt ?? 0, startOpen: d.startOpen,
+      wait: d.wait ?? 0, toggle: !!d.toggle, locked: !!d.locked, touch: !!d.touch, forceClosed: !!d.forceClosed, obsoleteOpen: !!d.obsoleteOpen,
+      openedElsewhere: !!d.openedElsewhere, min: d.min ?? [0, 0, 0], max: d.max ?? [0, 0, 0], outputs: d.outputs ?? [],
+    }));
+    const triggerDefs: IoTriggerDef[] = (json.triggers ?? []).filter((t) => t.outputs).map((t) => ({ name: t.name ?? "", min: t.min, max: t.max, brushes: t.brushes ?? [], outputs: t.outputs ?? [], teams: t.teams ?? [true, true], disabled: !!t.disabled, wait: t.wait ?? 0.2 }));
+    // (the props an output animates: their sequences made ready, see loadAnimated)
+    for (const o of [...doorDefs.flatMap((d) => d.outputs), ...triggerDefs.flatMap((t) => t.outputs), ...(json.relays ?? []).flatMap((r) => r.outputs), ...(json.autos ?? [])]) {
+      if (o.input === "setanimation" && o.param) this.scriptedAnims.push({ target: o.target, sequence: o.param });
+    }
+    this.io = new MapIO(doorDefs, triggerDefs, json.relays ?? [], json.autos ?? [], {
+      sound: (io, what, closing) => { const d = this.doors[this.io!.doors.indexOf(io)]; if (d) this.doorSound(d, what, closing); },
+      animate: (target, sequence) => this.animateProp(target, sequence),
+    });
+    this.syncDoors();
     for (const m of json.meshes) {
       // the sky's faces are not drawn: the scene's sky (the World settings', made the map's) shows through them
       if (m.material === SKY_MATERIAL) continue;
@@ -2112,7 +2131,7 @@ export class MapScene {
     for (const n of list) {
       const name = this.props[n].name;
       if (!name) continue;
-      for (const d of this.doors) for (const a of d.anims) if (nameMatches(name, a.target)) {
+      for (const a of [...this.doors.flatMap((d) => d.anims), ...this.scriptedAnims]) if (nameMatches(name, a.target)) {
         if (!scriptedSeqs.has(n)) scriptedSeqs.set(n, new Set());
         scriptedSeqs.get(n)!.add(a.sequence.toLowerCase());
       }
@@ -2588,23 +2607,35 @@ export class MapScene {
   /** The props a door's opening or closing animates (a gate whose door is an invisible brush): their playback and sequences. */
   private readonly scripted: { name: string; playback: Playback; clips: Map<string, ClipData> }[] = [];
 
-  /** A door starts opening or closing: the animations it starts on props (its OnOpen/OnClose outputs). */
-  private setDoor(d: MapDoor, open: boolean) {
-    if (d.open === open && !d.idle) return;
-    d.idle = false;
-    d.open = open;
-    // (turned back on its way: its moving sound again, the other way's)
-    if (d.moving) this.doorSound(d, "start");
-    for (const a of d.anims) {
-      if (a.on !== (open ? "open" : "close")) continue;
-      for (const s of this.scripted) {
-        const clip = s.clips.get(a.sequence.toLowerCase());
-        if (!clip || !nameMatches(s.name, a.target)) continue;
-        s.playback.clip = clip;
-        s.playback.time = 0;
-        s.playback.playing = true;
-      }
+  /** The doors' inputs and outputs, run as the game's (null until the map is read). */
+  private io: MapIO | null = null;
+  /** The props the map's outputs animate (SetAnimation: their name, or a pattern, and the sequence). */
+  private readonly scriptedAnims: { target: string; sequence: string }[] = [];
+
+  /** A prop's SetAnimation (the map's outputs): its sequence from its start. */
+  private animateProp(target: string, sequence: string) {
+    for (const s of this.scripted) {
+      const clip = s.clips.get(sequence.toLowerCase());
+      if (!clip || !nameMatches(s.name, target)) continue;
+      s.playback.clip = clip;
+      s.playback.time = 0;
+      s.playback.playing = true;
     }
+  }
+
+  /** Puts each door where the doors' state has it. */
+  private syncDoors() {
+    const io = this.io;
+    if (!io) return;
+    this.doors.forEach((d, i) => {
+      const s = io.doors[i];
+      if (!s) return;
+      d.open = s.state === "top" || s.state === "up";
+      if (d.pos === s.pos) return;
+      d.pos = s.pos;
+      d.group.matrix.makeTranslation(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos);
+      d.group.updateMatrixWorld(true);
+    });
   }
   /**
    * Plays a door's sounds (the program's: a sound, how loud for where it is in the view, looped; returns its stop), null for none.
@@ -2614,7 +2645,7 @@ export class MapScene {
    * A door starts moving or arrives (CBaseDoor::StartMovingSound / DoorHitTop / DoorHitBottom): its moving sound (noise1, or
    * startclosesound as it closes when given) until it arrives, then its arrived one (noise2, or closesound as it closes when given).
    */
-  private doorSound(d: MapDoor, what: "start" | "arrive") {
+  private doorSound(d: MapDoor, what: "start" | "arrive", closing = !d.open) {
     d.moving = what === "start";
     d.movingSound?.stop();
     d.movingSound = null;
@@ -2622,7 +2653,6 @@ export class MapScene {
     if (!s || !this.onDoorSound) return;
     const at = d.center.clone().add(d.dir.clone().multiplyScalar(d.pos)).applyMatrix4(this.group.matrix);
     // (opening is "going up": its moving sound noise1, its arrival at the top noise2; closing's the closed ones when given)
-    const closing = !d.open;
     if (what === "start") {
       const name = closing && s.movingClosed ? s.movingClosed : s.moving;
       void this.onDoorSound(name, at, s.loop).then((h) => {
@@ -2640,11 +2670,10 @@ export class MapScene {
   setDoorMode(mode: "auto" | "open" | "closed") {
     if (mode === this.doorMode) return;
     this.doorMode = mode;
-    // (back to the triggers: each is asked again, the doors closed until one is stood in)
-    if (mode === "auto") {
-      for (const t of this.triggers) t.inside = false;
-      for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, d.startOpen);
-    }
+    if (!this.io) return;
+    this.io.hold = mode === "auto" ? null : mode;
+    // (back to the triggers: the map starts again, its doors where they spawn)
+    if (mode === "auto") { this.io.start(); this.syncDoors(); }
   }
   /** Where a spawn point of the map is in the view, and the turn a character standing on it has (as the game faces it). */
   spawnPlacement(n: number): { position: THREE.Vector3; yaw: number } | null {
@@ -2655,7 +2684,6 @@ export class MapScene {
     world.decompose(position, q, s);
     return { position, yaw: new THREE.Euler().setFromQuaternion(q, "YXZ").y };
   }
-  private triggers: { min: THREE.Vector3; max: THREE.Vector3; open: string[]; close: string[]; inside: boolean }[] = [];
   private hurts = new TriggerHurts([]);
   /** Its water brushes, for what a player swims in (WorldCollision.setWater). */
   water: { planes: number[][]; slime: boolean }[] = [];
@@ -2720,34 +2748,17 @@ export class MapScene {
     return this.doors.map((d) => ({ tris: d.tris, offset: () => [d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos] as [number, number, number] }));
   }
 
-  updateDoors(dt: number, points: THREE.Vector3[]): boolean {
-    if (!this.doors.length) return false;
-    const local = points.map((p) => p.clone().applyMatrix4(this.inverse));
-    if (this.doorMode !== "auto") for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, this.doorMode === "open");
-    else for (const t of this.triggers) {
-      // (a character's middle, not its feet: the trigger's box may start just above the floor)
-      const inside = local.some((p) => p.x >= t.min.x && p.x <= t.max.x && p.y >= t.min.y && p.y <= t.max.y && p.z + 36 >= t.min.z && p.z + 36 <= t.max.z);
-      if (inside === t.inside) continue;
-      t.inside = inside;
-      for (const name of inside ? t.open : t.close) for (const d of this.doors) if (!d.cycle && nameMatches(d.name, name)) this.setDoor(d, inside);
-    }
-    let moved = false;
-    for (const d of this.doors) {
-      if (d.idle) continue;
-      const target = d.open ? d.closedAt + d.distance : d.closedAt;
-      if (d.pos === target) continue;
-      const step = d.speed * dt;
-      if (!d.moving) this.doorSound(d, "start");
-      d.pos = d.pos < target ? Math.min(target, d.pos + step) : Math.max(target, d.pos - step);
-      if (d.pos === target) {
-        this.doorSound(d, "arrive");
-        // (a func_movelinear whose OnFullyOpen closes it and OnFullyClosed opens it: back the other way)
-        if (d.cycle) d.open = !d.open;
-      }
-      d.group.matrix.makeTranslation(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos);
-      d.group.updateMatrixWorld(true);
-      moved = true;
-    }
+  /**
+   * Runs the map's doors on by `dt` seconds with `players` in it (feet in the view, team 2 RED or 3 BLU, ducked): its triggers, its
+   * outputs and inputs, its doors moving (see mapIO.ts). Returns whether a door moved.
+   */
+  updateDoors(dt: number, players: { id: number; feet: THREE.Vector3; team: 2 | 3; ducked?: boolean }[]): boolean {
+    if (!this.io || !this.doors.length) return false;
+    const moved = this.io.step(dt, players.map((p) => {
+      const f = p.feet.clone().applyMatrix4(this.inverse);
+      return { id: p.id, feet: [f.x, f.y, f.z] as [number, number, number], team: p.team, ducked: p.ducked };
+    }));
+    this.syncDoors();
     return moved;
   }
 
