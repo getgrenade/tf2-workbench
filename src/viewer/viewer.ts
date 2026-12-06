@@ -4,7 +4,7 @@ import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
-import { impactDecalsOf, playSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
+import { decalGroup, impactDecalsOf, playSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
 import {HitReactions} from "./hitReactions";
 import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { bulletDirections } from "./spread";
@@ -1878,6 +1878,7 @@ void main() {
       }),
       explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.blast(actor,position,radius,profile,floor,loadShell);},
       world:()=>this.projectileWorld(),
+      scorch:(point,normal)=>this.scorch(point,normal),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     },stage);
     if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else {entry.effect=effect;this.bindViewmodel(actor,effect);stage("ready");}
@@ -2194,6 +2195,24 @@ void main() {
       const at=door>=0 ? point.clone().sub(this.doorOffsetSource(door)) : point;
       layer.add(at,normal);
       // (the engine keeps r_decals of them, 2048, whatever they are of: past that the oldest goes, with no time limit)
+      this.holeOrder.push(layer);
+      if(this.holeOrder.length>R_DECALS) this.holeOrder.shift()!.dropOldest();
+    });
+  }
+  /** A scorch mark (the game's "Scorch" decals) where a blast was, on the surface at `point` (Source space) facing `normal`. */
+  private scorch(point:THREE.Vector3,normal:THREE.Vector3) {
+    const world=this.world;
+    void decalGroup("Scorch").then((materials)=>{
+      if(!materials.length || this.world!==world) return;
+      let layer=this.bulletHoles.get("#scorch");
+      if(!layer) {
+        layer=new BloodDecals(()=>loadDecalAssets(materials),Math.random,R_DECALS);
+        layer.group.name="Scorch marks";
+        this.scene.add(layer.group);
+        this.bulletHoles.set("#scorch",layer);
+      }
+      layer.add(point,normal);
+      // (one of the engine's r_decals, with the bullet holes)
       this.holeOrder.push(layer);
       if(this.holeOrder.length>R_DECALS) this.holeOrder.shift()!.dropOldest();
     });
