@@ -3994,7 +3994,6 @@ export function createViewTab(els: Els) {
     if ((v.following?.mode === "behind" || v.following?.mode === "first") && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
     v.setNavButtons();
     v.setHitReactions(pendingDamage ?? s.playHitReactions);
-    v.fixedWeaponSpreads = s.playFixedSpread;
   }
   onSettingsChange(() => {
     if (viewer) applyViewSettings(viewer);

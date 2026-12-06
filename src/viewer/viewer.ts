@@ -9,6 +9,8 @@ import {HitReactions} from "./hitReactions";
 import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { bulletDirections } from "./spread";
 import { ImpactDebris } from "./particles/impactDebris";
+/** The engine's r_decals: how many decals the world keeps (the oldest go first). */
+const R_DECALS = 2048;
 import { SOURCE_TO_VIEWER } from "./animator";
 
 const VIEWER_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -2008,8 +2010,8 @@ void main() {
   /** Each character's last shot with a gun (for its spread: CTFWeaponBaseGun's m_flLastFireTime and m_iConsecutiveShots). */
   private readonly lastShots=new Map<Actor,{item:number;at:number;consecutive:number}>();
   private tracerCount=0;
-  /** tf_use_fixed_weaponspreads: every buckshot weapon's pellets in the fixed pattern (as Valve's casual and competitive matches have it). */
-  fixedWeaponSpreads=false;
+  /** tf_use_fixed_weaponspreads: every buckshot weapon's pellets in the fixed pattern, as Valve's casual and competitive matches have it. */
+  private readonly fixedWeaponSpreads=true;
   /**
    * What a flamethrower sets alight: the flame manager traces a box of tf_flamethrower_boxsize (12) along the stream out to
    * tf_flamethrower_maxdamagedist (350). Burning lasts the initial afterburn (3 s) after the last touch; a Pyro shows it for a
@@ -2118,6 +2120,8 @@ void main() {
   }
   /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
   private readonly bulletHoles=new Map<string,BloodDecals>();
+  /** Which layer each bullet hole went to, oldest first (for the shared limit). */
+  private holeOrder:BloodDecals[]=[];
   /** What bullets knock off the map (see ImpactDebris). */
   private readonly impactDebris=new ImpactDebris();
   /**
@@ -2156,7 +2160,7 @@ void main() {
       const key=door>=0 ? `${info.material}|door${door}` : info.material;
       let layer=this.bulletHoles.get(key);
       if(!layer) {
-        layer=new BloodDecals(()=>loadDecalAssets(materials));
+        layer=new BloodDecals(()=>loadDecalAssets(materials),Math.random,R_DECALS);
         layer.group.name=`Bullet holes (${key})`;
         this.scene.add(layer.group);
         this.bulletHoles.set(key,layer);
@@ -2164,6 +2168,9 @@ void main() {
       }
       const at=door>=0 ? point.clone().sub(this.doorOffsetSource(door)) : point;
       layer.add(at,normal);
+      // (the engine keeps r_decals of them, 2048, whatever they are of: past that the oldest goes, with no time limit)
+      this.holeOrder.push(layer);
+      if(this.holeOrder.length>R_DECALS) this.holeOrder.shift()!.dropOldest();
     });
   }
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
@@ -4229,6 +4236,7 @@ void main() {
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
     this.impactDebris.clear();
+    this.holeOrder=[];
     for (const layer of this.bulletHoles.values()) layer.dispose();
     this.bulletHoles.clear();
     this.doorDecals.length = 0;
