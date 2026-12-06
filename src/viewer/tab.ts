@@ -53,6 +53,7 @@ import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
 import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
+import { approachAngle, BUILD_OBJECTS, BUILD_ROTATION_SPEED, ENGINEER_METAL, EngyPdaMenu, placeBlueprint, type GroundRay, type MenuItemState } from "./engyPda";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
 import { VmtEdits } from "./vmtEdits";
@@ -7290,10 +7291,12 @@ export function createViewTab(els: Els) {
       void deathSoundsOf(gameClassOf(other.cls)).then(s=>{ if(s) void startSoundEntry(s[how],(lvl)=>soundGain(lvl,v.camera.position.distanceTo(at))); });
     };
     let floor=e.actor.offset.y;
-    const takeWeapon = (slot: PlaySlot) => {
-      const w = playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
+    const takeWeapon = (slot: PlaySlot, item?: ItemInfo) => {
+      const w = item ?? playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
-      playPicks.set(slot, w);
+      // (the Engineer's PDAs follow what is in his hands: see engyPda below)
+      engy?.switched(w);
+      if (!item) playPicks.set(slot, w);
       const generation=++weaponGeneration; weaponReady=false; weaponStage="putting on the loadout"; v.retireWeaponEffects(e.actor);
       // its sounds (the one put away is silenced)
       weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
@@ -7328,6 +7331,218 @@ export function createViewTab(els: Els) {
         weaponReady=true; weaponStage=`failed: ${String(error)}`; els.info.textContent=`Weapon effects: ${String(error)}`; console.error(error);
       });
     };
+    // the Engineer's PDAs (engyPda.ts): the Construction PDA's build menu (1-4 pick, 0 cancels), its blueprint in the toolbox's place (the
+    // attack places it, the alt-fire turns it; then the wrench, as CTFWeaponBuilder::SwitchOwnersWeaponToLast), the building put up over
+    // its build time, his line for it (TLK_BUILDING_OBJECT, objtype); 5 takes out the Destruction PDA, whose menu blows one up
+    const makeEngyPda = () => {
+      const stock = (slot: string) => db.weapons.filter((w) => itemUsableBy(w, cls) && w.baseItem && slotForClass(w, cls) === slot).sort((a, b) => a.id - b.id)[0];
+      const buildPda = stock("pda"), destroyPda = stock("pda2"), toolbox = stock("building");
+      for (const w of [destroyPda, toolbox]) if (w && !profiles.has(w.id)) void weaponProfileOf(w.id, cls, e.team).then((p) => { profiles.set(w.id, p); }).catch(() => undefined);
+      const pictures = new Map<string, Promise<string | null>>();
+      const menu = new EngyPdaMenu(els.wrap, (tex) => {
+        let p = pictures.get(tex);
+        if (!p) {
+          p = loadTextureFrames(tex, 1).then((buf) => {
+            const t = parseTextureFrames(buf)[0];
+            if (!t) return null;
+            const c = document.createElement("canvas");
+            c.width = t.width; c.height = t.height;
+            c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.rgba), t.width, t.height), 0, 0);
+            return c.toDataURL();
+          }).catch(() => null);
+          pictures.set(tex, p);
+        }
+        return p;
+      });
+      let metal = ENGINEER_METAL;
+      /** His buildings, by the menu's place (sentry, dispenser, entrance, exit). */
+      const built: (Entity | null)[] = [null, null, null, null];
+      /** The blueprint out: which, its entity (once read), its turn (steps of 90 asked, degrees now), where it would go. */
+      let placing: { index: number; blueprint: Entity | null; steps: number; turn: number; at: { x: number; y: number; z: number; valid: boolean } | null; shownValid: boolean | null; sequences: { idle?: string; reject?: string } } | null = null;
+      /** The slot he had out before a PDA (lastinv: 0 goes back to it). */
+      let before: PlaySlot | null = null;
+      const timers = new Set<number>();
+      let frame = 0;
+      const held = () => e.held;
+      const isBuildPda = (w: ItemInfo | null | undefined) => !!w && !!buildPda && w.id === buildPda.id;
+      const isDestroyPda = (w: ItemInfo | null | undefined) => !!w && !!destroyPda && w.id === destroyPda.id;
+      const alive = (x: Entity | null) => !!x && entities.includes(x);
+      const states = (kind: "build" | "demolish") => BUILD_OBJECTS.map((o, i): MenuItemState => {
+        const has = alive(built[i]);
+        if (kind === "demolish") return has ? "active" : "unavailable";
+        return has ? "built" : metal < o.cost ? "afford" : "active";
+      });
+      const refresh = () => {
+        const w = held();
+        const kind = placing || !play?.active ? null : isBuildPda(w) ? "build" : isDestroyPda(w) ? "demolish" : null;
+        menu.show(kind, kind ? states(kind) : [], metal);
+      };
+      const deny = () => void startSoundEntry("Player.DenyWeaponSelection", 1);
+      const lastinv = () => {
+        const back = before && before !== "pda" && available.includes(before) ? before : available.find((s) => s !== "pda") ?? null;
+        if (back) takeWeapon(back);
+      };
+      const dropBlueprint = () => {
+        if (placing?.blueprint) removeEntity(placing.blueprint);
+        placing = null;
+      };
+      const ground: GroundRay = (x, z, fromY, length) => {
+        if (v.worldRaycast && v.mapShown) {
+          const hit = v.worldRaycast(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0), length);
+          return hit ? { y: hit.point.y, up: hit.normal.y } : null;
+        }
+        return fromY >= floor && fromY - length <= floor ? { y: floor, up: 1 } : null;
+      };
+      const ceiling = (x: number, y: number, z: number, height: number) => !!(v.worldRaycast && v.mapShown && v.worldRaycast(new THREE.Vector3(x, y, z), new THREE.Vector3(0, 1, 0), height));
+      /** The blueprint follows where he looks, every frame it is out. */
+      const tick = () => {
+        frame = 0;
+        if (!placing || !play?.active) return;
+        frame = requestAnimationFrame(tick);
+        const p = placing, obj = BUILD_OBJECTS[p.index];
+        p.turn = approachAngle(90 * p.steps, p.turn, BUILD_ROTATION_SPEED / 60);
+        const yaw = play.lookYaw;
+        const at = placeBlueprint(obj, e.actor.offset, yaw, ground, ceiling);
+        // (not on another building of his)
+        if (at.valid && built.some((b) => alive(b) && Math.hypot(b!.actor.offset.x - at.x, b!.actor.offset.z - at.z) < 40)) at.valid = false;
+        p.at = at;
+        const bp = p.blueprint;
+        if (!bp) return;
+        bp.actor.setPlacement(at.x, at.y, at.z, yaw + THREE.MathUtils.degToRad(p.turn));
+        // (the blueprint's own sequences: placing where it may, rejecting where not; the sentry shows its range where it may)
+        if (p.shownValid !== at.valid) {
+          p.shownValid = at.valid;
+          const name = at.valid ? p.sequences.idle : p.sequences.reject;
+          if (name) anim.selectByName(bp.actor, bp.anim, [name]);
+          if (obj.kind === "sentry") { bp.bodyManual.set("sentry1_range", at.valid ? 1 : 0); void applyBodygroups(bp); }
+        }
+      };
+      const sequenceByActivity = async (path: string, activity: string) => {
+        const info = parseAnimInfo(await listSequences(path));
+        return info.sequences.find((s) => s.activity?.toUpperCase() === activity)?.name;
+      };
+      const startPlacing = async (index: number) => {
+        const obj = BUILD_OBJECTS[index];
+        if (!toolbox) return;
+        placing = { index, blueprint: null, steps: 0, turn: 0, at: null, shownValid: null, sequences: {} };
+        const p = placing;
+        refresh();
+        takeWeapon("pda", toolbox);
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(tick);
+        const cls = obj.blueprint.replace(/^models\//, "").replace(/\.mdl$/, "");
+        const [idle, reject] = await Promise.all([sequenceByActivity(obj.blueprint, "ACT_OBJ_PLACING"), sequenceByActivity(obj.blueprint, "ACT_OBJ_IDLE")]).catch(() => [undefined, undefined]);
+        if (placing !== p) return;
+        p.sequences = { idle, reject };
+        const bp = newEntity(v.addActor(), cls, e.team);
+        entities.push(bp);
+        p.blueprint = bp;
+        renderEntities();
+        await show(bp, cls, { seqName: idle });
+        if (placing !== p) { removeEntity(bp); return; }
+        p.shownValid = null;
+      };
+      const place = async () => {
+        const p = placing;
+        if (!p?.at) return;
+        const obj = BUILD_OBJECTS[p.index], at = p.at, yaw = play!.lookYaw + THREE.MathUtils.degToRad(p.turn);
+        if (!at.valid || metal < obj.cost || alive(built[p.index])) { deny(); return; }
+        metal -= obj.cost;
+        dropBlueprint();
+        // his line for it (CBaseObject::StartPlacement → SpeakConceptIfAllowed MP_CONCEPT_BUILDING_OBJECT, "objtype:...")
+        void speak("TLK_BUILDING_OBJECT", [["objtype", obj.objtype]]).then((d) => { speech.sceneUntil = Math.max(speech.sceneUntil, performance.now() + d * 1000); });
+        // then the wrench in his hands (the builder switches him to it)
+        if (available.includes("melee")) takeWeapon("melee"); else lastinv();
+        // the building, going up: its building model, its construction sequence (ACT_OBJ_ASSEMBLING) at half rate (SetPlaybackRate(0.5))
+        const cls = buildingCls(obj.kind, 1, "building", obj.mode);
+        const b = newEntity(v.addActor(), cls, e.team);
+        entities.push(b);
+        built[p.index] = b;
+        b.actor.setPlacement(at.x, at.y, at.z, yaw);
+        renderEntities();
+        const assemble = await sequenceByActivity(classPath(cls), "ACT_OBJ_ASSEMBLING").catch(() => undefined);
+        await show(b, cls, { seqName: assemble, playback: () => ({ time: 0, speed: 0.5, loopAll: false, playing: true }) });
+        if (!alive(b)) return;
+        b.actor.setPlacement(at.x, at.y, at.z, yaw);
+        v.charactersChanged();
+        // finished after its build time (BuildTime): its finished model, and the sound it makes going active (UpgradeSound)
+        const timer = window.setTimeout(() => {
+          timers.delete(timer);
+          if (!alive(b) || buildingOf(b.cls)?.stage !== "building") return;
+          setBuilding(b, 1, "finished");
+          const where = b.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+          void startSoundEntry(obj.builtSound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        }, obj.buildTime * 1000);
+        timers.add(timer);
+        refresh();
+      };
+      /** Blows up one of his buildings (the destroy command: DetonateObject, its ExplodeSound; he says nothing of it). */
+      const demolish = (index: number) => {
+        const b = built[index];
+        if (!alive(b)) { deny(); return false; }
+        const where = b!.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+        void startSoundEntry(BUILD_OBJECTS[index].explodeSound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        removeEntity(b!);
+        built[index] = null;
+        return true;
+      };
+      return {
+        /** What he has in his hands changed: the blueprint goes when the toolbox does, the menus show for the PDAs. */
+        switched(w: ItemInfo) {
+          const from = held();
+          if (!isBuildPda(from) && !isDestroyPda(from) && !(toolbox && from?.id === toolbox.id)) before = heldSlotOf(e) === "taunt" ? null : heldSlotOf(e);
+          if (placing && !(toolbox && w.id === toolbox.id)) dropBlueprint();
+          queueMicrotask(refresh);
+        },
+        host: {
+          key: (digit: number) => {
+            const w = held();
+            // (4 with the blueprint or the Destruction PDA out: the Construction PDA again, as the game's slot4)
+            if (digit === 4 && buildPda && (placing || isDestroyPda(w))) { takeWeapon("pda", buildPda); return true; }
+            if (placing) return false;
+            if (isBuildPda(w)) {
+              if (digit === 0) { lastinv(); return true; }
+              if (digit >= 5) return true; // (the menu eats 5 to 9)
+              const i = digit - 1, s = states("build")[i];
+              if (s !== "active") { deny(); return true; }
+              void startPlacing(i);
+              return true;
+            }
+            if (isDestroyPda(w)) {
+              if (digit === 0) { lastinv(); return true; }
+              if (digit >= 5) return true;
+              if (demolish(digit - 1)) lastinv();
+              refresh();
+              return true;
+            }
+            // (5: the Destruction PDA, as the game's slot5)
+            if (digit === 5 && destroyPda) { takeWeapon("pda", destroyPda); return true; }
+            return false;
+          },
+          primary: () => {
+            if (placing) { void place(); return true; }
+            const w = held();
+            return isBuildPda(w) || isDestroyPda(w);
+          },
+          secondary: () => {
+            if (!placing) return false;
+            placing.steps += 1;
+            return true;
+          },
+        },
+        stop() {
+          cancelAnimationFrame(frame);
+          for (const t of timers) clearTimeout(t);
+          timers.clear();
+          // (buildings going up when Play mode stops are put up at once; the blueprint goes)
+          for (const b of built) if (alive(b) && buildingOf(b!.cls)?.stage === "building") setBuilding(b!, 1, "finished");
+          dropBlueprint();
+          menu.dispose();
+        },
+      };
+    };
+    const engy = cls === "engineer" ? makeEngyPda() : null;
+    engyStop = engy ? () => engy.stop() : null;
     // starting again from a pose left in mid-air: the floor is where the jump began, not where the character hangs
     const air = leftAirborne.get(e.actor);
     if (air && Math.abs(e.actor.offset.y - air.y) < 1e-3) e.actor.setPlacement(e.actor.offset.x, air.ground, e.actor.offset.z, e.actor.yaw);
@@ -7450,7 +7665,8 @@ export function createViewTab(els: Els) {
       },
       slots: () => available,
       heldSlot: () => heldSlotOf(e),
-      switchSlot: takeWeapon,
+      switchSlot: (slot) => takeWeapon(slot),
+      ...(engy ? { pda: engy.host } : {}),
       onViewmodel: (action) => {
         if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
         else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }
@@ -7693,8 +7909,12 @@ export function createViewTab(els: Els) {
   /** How the player was followed last in Play mode (first person, behind, or not), for the next time. */
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
+  /** Puts away the Engineer's PDAs of the Play mode that runs (see startPlay). */
+  let engyStop: (() => void) | null = null;
   function stopPlay(keepView = false) {
     cancelRespawn();
+    engyStop?.();
+    engyStop = null;
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
