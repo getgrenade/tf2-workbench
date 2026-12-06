@@ -46,6 +46,13 @@ const FLECK_WOOD = ["effects/fleck_wood1", "effects/fleck_wood2"];
 const SPARK = "effects/spark";
 const FLARE = "effects/yellowflare";
 const ALL = [DUST_PUFF, BLOOD_PUFF, ...FLECK_CEMENT, ...FLECK_WOOD, SPARK, FLARE];
+/**
+ * A material's own opacity ($alpha), which every particle drawn with it is multiplied by: the dust puff's VMT has "srgb?$alpha" ".27"
+ * (the game's sRGB path, the one PC players see), so its puffs are a quarter as solid as their particles' alpha says.
+ */
+const MATERIAL_ALPHA: Record<string, number> = { [DUST_PUFF]: 0.27 };
+/** The materials drawn without their vertex alpha ($vertexalpha unset: effects/spark), only their colour. */
+const NO_VERTEX_ALPHA = new Set([SPARK]);
 
 const MAX_PARTICLES = 2000;
 
@@ -263,6 +270,8 @@ export class ImpactDebris {
         if (p.kind === "fleck") { size = p.startSize; alpha = 1 - t; }
         else if (p.kind === "dust") { size = p.startSize + (p.endSize - p.startSize) * t; let ramp = 1 - t; if (ramp < 0.75) ramp *= ramp; alpha = ramp; }
         else { size = p.startSize + (p.endSize - p.startSize) * t; alpha = p.startAlpha + (p.endAlpha - p.startAlpha) * t; }
+        alpha *= MATERIAL_ALPHA[p.material] ?? 1;
+        if (NO_VERTEX_ALPHA.has(p.material)) alpha = 1;
         if (size <= 0 || alpha <= 0) continue;
         let x: THREE.Vector3, y: THREE.Vector3;
         if (p.kind === "quad" && p.normal) {
