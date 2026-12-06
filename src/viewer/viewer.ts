@@ -2065,7 +2065,8 @@ void main() {
     // (a swing's damage is the weapon's, whatever the distance: DMG_CLUB has no distance modifier; its push tf_meleeattackforcescale's)
     if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel(),group:reactions.hitGroup(hit.actor,hit.box)});return "flesh";}
     // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound
-    if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
+    // (its debris as a bullet's: the same "Impact" effect, PerformCustomEffects; no ricochet, which is DMG_BULLET's alone)
+    if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,undefined,direction.clone().normalize(),true);
     return wall ? "world" : null;
   }
   /** Where a melee swing (Source space) meets the map: the nearest of a line and four along the edges of its hull; null with no map. */
@@ -2128,7 +2129,7 @@ void main() {
    * A bullet's impact on the map (UTIL_ImpactTrace): the decal of what it struck (its surface's game material: Impact.Concrete, .Wood,
    * .Metal...; none on what the game leaves none) and its bullet impact sound, quieter the farther it is.
    */
-  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[],way?:THREE.Vector3) {
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[],way?:THREE.Vector3,club=false) {
     const world=this.world;
     // (the floor with no map: concrete, as the steps on it)
     void (surface==="floor" ? surfaceNamed("concrete") : surfaceOf(surface)).then(async(info)=>{
@@ -2147,7 +2148,7 @@ void main() {
         grouped?.push({name:info.bulletImpact,at:point.clone()});
         void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
       }
-      if(near && way && Math.random()<0.3) void playSoundEntry("Bounce.Shrapnel",1);
+      if(near && way && !club && Math.random()<0.3) void playSoundEntry("Bounce.Shrapnel",1);
       const materials=await impactDecalsOf(info.material);
       if(!materials.length || this.world!==world) return;
       // (on a door: a layer of its own that moves with it, the hole kept where it is on the door)
