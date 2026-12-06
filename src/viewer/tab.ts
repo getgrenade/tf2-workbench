@@ -6937,16 +6937,20 @@ export function createViewTab(els: Els) {
   const actionBar = document.getElementById("viewActions") as HTMLElement;
   const playHint = document.getElementById("viewPlayHint") as HTMLElement;
   let damageLabel:HTMLSpanElement|null=null;
+  /** The keys shown on the play bar that are hotkeys: their bindings, kept up to date (see syncHud). */
+  const hotkeyTags: { kbd: HTMLElement; ids: HotkeyId[] }[] = [];
   function addDamageAction(a:typeof PLAY_DAMAGE_ACTIONS[number]){
     const b=document.createElement("button"),label=document.createElement("span");b.innerHTML=`<kbd>${a.key}</kbd>`;label.textContent=a.label;b.appendChild(label);
-    b.title=`${a.label} (${a.key})`;b.onclick=()=>{play?.damage(a.id);b.blur();};actionBar.appendChild(b);
+    hotkeyTags.push({kbd:b.querySelector("kbd")!,ids:[a.hotkey]});
+    b.title=a.label;b.onclick=()=>{play?.damage(a.id);b.blur();};actionBar.appendChild(b);
     if(a.id==="toggleDamage")damageLabel=label;
   }
   PLAY_DAMAGE_ACTIONS.slice(0,2).forEach(addDamageAction);
   for (const a of PLAY_ACTIONS) {
     const b = document.createElement("button");
     b.innerHTML = `<kbd>${a.key}</kbd>${a.label}`;
-    b.title = `${a.label} (${a.key})`;
+    if (a.hotkey) hotkeyTags.push({ kbd: b.querySelector("kbd")!, ids: [a.hotkey] });
+    b.title = a.label;
     b.onclick = () => {
       play?.trigger(a.id);
       b.blur(); // so Space (jump) does not press the button again
@@ -6955,7 +6959,6 @@ export function createViewTab(els: Els) {
   }
 
   PLAY_DAMAGE_ACTIONS.slice(2).forEach(addDamageAction);
-  const hotkeyTags: { kbd: HTMLElement; id: HotkeyId }[] = [];
   // (and the keys with no button: the weapons, the voice menus, inspect, taunt, noclip, the view, the class)
   for (const k of PLAY_KEYS) {
     const tag = document.createElement("span");
@@ -6963,7 +6966,7 @@ export function createViewTab(els: Els) {
     const kbd = document.createElement("kbd");
     kbd.textContent = k.key;
     // (a rebindable hotkey shows its binding: see syncHud)
-    if (k.hotkey) hotkeyTags.push({ kbd, id: k.hotkey });
+    if (k.hotkeys) hotkeyTags.push({ kbd, ids: k.hotkeys });
     tag.appendChild(kbd);
     tag.append(k.label);
     actionBar.appendChild(tag);
@@ -7740,11 +7743,18 @@ export function createViewTab(els: Els) {
     hudPose.disabled = !actor || gaming || (!posing && !actor.hasModel);
     hudGame.innerHTML = ICON_GAME;
     hudGame.classList.toggle("on", gaming);
-    hudGame.title = gaming
-      ? "Leave play mode (Esc)"
-      : `Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, ${displayBinding(binding("view.followMode"))} follow camera static / behind / first person, ${displayBinding(binding("view.stopFollow"))} stops following, 1-4, mouse wheel or Q switch weapons, K kill, J explode, L reset damage, 9 damage on/off, G taunts, F inspects, V noclip, F1-F9 change class, E calls for a medic, Z / X / C open the voice menus`;
+    const modeKey = binding("play.mode") ? ` (${displayBinding(binding("play.mode"))})` : "";
+    hudGame.title = gaming ? `Leave play mode${modeKey}` : `Play mode${modeKey}`;
     hudGame.disabled = !actor || posing || !actor.playback.clip;
-    for (const t of hotkeyTags) { const text = displayBinding(binding(t.id)); if (t.kbd.textContent !== text) t.kbd.textContent = text; }
+    for (const t of hotkeyTags) {
+      // (a run of keys next to each other, as 1 2 3 4 or F1 … F9: the first and the last)
+      const names = t.ids.map((id) => displayBinding(binding(id)));
+      const text = names.length > 4 ? `${names[0]}–${names[names.length - 1]}` : names.join(" ");
+      if (t.kbd.textContent !== text) t.kbd.textContent = text;
+    }
+    const exitKbd = playHint.querySelector("kbd");
+    const exitText = displayBinding(binding("play.exit"));
+    if (exitKbd && exitKbd.textContent !== exitText) exitKbd.textContent = exitText;
   }
   hudFly.onclick = () => {
     if (!viewer || play?.active) return;
@@ -7822,6 +7832,15 @@ export function createViewTab(els: Els) {
     if (!hotkeyMatches("view.stopFollow", ev) || ev.repeat || !play?.active || !viewer?.following) return;
     viewer.stopFollowing();
     ev.preventDefault();
+  });
+  // P: play mode on and off (as the play mode button)
+  window.addEventListener("keydown", ev => {
+    const target = ev.target as HTMLElement | null;
+    if (!hotkeyMatches("play.mode", ev) || ev.repeat || target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    if (document.getElementById("view")?.hidden || !viewer) return;
+    if (!play?.active && hudGame.disabled) return;
+    ev.preventDefault();
+    hudGame.click();
   });
   // Z: fly mode (the flight itself takes the key to leave it)
   window.addEventListener("keydown", ev => {

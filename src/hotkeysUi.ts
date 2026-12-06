@@ -86,13 +86,21 @@ export function createHotkeysSection(): HTMLElement {
     };
     const take = (text: string) => {
       done();
-      if (!validFor(def, text)) { note(def.kind === "tool" ? "A tool takes a key alone: Shift and Alt with it are the by-mouse edit and the reset." : "That cannot be used for this."); return; }
+      if (!validFor(def, text)) { note(def.kind === "tool" ? "A tool takes a key alone: Shift and Alt with it are the by-mouse edit and the reset." : def.kind === "play" ? "A play mode key is a key alone." : "That cannot be used for this."); return; }
       void assign(def.id as HotkeyId, text);
     };
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (e.repeat || isModifierCode(e.code)) return; // the modifier keys are held while the key comes
+      if (e.repeat) return;
+      // (a key of Play mode is a key alone, Ctrl or Shift itself too)
+      if (def.kind === "play") {
+        if (e.code === "Escape" && def.id !== "play.exit") { done(); return; }
+        if (e.code === "Backspace" || e.code === "Delete") { done(); void assign(def.id as HotkeyId, ""); return; }
+        take(e.code);
+        return;
+      }
+      if (isModifierCode(e.code)) return; // the modifier keys are held while the key comes
       if (e.code === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey) { done(); return; }
       if ((e.code === "Backspace" || e.code === "Delete") && !e.ctrlKey && !e.altKey && !e.shiftKey && def.id !== "outliner.delete") { done(); void assign(def.id as HotkeyId, ""); return; }
       if (def.kind === "mouse") { note("This one is a mouse button: press one."); return; }
