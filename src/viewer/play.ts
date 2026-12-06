@@ -1,4 +1,4 @@
-import { hotkeyMatches } from "../hotkeys";
+import { hotkeyMatches, isPlayKey, playKeyOf, type HotkeyId } from "../hotkeys";
 import * as THREE from "three";
 import { blastPush, CONTENTS_WATER, DUCK_HULL_MAX, HULL_MAX, HULL_MIN, newWorldPlayer, tickPlayer, TICK, WL_EYES, WL_FEET, WL_WAIST, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
@@ -31,7 +31,7 @@ import {
   stepFeet,
   movementPlaybackRate,
   stepMotion,
-  PLAY_DAMAGE_ACTIONS,PLAY_SLOTS,type PlayDamageAction,
+  PLAY_SLOTS,type PlayDamageAction,
   type Locomotion,
   type PlayAction,
   type Motion,
@@ -382,7 +382,7 @@ export class PlayController {
     on(window, "keydown", (ev) => this.onKey(ev, true));
     on(window, "keyup", (ev) => this.onKey(ev, false));
     on(window, "blur", () => {
-      this.keys.clear();
+      this.keys.clear(); this.held.clear();
       this.altHeld = false;
       this.middleHeld = false;
       this.host.onExit();
@@ -452,7 +452,7 @@ export class PlayController {
     this.shown.length = 0;
     for (const f of this.off.splice(0)) f();
     this.host.onInputCapture?.(false);
-    this.keys.clear();
+    this.keys.clear(); this.held.clear();
     this.altHeld = false;
     this.middleHeld = false;
     this.resetWeaponInput();
@@ -533,27 +533,30 @@ export class PlayController {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       // (G again with the menu open: the weapon's own taunt, as in the game)
-      if (code === "KeyG") { if (down && !ev.repeat) { this.closePicker(false); void this.startTaunt(false, 0, false, true); } return; }
+      if (isPlayKey("play.taunt", code)) { if (down && !ev.repeat) { this.closePicker(false); void this.startTaunt(false, 0, false, true); } return; }
       if (!down) return;
       if (code === "Escape") this.closePicker(false);
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
-    // (the follow camera's keys stay its own, whatever they are bound to)
-    if (down && (hotkeyMatches("view.followMode", ev) || hotkeyMatches("view.stopFollow", ev))) return;
-    const mine = /^(Key[WASDQERGKLJVFZXC]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[0-9]|F[1-9]|Escape)$/.test(code);
+    // (the follow camera's keys and the play mode key stay their own, whatever they are bound to)
+    if (down && (hotkeyMatches("view.followMode", ev) || hotkeyMatches("view.stopFollow", ev) || hotkeyMatches("play.mode", ev))) return;
+    // the keys of Play mode (Settings > Hotkeys); the arrows move too, and the numbers pick from a voice menu open
+    const action = playKeyOf(code);
+    const mine = !!action || /^Arrow(Up|Down|Left|Right)$/.test(code) || (this.voiceMenu !== null && (/^Digit[0-9]$/.test(code) || code === "Escape"));
     // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
     if (!mine || (down && ev.metaKey)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (!down) {
       this.keys.delete(code);
+      if (action) this.held.delete(action);
       return;
     }
     if (ev.repeat) return;
     // the voice command menus, as the game binds them: Z, X and C open them (the same key again closes it), a number picks from the one
     // open (0 or Escape closes it); E calls for a medic (voicemenu 0 0)
-    const menuKey = ["KeyZ", "KeyX", "KeyC"].indexOf(code);
+    const menuKey = action ? ["play.voice1", "play.voice2", "play.voice3"].indexOf(action) : -1;
     if (menuKey >= 0) {
       this.voiceMenu = this.voiceMenu === menuKey ? null : menuKey;
       this.host.voiceMenu?.(this.voiceMenu);
@@ -567,35 +570,34 @@ export class PlayController {
       return;
     }
     this.keys.add(code);
-    if (code === "Space") this.jumpQueued = true;
-    else if (code === "Escape") this.host.onExit();
-    else if (code === "KeyQ") this.cycleWeapon(1);
-    else if (code === "KeyE") this.host.onVoiceCommand?.(0, 0);
-    else if (code === "KeyR") this.trigger("reload");
-    else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
-    else if (code === "KeyF") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
-    // F1 to F9: the class, in the game's order (Scout, Soldier, Pyro, Demoman, Heavy, Engineer, Medic, Sniper, Spy)
-    else if (/^F[1-9]$/.test(code)) this.host.switchClass?.(Number(code.slice(1)) - 1);
-    else if (/^Digit[1-4]$/.test(code)) this.selectSlot(PLAY_SLOTS[Number(code.slice(5)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
-    else if (code === "KeyK" || code === "KeyJ" || code === "KeyL") {
-      const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(3));
-      if (damage) this.damage(damage.id);
-    }
-    else if (code === "KeyG") {
+    if (action) this.held.add(action);
+    if (action === "play.jump") this.jumpQueued = true;
+    else if (action === "play.exit") this.host.onExit();
+    else if (action === "play.nextWeapon") this.cycleWeapon(1);
+    else if (action === "play.medic") this.host.onVoiceCommand?.(0, 0);
+    else if (action === "play.reload") this.trigger("reload");
+    else if (action === "play.noclip") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
+    else if (action === "play.inspect") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
+    // the class, in the game's order (Scout, Soldier, Pyro, Demoman, Heavy, Engineer, Medic, Sniper, Spy)
+    else if (action?.startsWith("play.class")) this.host.switchClass?.(Number(action.slice(10)) - 1);
+    else if (action?.startsWith("play.slot")) this.selectSlot(PLAY_SLOTS[Number(action.slice(9)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
+    else if (action === "play.kill") this.damage("ragdoll");
+    else if (action === "play.explode") this.damage("explode");
+    else if (action === "play.resetDamage") this.damage("resetDamage");
+    else if (action === "play.toggleDamage") this.damage("toggleDamage");
+    else if (action === "play.taunt") {
       // the taunt key, as the game's: a taunt playing stops; else the taunt menu opens (G again in it: the weapon's own taunt; with no menu
       // to open, the weapon's taunt at once)
       if (this.taunting) this.stopTaunt();
       else if (this.host.tauntPicker?.open()) {
         this.picking = true;
-        this.keys.clear();
+        this.keys.clear(); this.held.clear();
         this.resetWeaponInput();
       } else void this.startTaunt(false, 0, false, true);
     }
-    else if (code.startsWith("Digit")) {
-      const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(5));
-      if (damage) this.damage(damage.id);
-    }
   }
+  /** The Play mode actions whose keys are held down. */
+  private readonly held = new Set<HotkeyId>();
 
   damage(action:PlayDamageAction){
     if(!this.running)return;
@@ -1096,7 +1098,9 @@ export class PlayController {
   private frame(dt: number) {
     if(this.host.isDamaged?.())return;
     const k = this.keys;
-    const key = (...codes: string[]) => codes.some((c) => k.has(c));
+    // (an action's key held, or the arrow that does the same)
+    const ARROW: Partial<Record<HotkeyId, string>> = { "play.forward": "ArrowUp", "play.back": "ArrowDown", "play.left": "ArrowLeft", "play.right": "ArrowRight" };
+    const hold = (id: HotkeyId) => this.held.has(id) || (!!ARROW[id] && k.has(ARROW[id]!));
     const m = this.motion;
     this.updateWeaponInput(dt);
     for (const [item, left] of this.mealMeter) this.mealMeter.set(item, Math.max(0, left - dt));
@@ -1111,22 +1115,22 @@ export class PlayController {
     const aiming = this.scoped || this.spin !== "idle" || this.weapon?.chargeTime!==null && this.weapon?.chargeTime!==undefined;
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
-    if (moving) this.moveTaunt(dt, (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0));
+    if (moving) this.moveTaunt(dt, (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0), (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0));
     const o = this.startPose;
     this.floorY ??= o.y;
     const keys = {
-      forward: still ? 0 : (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0),
-      right: still ? 0 : (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0),
-      crouch: !still && key("ControlLeft", "ControlRight"),
+      forward: still ? 0 : (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0),
+      right: still ? 0 : (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0),
+      crouch: !still && hold("play.crouch"),
       // (pressed, as in the game: holding Space does not jump again on landing)
       jump: !still && this.jumpQueued,
       // (IN_JUMP: Space held, as the game reads it each tick)
-      jumpHeld: !still && key("Space"),
+      jumpHeld: !still && hold("play.jump"),
     };
     const wasGround = grounded(m), airJumpsLeft = m.airJumps, airDashes = this.worldPlayer?.p.airJumps ?? 0;
     if (!moving && this.noclip) {
       // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
-      const fwd = (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), side = (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0);
+      const fwd = (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0), side = (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0);
       const p = (m.pitch * Math.PI) / 180, cp = Math.cos(p);
       let wx = Math.sin(m.yaw) * cp * fwd - Math.cos(m.yaw) * side, wy = Math.sin(p) * fwd, wz = Math.cos(m.yaw) * cp * fwd + Math.sin(m.yaw) * side;
       const len = Math.hypot(wx, wy, wz), speed = run * 3;

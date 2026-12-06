@@ -126,3 +126,16 @@ test("layouts: HLMV is the default, Blender and Industry share a mouse, and Blen
   assert.equal(toolOfCode("KeyG"), "move");
   setHotkeyOverrides({});
 });
+
+test("Play mode's keys: each default its own key, either Ctrl crouches, P toggles play mode, a rebound key moves", async () => {
+  const h = await import("../src/hotkeys");
+  h.setHotkeyOverrides({});
+  for (const def of h.HOTKEYS) if (def.kind === "play" || def.id === "play.mode") assert.deepEqual(h.conflictsOf(def.id, def.default), [], def.id);
+  assert.equal(h.playKeyOf("ControlRight"), "play.crouch");
+  assert.equal(h.playKeyOf("KeyW"), "play.forward");
+  assert.equal(h.binding("play.mode"), "KeyP");
+  h.setHotkeyOverrides({ "play.forward": "KeyI" });
+  assert.equal(h.playKeyOf("KeyI"), "play.forward");
+  assert.equal(h.playKeyOf("KeyW"), null);
+  h.setHotkeyOverrides({});
+});

@@ -43,27 +43,27 @@ const MOVING_FRACTION = 0.08;
 /** The things a player can do on top of moving (the game's gestures): attacking, reloading and the voice-command arm gestures. */
 export type PlayAction = "attack" | "reload";
 /** The keys of Play mode the action bar lists without a button of their own. */
-/** `hotkey`: the key is the app's rebindable hotkey (its binding is shown). */
-export const PLAY_KEYS: { label: string; key: string; hotkey?: HotkeyId }[] = [
-  { label: "Weapons", key: "1–4" },
+/** `hotkeys`: the keys are the app's rebindable hotkeys (Settings > Hotkeys: their bindings are shown); `key`: what is shown otherwise. */
+export const PLAY_KEYS: { label: string; key: string; hotkeys?: HotkeyId[] }[] = [
+  { label: "Weapons", key: "1–4", hotkeys: ["play.slot1", "play.slot2", "play.slot3", "play.slot4"] },
   { label: "Airblast / alt", key: "RMB" },
-  { label: "Voice menus", key: "Z X C" },
-  { label: "Inspect", key: "F" },
-  { label: "Taunts (G G: weapon's)", key: "G" },
-  { label: "Noclip", key: "V" },
-  { label: "View", key: "T", hotkey: "view.followMode" },
-  { label: "Class", key: "F1–F9" },
+  { label: "Voice menus", key: "Z X C", hotkeys: ["play.voice1", "play.voice2", "play.voice3"] },
+  { label: "Inspect", key: "F", hotkeys: ["play.inspect"] },
+  { label: "Taunts", key: "G", hotkeys: ["play.taunt"] },
+  { label: "Noclip", key: "V", hotkeys: ["play.noclip"] },
+  { label: "View", key: "T", hotkeys: ["view.followMode"] },
+  { label: "Class", key: "F1–F9", hotkeys: ["play.class1", "play.class2", "play.class3", "play.class4", "play.class5", "play.class6", "play.class7", "play.class8", "play.class9"] },
 ];
 
-export const PLAY_ACTIONS: { id: PlayAction; label: string; key: string }[] = [
+export const PLAY_ACTIONS: { id: PlayAction; label: string; key: string; hotkey?: HotkeyId }[] = [
   { id: "attack", label: "Attack", key: "LMB" },
-  { id: "reload", label: "Reload", key: "R" },
+  { id: "reload", label: "Reload", key: "R", hotkey: "play.reload" },
 ];
 
 export type PlayDamageAction="ragdoll"|"explode"|"resetDamage"|"toggleDamage";
-export const PLAY_DAMAGE_ACTIONS:{id:PlayDamageAction;label:string;key:string}[]=[
-  {id:"ragdoll",label:"Kill",key:"K"},{id:"explode",label:"Explode",key:"J"},
-  {id:"resetDamage",label:"Reset",key:"L"},{id:"toggleDamage",label:"Damage",key:"9"},
+export const PLAY_DAMAGE_ACTIONS:{id:PlayDamageAction;label:string;key:string;hotkey:HotkeyId}[]=[
+  {id:"ragdoll",label:"Kill",key:"K",hotkey:"play.kill"},{id:"explode",label:"Explode",key:"J",hotkey:"play.explode"},
+  {id:"resetDamage",label:"Reset",key:"L",hotkey:"play.resetDamage"},{id:"toggleDamage",label:"Damage",key:"9",hotkey:"play.toggleDamage"},
 ];
 
 export const PLAY_SLOTS = ["primary", "secondary", "melee", "pda", "action"] as const;
