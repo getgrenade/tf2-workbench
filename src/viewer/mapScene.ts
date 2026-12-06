@@ -3,6 +3,9 @@ import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
 import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
+import { RopeLights } from "./ropeLights";
+import { kitModel, type Holiday } from "./holiday";
+export type { Holiday } from "./holiday";
 import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -97,6 +100,8 @@ interface MapJson {
   sprites?: MapSpriteJson[];
   /** Its ropes (move_rope / keyframe_rope: see mapRopes.ts). */
   ropes?: MapRopeJson[];
+  /** Whether its ropes may carry holiday lights (tf_gamerules' ropes_holiday_lights_allowed). */
+  ropeLights?: boolean;
   /** Its particle systems that play from the start (info_particle_system: see particles/mapParticles.ts). */
   particles?: MapParticleJson[];
   beams?: MapBeamJson[];
@@ -140,7 +145,8 @@ function split(buf: ArrayBuffer) {
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
 export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** A prop_physics: it falls and is knocked about in Play mode. */ physics?: boolean; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** A prop_physics: it falls and is knocked about in Play mode. */ physics?: boolean; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null; /** A health or ammo kit with the game's own model (medkit_small, ammopack_large...): its model goes by the holiday; none for a kit the map gives a model of its own. */ kit?: string | null; /** (one of a kit's models, the one drawn when it is the kit's; the map's prop it stands for) */ kitOf?: number }
+
 
 /** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
 const CUBE_SUFFIX = /#c(\d+)$/;
@@ -1167,6 +1173,8 @@ export class MapScene {
     }
     const eye = this.shared.uSrcEye.value as THREE.Vector3;
     this.effects.tick(t, dt, eye, this.skyScale ? this.skyEye.copy(eye).divideScalar(this.skyScale).add(this.skyOrigin) : null);
+    // (the ropes' lights: Pyrovision's fluff before Christmas's bulbs, as CRopeManager::IsHolidayLightMode picks)
+    this.ropeLights?.update(this.kitPyroland ? 1 : this.holiday === "christmas" ? 0 : null, eye, t);
     for (const a of this.animated) {
       const clip = a.playback.clip ?? a.clip;
       const before = a.playback.frame() / Math.max(1, clip.fps);
@@ -1334,8 +1342,19 @@ export class MapScene {
     this.cubemaps = json.cubemaps ?? [];
     this.particles = json.particles ?? [];
     await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
+    this.ropeLightsAllowed = json.ropeLights !== false;
     await this.loadRopes(json.ropes ?? []).catch((err) => console.warn("map ropes", err));
-    await this.loadProps(json.props, progress);
+    // (each kit with the game's own model comes with its other models too, hidden: the holiday shows the one that is its, at once)
+    const props = [...json.props];
+    json.props.forEach((p, n) => {
+      if (!p.kit) return;
+      const models = new Set((["none", "birthday", "halloween"] as Holiday[]).flatMap((h) => [kitModel(p.kit!, h, false), kitModel(p.kit!, h, true)]));
+      models.delete(p.model);
+      for (const model of models) props.push({ ...p, model, kitOf: n, name: null });
+      p.kitOf = n;
+    });
+    await this.loadProps(props, progress);
+    this.applyKits();
     progress("");
   }
 
@@ -1386,16 +1405,30 @@ export class MapScene {
       return p;
     };
     let at = 0;
+    const lit: { points: [number, number, number][]; perNode: number }[] = [];
     for (let i = 0; i < ropes.length; i++) {
       const r = ropes[i], nodes = hung[i];
       const light = nodes.map((_, k) => lightOf(at + k));
       at += nodes.length;
       const material = await picture(r.material);
       if (this.disposed) return;
-      const mesh = ropeMesh(r, ropePoints(nodes, r), light, material, this.shared.uExposure);
+      const points = ropePoints(nodes, r);
+      const mesh = ropeMesh(r, points, light, material, this.shared.uExposure);
       this.world.add(mesh);
+      lit.push({ points, perNode: nodes.length > 1 ? Math.round((points.length - 1) / (nodes.length - 1)) - 1 : 0 });
+    }
+    // (their holiday lights, made now, drawn when the holiday or Pyrovision has them: see tick)
+    if (this.ropeLightsAllowed) {
+      this.ropeLights = new RopeLights(lit, this.skyScale ? this.skyOrigin : null, this.shared.uExposure);
+      this.world.add(this.ropeLights.mesh);
+      const [bulb, fluff] = await Promise.all(["materials/effects/christmas_bulb", "materials/effects/mtp_fluff"].map((m) => this.spritePicture(m).catch(() => null)));
+      if (this.disposed) return;
+      this.ropeLights.setPictures(bulb, fluff);
     }
   }
+  /** The lights on the ropes (none: no ropes, or the map allows none: tf_gamerules' ropes_holiday_lights_allowed 0). */
+  private ropeLights: RopeLights | null = null;
+  private ropeLightsAllowed = true;
 
   /** A sprite's picture (its material's base texture, in sRGB) and size. */
   private async spritePicture(name: string): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {
@@ -1918,7 +1951,8 @@ export class MapScene {
             this.propParts.set(placed[0], [...(this.propParts.get(placed[0]) ?? []), { inst, i: 0, collider: null }]);
             continue;
           }
-          const collider = sky ? null : { geo, matrices: placed.map((n) => MapScene.propMatrix(props[n])), key, surface: { model: path } };
+          // (not the kits: triggers, which shots and players go through, FSOLID_TRIGGER)
+          const collider = sky || placed.every((n) => props[n].kitOf != null) ? null : { geo, matrices: placed.map((n) => MapScene.propMatrix(props[n])), key, surface: { model: path } };
           if (collider) this.colliders.push(collider);
           placed.forEach((n, i) => this.propParts.set(n, [...(this.propParts.get(n) ?? []), { inst, i, collider }]));
         }
@@ -2092,7 +2126,7 @@ export class MapScene {
         break;
       }
       const n = placed[hit.instanceId ?? 0];
-      if (n === undefined || this.hiddenProps.has(n) || out.includes(n)) continue;
+      if (n === undefined || this.hiddenProps.has(n) || this.kitsOff.has(n) || out.includes(n)) continue;
       if (m?.transparent) { if (!seeThrough.includes(n)) seeThrough.push(n); }
       else out.push(n);
     }
@@ -2168,12 +2202,50 @@ export class MapScene {
     this.buildColliders();
   }
 
+  /** The holiday the kits are dressed for, and whether Pyrovision shows them (see kitModel). */
+  private holiday: Holiday = "none";
+  private kitPyroland = false;
+  /** The models of the kits not drawn (not the kit's for the holiday). */
+  private readonly kitsOff = new Set<number>();
+  setHoliday(holiday: Holiday, pyroland: boolean) {
+    if (holiday === this.holiday && pyroland === this.kitPyroland) return;
+    this.holiday = holiday;
+    this.kitPyroland = pyroland;
+    this.applyKits();
+  }
+
+  /** Shows each kit's model for the holiday, hides its others. */
+  private applyKits() {
+    this.props.forEach((p, n) => {
+      if (p.kitOf == null) return;
+      const kit = this.props[p.kitOf];
+      const off = p.model !== kitModel(kit.kit ?? "", this.holiday, this.kitPyroland);
+      if (off === this.kitsOff.has(n)) return;
+      if (off) this.kitsOff.add(n);
+      else this.kitsOff.delete(n);
+      this.placeProp(n);
+    });
+  }
+
+  /** Puts a prop's meshes where it stands, or out of sight when it is hidden or a kit's model not drawn. */
+  private placeProp(n: number) {
+    const hidden = this.hiddenProps.has(n) || this.kitsOff.has(n);
+    const m = hidden ? new THREE.Matrix4().makeScale(0, 0, 0) : MapScene.propMatrix(this.props[n]);
+    for (const part of this.propParts.get(n) ?? []) {
+      if (part.mesh) part.mesh.visible = !hidden;
+      if (!part.inst) continue;
+      part.inst.setMatrixAt(part.i, m);
+      part.inst.instanceMatrix.needsUpdate = true;
+      part.inst.computeBoundingSphere();
+    }
+  }
+
   /** Hides a prop of the map (or shows it again): a movable copy of it takes its place. */
   setPropHidden(n: number, hidden: boolean) {
     if (hidden === this.hiddenProps.has(n) || !this.props[n]) return;
     if (hidden) this.hiddenProps.add(n);
     else this.hiddenProps.delete(n);
-    const m = hidden ? new THREE.Matrix4().makeScale(0, 0, 0) : MapScene.propMatrix(this.props[n]);
+    const m = hidden || this.kitsOff.has(n) ? new THREE.Matrix4().makeScale(0, 0, 0) : MapScene.propMatrix(this.props[n]);
     for (const part of this.propParts.get(n) ?? []) {
       if (part.mesh) part.mesh.visible = !hidden;
       if (!part.inst) continue;
@@ -2551,6 +2623,7 @@ export class MapScene {
     this.effects.dispose();
     this.group.removeFromParent();
     this.skybox.removeFromParent();
+    this.ropeLights?.dispose();
     for (const g of this.geometries) g.dispose();
     for (const t of this.textures) t.dispose();
     for (const m of this.materials.values()) m.dispose();

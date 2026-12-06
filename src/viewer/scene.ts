@@ -156,6 +156,8 @@ export interface SceneFile {
   jiggle: boolean;
   /** Models at the LOD the game draws them at for their distance (see the World panel's LODs). */
   lods?: boolean;
+  /** The World panel's holiday (none when it is "none"). */
+  holiday?: import("./mapScene").Holiday;
   /** Index of the selected character. */
   selected: number;
   /** The groups of the characters hierarchy. */

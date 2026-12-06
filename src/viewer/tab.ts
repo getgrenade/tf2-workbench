@@ -93,7 +93,7 @@ import { createWeatherUi } from "./weatherUi";
 import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
-import { MapScene, type MapSurface } from "./mapScene";
+import { MapScene, type Holiday, type MapSurface } from "./mapScene";
 import { OBJECTIVE_ITEMS, OBJECTIVE_SLOT, flagStyles, objectiveFlag, objectiveMapOf } from "./objectiveItems";
 import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
@@ -269,6 +269,7 @@ interface Els {
   wire: HTMLInputElement;
   jiggle: HTMLInputElement;
   worldLods: HTMLInputElement;
+  worldHoliday: HTMLSelectElement;
   fov: HTMLInputElement;
   info: HTMLElement;
   azimuth: HTMLInputElement;
@@ -5583,7 +5584,13 @@ export function createViewTab(els: Els) {
     const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
     map?.setPyroland(pyro);
     if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
+    applyHoliday();
     syncMapRow();
+  }
+  /** The World panel's holiday, on the map's kits (and ropes): Pyrovision's look comes with the Pyroland setting, on any map. */
+  function applyHoliday() {
+    const s = mapSettings;
+    worldMap?.setHoliday(els.worldHoliday.value as Holiday, !!worldMap && s.pyroland);
   }
   /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
   function viewSpawn(n: number) {
@@ -11492,6 +11499,7 @@ export function createViewTab(els: Els) {
       wireframe: els.wire.checked,
       jiggle: els.jiggle.checked,
       lods: els.worldLods.checked,
+      ...(els.worldHoliday.value !== "none" ? { holiday: els.worldHoliday.value as Holiday } : {}),
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
       // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
@@ -11700,6 +11708,8 @@ export function createViewTab(els: Els) {
     syncWireButton();
     els.jiggle.checked = scene.jiggle;
     if (els.worldLods.checked !== !!scene.lods) { els.worldLods.checked = !!scene.lods; els.worldLods.onchange?.(new Event("change")); }
+    els.worldHoliday.value = scene.holiday ?? "none";
+    applyHoliday();
     v.setJiggle(scene.jiggle);
 
     for (const s of scene.entities) entities.push(buildEntity(s, byId, paints));
@@ -11931,6 +11941,8 @@ export function createViewTab(els: Els) {
     }
     els.jiggle.checked = els.jiggle.defaultChecked;
     if (els.worldLods.checked) { els.worldLods.checked = false; els.worldLods.onchange?.(new Event("change")); }
+    els.worldHoliday.value = "none";
+    applyHoliday();
     els.jiggle.onchange?.(new Event("change"));
     els.wire.checked = false;
     viewer?.setWireframe(false);
@@ -14096,6 +14108,7 @@ export function createViewTab(els: Els) {
     e.lodBusy = true;
     try { await applyClassLod(e); await applyLoadout(e, e.applied); } finally { e.lodBusy = false; }
   };
+  els.worldHoliday.onchange = () => applyHoliday();
   els.worldLods.onchange = () => {
     for (const e of entities) { e.lodSig = ""; e.lodMetric = null; if (!els.worldLods.checked) void relod(e); }
   };

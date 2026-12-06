@@ -232,7 +232,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         .collect();
     let lightmap = blob.len();
     blob.extend_from_slice(&map.lightmap);
-    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "physics": p.physics, "fade": p.fade, "clusters": (!p.leaves.is_empty()).then(|| map.light.clusters_of(&p.leaves)), "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
+    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "physics": p.physics, "kit": p.kit, "fade": p.fade, "clusters": (!p.leaves.is_empty()).then(|| map.light.clusters_of(&p.leaves)), "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
     // what the game draws from where (its PVS): the tree, the leaves' clusters and the rows of the PVS (little-endian f32 / i32 / bytes)
     let vis = map.light.vis().map(|v| {
         let planes = push_f32(&mut blob, &v.planes);
@@ -266,9 +266,13 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team, "disabled": s.disabled, "classes": s.classes, "summary": s.summary })).collect();
     let ents = source_formats::bsp::entities(&bytes).unwrap_or_default();
     let ropes = map_ropes(&ents);
+    // (whether its ropes may carry holiday lights: tf_gamerules' ropes_holiday_lights_allowed, 1 unless the map says)
+    let rope_lights = !ents.iter().any(|e| e.get("classname").is_some_and(|c| c.eq_ignore_ascii_case("tf_gamerules"))
+        && e.iter().any(|(k, v)| k.eq_ignore_ascii_case("ropes_holiday_lights_allowed") && v.trim() == "0"));
     let particles = map_particles(&ents, &|p| map.in_skybox(p));
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
+        "ropeLights": rope_lights,
         "particles": particles,
         "name": name,
         "meshes": meshes,

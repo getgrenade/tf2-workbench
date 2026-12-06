@@ -353,6 +353,9 @@ pub struct MapProp {
     pub leaves: Vec<u16>,
     /// Where it fades out (min, max: Source units from the view; drawn whole nearer than min, not at all past max), when it does.
     pub fade: Option<[f32; 2]>,
+    /// A health or ammo kit drawn with the game's own model (`medkit_small`, `ammopack_large`...: what it is, for the model a holiday or
+    /// Pyrovision gives it); none for one the map gives a model of its own (powerup_model) and for anything else.
+    pub kit: Option<&'static str>,
 }
 
 /// A prop's fade distances as the game reads them (cdll_util.cpp ComputeDistanceFade): none when both are 0 or less; the smaller first;
@@ -1759,7 +1762,12 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             "item_ammopack_small" => Some("models/items/ammopack_small.mdl"),
             _ => None,
         };
-        let kit = kit_model.map(|d| e.get("powerup_model").filter(|m| m.ends_with(".mdl")).cloned().unwrap_or_else(|| d.to_string()));
+        let custom_kit = e.get("powerup_model").filter(|m| m.ends_with(".mdl")).cloned();
+        let kit = kit_model.map(|d| custom_kit.clone().unwrap_or_else(|| d.to_string()));
+        let kit_kind = match (kit_model, &custom_kit) {
+            (Some(d), None) => d.strip_prefix("models/items/").and_then(|m| m.strip_suffix(".mdl")),
+            _ => None,
+        };
         // (the Intelligence: its flag_model, else TF_FLAG_MODEL (CCaptureFlag::GetFlagModel), at home in its team's skin (TeamNum - 2;
         // 2, neutral, for one of no team) playing "spin", as a flag that is not held does)
         let flag = class == "item_teamflag";
@@ -1807,6 +1815,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 physics: class.starts_with("prop_physics") && !e.get("parentname").is_some_and(|p| !p.is_empty()),
                 fade: fade_range(e.get("fademindist").and_then(|v| v.trim().parse().ok()).unwrap_or(-1.0), e.get("fademaxdist").and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)),
                 leaves: Vec::new(),
+                kit: kit_kind,
             });
             if let Some(parent) = e.get("parentname").filter(|p| !p.is_empty()) {
                 prop_parents.push((props.len() - 1, parent.to_ascii_lowercase()));
@@ -2718,7 +2727,7 @@ fn static_props(bsp: &Bsp) -> Vec<MapProp> {
                 lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false, solid: p[30], tint: None, physics: false,
                 leaves: { let (first, n) = (u16_at(p, 26).unwrap_or(0) as usize, u16_at(p, 28).unwrap_or(0) as usize); leaf_list.get(first..first + n).map(<[u16]>::to_vec).unwrap_or_default() },
                 // (m_FadeMinDist, m_FadeMaxDist: after the skin in every version)
-                fade: fade_range(f32_at(p, 36).unwrap_or(0.0), f32_at(p, 40).unwrap_or(0.0)) });
+                fade: fade_range(f32_at(p, 36).unwrap_or(0.0), f32_at(p, 40).unwrap_or(0.0)), kit: None });
         }
     }
     out
