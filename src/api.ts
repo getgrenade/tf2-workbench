@@ -162,6 +162,8 @@ export interface SpreadInfo {
 
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
+  /** The item's flip_viewmodel: its first-person model drawn mirrored (the Huntsman: the bow in the left hand). */
+  flipViewmodel?: boolean;
   hurt?: HurtInfo;
   spread?: SpreadInfo;
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */

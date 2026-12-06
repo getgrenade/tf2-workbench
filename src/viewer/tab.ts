@@ -2595,7 +2595,7 @@ export function createViewTab(els: Els) {
     v.viewmodelOn = vm.on;
     v.viewmodelFov = vm.fov;
     const e = vmEntity();
-    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; return; }
+    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; v.viewmodelFlipped = false; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
     const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null]);
@@ -2622,6 +2622,7 @@ export function createViewTab(els: Els) {
       if (token !== vm.token) return;
       vm.info = info;
       vm.hands = hands;
+      v.viewmodelFlipped = !!profile?.flipViewmodel;
       // the hands' sequences in the Animation panel's state of their own (in tabs by slot); the weapon drawn
       await learnVmSlots(cls).catch(() => undefined);
       await anim.attach(actor, vmAnim, hands);
