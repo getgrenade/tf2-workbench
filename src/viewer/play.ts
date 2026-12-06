@@ -65,6 +65,11 @@ export interface PlayHost {
   team?: () => number;
   /** The element the mouse aims on (the 3D view). */
   surface: HTMLElement;
+  /**
+   * The Engineer's PDAs (see engyPda.ts): a number key pressed (the build and demolish menus take theirs, and 5 takes out the Destruction
+   * PDA), the attack (places a blueprint) and the alt-fire (turns it); true: taken by them, the rest of Play mode does not see it.
+   */
+  pda?: { key(digit: number): boolean; primary(): boolean; secondary(): boolean };
   /** The weapon sets ("primary", "melee" ...) the held weapon idles with, best first. */
   weaponSets: () => string[];
   /** The slots the class has a weapon for, and the one held now. */
@@ -264,6 +269,8 @@ export class PlayController {
   }
   /** Whether the fire button is held. */
   get primaryHeld(): boolean { return this.primaryDown; }
+  /** Where the player looks across (the view's yaw: forward is (sin, 0, cos)). */
+  get lookYaw(): number { return this.motion.yaw; }
   private secondaryDown = false;
   private scoped = false;
   /** When the scope went up, or the last scoped shot was fired (performance.now() ms): the sniper rifle's charge counts from then. */
@@ -539,6 +546,13 @@ export class PlayController {
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
+    // (the Engineer's PDA menus and his Destruction PDA take their number keys first)
+    if (down && !ev.repeat && this.voiceMenu === null && /^Digit\d$/.test(code) && !ev.ctrlKey && !ev.altKey && !ev.metaKey && this.host.pda?.key(Number(code.slice(5)))) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      this.resetWeaponInput();
+      return;
+    }
     // (the follow camera's keys and the play mode key stay their own, whatever they are bound to)
     if (down && (hotkeyMatches("view.followMode", ev) || hotkeyMatches("view.stopFollow", ev) || hotkeyMatches("play.mode", ev))) return;
     // the keys of Play mode (Settings > Hotkeys); the arrows move too, and the numbers pick from a voice menu open
@@ -673,6 +687,9 @@ export class PlayController {
       }
       return;
     }
+    // (a blueprint out: the attack places it, the alt-fire turns it)
+    if ((flags & 1) && this.host.pda?.primary()) return;
+    if ((flags & 4) && this.host.pda?.secondary()) return;
     if (flags & 1) { this.primaryDown = true; if (this.weaponMode() !== "minigun") {
       if (this.host.weaponProfile?.()) this.updateFiring(0); else this.animate("attack");
     } }

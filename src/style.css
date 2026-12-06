@@ -2080,3 +2080,24 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* Remove all takes everything off: tinted red */
 #itemsRemoveAll { background: color-mix(in srgb, var(--ui-red) 22%, transparent); border-color: color-mix(in srgb, var(--ui-red) 60%, transparent); color: var(--ui-red-text); }
 #itemsRemoveAll:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-red) 38%, transparent); border-color: var(--ui-red); }
+
+/* the Engineer's build and demolish menus in Play mode, after the game's (hudmenuengybuild.res: a dark panel, the title in TF2 Build
+   with its icon, four cards of the scheme's ProgressOffWhite with the cost in TanDarker and the number key under each) */
+.engyPda { position: absolute; left: 50%; bottom: 18%; z-index: 30; transform: translateX(-50%); width: 450px; padding: 6px 12px 12px; background: rgba(46, 43, 42, 0.92); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); pointer-events: none; font-family: "TF2 Secondary", var(--ui-font); color: rgb(235, 227, 203); }
+.engyPdaHead { position: relative; display: flex; align-items: center; gap: 6px; height: 38px; border-bottom: 2px solid rgb(255, 222, 208); margin-bottom: 6px; }
+.engyPdaTitleIcon { width: 44px; height: 44px; margin-top: -14px; object-fit: contain; }
+.engyPdaTitle { font-family: "TF2 Build", var(--ui-font-head); font-size: 26px; font-weight: 700; text-transform: uppercase; text-shadow: 1px 1px 0 #000; }
+.engyPdaHint { margin-left: auto; align-self: flex-end; font-size: 10px; color: rgb(200, 187, 161); }
+.engyPdaItems { display: flex; justify-content: center; gap: 0; }
+.engyPdaItem { width: 100px; display: flex; flex-direction: column; align-items: stretch; }
+.engyPdaName { padding-left: 6px; height: 15px; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.engyPdaCard { position: relative; margin: 0 2px 0 4px; height: 105px; background: rgb(251, 235, 202); border-radius: 6px; color: rgb(46, 43, 42); }
+.engyPdaCost { position: absolute; left: 6px; top: 3px; font-size: 12px; font-weight: 700; padding-left: 13px; }
+.engyPdaCost:not(:empty)::before { content: ""; position: absolute; left: 0; top: 3px; width: 10px; height: 10px; border-radius: 2px; background: rgb(46, 43, 42); }
+.engyPdaSub { position: absolute; right: 6px; top: 4px; font-size: 9px; }
+.engyPdaPicture { position: absolute; left: 18px; top: 19px; width: 56px; height: 56px; object-fit: contain; }
+.engyPdaState { position: absolute; left: 0; right: 0; top: 30px; text-align: center; white-space: pre-line; font-size: 12px; font-weight: 700; text-transform: uppercase; color: rgb(189, 59, 59); text-shadow: 0 0 3px rgb(251, 235, 202); }
+.engyPdaKey { position: absolute; left: 37px; bottom: 4px; width: 18px; height: 18px; border-radius: 3px; background: rgb(235, 227, 203); border: 1px solid rgb(117, 107, 94); text-align: center; line-height: 18px; font-weight: 700; font-size: 12px; color: #000; }
+.engyPdaItem[data-state="built"] .engyPdaCard, .engyPdaItem[data-state="afford"] .engyPdaCard, .engyPdaItem[data-state="unavailable"] .engyPdaCard { background: rgb(130, 120, 106); }
+.engyPdaItem[data-state="built"] .engyPdaPicture, .engyPdaItem[data-state="afford"] .engyPdaPicture, .engyPdaItem[data-state="unavailable"] .engyPdaPicture { opacity: 0.35; }
+.engyPdaMetal { position: absolute; right: 12px; bottom: -20px; font-size: 12px; color: rgb(235, 227, 203); text-shadow: 1px 1px 0 #000; }
