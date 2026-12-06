@@ -213,8 +213,18 @@ export class WeaponEffects {
   private fxAttachment(name: string): THREE.Matrix4 | null {
     const vm = this.viewmodel?.();
     if (vm && this.profile) {
-      const att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
-      const bone = att && vm.particleCosmeticBoneFrame(this.profile.itemId,this.modelPath,att.bone);
+      // the weapon's model on the hands (bonemerged), else the hands' model of its own (a weapon's own v_model): its attachment there.
+      // Seen from the eyes the effect is drawn there or not at all, never from the hidden body's weapon (C_BaseCombatWeapon draws the
+      // viewmodel's muzzle flash in first person, the world model's for the others).
+      let att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
+      let bone = att ? vm.particleCosmeticBoneFrame(this.profile.itemId,this.modelPath,att.bone) : null;
+      if (!bone) {
+        const own = vm.particleModel?.path;
+        const info = own ? this.vmModelAttachments(own) : null;
+        att = info?.attachments.find(a=>a.name.toLowerCase()===name);
+        bone = att ? vm.particleBoneFrame(att.bone) : null;
+        if (!bone || !att) return null;
+      }
       if (bone && att) {
         const m=TO_SOURCE.clone().multiply(vm.particleRootFrame()).multiply(bone).multiply(att.local);
         // (the viewmodel is drawn mirrored and squeezed to its field of view: the frame keeps its place, forward and up, unscaled)
@@ -225,6 +235,16 @@ export class WeaponEffects {
     }
     return this.attachment(name);
   }
+  /** The attachments of a model the hands show (read once; null until they are in). */
+  private vmModelAttachments(path: string): ParticleModelInfo | null {
+    let entry = WeaponEffects.vmAttachments.get(path);
+    if (entry === undefined) {
+      WeaponEffects.vmAttachments.set(path, (entry = null));
+      void loadParticleModel(path).then((info) => WeaponEffects.vmAttachments.set(path, info), () => {});
+    }
+    return entry;
+  }
+  private static readonly vmAttachments = new Map<string, ParticleModelInfo | null>();
   private attachment(name: string): THREE.Matrix4 | null {
     if(!this.profile) return null;
     const att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
@@ -238,7 +258,9 @@ export class WeaponEffects {
   }
   shot(direction?:THREE.Vector3,charge=0) {
     if (this.disposed || this.frozen || !this.profile) return;
-    if (!this.profile.continuous) for (const sim of this.muzzleSims) sim.emission(1);
+    // (seen from the eyes with nowhere on the hands to flash from: no flash, rather than one from the hidden body's weapon)
+    const unseen = !!this.viewmodel?.() && !this.fxAttachment("muzzle");
+    if (!this.profile.continuous && !unseen) for (const sim of this.muzzleSims) sim.emission(1);
     const thrown=this.profile.throwable;
     // a weapon without a muzzle (the Crusader's Crossbow) fires from the eye: GetProjectileFireSetup( 23.5 forward, 8 right, 3 down )
     const origin=this.attachment("muzzle") ?? (thrown && direction ? this.throwOrigin(direction) : this.profile.projectile?.kind==="arrow" && direction ? this.eyeOrigin(direction,23.5,8,-3) : this.profile.projectile?.kind==="plate" && direction ? this.eyeOrigin(direction,0,0,-8) : null);

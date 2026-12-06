@@ -2140,6 +2140,9 @@ export class MapScene {
   private readonly colliders: { geo: THREE.BufferGeometry; matrices: THREE.Matrix4[] | null; key: string; surface?: MapSurface }[] = [];
   /** What each solid triangle is (its collider's surface: a face's material, a prop's model): what a hit on it sounds and looks like. */
   private triSurface: (MapSurface | undefined)[] = [];
+  /** The see-through triangles (glass: not water), which only a shot meets (see raycast), and what each is. */
+  private glassTris = new Float32Array(0);
+  private glassSurface: (MapSurface | undefined)[] = [];
   /** The solid triangles, 9 floats each (map units), and per grid cell (CELL units square, in x and y) the triangles over it. */
   private tris = new Float32Array(0);
   /** Each triangle's lowest and highest z (a ray passing above or below it in a cell skips it). */
@@ -2156,10 +2159,14 @@ export class MapScene {
   private buildColliders() {
     const out: number[] = [];
     const surfaces: (MapSurface | undefined)[] = [];
+    const glass: number[] = [];
+    this.glassSurface = [];
     const v = new THREE.Vector3();
     for (const c of this.colliders) {
       const m = this.materials.get(c.key);
-      if (m && (m.transparent || m.userData.renderOrder === 1)) continue;
+      // (see-through glass is no floor or wall to the eye, but it stops a bullet: CONTENTS_WINDOW is in MASK_SHOT; water stops neither)
+      if (m && m.userData.renderOrder === 1) continue;
+      const seeThrough = !!m?.transparent;
       const pos = c.geo.getAttribute("position") as THREE.BufferAttribute;
       const index = c.geo.getIndex();
       if (!index) continue;
@@ -2168,11 +2175,12 @@ export class MapScene {
         for (let i = 0; i < index.count; i++) {
           v.fromBufferAttribute(pos, index.getX(i));
           if (mat) v.applyMatrix4(mat);
-          out.push(v.x, v.y, v.z);
-          if (i % 3 === 0) surfaces.push(c.surface);
+          (seeThrough ? glass : out).push(v.x, v.y, v.z);
+          if (i % 3 === 0) (seeThrough ? this.glassSurface : surfaces).push(c.surface);
         }
       }
     }
+    this.glassTris = new Float32Array(glass);
     this.triSurface = surfaces;
     this.tris = new Float32Array(out);
     const count = this.tris.length / 9;
@@ -2203,7 +2211,7 @@ export class MapScene {
    * The first solid surface along a ray of the view (from `origin`, toward `dir`, up to `max`): where it is met (view units), its normal
    * and how far; null when nothing is met (or the map is hidden).
    */
-  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5, any = false): { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null {
+  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5, any = false, shot = false): { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null {
     if (!this.group.visible || !this.tris.length) return null;
     const o = origin.clone().applyMatrix4(this.inverse);
     const d = dir.clone().transformDirection(this.inverse).normalize();
@@ -2260,6 +2268,26 @@ export class MapScene {
     }
     // the doors, where they are now (a few triangles each: all of them)
     let hitTris = tris, hitDoor = -1;
+    // a shot: the glass too (all of its few triangles)
+    if (shot) {
+      const gt = this.glassTris;
+      for (let k = 0; k < gt.length; k += 9) {
+        const e1x = gt[k + 3] - gt[k], e1y = gt[k + 4] - gt[k + 1], e1z = gt[k + 5] - gt[k + 2];
+        const e2x = gt[k + 6] - gt[k], e2y = gt[k + 7] - gt[k + 1], e2z = gt[k + 8] - gt[k + 2];
+        const px = d.y * e2z - d.z * e2y, py = d.z * e2x - d.x * e2z, pz = d.x * e2y - d.y * e2x;
+        const det = e1x * px + e1y * py + e1z * pz;
+        if (Math.abs(det) < 1e-9) continue;
+        const inv = 1 / det;
+        const sx = o.x - gt[k], sy = o.y - gt[k + 1], sz = o.z - gt[k + 2];
+        const u = (sx * px + sy * py + sz * pz) * inv;
+        if (u < 0 || u > 1) continue;
+        const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+        const w = (d.x * qx + d.y * qy + d.z * qz) * inv;
+        if (w < 0 || u + w > 1) continue;
+        const dist = (e2x * qx + e2y * qy + e2z * qz) * inv;
+        if (dist > 1e-4 && dist < best) { best = dist; bestTri = k / 9; hitTris = gt; }
+      }
+    }
     for (const [doorIndex, door] of this.doors.entries()) {
       const dt = door.tris;
       if (!dt.length) continue;
@@ -2289,7 +2317,7 @@ export class MapScene {
     if (n.dot(d) > 0) n.negate();
     const point = o.addScaledVector(d, best).applyMatrix4(this.group.matrix);
     // (what it is: the map's own triangles know; a door's are of metal, the usual stuff of the game's doors)
-    const surface = hitTris === tris ? this.triSurface[bestTri] : { material: "", model: "", door: true, doorIndex: hitDoor } as MapSurface;
+    const surface = hitTris === tris ? this.triSurface[bestTri] : hitTris === this.glassTris ? this.glassSurface[bestTri] : { material: "", model: "", door: true, doorIndex: hitDoor } as MapSurface;
     return { point, normal: n.transformDirection(this.group.matrix), distance: best, surface };
   }
 

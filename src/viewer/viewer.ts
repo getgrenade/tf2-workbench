@@ -2085,7 +2085,8 @@ void main() {
   private worldHit(start:THREE.Vector3,direction:THREE.Vector3,range:number):{point:THREE.Vector3;normal:THREE.Vector3;distance:number;surface?:MapSurface}|null {
     if(!this.world?.visible || !this.worldRaycast) return null;
     const toSource=SOURCE_TO_VIEWER.clone().invert();
-    const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range);
+    // (a shot: glass stops it too)
+    const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range,true);
     return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance,surface:r.surface} : null;
   }
   /** With no map shown: where a line (Source space) meets the floor the characters stand on, as a hit on the map. */
@@ -4223,7 +4224,7 @@ void main() {
   /** The grid was on when a map came in (it comes back when the map goes). */
   private gridHiddenForWorld = false;
   /** What a ray meets in the map (see MapScene.raycast); null: no map. */
-  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
+  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number, shot?: boolean) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
     this.impactDebris.clear();

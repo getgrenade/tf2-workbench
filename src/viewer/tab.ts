@@ -2765,9 +2765,10 @@ export function createViewTab(els: Els) {
     const play = (name: string | undefined, loop: boolean) => {
       const q = seqOf(name);
       if (!q) return null;
+      // (the new sequence starts from its first frame when its clip is in: the clip playing until then is not sent back to its own
+      // first frame meanwhile, which showed a frame of the idle between two shots)
       anim.select(a, vmAnim, q.index);
       a.playback.loopAll = loop;
-      a.playback.time = 0;
       a.playback.playing = true;
       return q;
     };
@@ -12769,7 +12770,7 @@ export function createViewTab(els: Els) {
     worldSounds = sounds;
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
-    v.worldRaycast = (o, d, max) => map.raycast(o, d, max);
+    v.worldRaycast = (o, d, max, shot) => map.raycast(o, d, max, false, shot);
     // GetColorForSurface: the surface's reflectivity, by the light where it was struck (its ambient cube's side facing out of the surface,
     // gamma-corrected), for the debris a bullet knocks off it
     const impactLight = new Map<string, Promise<MapLightAt | null>>();
