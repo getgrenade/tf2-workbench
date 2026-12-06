@@ -4275,6 +4275,7 @@ void main() {
     // (the bullet holes were in the map that goes)
     this.impactDebris.clear();
     this.precipitation?.resetGround();
+    this.precipitation?.clearSplashes();
     this.holeOrder=[];
     for (const layer of this.bulletHoles.values()) layer.dispose();
     this.bulletHoles.clear();
