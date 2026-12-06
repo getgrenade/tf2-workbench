@@ -121,6 +121,11 @@ export class PropWorld {
    * floor.
    */
   ground: ((point: THREE.Vector3) => number | null) | null = null;
+  /**
+   * With a map: where a segment first meets its walls (null: it does not). A body moving is kept out of them: it stops at the wall it would go
+   * through and bounces off it, rather than going on through (a bottle shot against the shutter behind it went into it and was gone).
+   */
+  sweep: ((from: THREE.Vector3, to: THREE.Vector3) => { point: THREE.Vector3; normal: THREE.Vector3 } | null) | null = null;
   private remainder = 0;
   private readonly cornersA: THREE.Vector3[] = [];
   private readonly cornersB: THREE.Vector3[] = [];
@@ -161,13 +166,31 @@ export class PropWorld {
       b.v.y -= GRAVITY * h;
       b.v.multiplyScalar(1 - 0.05 * h);
       b.w.multiplyScalar(1 - 0.35 * h);
+      const before = this.sweep ? b.p.clone() : null;
       b.p.addScaledVector(b.v, h);
+      if (before && this.sweep) {
+        // (its thinnest half as the room it needs from a wall: the segment reaches that far past its middle)
+        const room = Math.min(b.half.x, b.half.y, b.half.z);
+        const way = b.p.clone().sub(before);
+        const len = way.length();
+        if (len > 1e-6) {
+          way.divideScalar(len);
+          const hit = this.sweep(before, b.p.clone().addScaledVector(way, room));
+          if (hit && hit.normal.dot(way) < 0) {
+            b.p.copy(hit.point).addScaledVector(way, -room);
+            const into = b.v.dot(hit.normal);
+            if (into < 0) b.v.addScaledVector(hit.normal, -(1 + RESTITUTION) * into).multiplyScalar(1 - FRICTION * 0.5);
+            b.w.multiplyScalar(0.7);
+          }
+        }
+      }
       const angle = b.w.length() * h;
       if (angle > 1e-9) b.q.premultiply(Q.setFromAxisAngle(A.copy(b.w).normalize(), angle)).normalize();
       b.moved = true;
     }
     // (what each stands over: the map's floor under its middle, else the flat one)
-    for (const b of this.bodies) if (!b.fixed && !b.sleeping) b.floor = this.ground ? this.ground(b.p) ?? -1e9 : this.floor;
+    // (looked for from a little above its middle: one sunk into a shelf a moment still finds the shelf's top, not the floor below)
+    for (const b of this.bodies) if (!b.fixed && !b.sleeping) b.floor = this.ground ? this.ground(new THREE.Vector3(b.p.x, b.p.y + b.reach * 0.5, b.p.z)) ?? -1e9 : this.floor;
     // a few rounds, so that a box resting on its corners settles
     for (let pass = 0; pass < 4; pass++) {
       for (const b of this.bodies) if (!b.fixed && !b.sleeping) this.floorContacts(b, pass === 0);

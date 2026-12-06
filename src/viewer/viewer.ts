@@ -1903,6 +1903,11 @@ void main() {
     const others = this.world?.visible ? this.mapPhysicsProps?.() ?? [] : [];
     const ground = this.world?.visible && this.worldRaycast ? (p: THREE.Vector3) => this.worldRaycast!(p, new THREE.Vector3(0, -1, 0), 4096)?.point.y ?? null : null;
     const sim = await PropSim.start(this.actorList, Number.isFinite(floor) ? floor : 0, others, ground);
+    if (this.world?.visible && this.worldRaycast) sim.world.sweep = (from, to) => {
+      const way = to.clone().sub(from), len = way.length();
+      const hit = len > 1e-6 ? this.worldRaycast!(from, way.divideScalar(len), len) : null;
+      return hit ? { point: hit.point, normal: hit.normal } : null;
+    };
     if (token !== this.propSimToken) return;
     this.propSim = sim.size ? sim : null;
   }
