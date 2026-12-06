@@ -12840,6 +12840,7 @@ export function createViewTab(els: Els) {
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
     v.worldRaycast = (o, d, max, shot) => map.raycast(o, d, max, false, shot);
+    v.mapPhysicsProps = () => map.physicsBodies();
     // GetColorForSurface: the surface's reflectivity, by the light where it was struck (its ambient cube's side facing out of the surface,
     // gamma-corrected), for the debris a bullet knocks off it
     const impactLight = new Map<string, Promise<MapLightAt | null>>();
@@ -13017,7 +13018,7 @@ export function createViewTab(els: Els) {
     eyeUnderwater(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
-    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; viewer.surfaceColor = null; }
+    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; viewer.surfaceColor = null; viewer.mapPhysicsProps = null; }
     if (propsKind === "map") propsKind = "character";
     syncMapRow();
     if (skyBeforeMap) {
