@@ -170,6 +170,8 @@ export class Precipitation {
   set(state: WeatherState) {
     const kindChanged = state.kind !== this.state.kind || state.density !== this.state.density;
     this.state = { ...state };
+    // (no rain, or other weather: its splashes go with it)
+    if (state.kind !== "rain") this.clearSplashes();
     if (state.kind === "none") { this.drops = null; this.mesh.visible = false; return; }
     if (kindChanged) this.drops = null;
     if (this.loading !== state.kind) {
@@ -247,6 +249,12 @@ export class Precipitation {
     this.start.addUpdateRange(0, d.count * 3); this.delta.addUpdateRange(0, d.count * 3); this.width.addUpdateRange(0, d.count);
     this.mesh.visible = !!this.mesh.material.uniforms.map.value;
     this.drawSplashes(dt);
+  }
+
+  /** Takes away the splashes there are. */
+  clearSplashes() {
+    this.splashes = [];
+    this.splashMesh.visible = false;
   }
 
   private drawSplashes(dt: number) {
