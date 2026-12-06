@@ -49,6 +49,8 @@ export class PropBody {
   rest = 0;
   /** The height of what it stands over (see PropWorld.ground), found again each step. */
   floor = 0;
+  /** Whether it lies on a face on the floor this step (three corners or more on it, not tipping over an edge). */
+  grounded = false;
   /** Whether the body moved since the last time `consumeMoved` was asked. */
   moved = false;
   /** The radius of a sphere that holds the box. */
@@ -200,7 +202,11 @@ export class PropWorld {
     }
     for (const b of this.bodies) {
       if (b.fixed || b.sleeping) continue;
-      if (b.v.length() < SLEEP_SPEED && b.w.length() < SLEEP_SPIN) {
+      // (lying on something it rolls and rocks less and less, as VPhysics' rolling friction and contact damping have it; settled enough on
+      // the ground it rests: a light, thin body such as a bottle otherwise kept rocking on its corners)
+      if (b.grounded) { b.w.multiplyScalar(Math.max(0, 1 - 4 * h)); b.v.x *= Math.max(0, 1 - 1.5 * h); b.v.z *= Math.max(0, 1 - 1.5 * h); }
+      const settled = b.grounded ? b.v.length() < SLEEP_SPEED * 3 && b.w.length() < SLEEP_SPIN * 4 : b.v.length() < SLEEP_SPEED && b.w.length() < SLEEP_SPIN;
+      if (settled) {
         b.rest += h;
         if (b.rest > SLEEP_TIME) { b.sleeping = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); }
       } else b.rest = 0;
@@ -210,15 +216,16 @@ export class PropWorld {
   /** The corners below the floor: pushed out, and their velocity into it taken away (with friction along it). */
   private floorContacts(b: PropBody, correct: boolean) {
     const corners = b.corners(this.cornersA);
-    let deepest = 0, touching = 0;
+    let deepest = 0, touching = 0, near = 0;
     const floor = b.floor;
-    for (const c of corners) if (floor - c.y > 0) touching++;
+    for (const c of corners) { if (floor - c.y > 0) touching++; if (floor - c.y > -0.25) near++; }
+    if (correct) b.grounded = near >= 3;
     // the corners that touch share the work (taken one after the other each would throw the box off to its side)
     for (const c of corners) {
       const depth = floor - c.y;
       if (depth <= 0) continue;
       deepest = Math.max(deepest, depth);
-      this.resolve(b, null, c, UP, depth, 1 / Math.max(touching, 1) * 1.6);
+      this.resolve(b, null, c, UP, depth, 1 / Math.max(touching, 1));
     }
     if (correct && deepest > 0.02) b.p.y += (deepest - 0.02) * 0.8;
   }
