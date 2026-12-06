@@ -1,6 +1,6 @@
 import { hotkeyMatches } from "../hotkeys";
 import * as THREE from "three";
-import { blastPush, CONTENTS_WATER, newWorldPlayer, tickPlayer, TICK, WL_EYES, WL_FEET, WL_WAIST, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
+import { blastPush, CONTENTS_WATER, DUCK_HULL_MAX, HULL_MAX, HULL_MIN, newWorldPlayer, tickPlayer, TICK, WL_EYES, WL_FEET, WL_WAIST, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
 import type { Actor } from "./actor";
 import type { AnimState } from "./animUi";
@@ -1286,6 +1286,13 @@ export class PlayController {
       p.vel = bridge.dirToMap({ x: m.vx, y: m.vy, z: m.vz });
       p.onGround = grounded(m);
       p.ducked = m.crouching;
+      // (stood on the ground: put back on it from a step above. Where it was left can be a hair under a displacement's or a prop's
+      // surface, which have no inside to be stuck in, and it would fall through: the game's player never starts below the floor.)
+      if (p.onGround) {
+        const maxs: Vec3 = p.ducked ? DUCK_HULL_MAX : HULL_MAX;
+        const tr = bridge.collision.trace([p.pos[0], p.pos[1], p.pos[2] + 18], [p.pos[0], p.pos[1], p.pos[2] - 18], HULL_MIN, maxs);
+        if (!tr.startSolid && tr.fraction < 1) p.pos = [...tr.end];
+      }
       w = this.worldPlayer = { key: bridge.key, p, prev: [...p.pos], acc: 0, wrote: [0, 0, 0] };
     }
     const p = w.p;
