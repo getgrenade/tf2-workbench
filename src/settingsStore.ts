@@ -11,7 +11,6 @@ export const DEFAULTS: Settings = {
   orbitInertia: false,
   restoreViewportOnCameraExit: false,
   playHitReactions:true,
-  playFixedSpread:false,
   playWeaponReports:false,
   playRespawnWaves:true,
   scrollStrength: 1,

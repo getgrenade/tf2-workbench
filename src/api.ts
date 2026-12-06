@@ -26,8 +26,6 @@ export interface Settings {
   /** Leaving a camera's view puts the viewport back where it was before entering it. */
   restoreViewportOnCameraExit: boolean;
   playHitReactions:boolean;
-  /** Play mode: buckshot pellets in the fixed pattern of Valve's matches (tf_use_fixed_weaponspreads), not at random. */
-  playFixedSpread:boolean;
   /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
   playWeaponReports:boolean;
   /** A player killed in Play mode waits for its team's respawn wave too, as in the game (off: the death and freeze cam alone). */
