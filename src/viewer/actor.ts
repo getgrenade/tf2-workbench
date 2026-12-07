@@ -1080,6 +1080,18 @@ export class Actor {
     this.heldBodyState = state;
     if (this.cosmeticList.some((c) => c.weapon)) this.setCosmetics(this.cosmeticList);
   }
+  /**
+   * The held weapon's other body groups by name (the Grenade Launcher's `reload`: the grenade pushed into its drum), as the animation events
+   * set them (AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN); unlisted ones show their first model.
+   */
+  private heldBodygroups: Record<string, number> = {};
+  setHeldBodygroup(name: string, value: number) {
+    const key = name.toLowerCase();
+    if ((this.heldBodygroups[key] ?? 0) === value) return;
+    this.heldBodygroups[key] = value;
+    this.applyHeldHidden();
+    this.changed = true;
+  }
   setHeldHidden(hidden: boolean) {
     if (this.heldHidden === hidden) return;
     this.heldHidden = hidden;
@@ -1108,7 +1120,8 @@ export class Actor {
     for (const child of this.cosmeticGroup.children) {
       const slot = child.userData.cosmeticSlot as number | undefined;
       const spec = slot ? this.cosmeticList[slot - 1] : undefined;
-      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden;
+      const group = child.userData.heldGroup as { part: string; model: number } | undefined;
+      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden && (!group || (this.heldBodygroups[group.part] ?? 0) === group.model);
       else if (spec?.tauntProp) child.visible = !this.tauntPropHidden;
     }
   }
@@ -1178,7 +1191,9 @@ export class Actor {
       }
       this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build, attach });
       for (const [partIndex, bp] of data.bodyParts.entries()) {
-        const sub = (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0];
+        // (the held weapon's other body groups: each model of them built, the one its group is set to shown: see setHeldBodygroup)
+        const subs = list[index].weapon && partIndex > 0 ? bp.models.map((sub, model) => ({ sub, model })) : [{ sub: (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0], model: -1 }];
+        for (const { sub, model } of subs) {
         if (!sub) continue;
         for (const [meshIndex, m] of sub.meshes.entries()) {
           if (m.indices.length === 0) continue;
@@ -1197,15 +1212,17 @@ export class Actor {
           // (what hiding by hand keys the item's triangles by: the same item keeps them when it is rebuilt)
           mesh.userData.meshData = m;
           mesh.userData.maskKey = `${list[index].itemId ?? `#${index}`}/${partIndex}/${meshIndex}`;
+          if (model >= 0) mesh.userData.heldGroup = { part: bp.name.toLowerCase(), model };
           this.refreshHand(mesh);
           this.cosmeticGroup.add(mesh);
+        }
         }
       }
     }
     this.updateFlexes();
     this.posedTime = NaN;
     this.updateCosmetics();
-    if (this.heldHidden || this.tauntPropHidden || this.tauntWeaponHidden) this.applyHeldHidden();
+    this.applyHeldHidden();
     if (anyCondition(this.conditions)) this.applyConditions();
     this.applySheen();
     this.changed = true;

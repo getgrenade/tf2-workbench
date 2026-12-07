@@ -1770,6 +1770,7 @@ void main() {
           actor,
           cp: () => { const x = vmWeapon(); return (x ? x.v.particleCosmeticRootFrame(x.w.itemId, x.w.path) : actor.particleCosmeticRootFrame(held.itemId, held.path)) ?? new THREE.Matrix4(); },
           boxes: () => (vmWeapon() && vmBoxes ? vmBoxes() : boxes()),
+          viewmodel: () => !!vm(),
         }) });
       }
     }

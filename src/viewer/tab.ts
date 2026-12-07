@@ -2752,7 +2752,7 @@ export function createViewTab(els: Els) {
    * The sounds a viewmodel sequence's animation events play as it does (C_BaseAnimating::FireEvent on the viewmodel: AE_CL_PLAYSOUND, a
    * sound script entry; AE_WPN_PLAYWPNSOUND, one of the weapon's script sounds): the reload's clicks and clatter heard in first person.
    */
-  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token): Promise<number> {
+  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token, hands: Actor | null = null): Promise<number> {
     if (!path || seq < 0) return 0;
     const key = `${path}|${seq}`;
     let lookup = eventCache.get(key);
@@ -2764,6 +2764,13 @@ export function createViewTab(els: Els) {
     for (const ev of own.events) {
       const name = ev.options.trim();
       if (!name) continue;
+      // (AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN: CEconEntity passes it on to the weapon's model on the hands, which sets that body group:
+      // the grenade the Demoman pushes into the drum)
+      if (ev.name === "AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN" && hands) {
+        const [group, value] = name.split(/\s+/);
+        vmSoundTimers.push(window.setTimeout(() => { if (live()) hands.setHeldBodygroup(group, Number(value) || 0); }, Math.max(0, ev.time) * 1000));
+        continue;
+      }
       const fire = ev.name === "AE_CL_PLAYSOUND" ? () => void playSoundEntry(name)
         : ev.name === "AE_WPN_PLAYWPNSOUND" && kinds[name.toUpperCase()] ? () => void weaponSounds?.play(kinds[name.toUpperCase()])
         : null;
@@ -2817,15 +2824,17 @@ export function createViewTab(els: Els) {
     };
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
+    // (CTFWeaponBase::AbortReload: anything but the reload's own sequences puts its reload body group away, the grenade not yet in)
+    if (action !== "reload" && action !== "reloadStart" && action !== "reloadEnd") a.setHeldBodygroup("reload", 0);
     // the minigun's spin (CTFMinigun): spinning and firing loop until the next is played; the wind-up holds its last frame until then
     if (action === "spinLoop" || action === "fireLoop") {
       const name = action === "fireLoop" ? seqs.fire : seqs.fire2;
-      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token);
+      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token, undefined, a);
       return;
     }
     if (action === "spinUp") {
       const q = play(seqs.spinUp, false);
-      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token); }
+      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a); }
       return;
     }
     // (inspectHold: brought up to look at, and held there, its inspect idle looping, until something else is played)
@@ -2834,7 +2843,7 @@ export function createViewTab(els: Els) {
     // (after a throw the ball is gone: the bat's own idle)
     if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
-    void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
+    void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a).then((n) => reloadFallback(action, n));
     // (a shell-by-shell reload, a scattergun's: each shell's reload holds its last frame until the next shell's or the reload's end comes,
     // as the weapon sends ACT_VM_RELOAD per shell and ACT_RELOAD_FINISH at the end; going back to the idle between two shells flickered)
     if (action === "reload" && seqs.reloadStart && seqs.reloadEnd) return;
@@ -7872,7 +7881,10 @@ export function createViewTab(els: Els) {
           const cls=e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
           if(!/^tf_weapon_(pistol|handgun_scout|flaregun|particle_cannon|raygun|drg_pomson|flaregun_revenge)/.test(cls)) return;
         }
-        if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
+        // (a crit's shot or swing sounds its BURST instead: CTFWeaponBaseGun::PlayWeaponShootSound, CTFWeaponBaseMelee::PlaySwingSound; a
+        // crit boost makes every attack one)
+        const crit=e.actor.conditions.crit && (kind==="single_shot" || kind==="melee_miss") && !!weaponSounds?.has("burst");
+        if(on===undefined) void weaponSounds?.play(crit ? "burst" : kind); else void weaponSounds?.loop(kind,on);
       },
       onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined,{minigunSpin:play?.minigunSpin()}); speakWeaponFire(); },
       voiceMenu: (menu) => { void showVoiceMenu(menu); },
@@ -7910,7 +7922,7 @@ export function createViewTab(els: Els) {
           if(profile.weaponClass==="tf_weapon_flamethrower") {
             // the flamethrower: its burst as the flame starts, the flame's loop while it burns (the pilot light quiet meanwhile, as the
             // game's weapon channel has one at a time), its wind down as it stops and the pilot light again
-            if(firing) weaponSounds?.startFlame(); else weaponSounds?.stopFlame();
+            if(firing) weaponSounds?.startFlame(e.actor.conditions.crit); else weaponSounds?.stopFlame();
           } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
         }
       },
@@ -7923,6 +7935,8 @@ export function createViewTab(els: Els) {
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
       onFrame: (x, z, yaw) => {
+        // (CTFPlayerShared::UpdateCritBoostEffect: crit boosted with a weapon out, and not cloaked, the player hears the hum)
+        syncCritHum(e.actor.conditions.crit && !!e.held && !e.actor.conditions.cloak);
         // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
         els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
@@ -8051,6 +8065,12 @@ export function createViewTab(els: Els) {
   let engyStop: (() => void) | null = null;
   /** Takes away the Grappling Hook's hook, cable and sounds of the Play mode that runs. */
   let grappleStop: (() => void) | null = null;
+  /** The crit boost's hum the player hears (UpdateCritBoostEffect's Weapon_General.CritPower, to the local player only). */
+  let critHum: Promise<{ stop(): void } | null> | null = null;
+  function syncCritHum(on: boolean) {
+    if (on && !critHum) critHum = startSoundEntry("Weapon_General.CritPower", 1, "cue");
+    else if (!on && critHum) { const h = critHum; critHum = null; void h.then((x) => x?.stop()); }
+  }
   function stopPlay(keepView = false) {
     // (how long leaving takes, step by step, and the first frames after: told in the status line when it is slow, to find the pause)
     const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
@@ -8084,6 +8104,7 @@ export function createViewTab(els: Els) {
     // (after the controller let go of its hook: its sounds, model and cable go)
     grappleStop?.();
     grappleStop = null;
+    syncCritHum(false);
     lap("play controls");
     // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
     if (e) { e.actor.clipMix = null; stopTauntItemSounds(e, true); }
