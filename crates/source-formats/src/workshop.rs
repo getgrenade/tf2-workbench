@@ -150,7 +150,7 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
     let mut hash = DefaultHasher::new();
     fs::read(&zip.path).map_err(|e| e.to_string())?.hash(&mut hash);
     class.hash(&mut hash);
-    "workbench-taunt-compiler-v1".hash(&mut hash);
+    "workbench-taunt-compiler-v2".hash(&mut hash);
     let key = format!("{:016x}", hash.finish());
     // Source's compiler predates Windows verbatim paths returned by canonicalize.
     let cache_text = cache.to_string_lossy();
@@ -185,7 +185,19 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
             let qc = dmx.with_extension("qc");
             // Importer DMXs already contain game-relative material names. Empty cdmaterials
             // preserves them without prepending the directory a second time.
-            fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n$body \"default\" {}\n$cdmaterials \"\"\n$sequence \"ref\" {}\n", prop_path.trim_start_matches("models/"), quoted(&dmx)?, quoted(&dmx)?)).map_err(|e| e.to_string())?;
+            // a team-coloured prop (the importer's skin_type 1): its BLU materials, `<material>_blue`, as a second skin family, as the
+            // importer's QC has them (itemcompile.rs), so the BLU team's prop is drawn in them
+            let source_bytes = fs::read(&dmx).map_err(|e| e.to_string())?.to_ascii_lowercase();
+            let names = String::from_utf8_lossy(&source_bytes).into_owned();
+            let blues: Vec<String> = zip.paths()
+                .filter_map(|p| p.strip_prefix("materials/")?.strip_suffix("_blue.vmt").map(str::to_string))
+                .filter(|base| zip.contains(&format!("materials/{base}.vmt")) && (names.contains(base.as_str()) || names.contains(&base.replace('/', "\\"))))
+                .collect();
+            let skins = if blues.is_empty() { String::new() } else {
+                let family = |blue: bool| blues.iter().map(|b| format!("\"{b}{}\"", if blue { "_blue" } else { "" })).collect::<Vec<_>>().join(" ");
+                format!("$texturegroup skinfamilies\n{{\n    {{ {} }}\n    {{ {} }}\n}}\n", family(false), family(true))
+            };
+            fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n$body \"default\" {}\n$cdmaterials \"\"\n{skins}$sequence \"ref\" {}\n", prop_path.trim_start_matches("models/"), quoted(&dmx)?, quoted(&dmx)?)).map_err(|e| e.to_string())?;
             compile(&exe, &game, &qc)?;
         }
         if !game.join(&animation).is_file() { return Err("Compiler did not produce the taunt animation".into()); }
