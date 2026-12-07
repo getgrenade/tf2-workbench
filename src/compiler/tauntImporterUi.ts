@@ -6,6 +6,7 @@
  * sounds), on the map loaded or one picked here.
  */
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
+import { loadSegments, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntSegments } from "../viewer/tauntSegments";
 
 /** What the importer made of a taunt, for one of its classes. */
 export interface TauntClassCheck {
@@ -29,8 +30,9 @@ export interface ImportedTaunt {
   id: number;
   name: string;
   displayName: string;
-  /** The zip it came from (its file name), when known. */
+  /** Its zip's file name (no `.zip`) in tf/workshop/import_source, and when it was written (seconds since 1970). */
   zip: string | null;
+  added: number;
   classes: TauntClassCheck[];
   /** Press and hold (a long taunt: it loops until stopped, its outro then) and the least time it lasts. */
   long: boolean;
@@ -44,10 +46,14 @@ export interface ImportedTaunt {
 export interface TauntImporterHost {
   /** Asks for taunt zips (the open dialog); null when none are chosen. */
   pickZips(): Promise<string[] | null>;
-  /** Mounts zips and says which taunts they brought (with what is wrong with each). */
+  /** Copies zips into tf/workshop/import_source (with the cosmetics) and says which taunts they brought (with what is wrong with each). */
   importZips(paths: string[]): Promise<{ taunts: ImportedTaunt[]; message: string }>;
-  /** The workshop taunts mounted now (the importer's own folder's and the ones brought in). */
+  /** The workshop taunts in tf/workshop/import_source: the ones brought in here and the ones the game's importer compiled there. */
   list(): Promise<ImportedTaunt[]>;
+  /** Deletes a taunt's zip from tf/workshop/import_source (after asking); whether it was. */
+  remove(zip: string, name: string): Promise<boolean>;
+  /** Shows a taunt's zip in the file explorer. */
+  reveal?(zip: string): void;
   classIcon(cls: string): string;
   classLabel(cls: string): string;
   maps(): Promise<string[]>;
@@ -56,6 +62,13 @@ export interface TauntImporterHost {
   preview(id: number, cls: string): Promise<void>;
   /** As preview, then into Play mode (on `map` when one is given) and the taunt started, as G and a pick would. */
   play(id: number, cls: string, map: string | null): Promise<void>;
+  /** The selected character to a class (the taunt picked is for it). */
+  showClass(cls: string): void;
+  /** The selected character's team (0 RED, 1 BLU), and a switch of it: the taunt's prop shows the team's skin. */
+  team(): number | null;
+  setTeam(team: number): Promise<void>;
+  /** The frames of the taunt's animation and their rate, once it has been compiled for the class (Preview or Play compiles it). */
+  frames?(id: number, cls: string): Promise<{ frames: number; fps: number } | null>;
 }
 
 type Child = Node | string | null | false | undefined;
@@ -67,6 +80,8 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
 }
 
 const seconds = (s: number) => `${s.toFixed(2)} s`;
+/** A name to search: lowercase, accents and punctuation aside. */
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 export function createTauntImporterUi(host: TauntImporterHost) {
   const element = h("div", { className: "cmpTaunt" });
@@ -79,57 +94,109 @@ export function createTauntImporterUi(host: TauntImporterHost) {
   let statusError = false;
   let busy = false;
   let active = false;
+  let search = "";
+  /** Whether Your Taunts is unfolded (remembered), and the list's order (remembered: A–Z, newest first, by class). */
+  let listOpen = (() => { try { return localStorage.getItem("tf2workbench.tauntListOpen") !== "0"; } catch { return true; } })();
+  type Order = "alpha" | "newest" | "class";
+  let order: Order = (() => { try { const v = localStorage.getItem("tf2workbench.tauntListOrder"); return v === "newest" || v === "class" ? v : "alpha"; } catch { return "alpha" as Order; } })();
 
   const say = (text: string, error = false) => { status = text; statusError = error; render(); };
 
   async function reload() {
     taunts = await host.list();
     if (selectedId !== null && !taunts.some((t) => t.id === selectedId)) selectedId = null;
-    selectedId ??= taunts[0]?.id ?? null;
     const t = taunts.find((x) => x.id === selectedId);
     if (t && !t.classes.some((c) => c.cls === selectedClass)) selectedClass = t.classes[0]?.cls ?? null;
     if (!maps.length) maps = await host.maps().catch(() => []);
     render();
   }
 
-  async function bring(paths: string[]) {
-    if (busy || !paths.length) return;
+  /** Runs one thing at a time, the panel showing it is busy. */
+  async function run(what: () => Promise<void>) {
+    if (busy) return;
     busy = true;
-    say(`Mounting ${paths.length === 1 ? paths[0].replace(/\\/g, "/").split("/").pop() : `${paths.length} zips`}…`);
-    try {
-      const r = await host.importZips(paths);
-      busy = false;
-      await reload();
-      if (r.taunts[0]) { selectedId = r.taunts[0].id; selectedClass = r.taunts[0].classes[0]?.cls ?? null; }
-      say(r.message, !r.taunts.length);
-    } catch (err) {
-      busy = false;
-      say(`Could not mount the zip: ${String(err)}`, true);
-    }
+    render();
+    try { await what(); } catch (err) { busy = false; say(String(err), true); return; }
+    busy = false;
+    render();
   }
 
-  async function run(what: "preview" | "play") {
-    const t = taunts.find((x) => x.id === selectedId);
-    if (!t || !selectedClass || busy) return;
-    busy = true;
-    say(what === "play" ? `Compiling and starting “${t.displayName}” in Play mode…` : `Compiling “${t.displayName}” for the ${host.classLabel(selectedClass)}…`);
-    try {
-      if (what === "play") await host.play(t.id, selectedClass, map);
-      else await host.preview(t.id, selectedClass);
-      busy = false;
-      say(what === "play" ? "Playing. G stops the taunt (its outro plays), the attack and the other buttons it remaps play its other scenes; Esc leaves Play mode." : "On the character, playing in the Animation panel.");
-    } catch (err) {
-      busy = false;
-      say(String(err), true);
-    }
+  const bring = (paths: string[]) => run(async () => {
+    if (!paths.length) return;
+    say(`Copying ${paths.length === 1 ? paths[0].replace(/\\/g, "/").split("/").pop() : `${paths.length} zips`} into tf/workshop/import_source…`);
+    const r = await host.importZips(paths);
+    await reload();
+    if (r.taunts[0]) { selectedId = r.taunts[0].id; selectedClass = r.taunts[0].classes[0]?.cls ?? null; listOpen = true; }
+    say(r.message, !r.taunts.length);
+  });
+
+  const tryIt = (t: ImportedTaunt, what: "preview" | "play") => run(async () => {
+    selectedId = t.id;
+    if (!t.classes.some((c) => c.cls === selectedClass)) selectedClass = t.classes.find((c) => c.found)?.cls ?? t.classes[0]?.cls ?? null;
+    const cls = selectedClass;
+    if (!cls) throw new Error("It is for no class.");
+    say(what === "play" ? `Compiling and starting “${t.displayName}” in Play mode…` : `Compiling “${t.displayName}” for the ${host.classLabel(cls)}…`);
+    if (what === "play") await host.play(t.id, cls, map);
+    else await host.preview(t.id, cls);
+    say(what === "play" ? "Playing. G stops the taunt (its outro plays), the attack and the other buttons it remaps play its other scenes; Esc leaves Play mode." : "On the character, playing in the Animation panel.");
+  });
+
+  function sorted(): ImportedTaunt[] {
+    const q = fold(search);
+    const shown = taunts.filter((t) => !q || fold(`${t.displayName} ${t.zip ?? ""}`).includes(q));
+    const byName = (a: ImportedTaunt, b: ImportedTaunt) => a.displayName.localeCompare(b.displayName);
+    if (order === "newest") return shown.sort((a, b) => b.added - a.added || byName(a, b));
+    if (order === "class") return shown.sort((a, b) => host.classLabel(a.classes[0]?.cls ?? "").localeCompare(host.classLabel(b.classes[0]?.cls ?? "")) || byName(a, b));
+    return shown.sort(byName);
   }
 
-  function classCard(c: TauntClassCheck) {
-    const on = c.cls === selectedClass;
-    const b = h("button", { type: "button", className: `tiClass${on ? " on" : ""}${c.found ? "" : " bad"}`, title: c.found ? `The ${host.classLabel(c.cls)}'s scene: ${c.scene}` : `The ${host.classLabel(c.cls)}'s scene is missing from the zip (${c.scene ?? "none named"})` },
-      h("img", { src: host.classIcon(c.cls), alt: "", draggable: false }), h("span", { textContent: host.classLabel(c.cls) }));
-    b.onclick = () => { selectedClass = c.cls; render(); };
-    return b;
+  /** Your Taunts: a box of their own that folds away, as Your War Paints is, its rows outlined as the workshop's items are. */
+  function listView(): HTMLElement {
+    const rows = sorted().map((t) => {
+      const sub = [t.classes.map((c) => host.classLabel(c.cls)).join(", "), t.zip ? `${t.zip}.zip` : null, t.problems.length ? `⚠ ${t.problems.length} to look at` : null].filter(Boolean).join(" · ");
+      const canPlay = t.classes.some((c) => c.found);
+      const preview = h("button", { textContent: "Preview", title: "On a character of its class, in the Animation panel", disabled: busy || !canPlay });
+      preview.onclick = () => void tryIt(t, "preview");
+      const play = h("button", { textContent: "Play", title: "Into Play mode with it, and taunt: as in the game", disabled: busy || !canPlay });
+      play.onclick = () => void tryIt(t, "play");
+      const more: Child[] = [];
+      if (t.zip && host.reveal) { const b = h("button", { textContent: "Show zip", title: "Its zip in tf/workshop/import_source" }); b.onclick = () => host.reveal!(t.zip!); more.push(b); }
+      if (t.zip) {
+        const remove = h("button", { textContent: "Delete", title: "Deletes its zip from tf/workshop/import_source", disabled: busy });
+        remove.onclick = () => void run(async () => { if (await host.remove(t.zip!, t.displayName)) { if (selectedId === t.id) selectedId = null; await reload(); say(`Deleted ${t.displayName}.`); } });
+        more.push(remove);
+      }
+      const text = h("div", { className: "wpRowText", title: "Show what it plays" }, h("span", { className: "wpRowName", textContent: t.displayName }), h("span", { className: "dim", textContent: sub }));
+      text.onclick = () => {
+        if (selectedId === t.id) { selectedId = null; render(); return; }
+        selectedId = t.id;
+        if (!t.classes.some((c) => c.cls === selectedClass)) selectedClass = t.classes.find((c) => c.found)?.cls ?? t.classes[0]?.cls ?? null;
+        // (the character takes the taunt's class, as picking it does)
+        if (selectedClass) host.showClass(selectedClass);
+        render();
+      };
+      const row = h("div", { className: "wpRow tiRow" + (selectedId === t.id ? " on" : "") + (t.problems.length ? " warn" : "") }, text, preview, play, ...more);
+      return row;
+    });
+    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "A taunt zip the game's workshop importer built: copied into tf/workshop/import_source, beside your cosmetics", disabled: busy });
+    importBtn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); void host.pickZips().then((p) => { if (p) void bring(p); }); };
+    const box = h("details", { className: "wpBox", open: listOpen });
+    box.ontoggle = () => { listOpen = box.open; try { localStorage.setItem("tf2workbench.tauntListOpen", listOpen ? "1" : "0"); } catch { /* not kept */ } };
+    // (zips from the explorer dropped on the box come in: the window's drop handler gives it their paths, see fileDrop.ts)
+    box.dataset.fileDrop = "";
+    box.addEventListener(FILE_DROP_EVENT, (ev) => void bring((ev as CustomEvent<FileDropDetail>).detail.paths.filter((p) => p.toLowerCase().endsWith(".zip"))));
+    const find = h("input", { className: "text", type: "search", value: search, placeholder: "Search taunts", spellcheck: false });
+    find.oninput = () => { search = find.value; const at = find.selectionStart; render(); const again = element.querySelector<HTMLInputElement>(".tiFind input"); again?.focus(); if (again && at !== null) again.setSelectionRange(at, at); };
+    const sort = h("select", { className: "sortBy", title: "Sort by" });
+    for (const [v, label] of [["alpha", "A–Z"], ["newest", "Date added"], ["class", "Class"]] as const) sort.add(new Option(label, v, false, v === order));
+    sort.onchange = () => { order = sort.value as Order; try { localStorage.setItem("tf2workbench.tauntListOrder", order); } catch { /* not kept */ } render(); };
+    box.append(
+      h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Your Taunts" }), h("span", { className: "wpBoxCount", textContent: String(taunts.length) }), h("span", { className: "wpButtons" }, importBtn)),
+      h("div", { className: "wpBoxBody" },
+        h("div", { className: "dim hint", textContent: "Taunt zips from the game's importer, kept in tf/workshop/import_source with your cosmetics (the ones the importer compiled there are here too). Import one, or drop it here; then Preview it, or Play it as in the game." }),
+        taunts.length ? h("div", { className: "cmpRow tiFind" }, h("label", { textContent: "Find" }), h("div", { className: "wpBaseFind" }, find, sort)) : null,
+        rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: taunts.length ? "None match." : "None yet: import one." })));
+    return box;
   }
 
   function details(t: ImportedTaunt, c: TauntClassCheck | undefined) {
@@ -149,45 +216,88 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     return h("dl", { className: "tiFacts" }, ...rows.flatMap(([k, v]) => [h("dt", { textContent: k }), h("dd", { textContent: v, title: v })]));
   }
 
+  /** The taunt picked in the list: its classes, what each plays, what looks wrong, and where to play it. */
+  function detailView(t: ImportedTaunt): HTMLElement {
+    const c = t.classes.find((x) => x.cls === selectedClass);
+    const chips = t.classes.map((x) => {
+      const b = h("button", { type: "button", className: `tiClass${x.cls === selectedClass ? " on" : ""}${x.found ? "" : " bad"}`, title: x.found ? `The ${host.classLabel(x.cls)}'s scene: ${x.scene}` : `The ${host.classLabel(x.cls)}'s scene is missing from the zip (${x.scene ?? "none named"})` },
+        h("img", { src: host.classIcon(x.cls), alt: "", draggable: false }), h("span", { textContent: host.classLabel(x.cls) }));
+      b.onclick = () => { selectedClass = x.cls; host.showClass(x.cls); render(); };
+      return b;
+    });
+    const mapSel = h("select", { title: "The map to play it on (the one loaded stays when none is picked)" });
+    mapSel.append(h("option", { value: "", textContent: host.currentMap() ? `This map (${host.currentMap()})` : "No map (the studio)" }));
+    for (const m of maps) mapSel.append(h("option", { value: m, textContent: m, selected: m === map }));
+    mapSel.onchange = () => { map = mapSel.value || null; };
+    // the team: the character's, which its prop shows (its BLU skin), as the War Paint side switches it
+    const team = host.team();
+    const teamBtn = (value: number, text: string) => {
+      const b = h("button", { textContent: text, className: "wpTeam" + (team === value ? " on" : "") + (value ? " blu" : " red"), title: `Put the character on ${text}`, disabled: team === null });
+      b.onclick = () => { if (team !== value) void host.setTeam(value).then(() => render()); };
+      return b;
+    };
+    return h("div", { className: "cmpSection tiDetail" },
+      h("div", { className: "cmpHead", textContent: t.displayName }),
+      h("div", { className: "tiClasses" }, ...chips),
+      h("div", { className: "cmpRow" }, h("label", { textContent: "Team" }), h("div", { className: "wpTeams", role: "group" }, teamBtn(0, "RED"), teamBtn(1, "BLU"))),
+      t.problems.length ? h("ul", { className: "tiProblems" }, ...t.problems.map((p) => h("li", { textContent: p }))) : null,
+      details(t, c),
+      c ? segmentsView(t, c.cls) : null,
+      h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel));
+  }
+
+  /** Frames of the animation known for a taunt and class (once compiled), by key. */
+  const frameInfo = new Map<string, { frames: number; fps: number } | null>();
+  /**
+   * Its parts as frame ranges of its one animation (an intro, a loop, two flairs, an outro: see tauntSegments.ts), kept for the taunt and
+   * class: Play then plays them as the game plays a taunt made of those scenes. Empty boxes: the part is not used.
+   */
+  function segmentsView(t: ImportedTaunt, cls: string): HTMLElement {
+    const key = `${t.id}|${cls}`;
+    if (!frameInfo.has(key) && host.frames) {
+      frameInfo.set(key, null);
+      void host.frames(t.id, cls).then((f) => { frameInfo.set(key, f); if (f && active) render(); }).catch(() => {});
+    }
+    const info = frameInfo.get(key) ?? null;
+    const seg: TauntSegments = loadSegments(t.name, cls) ?? {};
+    const problems: string[] = [];
+    const rows = SEGMENT_NAMES.map((n) => {
+      const r = seg[n];
+      const box = (i: 0 | 1) => {
+        const input = h("input", { className: "text tiFrame", type: "number", min: "0", step: "1", value: r ? String(r[i]) : "", placeholder: i ? "last" : "first" });
+        input.onchange = () => {
+          const now = loadSegments(t.name, cls) ?? {};
+          const cur = now[n] ?? [NaN, NaN];
+          const v = input.value.trim() === "" ? NaN : Math.max(0, Math.round(Number(input.value)));
+          const next: [number, number] = i ? [cur[0], v] : [v, cur[1]];
+          if (Number.isNaN(next[0]) && Number.isNaN(next[1])) delete now[n];
+          else now[n] = [Number.isNaN(next[0]) ? (Number.isNaN(next[1]) ? 0 : next[1]) : next[0], Number.isNaN(next[1]) ? next[0] : next[1]];
+          saveSegments(t.name, cls, now);
+          render();
+        };
+        return input;
+      };
+      if (r && r[1] < r[0]) problems.push(`${SEGMENT_LABELS[n]} ends before it starts.`);
+      if (r && info && r[1] >= info.frames) problems.push(`${SEGMENT_LABELS[n]} runs past the last frame (${info.frames - 1}).`);
+      return h("div", { className: "tiSeg" }, h("label", { textContent: SEGMENT_LABELS[n] }), box(0), h("span", { className: "dim", textContent: "–" }), box(1));
+    });
+    if ((seg.flair1 || seg.flair2) && !seg.loop) problems.push("The flairs play from the loop: give it one.");
+    if (seg.outro && !seg.loop) problems.push("Without a loop the taunt plays once and ends: the outro plays when it is stopped before that.");
+    const clear = h("button", { textContent: "Clear", title: "Play it as its scene has it", disabled: !Object.keys(seg).length });
+    clear.onclick = () => { saveSegments(t.name, cls, null); render(); };
+    const about = info ? `${info.frames} frames (0–${info.frames - 1}) at ${info.fps} fps.` : "Its frames are known once it is compiled (Preview).";
+    return h("div", { className: "cmpSection tiSegs" },
+      h("div", { className: "cmpHead", textContent: `Parts (${host.classLabel(cls)})` }),
+      h("div", { className: "dim hint", textContent: `Frames of its animation, first and last. In Play: the intro runs into the loop until G stops it, then the outro; the attack plays Flair 1, the alt-fire Flair 2, each back to the loop. ${about}` }),
+      ...rows,
+      problems.length ? h("ul", { className: "tiProblems" }, ...problems.map((p) => h("li", { textContent: p }))) : null,
+      h("div", { className: "row2 wpButtons" }, clear));
+  }
+
   function render() {
-    const open = h("button", { type: "button", className: "primary", textContent: "Open taunt zip…", disabled: busy, title: "A taunt zip the game's workshop importer built (tf/workshop/import_source): mounted for this session, nothing is copied into the game" });
-    open.onclick = () => void host.pickZips().then((p) => { if (p) void bring(p); });
-    const drop = h("div", { className: "tiDrop", textContent: "…or drop one here" });
-    // (files from the explorer: the window's drop handler gives this element their paths, see fileDrop.ts)
-    drop.dataset.fileDrop = "";
-    drop.addEventListener(FILE_DROP_EVENT, (ev) => void bring((ev as CustomEvent<FileDropDetail>).detail.paths.filter((p) => p.toLowerCase().endsWith(".zip"))));
-    const intro = h("p", { className: "hint", textContent: "Try a taunt you built in the game's importer as it plays in the game: its loop, outro, buttons, movement, sounds and prop, in Play mode on a map." });
-
-    const list = h("div", { className: "tiList" });
-    if (!taunts.length) list.append(h("p", { className: "hint", textContent: "No taunt zips yet." }));
-    for (const t of taunts) {
-      const row = h("button", { type: "button", className: `tiTaunt${t.id === selectedId ? " on" : ""}${t.problems.length ? " warn" : ""}`, title: t.zip ?? t.name },
-        h("span", { className: "tiName", textContent: t.displayName }),
-        h("span", { className: "tiSub", textContent: t.classes.map((c) => host.classLabel(c.cls)).join(", ") }));
-      row.onclick = () => { selectedId = t.id; selectedClass = t.classes[0]?.cls ?? null; render(); };
-      list.append(row);
-    }
-
     const t = taunts.find((x) => x.id === selectedId);
-    const c = t?.classes.find((x) => x.cls === selectedClass);
-    const body: Child[] = [];
-    if (t) {
-      body.push(h("h4", { textContent: t.displayName }));
-      body.push(h("div", { className: "tiClasses" }, ...t.classes.map((x) => classCard(x))));
-      if (t.problems.length) body.push(h("ul", { className: "tiProblems" }, ...t.problems.map((p) => h("li", { textContent: p }))));
-      body.push(details(t, c));
-      const mapSel = h("select", { title: "The map to play it on (the one loaded stays when none is picked)" });
-      mapSel.append(h("option", { value: "", textContent: host.currentMap() ? `This map (${host.currentMap()})` : "No map (the studio)" }));
-      for (const m of maps) mapSel.append(h("option", { value: m, textContent: m, selected: m === map }));
-      mapSel.onchange = () => { map = mapSel.value || null; };
-      const preview = h("button", { type: "button", textContent: "Preview", disabled: busy || !c?.found, title: "On a character of this class, in the Animation panel" });
-      preview.onclick = () => void run("preview");
-      const play = h("button", { type: "button", className: "primary", textContent: "Play in game", disabled: busy || !c?.found, title: "Into Play mode with it, and taunt: as in the game" });
-      play.onclick = () => void run("play");
-      body.push(h("div", { className: "tiRun" }, h("label", { className: "tiMap" }, "Map ", mapSel), preview, play));
-    }
-    const note = status ? h("p", { className: `tiStatus${statusError ? " error" : ""}`, textContent: status, role: "status" }) : null;
-    element.replaceChildren(...[h("div", { className: "tiHead" }, open, drop), intro, note, list, ...body].filter((x): x is HTMLElement => !!x && typeof x !== "string"));
+    const note = status ? h("div", { className: `cmpStatus${statusError ? " err" : ""}`, textContent: status, role: "status" }) : null;
+    element.replaceChildren(...[listView(), note, t ? detailView(t) : null].filter((x): x is HTMLElement => !!x));
   }
 
   return {

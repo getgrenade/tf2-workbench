@@ -205,6 +205,34 @@ pub fn refresh_workshop(state: State<'_, AppState>) -> Result<(), String> {
     state.refresh_workshop()
 }
 
+/// Copies an item zip (a taunt the game's importer built) into the importer's own folder, `tf/workshop/import_source`, beside the cosmetics:
+/// it stays, as the importer's own zips do (the next workshop refresh mounts it). Returns where it went and whether one of that name was
+/// replaced; a zip already there is left as it is.
+#[tauri::command]
+pub fn install_workshop_zip(state: State<'_, AppState>, path: String) -> Result<serde_json::Value, String> {
+    let src = PathBuf::from(&path);
+    if src.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some("zip") { return Err("an item zip is a .zip".into()); }
+    let name = src.file_name().ok_or("no file name")?.to_owned();
+    let dir = state.vpk()?.game_root().ok_or("TF2's game folder is unavailable")?.join("workshop").join("import_source");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(&name);
+    let same = std::fs::canonicalize(&src).ok().zip(std::fs::canonicalize(&dest).ok()).is_some_and(|(a, b)| a == b);
+    let replaced = !same && dest.exists();
+    if !same { std::fs::copy(&src, &dest).map_err(|e| format!("{}: {e}", dest.display()))?; }
+    Ok(serde_json::json!({ "path": dest.to_string_lossy(), "replaced": replaced, "already": same }))
+}
+
+/// Deletes a workshop item's zip (by its file name, no `.zip`) from the importer's folder, `tf/workshop/import_source`, and nothing outside
+/// it; the next workshop refresh forgets its item.
+#[tauri::command]
+pub fn delete_workshop_zip(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") { return Err("not a zip's name".into()); }
+    let dir = state.vpk()?.game_root().ok_or("TF2's game folder is unavailable")?.join("workshop").join("import_source");
+    let path = dir.join(format!("{name}.zip"));
+    if !path.is_file() { return Err(format!("{} is not in the importer's folder", path.display())); }
+    std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Takes dropped item zips to mount in place (read-only, this session only): the next workshop refresh mounts them, and their cosmetics
 /// show under Workshop without copying into the game folder.
 #[tauri::command]

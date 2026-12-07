@@ -511,14 +511,16 @@ pub fn parse_text_vcd(text: &str) -> Result<Scene> {
                                     "}" => break,
                                     "event" => channel.events.push(text_event(&mut t)?),
                                     "active" => channel.active = t.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(1) != 0,
-                                    other => return fail(format!("text VCD: expecting event, got {other}")),
+                                    // (the game's tokenizer only warns, CSceneTokenProcessor::Error, and reads on: a channel left open
+                                    // before the next one, as the importer's own VCDs can have it, takes that one's events)
+                                    _ => {}
                                 }
                             }
                             actor.channels.push(channel);
                         }
                         "faceposermodel" => { t.next(); }
                         "active" => actor.active = t.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(1) != 0,
-                        other => return fail(format!("text VCD: expecting channel, got {other}")),
+                        _ => {} // (warned of and read past, as above)
                     }
                 }
                 scene.actors.push(actor);
@@ -527,7 +529,8 @@ pub fn parse_text_vcd(text: &str) -> Result<Scene> {
             "ignorephonemes" => scene.ignore_phonemes = t.next().is_some_and(|v| v.eq_ignore_ascii_case("on")),
             "scene_ramp" => scene.ramp = text_curve(&mut t)?,
             "scalesettings" => t.skip_block()?,
-            other => return fail(format!("text VCD: unexpected token {other}")),
+            // (ParseFromBuffer stops at what it does not know: what came before stands)
+            _ => break,
         }
     }
     Ok(scene)
@@ -605,6 +608,16 @@ snap off
         assert_eq!(track.samples[0].curve, curve_type("curve_easein_to_curve_easeout"));
         assert_eq!(track.samples[1].curve, (6 << 8) | 6);
         assert!((track.samples[1].time - 0.6).abs() < 1e-6);
+    }
+
+    /// The importer's VCDs can leave a channel open before the next one (Bolshevik Bender's face channel runs into its sounds one): the game
+    /// only warns and reads on, the next channel's events going to the open one.
+    #[test]
+    fn a_text_scene_with_a_channel_left_open_reads_as_the_game_reads_it() {
+        let text = "actor \"heavy\"\n{\n  channel \"heavy\"\n  {\n    event sequence bolshevik_bender\n    {\n      time 0.000000 5.433333\n      param bolshevik_bender\n    }\n  }\n  channel \"Face\"\n  {\n    event expression \"DS\"\n    {\n      time 0 5.4\n      param \"player\\heavy\\emotion\\emotion\"\n      param2 \"DS\"\n    }\n    channel \"sounds\"\n    {\n      event speak \"x\"\n      {\n        time 0.55 5.43\n        param \"x\"        fixedlength\n        cctpe \"cc_master\"\n      }\n    }\n  }\n}\nfps 60\n";
+        let s = parse_text_vcd(text).unwrap();
+        assert_eq!(s.all_events().find(|e| e.kind == SEQUENCE).unwrap().params, "bolshevik_bender");
+        assert_eq!(s.all_events().find(|e| e.kind == SPEAK).unwrap().start, 0.55);
     }
 
     #[test]

@@ -8,7 +8,7 @@ import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBoun
 import { isRobotOnlyItem } from "./robotItems";
 import { partsOf } from "./promoMask";
 import { boardPsd, picturePsd } from "./promoPsd";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ImportedTaunt, TauntClassCheck, TauntImporterHost } from "../compiler/tauntImporterUi";
 import { createCompilerUi, type PreviewApplication } from "../compiler/compilerUi";
@@ -26,7 +26,7 @@ import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { pyrolandMaps } from "../api";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
@@ -46,6 +46,7 @@ import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { SniperScope } from "./sniperScope";
+import { loadSegments, segmentPlan } from "./tauntSegments";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
@@ -515,7 +516,7 @@ interface Entity {
   /** The sequence of the taunt Play mode is playing (its sounds, particles and face follow it, not the Animation panel's). */
   playTauntSeq?: string | null;
   /** Which part of the taunt that is, its scene, and whether the taunt is the held one's (not a weapon's own). */
-  playTauntPart?: { kind: "main" | "remap" | "outro"; scene?: string; own: boolean } | null;
+  playTauntPart?: { kind: "main" | "remap" | "outro"; scene?: string; own: boolean; offset?: number } | null;
   /** The sounds the held taunt's item plays in Play mode (its success sound and sound loop: see playTauntItemSounds). */
   playTauntSounds?: { name: string; looping: boolean; channel: string; timer: number; handle: { stop(): void } | null; stopped: boolean }[];
   /** What the character played before a taunt was picked (it comes back when the taunt is put away). */
@@ -2220,7 +2221,7 @@ export function createViewTab(els: Els) {
    * character of a class, in the Animation panel or in Play mode.
    */
   function tauntImporterHost(): TauntImporterHost {
-    const inspect = async (item: ItemInfo, zip: string | null): Promise<ImportedTaunt> => {
+    const inspect = async (item: ItemInfo): Promise<ImportedTaunt> => {
       const problems: string[] = [];
       const classes: TauntClassCheck[] = [];
       for (const cls of item.classes.length ? item.classes : Object.keys(item.tauntScenePaths ?? {})) {
@@ -2237,6 +2238,10 @@ export function createViewTab(els: Els) {
         else if (!scene) problems.push(`The ${label}'s scene ${path} is not in the zip.`);
         else if (!seq) problems.push(`The ${label}'s scene plays no sequence.`);
         if (scene && item.tauntLong && !loopEvent) problems.push(`The ${label}'s taunt is press and hold but its scene does not loop: it plays once.`);
+        // (its sounds by the scene's speak events: what neither the game's sound scripts nor the zip's have is silent in the game too)
+        const known = sounds.length ? await soundsNamed(sounds) : {};
+        const unknown = sounds.filter((n) => !known[n.toLowerCase()]?.waves.length);
+        if (unknown.length) problems.push(`The ${label}'s scene says ${unknown.length} sound${unknown.length === 1 ? "" : "s"} no sound script has (silent in the game too): ${unknown.slice(0, 4).join(", ")}${unknown.length > 4 ? "…" : ""}.`);
         classes.push({
           cls, scene: path, found: !!scene && !!seq, sequence: seq?.params ?? null,
           loop: at > to && to >= 0 ? { to, at } : null, length, outro: item.tauntOutroPaths?.[cls] ?? null,
@@ -2245,7 +2250,7 @@ export function createViewTab(els: Els) {
         });
       }
       return {
-        id: item.id, name: item.name, displayName: item.displayName, zip, classes, long: !!item.tauntLong, minTime: item.tauntMinTime ?? 2,
+        id: item.id, name: item.name, displayName: item.displayName, zip: item.zip ?? null, added: item.added ?? 0, classes, long: !!item.tauntLong, minTime: item.tauntMinTime ?? 2,
         move: item.tauntMove ? { speed: item.tauntMove.speed, turn: item.tauntMove.turn, forward: item.tauntMove.forward } : null, problems,
       };
     };
@@ -2275,30 +2280,56 @@ export function createViewTab(els: Els) {
         return (Array.isArray(picked) ? picked : [picked]).map(String);
       },
       importZips: async (paths) => {
-        const before = new Set((await workshopTaunts()).map((t) => t.id));
         const beforeItems = new Set((await loadItemDb()).items.filter((i) => i.workshop).map((i) => i.id));
-        await mountItemZips(paths);
+        // (into tf/workshop/import_source, beside the cosmetics: they stay, as the importer's own zips do)
+        const copied = await Promise.all(paths.map((p) => installWorkshopZip(p)));
         await refreshWorkshopItems(true, true);
         // (a zip brought in again, rebuilt: its scenes and animation are read and compiled anew)
         for (const k of [...sceneCache.keys()]) if (k.includes("workshop")) sceneCache.delete(k);
         importedTaunts.clear();
         const db = await loadItemDb();
-        const stems = paths.map((p) => p.replace(/\\/g, "/").split("/").pop()!.replace(/\.zip$/i, "").toLowerCase());
-        const taunts = db.taunts.filter((t) => t.workshop && (!before.has(t.id) || stems.includes(t.name.toLowerCase())));
+        const stems = copied.map((c) => c.path.replace(/\\/g, "/").split("/").pop()!.replace(/\.zip$/i, "").toLowerCase());
+        const taunts = db.taunts.filter((t) => t.workshop && !!t.zip && stems.includes(t.zip.toLowerCase()));
         const cosmetics = db.items.filter((i) => i.workshop && !beforeItems.has(i.id));
-        const found = await Promise.all(taunts.map((t) => inspect(t, null)));
+        const found = await Promise.all(taunts.map((t) => inspect(t)));
+        const replaced = copied.some((c) => c.replaced) ? " (replacing the zip of its name there)" : "";
         const message = found.length
-          ? `Mounted ${found.map((t) => `“${t.displayName}”`).join(", ")}${found.some((t) => t.problems.length) ? " (see what looks wrong below)" : ""}.`
+          ? `${found.map((t) => `“${t.displayName}”`).join(", ")} ${copied.every((c) => c.already) ? "is already in" : "copied into"} tf/workshop/import_source${replaced}${found.some((t) => t.problems.length) ? ". See what to look at below." : "."}`
           : cosmetics.length ? `That zip is a cosmetic (“${cosmetics[0].displayName}”), not a taunt: it is under the Workshop filter of the Cosmetics panel.`
           : "No taunt came in: is it a zip the game's importer built for a taunt (its manifest.txt names one)?";
         return { taunts: found, message };
       },
-      list: async () => Promise.all((await workshopTaunts()).map((t) => inspect(t, null))),
+      list: async () => Promise.all((await workshopTaunts()).map((t) => inspect(t))),
+      remove: async (zip, name) => {
+        if (!(await confirm(`Delete “${name}”? Its zip, ${zip}.zip, is deleted from tf/workshop/import_source.`, { title: "Delete taunt", kind: "warning", okLabel: "Delete" }))) return false;
+        if (play?.active) stopPlay(true);
+        await deleteWorkshopZip(zip);
+        importedTaunts.clear();
+        await refreshWorkshopItems(true, true);
+        return true;
+      },
+      reveal: (zip) => void importSourceDir().then((dir) => revealFile(`${dir}\\${zip}.zip`)).catch(() => {}),
       classIcon: (cls) => { const mdl = CLASSES.find((c) => c[2] === cls)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
       classLabel: (cls) => CLASSES.find((c) => c[2] === cls)?.[0] ?? cls,
       maps: () => listMaps().catch(() => []),
       currentMap: () => worldMap?.name ?? null,
       preview: async (id, cls) => { await equip(id, cls); },
+      showClass: (cls) => {
+        const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
+        if (!mdl || play?.active || (selected && gameClassOf(selected.cls) === cls)) return;
+        void pick(mdl);
+      },
+      team: () => (selected ? selected.team : null),
+      setTeam: async (team) => { if (selected) await setTeam(selected, team); },
+      frames: async (id, cls) => {
+        // (known once compiled: its animation's sequence, as Preview and Play compile it)
+        const pending = importedTaunts.get(`${id}/${cls}`);
+        if (!pending) return null;
+        const ready = await pending.catch(() => null);
+        if (!ready) return null;
+        const seq = parseAnimInfo(await listSequences(ready.animation)).sequences.find((q) => q.name === ready.sequence);
+        return seq ? { frames: seq.frames, fps: seq.fps } : null;
+      },
       play: async (id, cls, map) => {
         if (map && worldMap?.name !== map) await loadWorldMap(map);
         await equip(id, cls);
@@ -7819,7 +7850,9 @@ export function createViewTab(els: Els) {
         Promise.all((taunt.tauntRemaps ?? []).map(async (r) => ({ button: r.button, pressed: await tauntPart(r.pressed[cls]), released: await tauntPart(r.released[cls]) }))),
       ]);
       // (a tf_taunt_prop plays its own scene, with its own loop: the Engineer's chair loops a stretch of its own)
-      return { main, outro, remaps: remaps.filter((r) => r.pressed), move: taunt.tauntMove ?? null, long: !!taunt.tauntLong, minTime: taunt.tauntMinTime ?? 2, ...(propScene ? { propLoop: sceneLoop(propScene) } : {}) };
+      const plan: TauntPlan = { main, outro, remaps: remaps.filter((r) => r.pressed), move: taunt.tauntMove ?? null, long: !!taunt.tauntLong, minTime: taunt.tauntMinTime ?? 2, ...(propScene ? { propLoop: sceneLoop(propScene) } : {}) };
+      // (its maker's frame ranges over its one animation, set in the compiler's Taunt side: its intro, loop, flairs and outro)
+      return segmentPlan(plan, main, loadSegments(taunt.name, cls)) ?? plan;
     };
     play = new PlayController({
       actor: e.actor,
@@ -7892,7 +7925,7 @@ export function createViewTab(els: Els) {
       },
       onTauntPart: (sequence, part) => {
         e.playTauntSeq = sequence;
-        e.playTauntPart = sequence && part ? { kind: part.kind, scene: part.scene, own: !part.weapon } : null;
+        e.playTauntPart = sequence && part ? { kind: part.kind, scene: part.scene, own: !part.weapon, offset: part.offset ?? 0 } : null;
         if (part?.begins) playTauntItemSounds(e, part.weapon ? null : taunt);
         // (over: its sound loop stops; with no outro to take its channel over, everything it started does, rather than loop on unheard of)
         else if (!sequence) stopTauntItemSounds(e, !taunt?.tauntOutroPaths?.[cls]);
@@ -9231,7 +9264,8 @@ export function createViewTab(els: Els) {
       classes,
       controllers: controllersOf(e),
       base: () => flexBase(e),
-      clock: (pb) => (pb.clip ? pb.frame() / pb.clip.fps : 0) + at,
+      // (a part cut out of a longer animation: its clip starts that far into the sequence, see tauntSegments.ts)
+      clock: (pb) => (pb.clip ? pb.frame() / pb.clip.fps : 0) + at + (e.playTauntSeq ? e.playTauntPart?.offset ?? 0 : 0),
       audible: (pb) => (pb.playing || !!e.playTauntSeq) && !!pb.clip && e === selected && !e.hidden,
       running: (pb) => pb.playing || !!e.playTauntSeq,
       show: (values) => showFace(e, values),
@@ -9361,7 +9395,8 @@ export function createViewTab(els: Els) {
       (running) => v.setTauntParticles(e.actor, e.hidden ? [] : running),
       (body, prop, weapon) => e.actor.setTauntHidden(body, prop, weapon),
       // (Play mode's taunt fires its sequence's sounds as the game does: once each, not again when its scene loops back)
-      !!playSeq);
+      !!playSeq,
+      playSeq ? e.playTauntPart?.offset ?? 0 : 0);
     e.tauntFx = driver;
     e.actor.fxDriver = (pb) => driver.run(pb);
   }

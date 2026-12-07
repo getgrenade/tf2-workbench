@@ -607,6 +607,8 @@ struct ItemJson<'a> {
     /// A workshop item: when its zip was last written (seconds since 1970).
     #[serde(skip_serializing_if = "is_zero")]
     added: u64,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    zip: &'a str,
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -721,6 +723,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         build_activity: &i.build_activity,
         workshop: i.workshop,
         added: i.added,
+        zip: &i.zip,
         styles: i
             .styles
             .iter()

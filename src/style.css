@@ -2127,3 +2127,5 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .cmpTaunt .tiRun { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cmpTaunt .tiMap { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .cmpTaunt .tiMap select { min-width: 0; flex: 1; }
+.tiSegs .tiSeg { display: grid; grid-template-columns: 64px 1fr auto 1fr; gap: 6px; align-items: center; margin: 3px 0; }
+.tiSegs .tiFrame { width: 100%; min-width: 0; }

@@ -358,6 +358,8 @@ export interface ItemInfo {
   materialOverride?: string;
   /** A workshop item: when its zip was last written (seconds since 1970), its place in a newest-first list. Unset for the game's items. */
   added?: number;
+  /** A workshop item: the file name of its zip (no `.zip`). */
+  zip?: string;
   /**
    * The particle effects the item always shows (a pipe's smoke, the Earbuds' notes): by the game's effect id (as the unusual effects are
    * numbered), or a particle system by name, at an attachment of the item's model.
