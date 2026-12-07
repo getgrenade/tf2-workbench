@@ -42,6 +42,11 @@ impl VoiceData {
                 }
             }
         }
+        // a taunt's sounds as the game's importer names them: its animation's exported sounds (the DMX's `exportedSounds`, wave files of
+        // the game's own) written to scripts/game_sounds_taunt_workshop.txt as `<class>_<taunt>_<wave name>`, which the zip does not carry
+        for zip in vpk.workshop_archives() {
+            for (key, entry) in taunt_dmx_sounds(&zip) { sounds.entry(key).or_insert(entry); }
+        }
         let sentences = vpk
             .read("scripts/game_sounds_vo_phonemes.txt")
             .map(|b| sentence::parse_phoneme_script(&String::from_utf8_lossy(&b)))
@@ -457,4 +462,52 @@ pub fn voice_menus(state: &AppState) -> Result<Value, String> {
         menus.push(Value::Array(list));
     }
     Ok(Value::Array(menus))
+}
+
+/// The sound entries the game's importer writes for the taunt animations in a workshop zip (`content/models/workshop/player/animations/
+/// <class>/<taunt>/*.dmx`): each wave file the animation names, as `<class>_<taunt>_<its file name>` (the speak events of its scene).
+fn taunt_dmx_sounds(served: &source_formats::zipfs::ZipFile) -> Vec<(String, soundscript::SoundEntry)> {
+    let mut out = Vec::new();
+    // (its content/ side, which the game is not served from)
+    let Ok(zip) = source_formats::zipfs::ZipFile::open_all(&served.path) else { return out };
+    let dmxs: Vec<String> = zip
+        .paths()
+        .filter(|p| p.starts_with("content/models/workshop/player/animations/") && p.ends_with(".dmx"))
+        .map(str::to_string)
+        .collect();
+    for path in dmxs {
+        let parts: Vec<&str> = path.split('/').collect();
+        let (Some(cls), Some(taunt)) = (parts.get(5), parts.get(6)) else { continue };
+        let Some(bytes) = zip.read(&path) else { continue };
+        for wave in dmx_waves(&bytes) {
+            let file = wave.rsplit('/').next().unwrap_or(&wave);
+            let stem = file.rsplit_once('.').map_or(file, |(a, _)| a);
+            let name = format!("{cls}_{taunt}_{stem}");
+            out.push((name.clone(), soundscript::SoundEntry { name, waves: vec![wave.clone()], volume: 1.0, channel: String::new(), pitch: (1.0, 1.0), soundlevel: 75.0 }));
+        }
+    }
+    out
+}
+
+/// The wave files a DMX names (its strings ending .wav or .mp3, binary or text), as paths from `sound/` in lower case.
+fn dmx_waves(bytes: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for run in bytes.split(|&b| b == 0 || b == b'"' || b == b'\n' || b == b'\r') {
+        let Ok(text) = std::str::from_utf8(run) else { continue };
+        let t = text.trim().replace('\\', "/").to_ascii_lowercase();
+        if (t.ends_with(".wav") || t.ends_with(".mp3")) && t.len() < 260 && !t.contains(' ') {
+            let t = t.strip_prefix("sound/").unwrap_or(&t).trim_start_matches(|c: char| "*#@)(^<>!?}$&%".contains(c)).to_string();
+            if !out.contains(&t) { out.push(t); }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod dmx_sound_tests {
+    #[test]
+    fn a_dmx_names_its_waves() {
+        let b = b"<!-- dmx -->\0exportedSounds\0vo\\spy_painsevere03.wav\0physics\\body\\body_medium_impact_soft7.wav\0name\0";
+        assert_eq!(super::dmx_waves(b), vec!["vo/spy_painsevere03.wav", "physics/body/body_medium_impact_soft7.wav"]);
+    }
 }

@@ -6,7 +6,7 @@
  * sounds), on the map loaded or one picked here.
  */
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
-import { loadSegments, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntSegments } from "../viewer/tauntSegments";
+import { loadBehavior, loadSegments, saveBehavior, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntBehavior, type TauntSegments } from "../viewer/tauntSegments";
 
 /** Sent when the workshop zips (tf/workshop/import_source) have been read again. */
 export const WORKSHOP_RELOADED_EVENT = "tf2workbench:workshopReloaded";
@@ -96,6 +96,8 @@ export function createTauntImporterUi(host: TauntImporterHost) {
   let status = "";
   let statusError = false;
   let busy = false;
+  /** The taunt open for editing (its behavior and frame parts), by id. */
+  let editingId: number | null = null;
   let active = false;
   let search = "";
   /** Whether Your Taunts is unfolded (remembered), and the list's order (remembered: A–Z, newest first, by class). */
@@ -144,7 +146,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     say(what === "play" ? `Compiling and starting “${t.displayName}” in Play mode…` : `Compiling “${t.displayName}” for the ${host.classLabel(cls)}…`);
     if (what === "play") await host.play(t.id, cls, map);
     else await host.preview(t.id, cls);
-    say(what === "play" ? "Playing. G stops the taunt (its outro plays), the attack and the other buttons it remaps play its other scenes; Esc leaves Play mode." : "On the character, playing in the Animation panel.");
+    say(what === "play" ? "Playing. G stops the taunt (its outro plays), the attack and the other buttons it remaps play its other scenes; Esc leaves Play mode." : "Playing on the character here, and in the Animation panel.");
   });
 
   function sorted(): ImportedTaunt[] {
@@ -165,7 +167,15 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       preview.onclick = () => void tryIt(t, "preview");
       const play = h("button", { textContent: "Play", title: "Into Play mode with it, and taunt: as in the game", disabled: busy || !canPlay });
       play.onclick = () => void tryIt(t, "play");
-      const more: Child[] = [];
+      const edit = h("button", { textContent: editingId === t.id ? "Done" : "Edit", className: editingId === t.id ? "on" : "", title: "Edit how it behaves and its parts (frames)", disabled: busy });
+      edit.onclick = () => {
+        if (editingId === t.id) { editingId = null; render(); return; }
+        editingId = t.id; selectedId = t.id;
+        if (!t.classes.some((c) => c.cls === selectedClass)) selectedClass = t.classes.find((c) => c.found)?.cls ?? t.classes[0]?.cls ?? null;
+        if (selectedClass) host.showClass(selectedClass);
+        render();
+      };
+      const more: Child[] = [edit];
       if (t.zip && host.reveal) { const b = h("button", { textContent: "Show zip", title: "Its zip in tf/workshop/import_source" }); b.onclick = () => host.reveal!(t.zip!); more.push(b); }
       if (t.zip) {
         const remove = h("button", { textContent: "Delete", title: "Deletes its zip from tf/workshop/import_source", disabled: busy });
@@ -207,8 +217,11 @@ export function createTauntImporterUi(host: TauntImporterHost) {
 
   function details(t: ImportedTaunt, c: TauntClassCheck | undefined) {
     const rows: [string, string][] = [];
-    rows.push(["Kind", t.long ? `Press and hold (loops until stopped; lasts ${seconds(t.minTime)} at least)` : "Plays once"]);
-    if (t.move) rows.push(["Moves", `${t.move.speed} units/s${t.move.forward ? ", always forward" : ""}, turns ${t.move.turn}°/s`]);
+    // (as its maker set it here, over its schema's)
+    const b = loadBehavior(t.name) ?? {};
+    const long = b.long ?? t.long, minTime = b.minTime ?? t.minTime, move = b.move !== undefined ? b.move : t.move;
+    rows.push(["Kind", long ? `Press and hold (loops until stopped; lasts ${seconds(minTime)} at least)` : "Plays once"]);
+    if (move) rows.push(["Moves", `${move.speed} units/s${move.forward ? ", always forward" : ""}, turns ${move.turn}°/s`]);
     if (c) {
       rows.push(["Scene", c.scene ?? "—"]);
       rows.push(["Sequence", c.sequence ?? "—"]);
@@ -248,8 +261,51 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       h("div", { className: "cmpRow" }, h("label", { textContent: "Team" }), h("div", { className: "wpTeams", role: "group" }, teamBtn(0, "RED"), teamBtn(1, "BLU"))),
       t.problems.length ? h("ul", { className: "tiProblems" }, ...t.problems.map((p) => h("li", { textContent: p }))) : null,
       details(t, c),
-      c ? segmentsView(t, c.cls) : null,
+      editingId === t.id ? behaviorView(t) : null,
+      editingId === t.id && c ? segmentsView(t, c.cls) : null,
+      editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit behavior and parts…" }); b.onclick = () => { editingId = t.id; render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel));
+  }
+
+  /**
+   * How it behaves (over what its item schema says, as the game's taunt attributes would set it): press and hold or once, how long it
+   * lasts at the least, and moving while taunting. Kept for the taunt; Play plays it so.
+   */
+  function behaviorView(t: ImportedTaunt): HTMLElement {
+    const b: TauntBehavior = loadBehavior(t.name) ?? {};
+    const set = (change: (x: TauntBehavior) => void) => { const now = loadBehavior(t.name) ?? {}; change(now); saveBehavior(t.name, now); render(); };
+    const long = b.long ?? t.long;
+    const kind = h("select", {});
+    kind.add(new Option("Plays once", "once", false, !long));
+    kind.add(new Option("Press and hold (loops until stopped)", "long", false, long));
+    kind.onchange = () => set((x) => { x.long = kind.value === "long"; if (x.long === t.long) delete x.long; });
+    const num = (value: number, step: string, onSet: (v: number) => void, title: string) => {
+      const i = h("input", { className: "text tiFrame", type: "number", min: "0", step, value: String(value), title });
+      i.onchange = () => { const v = Number(i.value); if (Number.isFinite(v) && v >= 0) onSet(v); };
+      return i;
+    };
+    const minTime = num(b.minTime ?? t.minTime, "0.1", (v) => set((x) => { x.minTime = v; }), "Seconds it lasts at the least once stopped (taunt_min_time, 2 by default)");
+    const move = b.move !== undefined ? b.move : t.move ? { speed: t.move.speed, turn: t.move.turn, moveAccel: 0, turnAccel: 0, forward: t.move.forward, ...(t.move as object) } : null;
+    const moves = h("input", { type: "checkbox", checked: !!move });
+    moves.onchange = () => set((x) => { x.move = moves.checked ? { speed: 100, turn: 70, moveAccel: 0, turnAccel: 0, forward: false } : null; });
+    const field = (key: "speed" | "turn" | "moveAccel" | "turnAccel", step: string, title: string) =>
+      num(move?.[key] ?? 0, step, (v) => set((x) => { x.move = { ...(move ?? { speed: 0, turn: 0, moveAccel: 0, turnAccel: 0, forward: false }), [key]: v }; }), title);
+    const forward = h("input", { type: "checkbox", checked: !!move?.forward, disabled: !move });
+    forward.onchange = () => set((x) => { x.move = { ...(move ?? { speed: 0, turn: 0, moveAccel: 0, turnAccel: 0, forward: false }), forward: forward.checked }; });
+    const reset = h("button", { textContent: "Reset", title: "As its item schema has it", disabled: !Object.keys(b).length });
+    reset.onclick = () => { saveBehavior(t.name, null); render(); };
+    const row = (label: string, ...c: Child[]) => h("div", { className: "cmpRow" }, h("label", { textContent: label }), ...c);
+    return h("div", { className: "cmpSection tiSegs" },
+      h("div", { className: "cmpHead", textContent: "Behavior" }),
+      row("Kind", kind),
+      long ? row("Lasts at least", minTime, h("span", { className: "dim", textContent: " s" })) : null,
+      h("label", { className: "cmpCheck" }, moves, " Moves while taunting (W/S move, A/D turn)"),
+      move ? row("Speed", field("speed", "5", "Units per second (taunt_move_speed)"), h("span", { className: "dim", textContent: " u/s" })) : null,
+      move ? row("Turn", field("turn", "5", "Degrees per second (taunt_turn_speed)"), h("span", { className: "dim", textContent: " °/s" })) : null,
+      move ? row("Speed up", field("moveAccel", "0.1", "Seconds to full speed (taunt_move_acceleration_time)"), h("span", { className: "dim", textContent: " s" })) : null,
+      move ? row("Turn up", field("turnAccel", "0.1", "Seconds to full turning speed (taunt_turn_acceleration_time)"), h("span", { className: "dim", textContent: " s" })) : null,
+      move ? h("label", { className: "cmpCheck" }, forward, " Always forward (taunt_force_move_forward)") : null,
+      h("div", { className: "row2 wpButtons" }, reset));
   }
 
   /** Frames of the animation known for a taunt and class (once compiled), by key. */
