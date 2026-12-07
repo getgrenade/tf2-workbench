@@ -124,6 +124,8 @@ fn main() {
             commands::prune_promo,
             commands::refresh_workshop,
             commands::mount_item_zips,
+            commands::install_workshop_zip,
+            commands::delete_workshop_zip,
             commands::list_maps,
             commands::load_map,
             commands::load_map_material,

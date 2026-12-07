@@ -193,7 +193,7 @@ export interface PlayHost {
    * A part of a taunt starts (its sequence) or the taunt ends (null): its sounds, particles, props and face go with it as out of Play mode.
    * `part`: which, the scene it is, and whether the taunt just began with it.
    */
-  onTauntPart?: (sequence: string | null, part?: { kind: "main" | "remap" | "outro"; scene?: string; begins: boolean; weapon: boolean }) => void;
+  onTauntPart?: (sequence: string | null, part?: { kind: "main" | "remap" | "outro"; scene?: string; begins: boolean; weapon: boolean; offset?: number }) => void;
 }
 
 /** One scene of a taunt: its sequence's clip, and the loop its scene makes (seconds of the clip: at `at` it goes back to `to`). */
@@ -207,6 +207,8 @@ export interface TauntPart {
   duration?: number;
   /** A moving taunt's: its sequence baked at the ends of move_x and move_y (filled in once baked; see TauntBlend). */
   blend?: TauntBlend | null;
+  /** Where in its sequence it starts (seconds): a part cut out of a longer animation (see tauntSegments.ts); its sounds and face go by it. */
+  offset?: number;
   /** Its sequence's AE_TAUNT_ENABLE_MOVE / AE_TAUNT_DISABLE_MOVE events (seconds into it): from when the player can move, and stops. */
   moveEvents?: { time: number; enable: boolean }[];
 }
@@ -1156,7 +1158,7 @@ export class PlayController {
     // (started part way in: the move events before that have happened)
     if (t > 0) this.tauntMoveEvents(t);
     this.host.onTauntCamera?.(true);
-    this.host.onTauntPart?.(plan.main.sequence ?? null, { kind: "main", scene: plan.main.scene, begins: true, weapon });
+    this.host.onTauntPart?.(plan.main.sequence ?? null, { kind: "main", scene: plan.main.scene, begins: true, weapon, offset: plan.main.offset });
     const snap = continuing ? null : this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.showTauntFrame();
@@ -1172,7 +1174,7 @@ export class PlayController {
     tg.part = part;
     tg.t = 0;
     tg.eventT = -1e-6;
-    this.host.onTauntPart?.(part.sequence ?? null, { kind, scene: part.scene, begins: false, weapon: tg.weapon });
+    this.host.onTauntPart?.(part.sequence ?? null, { kind, scene: part.scene, begins: false, weapon: tg.weapon, offset: part.offset });
     this.showTauntFrame();
   }
 
@@ -1245,7 +1247,7 @@ export class PlayController {
       this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
       tg.kind = "main"; tg.part = main; tg.t = main.loop.to; tg.eventT = tg.t;
       if (tg.plan.propLoop === undefined) tg.propT = main.loop.to;
-      this.host.onTauntPart?.(main.sequence ?? null, { kind: "main", scene: main.scene, begins: false, weapon: tg.weapon });
+      this.host.onTauntPart?.(main.sequence ?? null, { kind: "main", scene: main.scene, begins: false, weapon: tg.weapon, offset: main.offset });
     } else this.endTaunt(true);
   }
 

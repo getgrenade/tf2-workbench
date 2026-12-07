@@ -408,6 +408,10 @@ export const refreshWorkshop = () => invoke<void>("refresh_workshop");
 
 /** Takes dropped item zips to mount in place (read-only, this session only): the next workshop refresh shows them under the Workshop filter. */
 export const mountItemZips = (paths: string[]) => invoke<void>("mount_item_zips", { paths });
+/** Copies an item zip into tf/workshop/import_source (beside the importer's own): where it went, whether one of its name was replaced. */
+export const installWorkshopZip = (path: string) => invoke<{ path: string; replaced: boolean; already: boolean }>("install_workshop_zip", { path });
+/** Deletes a workshop item's zip (its file name, no .zip) from tf/workshop/import_source. */
+export const deleteWorkshopZip = (name: string) => invoke<void>("delete_workshop_zip", { name });
 /** The maps in the game's maps folder (names without .bsp). */
 export const listMaps = () => invoke<string[]>("list_maps");
 /** A map's geometry, lightmap, props and spawn points (binary; see mapScene.ts). */

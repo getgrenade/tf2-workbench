@@ -170,6 +170,8 @@ export class TauntFxDriver {
     private readonly hiding: (body: boolean, prop: boolean, weapon: boolean) => void = () => {},
     /** Its sounds are fired as the game fires a sequence's sound events (Play mode's taunts: see CueClock), not kept in step with the clock. */
     private readonly fire = false,
+    /** Where in its sequence the clip starts (seconds: a part cut out of a longer animation, see tauntSegments.ts). */
+    private readonly offset = 0,
   ) {}
   private readonly cues = new CueClock();
   private readonly loops: { stop(): void }[] = [];
@@ -178,7 +180,8 @@ export class TauntFxDriver {
   get hides(): boolean { return this.plan.invisible.length > 0 || this.plan.propHidden.length > 0 || this.plan.weaponHidden.length > 0; }
 
   run(pb: Playback) {
-    const { time, pass } = sequenceClock(pb);
+    const clock = sequenceClock(pb);
+    const time = clock.time + this.offset, pass = clock.pass;
     const audible = this.audible(pb);
     if (this.fire) {
       for (const { i, offset } of this.cues.step(time, this.plan.sounds.map((s) => s.start))) {

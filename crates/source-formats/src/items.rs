@@ -200,6 +200,8 @@ pub struct Item {
     pub workshop: bool,
     /// A workshop item: when its zip was last written (seconds since 1970), its place in a newest-first list. 0 for the game's items.
     pub added: u64,
+    /// A workshop item: the file name of its zip, without `.zip` (what manages it: shown, revealed, deleted).
+    pub zip: String,
 }
 
 impl Item {
@@ -693,6 +695,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             .unwrap_or_default(),
         workshop: false,
         added: 0,
+        zip: String::new(),
         extra_models: extra_models(nodes),
         vm_extra_models: vm_extra_models(nodes),
         festive_models: festive_models(nodes),
@@ -1243,6 +1246,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     for (zip_name, manifest, modified) in workshop {
         if let Some(mut item) = workshop_item(zip_name, manifest, &prefabs, names) {
             item.added = *modified;
+            item.zip = zip_name.clone();
             if seen.insert(item.id) { from_zips.push(item); }
         }
     }
