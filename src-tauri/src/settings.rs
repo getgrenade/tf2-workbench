@@ -31,6 +31,8 @@ pub struct Settings {
     /// A player killed in Play mode waits out its team's respawn wave as well as the death and freeze cam before it is back on a spawn
     /// point (on by default, as the game: mp_respawnwavetime 10); off: the death and freeze cam alone (mp_disable_respawn_times 1).
     pub play_respawn_waves: bool,
+    /// Play mode draws an arrow on the floor in front of the player, which way he faces, from a still view (off by default).
+    pub play_facing_arrow: bool,
     /// Mouse-wheel zoom multiplier (1 preserves the original strength).
     pub scroll_strength: f32,
     /// The camera behind a followed character: how far back (character heights), how much higher than its spine it looks (units), and
@@ -97,6 +99,7 @@ impl Default for Settings {
             play_hit_reactions: true,
             play_weapon_reports: false,
             play_respawn_waves: true,
+            play_facing_arrow: false,
             scroll_strength: 1.0,
             behind_distance: 1.8,
             behind_height: 0.0,
