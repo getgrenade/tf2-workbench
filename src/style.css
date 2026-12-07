@@ -2101,3 +2101,29 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .engyPdaItem[data-state="built"] .engyPdaCard, .engyPdaItem[data-state="afford"] .engyPdaCard, .engyPdaItem[data-state="unavailable"] .engyPdaCard { background: rgb(130, 120, 106); }
 .engyPdaItem[data-state="built"] .engyPdaPicture, .engyPdaItem[data-state="afford"] .engyPdaPicture, .engyPdaItem[data-state="unavailable"] .engyPdaPicture { opacity: 0.35; }
 .engyPdaMetal { position: absolute; right: 12px; bottom: -20px; font-size: 12px; color: rgb(235, 227, 203); text-shadow: 1px 1px 0 #000; }
+
+/* the compiler's Taunt side (tauntImporterUi.ts): a taunt zip from the game's importer, its classes and what it plays, and Play mode with it */
+.cmpTaunt { display: flex; flex-direction: column; gap: 8px; }
+.cmpTaunt .tiHead { display: flex; align-items: center; gap: 8px; }
+.cmpTaunt .tiDrop { flex: 1; padding: 6px 8px; border: 1px dashed var(--ui-line); border-radius: var(--ui-radius); color: var(--dim); text-align: center; font-size: var(--ui-fs-small); }
+.cmpTaunt .tiStatus { padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); white-space: pre-line; margin: 0; }
+.cmpTaunt .tiStatus.error { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
+.cmpTaunt .tiList { display: flex; flex-direction: column; gap: 4px; }
+.cmpTaunt .tiTaunt { --q: #70b04a; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 8px; text-align: left; border: 1px solid color-mix(in srgb, var(--q) 55%, transparent); border-radius: var(--ui-radius-l); background: var(--ui-raised); }
+.cmpTaunt .tiTaunt.on { border-color: var(--q); box-shadow: 0 0 0 1px var(--q); }
+.cmpTaunt .tiTaunt.warn .tiName::after { content: " ⚠"; color: var(--ui-warn); }
+.cmpTaunt .tiName { color: var(--q); font-weight: 600; }
+.cmpTaunt .tiSub { color: var(--dim); font-size: var(--ui-fs-small); }
+.cmpTaunt h4 { margin: 4px 0 0; }
+.cmpTaunt .tiClasses { display: flex; flex-wrap: wrap; gap: 4px; }
+.cmpTaunt .tiClass { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); }
+.cmpTaunt .tiClass img { width: 18px; height: 18px; }
+.cmpTaunt .tiClass.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.cmpTaunt .tiClass.bad { opacity: .6; text-decoration: line-through; }
+.cmpTaunt .tiProblems { margin: 0; padding-left: 18px; color: var(--ui-warn); }
+.cmpTaunt .tiFacts { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 8px; margin: 0; font-size: var(--ui-fs-small); }
+.cmpTaunt .tiFacts dt { color: var(--dim); }
+.cmpTaunt .tiFacts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmpTaunt .tiRun { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cmpTaunt .tiMap { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.cmpTaunt .tiMap select { min-width: 0; flex: 1; }

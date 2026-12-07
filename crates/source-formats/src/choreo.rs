@@ -290,9 +290,322 @@ pub fn parse_bvcd(bytes: &[u8], strings: &[String]) -> Result<Scene> {
     Ok(Scene { events, actors, ramp, ignore_phonemes })
 }
 
+/// Interpolator names (`g_InterpolatorNameMap`, interpolatortypes.cpp), in their order: their index is the interpolator.
+const INTERPOLATORS: [&str; 16] = [
+    "default", "catmullrom_normalize_x", "easein", "easeout", "easeinout", "bspline", "linear_interp", "kochanek", "kochanek_early",
+    "kochanek_late", "simple_cubic", "catmullrom", "catmullrom_normalize", "catmullrom_tangent", "exponential_decay", "hold",
+];
+
+/// `Interpolator_CurveTypeForName`: `curve_<left>_to_curve_<right>` as `MAKE_CURVE_TYPE(left, right)`; anything else is 0.
+fn curve_type(name: &str) -> u16 {
+    let lower = name.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("curve_") else { return 0 };
+    let Some((left, right)) = rest.split_once("_to_curve_") else { return 0 };
+    let index = |n: &str| INTERPOLATORS.iter().position(|x| *x == n).unwrap_or(0) as u16;
+    (index(right) & 0xff) | ((index(left) & 0xff) << 8)
+}
+
+/// The text VCD's tokens (the engine's script tokenizer: whitespace apart, quoted strings, `//` comments, braces on their own), each with
+/// the line it is on, which `TokenAvailable` asks about.
+struct TextTokens {
+    tokens: Vec<(String, usize)>,
+    at: usize,
+}
+
+impl TextTokens {
+    fn new(text: &str) -> Self {
+        let mut tokens = Vec::new();
+        for (line, raw) in text.lines().enumerate() {
+            let mut chars = raw.chars().peekable();
+            while let Some(&c) = chars.peek() {
+                if c.is_whitespace() { chars.next(); continue; }
+                if c == '/' {
+                    let mut ahead = chars.clone();
+                    ahead.next();
+                    if ahead.peek() == Some(&'/') { break; }
+                }
+                if c == '"' {
+                    chars.next();
+                    let mut s = String::new();
+                    for c in chars.by_ref() { if c == '"' { break; } s.push(c); }
+                    tokens.push((s, line));
+                } else if c == '{' || c == '}' {
+                    chars.next();
+                    tokens.push((c.to_string(), line));
+                } else {
+                    let mut s = String::new();
+                    while let Some(&c) = chars.peek() {
+                        if c.is_whitespace() || c == '"' || c == '{' || c == '}' { break; }
+                        s.push(c);
+                        chars.next();
+                    }
+                    tokens.push((s, line));
+                }
+            }
+        }
+        Self { tokens, at: 0 }
+    }
+    fn next(&mut self) -> Option<String> {
+        let t = self.tokens.get(self.at).map(|t| t.0.clone());
+        if t.is_some() { self.at += 1; }
+        t
+    }
+    /// A token on the same line as the last one (`TokenAvailable`).
+    fn on_line(&self) -> bool {
+        self.at > 0 && self.tokens.get(self.at).is_some_and(|t| t.1 == self.tokens[self.at - 1].1)
+    }
+    fn float(&mut self) -> f32 { self.next().and_then(|t| t.parse().ok()).unwrap_or(0.0) }
+    fn expect_open(&mut self) -> Result<()> {
+        match self.next().as_deref() { Some("{") => Ok(()), other => fail(format!("text VCD: expecting {{, got {other:?}")) }
+    }
+    /// Skips a `{ ... }` block (nested ones too) whose `{` is next.
+    fn skip_block(&mut self) -> Result<()> {
+        self.expect_open()?;
+        let mut depth = 1;
+        while depth > 0 {
+            match self.next().as_deref() { Some("{") => depth += 1, Some("}") => depth -= 1, Some(_) => {}, None => return fail("text VCD: unclosed block") }
+        }
+        Ok(())
+    }
+}
+
+/// `CCurveData::Parse`: optional `leftedge` / `rightedge` (skipped), then `{ time value [curve] ... }`.
+fn text_curve(t: &mut TextTokens) -> Result<Vec<Sample>> {
+    let mut tok = t.next().unwrap_or_default();
+    for edge in ["leftedge", "rightedge"] {
+        if tok.eq_ignore_ascii_case(edge) { t.next(); t.next(); tok = t.next().unwrap_or_default(); }
+    }
+    if tok != "{" { return fail("text VCD: expecting { of a curve"); }
+    let mut out = Vec::new();
+    loop {
+        let Some(tok) = t.next() else { return fail("text VCD: expecting ramp data") };
+        if tok == "}" { break; }
+        let time = tok.parse().unwrap_or(0.0);
+        let value = t.float();
+        let curve = if t.on_line() { curve_type(&t.next().unwrap_or_default()) } else { 0 };
+        out.push(Sample { time, value, curve });
+    }
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    Ok(out)
+}
+
+/// `CChoreoScene::ParseFlexAnimations`.
+fn text_flex(t: &mut TextTokens, start: f32, end: f32) -> Result<Vec<FlexTrack>> {
+    let mut real_time = false;
+    let mut tok = t.next().unwrap_or_default();
+    if tok.eq_ignore_ascii_case("samples_use_time") { real_time = true; tok = t.next().unwrap_or_default(); }
+    let mut default_curve = 0;
+    if tok.to_ascii_lowercase().starts_with("defaultcurvetype") {
+        // `defaultcurvetype=name`, its `=` and name as tokens of their own or not
+        let mut rest = tok[16..].to_string();
+        if rest.is_empty() { rest = t.next().unwrap_or_default(); }
+        let mut rest = rest.strip_prefix('=').unwrap_or(&rest).to_string();
+        if rest.is_empty() { rest = t.next().unwrap_or_default(); }
+        default_curve = curve_type(&rest);
+        tok = t.next().unwrap_or_default();
+    }
+    if tok != "{" { return fail("text VCD: expecting { of the flex animations"); }
+    let length = end - start;
+    let mut tracks = Vec::new();
+    loop {
+        let Some(controller) = t.next() else { return fail("text VCD: expecting flex animation data") };
+        if controller == "}" { break; }
+        let (mut active, mut combo, mut min, mut max) = (true, false, 0.0f32, 1.0f32);
+        let mut tok = t.next().unwrap_or_default();
+        if tok.eq_ignore_ascii_case("disabled") { active = false; tok = t.next().unwrap_or_default(); }
+        if tok.eq_ignore_ascii_case("combo") { combo = true; tok = t.next().unwrap_or_default(); }
+        if tok.eq_ignore_ascii_case("range") { min = t.float(); max = t.float(); tok = t.next().unwrap_or_default(); }
+        for edge in ["leftedge", "rightedge"] {
+            if tok.eq_ignore_ascii_case(edge) { t.next(); t.next(); tok = t.next().unwrap_or_default(); }
+        }
+        let mut curves: [Vec<Sample>; 2] = [Vec::new(), Vec::new()];
+        for (n, curve) in curves.iter_mut().enumerate().take(if combo { 2 } else { 1 }) {
+            if tok != "{" { return fail("text VCD: expecting { of a flex track"); }
+            loop {
+                let Some(v) = t.next() else { return fail("text VCD: expecting flex samples") };
+                if v == "}" { break; }
+                let time: f32 = v.parse().unwrap_or(0.0);
+                let value = t.float();
+                let kind = if t.on_line() { curve_type(&t.next().unwrap_or_default()) } else { default_curve };
+                curve.push(Sample { time: if real_time { time } else { time * length }, value, curve: kind });
+            }
+            curve.sort_by(|a, b| a.time.total_cmp(&b.time));
+            if combo && n == 0 { tok = t.next().unwrap_or_default(); }
+        }
+        if active || !curves[0].is_empty() {
+            let [samples, balance] = curves;
+            tracks.push(FlexTrack { controller, active, combo, min, max, samples, balance });
+        }
+    }
+    Ok(tracks)
+}
+
+/// `CChoreoScene::ParseEvent`: `event <type> "<name>" { ... }`, the `event` already read.
+fn text_event(t: &mut TextTokens) -> Result<Event> {
+    let kind_name = t.next().unwrap_or_default();
+    let kind = EVENT_NAMES.iter().position(|n| n.eq_ignore_ascii_case(&kind_name)).unwrap_or(0) as u8;
+    let name = t.next().unwrap_or_default();
+    t.expect_open()?;
+    let mut e = Event { kind, name, start: 0.0, end: -1.0, params: String::new(), params2: String::new(), params3: String::new(), ramp: Vec::new(), active: true, tracks: Vec::new(), caption: String::new(), loop_count: -1 };
+    let (mut had_ramp, mut attack, mut sustain, mut decay) = (false, 1.0f32, 1.0f32, 1.0f32);
+    loop {
+        let Some(tok) = t.next() else { return fail("text VCD: expecting more tokens") };
+        if tok == "}" { break; }
+        match tok.to_ascii_lowercase().as_str() {
+            "time" => { e.start = t.float(); e.end = if t.on_line() { t.float() } else { 1.0 }; }
+            "ramp" => {
+                had_ramp = true;
+                attack = t.float();
+                if t.on_line() { sustain = t.float(); }
+                if t.on_line() { decay = t.float(); }
+            }
+            "param" => e.params = t.next().unwrap_or_default(),
+            "param2" => e.params2 = t.next().unwrap_or_default(),
+            "param3" => e.params3 = t.next().unwrap_or_default(),
+            "pitch" | "yaw" | "distancetotarget" | "sequenceduration" | "cctype" => { t.next(); }
+            "loopcount" => e.loop_count = t.next().and_then(|v| v.parse().ok()).unwrap_or(-1),
+            "active" => e.active = t.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(1) != 0,
+            "cctoken" => e.caption = t.next().unwrap_or_default(),
+            "relativetag" => { t.next(); t.next(); }
+            "tags" | "flextimingtags" => t.skip_block()?,
+            "absolutetags" => { t.next(); t.skip_block()?; }
+            "flexanimations" => e.tracks = text_flex(t, e.start, e.end)?,
+            "event_ramp" => e.ramp = text_curve(t)?,
+            // (flags with no value: resumecondition, fixedlength, lockbodyfacing, forceshortmovement, synctofollowinggesture,
+            // playoverscript, cc_usingcombinedfile, cc_combinedusesgender, cc_noattenuate)
+            _ => {}
+        }
+    }
+    // an old style attack / sustain / decay ramp, as the game converts it
+    if had_ramp && e.ramp.is_empty() && (attack != 1.0 || sustain != 1.0 || decay != 1.0) {
+        let length = e.end - e.start;
+        let (a, d) = ((1.0 - attack) * length, decay * length);
+        e.ramp = vec![Sample { time: a, value: sustain, curve: 0 }, Sample { time: (a + d) * 0.5, value: sustain, curve: 0 }, Sample { time: d, value: sustain, curve: 0 }];
+    }
+    Ok(e)
+}
+
+/// A text VCD (`CChoreoScene::ParseFromBuffer`): the scene's own events, its actors with their channels and events, and its ramp. What the
+/// workshop importer packs into a taunt's zip (`scenes/workshop/player/<class>/low/<taunt>.vcd`), which no scenes.image has.
+pub fn parse_text_vcd(text: &str) -> Result<Scene> {
+    let mut t = TextTokens::new(text);
+    let mut scene = Scene { events: Vec::new(), actors: Vec::new(), ramp: Vec::new(), ignore_phonemes: false };
+    while let Some(tok) = t.next() {
+        match tok.to_ascii_lowercase().as_str() {
+            "event" => scene.events.push(text_event(&mut t)?),
+            "actor" => {
+                let name = t.next().unwrap_or_default();
+                t.expect_open()?;
+                let mut actor = Actor { name, active: true, channels: Vec::new() };
+                loop {
+                    let Some(tok) = t.next() else { return fail("text VCD: unclosed actor") };
+                    match tok.to_ascii_lowercase().as_str() {
+                        "}" => break,
+                        "channel" => {
+                            let name = t.next().unwrap_or_default();
+                            t.expect_open()?;
+                            let mut channel = Channel { name, active: true, events: Vec::new() };
+                            loop {
+                                let Some(tok) = t.next() else { return fail("text VCD: unclosed channel") };
+                                match tok.to_ascii_lowercase().as_str() {
+                                    "}" => break,
+                                    "event" => channel.events.push(text_event(&mut t)?),
+                                    "active" => channel.active = t.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(1) != 0,
+                                    other => return fail(format!("text VCD: expecting event, got {other}")),
+                                }
+                            }
+                            actor.channels.push(channel);
+                        }
+                        "faceposermodel" => { t.next(); }
+                        "active" => actor.active = t.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(1) != 0,
+                        other => return fail(format!("text VCD: expecting channel, got {other}")),
+                    }
+                }
+                scene.actors.push(actor);
+            }
+            "mapname" | "fps" | "snap" => { t.next(); }
+            "ignorephonemes" => scene.ignore_phonemes = t.next().is_some_and(|v| v.eq_ignore_ascii_case("on")),
+            "scene_ramp" => scene.ramp = text_curve(&mut t)?,
+            "scalesettings" => t.skip_block()?,
+            other => return fail(format!("text VCD: unexpected token {other}")),
+        }
+    }
+    Ok(scene)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A workshop taunt's scene as the importer writes it: its sequence on the actor's channel, a sound, and the loop of a loopable taunt.
+    #[test]
+    fn a_text_scene_reads() {
+        let text = r#"// Choreo version 1
+actor "!Target1"
+{
+  channel "Animation"
+  {
+    event sequence "my_taunt"
+    {
+      time 0.000000 4.500000
+      param "my_taunt"
+      fixedlength
+    }
+  }
+  channel "audio"
+  {
+    event speak "Taunt.MySound"
+    {
+      time 1.250000 2.000000
+      param "Taunt.MySound"
+      cctype "cc_master"
+      cctoken ""
+    }
+  }
+  channel "face"
+  {
+    event flexanimation "smile"
+    {
+      time 0.5 1.5
+      flexanimations samples_use_time defaultcurvetype=curve_easein_to_curve_easeout
+      {
+        "smile" range 0 1
+        {
+          0.1 0.5
+          0.6 1 "curve_linear_interp_to_curve_linear_interp"
+        }
+      }
+    }
+  }
+  faceposermodel "models\player\heavy.mdl"
+}
+event loop "loop"
+{
+  time 4.480000 -1.000000
+  param "1.500000"
+  loopcount "-1"
+}
+scalesettings
+{
+  "CChoreoView" "100"
+}
+fps 60
+snap off
+"#;
+        let s = parse_text_vcd(text).unwrap();
+        let seq = s.all_events().find(|e| e.kind == SEQUENCE).unwrap();
+        assert_eq!((seq.params.as_str(), seq.start, seq.end), ("my_taunt", 0.0, 4.5));
+        let lp = s.events.iter().find(|e| e.kind == LOOP).unwrap();
+        assert_eq!((lp.start, lp.params.as_str(), lp.loop_count), (4.48, "1.500000", -1));
+        let speak = s.all_events().find(|e| e.kind == SPEAK).unwrap();
+        assert_eq!((speak.params.as_str(), speak.start), ("Taunt.MySound", 1.25));
+        let flex = s.all_events().find(|e| e.kind == FLEXANIMATION).unwrap();
+        let track = &flex.tracks[0];
+        assert_eq!(track.samples.len(), 2);
+        assert_eq!(track.samples[0].curve, curve_type("curve_easein_to_curve_easeout"));
+        assert_eq!(track.samples[1].curve, (6 << 8) | 6);
+        assert!((track.samples[1].time - 0.6).abs() < 1e-6);
+    }
 
     #[test]
     fn the_crc_is_of_the_backslashed_lower_case_path() {

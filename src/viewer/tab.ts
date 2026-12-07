@@ -10,6 +10,7 @@ import { partsOf } from "./promoMask";
 import { boardPsd, picturePsd } from "./promoPsd";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { ImportedTaunt, TauntClassCheck, TauntImporterHost } from "../compiler/tauntImporterUi";
 import { createCompilerUi, type PreviewApplication } from "../compiler/compilerUi";
 import { importModel, MODEL_EXTENSIONS } from "../compiler/importModel";
 import type { ImportedModel } from "../compiler/fbx";
@@ -888,6 +889,7 @@ export function createViewTab(els: Els) {
   }
   const compiler = createCompilerUi({
     warPaint: warPaintCompilerHost(),
+    taunt: tauntImporterHost(),
     root: document.getElementById("compilerPane")!,
     flyout: document.getElementById("compilerFlyout")!,
     io: {
@@ -2212,6 +2214,102 @@ export function createViewTab(els: Els) {
     return { path: target, message: `Exported ${p.file.name} as a mod: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` };
   }
   /** The compiler's War paint side (warPaintCompilerUi.ts): your own war paints. (A function: the compiler is made before this part.) */
+  /**
+   * The compiler's Taunt side (tauntImporterUi.ts): taunt zips from the game's importer mounted as the dropped item zips are, what each brings
+   * read from its scenes (as the item test plays them: workshop.rs compiles the animation, voice.rs reads the zip's VCDs), and played on a
+   * character of a class, in the Animation panel or in Play mode.
+   */
+  function tauntImporterHost(): TauntImporterHost {
+    const inspect = async (item: ItemInfo, zip: string | null): Promise<ImportedTaunt> => {
+      const problems: string[] = [];
+      const classes: TauntClassCheck[] = [];
+      for (const cls of item.classes.length ? item.classes : Object.keys(item.tauntScenePaths ?? {})) {
+        const path = item.tauntScenePaths?.[cls] ?? null;
+        const scene = path ? await loadSceneCached(path) : null;
+        const seq = scene?.events.find((x) => x.kind === "sequence");
+        const offset = seq?.start ?? 0;
+        const loopEvent = scene?.events.find((x) => x.kind === "loop");
+        const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
+        const length = scene?.events.length ? Math.max(...scene.events.map((x) => Math.max(x.start, x.end))) : null;
+        const sounds = [...new Set((scene?.events ?? []).filter((x) => x.kind === "speak").map((x) => x.params))];
+        const label = CLASSES.find((c) => c[2] === cls)?.[0] ?? cls;
+        if (!path) problems.push(`The ${label} has no scene in its item schema (custom_taunt_scene_per_class).`);
+        else if (!scene) problems.push(`The ${label}'s scene ${path} is not in the zip.`);
+        else if (!seq) problems.push(`The ${label}'s scene plays no sequence.`);
+        if (scene && item.tauntLong && !loopEvent) problems.push(`The ${label}'s taunt is press and hold but its scene does not loop: it plays once.`);
+        classes.push({
+          cls, scene: path, found: !!scene && !!seq, sequence: seq?.params ?? null,
+          loop: at > to && to >= 0 ? { to, at } : null, length, outro: item.tauntOutroPaths?.[cls] ?? null,
+          remaps: (item.tauntRemaps ?? []).filter((r) => r.pressed[cls]).map((r) => r.button), sounds,
+          prop: itemModelFor(item, cls),
+        });
+      }
+      return {
+        id: item.id, name: item.name, displayName: item.displayName, zip, classes, long: !!item.tauntLong, minTime: item.tauntMinTime ?? 2,
+        move: item.tauntMove ? { speed: item.tauntMove.speed, turn: item.tauntMove.turn, forward: item.tauntMove.forward } : null, problems,
+      };
+    };
+    const workshopTaunts = async () => (await loadItemDb()).taunts.filter((t) => t.workshop);
+    /** Puts the taunt on the selected character (on a character of its class), compiled, playing in the Animation panel. */
+    const equip = async (id: number, cls: string) => {
+      const item = (await workshopTaunts()).find((t) => t.id === id);
+      if (!item) throw new Error("That taunt is no longer mounted.");
+      if (play?.active) stopPlay(true);
+      let e = selected;
+      const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
+      if (!mdl) throw new Error(`No class ${cls}`);
+      if (!e) { await pick(mdl); e = selected; }
+      if (!e) throw new Error("No character to put it on.");
+      if (gameClassOf(e.cls) !== cls) await show(e, mdl);
+      // (compiled first, so what goes wrong is said here: TF2's studiomdl compiles the zip's DMX and QCI, see workshop.rs)
+      await prepareTaunt(item, cls);
+      weapons.load(item);
+      await weaponPicked(item, true);
+      return e;
+    };
+    return {
+      pickZips: async () => {
+        const folder = await importSourceDir().catch(() => "");
+        const picked = await open({ multiple: true, directory: false, defaultPath: folder || undefined, filters: [{ name: "Taunt zip", extensions: ["zip"] }] });
+        if (!picked) return null;
+        return (Array.isArray(picked) ? picked : [picked]).map(String);
+      },
+      importZips: async (paths) => {
+        const before = new Set((await workshopTaunts()).map((t) => t.id));
+        const beforeItems = new Set((await loadItemDb()).items.filter((i) => i.workshop).map((i) => i.id));
+        await mountItemZips(paths);
+        await refreshWorkshopItems(true, true);
+        // (a zip brought in again, rebuilt: its scenes and animation are read and compiled anew)
+        for (const k of [...sceneCache.keys()]) if (k.includes("workshop")) sceneCache.delete(k);
+        importedTaunts.clear();
+        const db = await loadItemDb();
+        const stems = paths.map((p) => p.replace(/\\/g, "/").split("/").pop()!.replace(/\.zip$/i, "").toLowerCase());
+        const taunts = db.taunts.filter((t) => t.workshop && (!before.has(t.id) || stems.includes(t.name.toLowerCase())));
+        const cosmetics = db.items.filter((i) => i.workshop && !beforeItems.has(i.id));
+        const found = await Promise.all(taunts.map((t) => inspect(t, null)));
+        const message = found.length
+          ? `Mounted ${found.map((t) => `“${t.displayName}”`).join(", ")}${found.some((t) => t.problems.length) ? " (see what looks wrong below)" : ""}.`
+          : cosmetics.length ? `That zip is a cosmetic (“${cosmetics[0].displayName}”), not a taunt: it is under the Workshop filter of the Cosmetics panel.`
+          : "No taunt came in: is it a zip the game's importer built for a taunt (its manifest.txt names one)?";
+        return { taunts: found, message };
+      },
+      list: async () => Promise.all((await workshopTaunts()).map((t) => inspect(t, null))),
+      classIcon: (cls) => { const mdl = CLASSES.find((c) => c[2] === cls)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
+      classLabel: (cls) => CLASSES.find((c) => c[2] === cls)?.[0] ?? cls,
+      maps: () => listMaps().catch(() => []),
+      currentMap: () => worldMap?.name ?? null,
+      preview: async (id, cls) => { await equip(id, cls); },
+      play: async (id, cls, map) => {
+        if (map && worldMap?.name !== map) await loadWorldMap(map);
+        await equip(id, cls);
+        // to the Viewer (the compiler pauses the characters) and into Play mode, the taunt out and played from its start, as G and a pick
+        // would play it
+        document.getElementById("tabView")?.click();
+        await startPlay({ tauntFromStart: true });
+      },
+    };
+  }
+
   function warPaintCompilerHost(): WarPaintCompilerHost { return {
     weapon: () => {
       const held = selected?.held;
@@ -2977,7 +3075,7 @@ export function createViewTab(els: Els) {
     anim.applyHeld(e.actor, e.anim, names, { r_arm: 0, r_hand_grip: 0, ...weapon.poseParams });
   }
   /** What picking a weapon in the Weapons panel does (the held one changed by hand): also what the compiler's "Preview on" does. */
-  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => void = () => {};
+  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => Promise<void> | void = () => {};
   const weapons = createWeaponsUi(els.weapons, {
     gameClass: () => gameClassOf(selected?.cls ?? ""),
     inspect: (weapon) => void inspectItem(weapon, true),
@@ -3038,6 +3136,7 @@ export function createViewTab(els: Els) {
         // the taunt was put away (not swapped for a weapon, which plays its own idle): the animation from before it comes back
         if (wasTaunt && !weapon && before) void loaded.then(() => restoreAnimation(e, before));
       }
+      return loaded;
     }),
   });
   /** The characters a cosmetic pick goes to: the selected ones (never a building: it wears nothing). */
@@ -7210,7 +7309,7 @@ export function createViewTab(els: Els) {
     }
     return r.duration;
   }
-  async function startPlay() {
+  async function startPlay(opts: { tauntFromStart?: boolean } = {}) {
     const v = viewer;
     v?.setConditionsPaused(false);
     const e = selected;
@@ -7974,7 +8073,8 @@ export function createViewTab(els: Els) {
     else if (e.held) takeWeapon(held!);
     play.start();
     syncFollowChip();
-    if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
+    if (opts.tauntFromStart && heldSlotOf(e) === "taunt") void play.startTaunt(false);
+    else if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
     else if (heldSlotOf(e) === "taunt") void play.startTaunt(false); // (its slot is the taunt playing)
     void v.startProps(); // the props with collision fall, are shoved and push back until play mode ends
     syncHud();

@@ -31,6 +31,17 @@ impl VoiceData {
                 }
             }
         }
+        // the workshop importer's sound scripts packed in the item zips (a taunt's sounds: scripts/game_sounds_taunt_workshop.txt), each
+        // zip's own, as the game's item test loads them (what the game has of the same name stays the game's)
+        for zip in vpk.workshop_archives() {
+            for file in zip.paths().filter(|p| p.starts_with("scripts/game_sounds") && p.ends_with(".txt")).map(str::to_string).collect::<Vec<_>>() {
+                if let Some(b) = zip.read(&file) {
+                    let mut own = BTreeMap::new();
+                    soundscript::parse_script(&String::from_utf8_lossy(&b), &mut own);
+                    for (k, v) in own { sounds.entry(k).or_insert(v); }
+                }
+            }
+        }
         let sentences = vpk
             .read("scripts/game_sounds_vo_phonemes.txt")
             .map(|b| sentence::parse_phoneme_script(&String::from_utf8_lossy(&b)))
@@ -76,8 +87,7 @@ fn samples(list: &[choreo::Sample]) -> Value {
 pub fn scene(state: &AppState, path: &str) -> Result<Value, String> {
     let v = state.voice()?;
     let vpk = state.vpk()?;
-    let Some(image) = &v.image else { return Ok(Value::Null) };
-    let Some(scene) = image.scene(path).map_err(|e| e.to_string())? else { return Ok(Value::Null) };
+    let Some(scene) = find_scene(&v, &vpk, path) else { return Ok(Value::Null) };
     let mut expressions = serde_json::Map::new();
     let mut sounds = serde_json::Map::new();
     let mut events = Vec::new();
@@ -120,13 +130,29 @@ pub fn scene(state: &AppState, path: &str) -> Result<Value, String> {
 /// none of them.
 pub fn scene_playing(state: &AppState, paths: &[String], sequence: &str) -> Result<Option<String>, String> {
     let v = state.voice()?;
-    let Some(image) = &v.image else { return Ok(None) };
+    let vpk = state.vpk()?;
     Ok(paths
         .iter()
-        .find(|p| {
-            image.scene(p).ok().flatten().is_some_and(|s| s.all_events().any(|e| e.kind == choreo::SEQUENCE && e.params.eq_ignore_ascii_case(sequence)))
-        })
+        .find(|p| find_scene(&v, &vpk, p).is_some_and(|s| s.all_events().any(|e| e.kind == choreo::SEQUENCE && e.params.eq_ignore_ascii_case(sequence))))
         .cloned())
+}
+
+/// A scene by its path: the game's (scenes.image), else an item zip's, as the importer packs a taunt's: a scenes.image of its own, or the
+/// text VCD itself (`scenes/workshop/player/<class>/low/<taunt>.vcd`).
+pub fn find_scene(v: &VoiceData, vpk: &VpkSet, path: &str) -> Option<choreo::Scene> {
+    if let Some(scene) = v.image.as_ref().and_then(|i| i.scene(path).ok().flatten()) { return Some(scene); }
+    let norm = path.replace('\\', "/").to_ascii_lowercase();
+    let file = if norm.ends_with(".vcd") { norm.clone() } else { format!("{norm}.vcd") };
+    let file = if file.starts_with("scenes/") { file } else { format!("scenes/{file}") };
+    for zip in vpk.workshop_archives() {
+        if let Some(image) = zip.read("scenes/scenes.image").and_then(|b| choreo::SceneImage::parse(b).ok()) {
+            if let Some(scene) = image.scene(&file).ok().flatten() { return Some(scene); }
+        }
+        if let Some(text) = zip.read(&file) {
+            if let Ok(scene) = choreo::parse_text_vcd(&String::from_utf8_lossy(&text)) { return Some(scene); }
+        }
+    }
+    None
 }
 
 /// "PlayerCloakedSpyDemomanHeavy" -> "Cloaked spy demoman" (the words split, "Player" and the speaker's own class left out).
