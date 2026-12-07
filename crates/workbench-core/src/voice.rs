@@ -45,7 +45,7 @@ impl VoiceData {
         // a taunt's sounds as the game's importer names them: its animation's exported sounds (the DMX's `exportedSounds`, wave files of
         // the game's own) written to scripts/game_sounds_taunt_workshop.txt as `<class>_<taunt>_<wave name>`, which the zip does not carry
         for zip in vpk.workshop_archives() {
-            for (key, entry) in taunt_dmx_sounds(&zip) { sounds.entry(key).or_insert(entry); }
+            for (key, entry) in taunt_dmx_sounds(vpk, &zip) { sounds.entry(key).or_insert(entry); }
         }
         let sentences = vpk
             .read("scripts/game_sounds_vo_phonemes.txt")
@@ -276,7 +276,7 @@ pub fn npc_voice_lines(state: &AppState, sounds: &[String], skip: &[String], fol
 /// The lip sync of a wave (from `sound/`): the voice lines' phoneme script, else the wave's own `VDAT` chunk. Null when it has none.
 pub fn lip_sync(state: &AppState, wave: &str) -> Result<Value, String> {
     let v = state.voice()?;
-    let key = soundscript::clean_wave(wave);
+    let key = other_extension(&*state.vpk()?, &soundscript::clean_wave(wave));
     let from_file = || {
         let bytes = state.vpk().ok()?.read(&format!("sound/{key}")).ok()?;
         sentence::parse_vdat(sentence::wav_vdat(&bytes)?).ok()
@@ -292,7 +292,17 @@ pub fn lip_sync(state: &AppState, wave: &str) -> Result<Value, String> {
 
 /// A sound file's bytes (`vo/heavy_taunts05.mp3`, from `sound/`).
 pub fn read_sound(state: &AppState, wave: &str) -> Result<Vec<u8>, String> {
-    state.vpk()?.read(&format!("sound/{}", soundscript::clean_wave(wave))).map_err(|e| e.to_string())
+    let vpk = state.vpk()?;
+    let wave = other_extension(&*vpk, &soundscript::clean_wave(wave));
+    vpk.read(&format!("sound/{wave}")).map_err(|e| e.to_string())
+}
+
+/// A wave named with the other extension when only that one is there, as the engine finds it: a `.wav` the game has as an `.mp3` (the
+/// voice lines are mp3s; a taunt animation names them `vo\spy_painsevere03.wav`, and the game's importer writes that into its script).
+fn other_extension(vpk: &VpkSet, wave: &str) -> String {
+    if vpk.contains(&format!("sound/{wave}")) { return wave.to_string(); }
+    let swapped = if let Some(stem) = wave.strip_suffix(".wav") { format!("{stem}.mp3") } else if let Some(stem) = wave.strip_suffix(".mp3") { format!("{stem}.wav") } else { return wave.to_string() };
+    if vpk.contains(&format!("sound/{swapped}")) { swapped } else { wave.to_string() }
 }
 
 /// The class's phoneme mouth shapes, as two sets: `plain` (`expressions/player/<class>/phonemes/phonemes*.vfe`, which drive the class
@@ -466,7 +476,7 @@ pub fn voice_menus(state: &AppState) -> Result<Value, String> {
 
 /// The sound entries the game's importer writes for the taunt animations in a workshop zip (`content/models/workshop/player/animations/
 /// <class>/<taunt>/*.dmx`): each wave file the animation names, as `<class>_<taunt>_<its file name>` (the speak events of its scene).
-fn taunt_dmx_sounds(served: &source_formats::zipfs::ZipFile) -> Vec<(String, soundscript::SoundEntry)> {
+fn taunt_dmx_sounds(vpk: &VpkSet, served: &source_formats::zipfs::ZipFile) -> Vec<(String, soundscript::SoundEntry)> {
     let mut out = Vec::new();
     // (its content/ side, which the game is not served from)
     let Ok(zip) = source_formats::zipfs::ZipFile::open_all(&served.path) else { return out };
@@ -483,7 +493,7 @@ fn taunt_dmx_sounds(served: &source_formats::zipfs::ZipFile) -> Vec<(String, sou
             let file = wave.rsplit('/').next().unwrap_or(&wave);
             let stem = file.rsplit_once('.').map_or(file, |(a, _)| a);
             let name = format!("{cls}_{taunt}_{stem}");
-            out.push((name.clone(), soundscript::SoundEntry { name, waves: vec![wave.clone()], volume: 1.0, channel: String::new(), pitch: (1.0, 1.0), soundlevel: 75.0 }));
+            out.push((name.clone(), soundscript::SoundEntry { name, waves: vec![other_extension(vpk, &wave)], volume: 1.0, channel: String::new(), pitch: (1.0, 1.0), soundlevel: 75.0 }));
         }
     }
     out

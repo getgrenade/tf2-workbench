@@ -163,10 +163,8 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     const rows = sorted().map((t) => {
       const sub = [t.classes.map((c) => host.classLabel(c.cls)).join(", "), t.zip ? `${t.zip}.zip` : null, t.problems.length ? `⚠ ${t.problems.length} to look at` : null].filter(Boolean).join(" · ");
       const canPlay = t.classes.some((c) => c.found);
-      const preview = h("button", { textContent: "Preview", title: "On a character of its class, in the Animation panel", disabled: busy || !canPlay });
+      const preview = h("button", { textContent: "Play", title: "Plays it on a character of its class, here", disabled: busy || !canPlay });
       preview.onclick = () => void tryIt(t, "preview");
-      const play = h("button", { textContent: "Play", title: "Into Play mode with it, and taunt: as in the game", disabled: busy || !canPlay });
-      play.onclick = () => void tryIt(t, "play");
       const edit = h("button", { textContent: editingId === t.id ? "Done" : "Edit", className: editingId === t.id ? "on" : "", title: "Edit how it behaves and its parts (frames)", disabled: busy });
       edit.onclick = () => {
         if (editingId === t.id) { editingId = null; render(); return; }
@@ -191,7 +189,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
         if (selectedClass) host.showClass(selectedClass);
         render();
       };
-      const row = h("div", { className: "wpRow tiRow" + (selectedId === t.id ? " on" : "") + (t.problems.length ? " warn" : "") }, text, preview, play, ...more);
+      const row = h("div", { className: "wpRow tiRow" + (selectedId === t.id ? " on" : "") + (t.problems.length ? " warn" : "") }, text, preview, ...more);
       return row;
     });
     const importBtn = h("button", { className: "primary", textContent: "Import…", title: "A taunt zip the game's workshop importer built: copied into tf/workshop/import_source, beside your cosmetics", disabled: busy });
@@ -209,7 +207,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     box.append(
       h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Your Taunts" }), h("span", { className: "wpBoxCount", textContent: String(taunts.length) }), h("span", { className: "wpButtons" }, importBtn)),
       h("div", { className: "wpBoxBody" },
-        h("div", { className: "dim hint", textContent: "Taunt zips from the game's importer, kept in tf/workshop/import_source with your cosmetics (the ones the importer compiled there are here too). Import one, or drop it here; then Preview it, or Play it as in the game." }),
+        h("div", { className: "dim hint", textContent: "Taunt zips from the game's importer, kept in tf/workshop/import_source with your cosmetics (the ones the importer compiled there are here too). Import one, or drop it here; then Play it here, or try it in Play mode from its details." }),
         taunts.length ? h("div", { className: "cmpRow tiFind" }, h("label", { textContent: "Find" }), h("div", { className: "wpBaseFind" }, find, sort)) : null,
         rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: taunts.length ? "None match." : "None yet: import one." })));
     return box;
@@ -264,7 +262,13 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       editingId === t.id ? behaviorView(t) : null,
       editingId === t.id && c ? segmentsView(t, c.cls) : null,
       editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit behavior and parts…" }); b.onclick = () => { editingId = t.id; render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
-      h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel));
+      h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel),
+      // (Play mode: walking around and taunting as in the game, on the map picked; only when asked for)
+      (() => {
+        const b = h("button", { textContent: "Try in Play mode", title: "Into Play mode with it and taunt, as in the game: G stops it, the attack plays its flairs, Esc leaves", disabled: busy || !t.classes.some((x) => x.found) });
+        b.onclick = () => void tryIt(t, "play");
+        return h("div", { className: "row2 wpButtons" }, b);
+      })());
   }
 
   /**
