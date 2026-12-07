@@ -193,11 +193,11 @@ export class HitReactions {
   }
   private readonly traceResult={distance:0,bone:-1,box:-1};
   /** The first character along a segment. */
-  trace(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,hull=0){
+  trace(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,hull=0,skip?:(actor:Actor)=>boolean){
     let nearest=start.distanceTo(end)+1e-6,found:Actor|null=null,foundBone=-1,foundBox=-1;
     const result=this.traceResult;
     for(const actor of this.actors()){
-      if(actor===owner || this.has(actor))continue;
+      if(actor===owner || this.has(actor) || skip?.(actor))continue;
       if(this.hitActor(actor,start,end,hull,nearest,result)){nearest=result.distance;found=actor;foundBone=result.bone;foundBox=result.box;traceBest.copy(traceHit);}
     }
     return found ? {point:traceBest.clone(),actor:found,bone:foundBone,box:foundBox} : null;

@@ -1589,6 +1589,9 @@ export class MapScene {
   private ropeLightsAllowed = true;
 
   /** A sprite's picture (its material's base texture, in sRGB) and size. */
+  /** A material's base texture as the map's sprites and ropes take it (a material name under materials/): a grappling hook's cable. */
+  materialPicture(name: string) { return this.spritePicture(name); }
+
   private async spritePicture(name: string): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {
     // (a material's name under materials/, as loadMapMaterial reads it: without that folder or the extension)
     const buf = await loadMapMaterial(name.replace(/\\/g, "/").replace(/^\/?materials\//i, "").replace(/\.vmt$/i, ""), TEXTURE_SIZE);

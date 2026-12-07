@@ -293,6 +293,8 @@ export class WeaponEffects {
   /** The splash of a drink: the system starts again at the can. */
   splash() { if(!this.disposed && !this.frozen) this.splashSim?.emission(1); }
   get muzzlePosition(){const matrix=this.attachment("muzzle");return matrix ? new THREE.Vector3().setFromMatrixPosition(matrix) : null;}
+  /** The muzzle as it is drawn: the viewmodel's seen from the eyes, else the world model's (the game's axes). */
+  get drawnMuzzlePosition(){const matrix=this.fxAttachment("muzzle");return matrix ? new THREE.Vector3().setFromMatrixPosition(matrix) : null;}
   setHealingTarget(target:THREE.Vector3|null) {
     const changed=!!target!==!!this.healingTarget;this.healingTarget=target;
     if(changed) this.healingSim?.emission(target ? 3 : 2);

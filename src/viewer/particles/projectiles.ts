@@ -75,6 +75,37 @@ export function projectileReport(text: string) {
   try { window.dispatchEvent(new CustomEvent("tf2wb-projectile", { detail: text })); } catch { /* no window */ }
 }
 
+/**
+ * A projectile's model as the game draws it: its mesh posed by its first sequence (the authored turn into its flight's axes), its team's
+ * skin; `geometries` collects what is made, for disposing.
+ */
+export async function projectileModel(path: string, team: number, load: ShellLoader, materials: SourceMaterials, geometries: THREE.BufferGeometry[]) {
+  const { model, materials: data } = await load(path), rig = new Rig(model.bones), group = new THREE.Group(); group.userData.rig = rig;
+  // Entity angles rotate the posed MDL, not its raw VVD bind mesh. Projectile
+  // idle sequences contain the authored basis change (and syringe offset).
+  if(model.bones.length) rig.poseFromClip(parseClip(await bakeSequence(path,0,[])),0);
+  const skin = model.bones.map((_, i) => rig.boneWorld[i].clone().multiply(rig.poseToBone[i]));
+  for (const part of model.bodyParts) for (const mesh of part.models[0]?.meshes ?? []) {
+    if (!mesh.indices.length) continue;
+    const geo = buildGeometry(mesh, true).geo, positions = geo.getAttribute("position"), normals = geo.getAttribute("normal"), tangents = geo.getAttribute("tangent");
+    for (let v = 0; v < positions.count; v++) {
+      const pos = new THREE.Vector3(), normal = new THREE.Vector3(), tangent = new THREE.Vector3();
+      for (let k = 0; k < 4; k++) {
+        const weight = mesh.skinWeights[v * 4 + k]; if (!weight) continue;
+        const matrix = skin[mesh.skinIndices[v * 4 + k]];
+        pos.addScaledVector(new THREE.Vector3().fromBufferAttribute(positions, v).applyMatrix4(matrix), weight);
+        normal.addScaledVector(new THREE.Vector3().fromBufferAttribute(normals, v).transformDirection(matrix), weight);
+        tangent.addScaledVector(new THREE.Vector3().fromBufferAttribute(tangents, v).transformDirection(matrix), weight);
+      }
+      positions.setXYZ(v, pos.x, pos.y, pos.z); normals.setXYZ(v, normal.x, normal.y, normal.z); tangents.setXYZ(v, tangent.x, tangent.y, tangent.z);
+    }
+    geometries.push(geo);
+    const rendered = new THREE.Mesh(geo, materials.material(data.get(mesh.materials[team] ?? mesh.material) ?? null));
+    rendered.material.userData.noShadow = true; group.add(rendered);
+  }
+  return group;
+}
+
 export class WeaponProjectiles {
   readonly group = new THREE.Group();
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -160,30 +191,7 @@ export class WeaponProjectiles {
     } catch (error) { result.dispose(); throw error; }
   }
   private async model(path: string, team: number, load: ShellLoader, materials: SourceMaterials) {
-    const { model, materials: data } = await load(path), rig = new Rig(model.bones), group = new THREE.Group(); group.userData.rig = rig;
-    // Entity angles rotate the posed MDL, not its raw VVD bind mesh. Projectile
-    // idle sequences contain the authored basis change (and syringe offset).
-    if(model.bones.length) rig.poseFromClip(parseClip(await bakeSequence(path,0,[])),0);
-    const skin = model.bones.map((_, i) => rig.boneWorld[i].clone().multiply(rig.poseToBone[i]));
-    for (const part of model.bodyParts) for (const mesh of part.models[0]?.meshes ?? []) {
-      if (!mesh.indices.length) continue;
-      const geo = buildGeometry(mesh, true).geo, positions = geo.getAttribute("position"), normals = geo.getAttribute("normal"), tangents = geo.getAttribute("tangent");
-      for (let v = 0; v < positions.count; v++) {
-        const pos = new THREE.Vector3(), normal = new THREE.Vector3(), tangent = new THREE.Vector3();
-        for (let k = 0; k < 4; k++) {
-          const weight = mesh.skinWeights[v * 4 + k]; if (!weight) continue;
-          const matrix = skin[mesh.skinIndices[v * 4 + k]];
-          pos.addScaledVector(new THREE.Vector3().fromBufferAttribute(positions, v).applyMatrix4(matrix), weight);
-          normal.addScaledVector(new THREE.Vector3().fromBufferAttribute(normals, v).transformDirection(matrix), weight);
-          tangent.addScaledVector(new THREE.Vector3().fromBufferAttribute(tangents, v).transformDirection(matrix), weight);
-        }
-        positions.setXYZ(v, pos.x, pos.y, pos.z); normals.setXYZ(v, normal.x, normal.y, normal.z); tangents.setXYZ(v, tangent.x, tangent.y, tangent.z);
-      }
-      this.geometries.push(geo);
-      const rendered = new THREE.Mesh(geo, materials.material(data.get(mesh.materials[team] ?? mesh.material) ?? null));
-      rendered.material.userData.noShadow = true; group.add(rendered);
-    }
-    return group;
+    return projectileModel(path, team, load, materials, this.geometries);
   }
   private async addSpriteTrail(slot:Slot,material:string,saved?:{time:number;points:number[][]}) {
     const source=await loadParticleMaterial(material);

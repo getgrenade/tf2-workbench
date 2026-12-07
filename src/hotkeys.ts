@@ -51,6 +51,7 @@ export const HOTKEYS = [
   { id: "play.slot4", label: "Weapon slot 4", group: "Play mode", hint: "", default: "Digit4", kind: "play" },
   { id: "play.taunt", label: "Taunt", group: "Play mode", hint: "Opens the taunt menu; again in it: the weapon's own taunt.", default: "KeyG", kind: "play" },
   { id: "play.inspect", label: "Inspect weapon", group: "Play mode", hint: "", default: "KeyF", kind: "play" },
+  { id: "play.action", label: "Use action slot item", group: "Play mode", hint: "The Grappling Hook: held, it is taken out and fired; let go, the weapon before comes back.", default: "KeyH", kind: "play" },
   { id: "play.medic", label: "Call for a medic", group: "Play mode", hint: "", default: "KeyE", kind: "play" },
   { id: "play.voice1", label: "Voice menu 1", group: "Play mode", hint: "A number picks from the menu open; the same key again or Esc closes it.", default: "KeyZ", kind: "play" },
   { id: "play.voice2", label: "Voice menu 2", group: "Play mode", hint: "", default: "KeyX", kind: "play" },

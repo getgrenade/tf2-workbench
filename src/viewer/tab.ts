@@ -53,6 +53,7 @@ import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
 import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
+import { GrappleVisual } from "./grappleVisual";
 import { approachAngle, BUILD_OBJECTS, BUILD_ROTATION_SPEED, ENGINEER_METAL, EngyPdaMenu, placeBlueprint, type GroundRay, type MenuItemState } from "./engyPda";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
@@ -69,7 +70,7 @@ import { createItemsUi, TEMPORARY_ITEM, type Equipped, type ItemsEls } from "./i
 import { bakeVisDev, copyVisDev, loadVisDev, saveVisDev, type VisDevSettings } from "./visDev";
 import { unpackRgb } from "./proxies";
 import { spellPaints } from "./spellPaints";
-import { PlayController, type TauntPart, type TauntPlan } from "./play";
+import { PlayController, type PlayHost, type TauntPart, type TauntPlan } from "./play";
 import { createNavGizmo } from "./navGizmo";
 import { addGrouped, createBrowserView, createSortSelect, makeTile, setTileImage } from "./browserView";
 import { createCameraUi } from "./cameraUi";
@@ -2822,12 +2823,15 @@ export function createViewTab(els: Els) {
     // (a shell-by-shell reload, a scattergun's: each shell's reload holds its last frame until the next shell's or the reload's end comes,
     // as the weapon sends ACT_VM_RELOAD per shell and ACT_RELOAD_FINISH at the end; going back to the idle between two shells flickered)
     if (action === "reload" && seqs.reloadStart && seqs.reloadEnd) return;
-    const next = inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
+    // (the Grappling Hook's starts run into their loops: ACT_GRAPPLE_FIRE_START into FIRE_IDLE, PULL_START into PULL_IDLE, held until the
+    // weapon sends another, as its SendWeaponAnim does once the start's timer is up)
+    const grappleLoop = action === "fire" && seqs.fireIdle ? seqs.fireIdle : action === "pullStart" && seqs.pullIdle ? seqs.pullIdle : undefined;
+    const next = grappleLoop ?? (inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle);
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
       if (action === "inspectHold" && next) { play(next, true); return; }
       if (action === "inspect" && next) { play(next, true); vm.timer = window.setTimeout(() => void viewmodelPlay("inspectEnd"), 2500); }
-      else play(next ?? seqs.idle, next === seqs.idle);
+      else play(next ?? seqs.idle, next === seqs.idle || next === grappleLoop);
     }, (Math.max(1, q.frames - 1) / Math.max(1, q.fps)) * 1000);
   }
 
@@ -7560,6 +7564,50 @@ export function createViewTab(els: Els) {
     };
     const engy = cls === "engineer" ? makeEngyPda() : null;
     engyStop = engy ? () => engy.stop() : null;
+    // the Grappling Hook (see grapple.ts, play.ts): what its hook strikes and pulls toward, its sounds (CTFGrapplingHook, its projectile, the
+    // client's reel loop while latched), its hook and cable (grappleVisual.ts)
+    const isGrapple = (w: ItemInfo | undefined) => !!w && profiles.get(w.id)?.weaponClass === "tf_weapon_grapplinghook";
+    const makeGrapple = () => {
+      const visual = new GrappleVisual();
+      v.scene.add(visual.group);
+      const prepare = () => {
+        const map = worldMap;
+        void visual.prepare(e.team, loadWeaponShell, v.mats, async (name) => {
+          const pic = map ? await map.materialPicture(name) : null;
+          return pic ? { texture: pic.texture, height: pic.height } : null;
+        });
+      };
+      if ([...defaults.values(), ...playPicks.values()].some(isGrapple)) prepare();
+      let reel: Promise<{ stop(): void } | null> | null = null, flesh: Promise<{ stop(): void } | null> | null = null;
+      const stopLoop = (loop: Promise<{ stop(): void } | null> | null) => void loop?.then((h) => h?.stop());
+      const host: NonNullable<PlayHost["grapple"]> = {
+        // (an arrow passes through its own team: the hook strikes the other team's characters, not buildings)
+        character: (start, end) => {
+          const hit = v.characterAlong(e.actor, start, end, (a) => { const t = entities.find((x) => x.actor === a); return !t || isBuildingCls(t.cls) || t.team === e.team; });
+          const t = hit ? entities.find((x) => x.actor === hit.actor) : undefined;
+          return hit && t ? { id: t.id, at: hit.point } : null;
+        },
+        place: (id) => { const t = entities.find((x) => x.id === id); return t && !v.isDamaged(t.actor) ? v.characterPlace(t.actor) : null; },
+        event: (what) => {
+          if (what === "deny") void playSoundEntry("Player.DenyWeaponSelection", 1);
+          else if (what === "shoot") { prepare(); void playSoundEntry("WeaponGrapplingHook.Shoot", 1); }
+          else if (what === "latchWorld" || what === "latchPlayer") {
+            void playSoundEntry(what === "latchPlayer" ? "WeaponGrapplingHook.ImpactFlesh" : "WeaponGrapplingHook.ImpactDefault", 1);
+            if (what === "latchPlayer") { stopLoop(flesh); flesh = startSoundEntry("WeaponGrapplingHook.ImpactFleshLoop", 1, true); }
+            // (UpdateHookSound: the reel while latched)
+            stopLoop(reel); reel = startSoundEntry("WeaponGrapplingHook.ReelStart", 1, true);
+          } else if (what === "removed") {
+            stopLoop(flesh); flesh = null;
+            if (reel) { stopLoop(reel); reel = null; void playSoundEntry("WeaponGrapplingHook.ReelStop", 1); }
+          }
+        },
+        show: (hook) => visual.show(hook, hook ? v.weaponMuzzle(e.actor) : null),
+        actionIsGrapple: () => isGrapple(playPicks.get("action") ?? defaults.get("action")),
+      };
+      return { host, stop: () => { stopLoop(reel); stopLoop(flesh); reel = flesh = null; visual.dispose(); } };
+    };
+    const grapple = makeGrapple();
+    grappleStop = grapple.stop;
     // starting again from a pose left in mid-air: the floor is where the jump began, not where the character hangs
     const air = leftAirborne.get(e.actor);
     if (air && Math.abs(e.actor.offset.y - air.y) < 1e-3) e.actor.setPlacement(e.actor.offset.x, air.ground, e.actor.offset.z, e.actor.yaw);
@@ -7684,6 +7732,7 @@ export function createViewTab(els: Els) {
       heldSlot: () => heldSlotOf(e),
       switchSlot: (slot) => takeWeapon(slot),
       ...(engy ? { pda: engy.host } : {}),
+      grapple: grapple.host,
       onViewmodel: (action) => {
         if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
         else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }
@@ -7928,6 +7977,8 @@ export function createViewTab(els: Els) {
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   /** Puts away the Engineer's PDAs of the Play mode that runs (see startPlay). */
   let engyStop: (() => void) | null = null;
+  /** Takes away the Grappling Hook's hook, cable and sounds of the Play mode that runs. */
+  let grappleStop: (() => void) | null = null;
   function stopPlay(keepView = false) {
     // (how long leaving takes, step by step, and the first frames after: told in the status line when it is slow, to find the pause)
     const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
@@ -7958,6 +8009,9 @@ export function createViewTab(els: Els) {
     if(e) viewer?.freezeWeaponEffects(e.actor);
     lap("weapon effects");
     p.stop();
+    // (after the controller let go of its hook: its sounds, model and cable go)
+    grappleStop?.();
+    grappleStop = null;
     lap("play controls");
     // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
     if (e?.playTauntSeq) { e.playTauntSeq = null; void refreshTauntFx(e); void refreshFace(e); }

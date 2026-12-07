@@ -189,3 +189,39 @@ test("swimming at the bank, the player leaps out onto it", () => {
   assert.ok(p.pos[0] > 400 && p.pos[2] >= -0.1, `out on the bank: ${p.pos.map((x) => x.toFixed(1))}`);
   assert.equal(p.waterLevel, 0);
 });
+
+test("hooked (GrapplingHookMove): pulled off the floor up to a point on the wall at 750, the wall stops him; a jump off it adds 375 up", () => {
+  const p = start(0, 0);
+  const hookAt: Vec3 = [497, 0, 300];
+  const hook = { center: hookAt, origin: hookAt, player: false, maxSpeed: 750 };
+  tickPlayer(world, p, input([1, 0, 0], { hook }));
+  assert.equal(p.onGround, false, "off the ground");
+  assert.ok(Math.abs(Math.hypot(...p.vel) - 750) < 15, `at the hook's speed (${Math.hypot(...p.vel)})`);
+  run(world, p, 1.5, () => input([1, 0, 0], { hook }));
+  // (pulled up to it: within the 80-unit stop of the damping, against the wall)
+  const d = Math.hypot(p.pos[0] - hookAt[0], p.pos[1] - hookAt[1], p.pos[2] - hookAt[2]);
+  assert.ok(d < 100, `near the hook (${d.toFixed(1)})`);
+  assert.ok(p.pos[0] <= 500 - 24 + 0.1, "the wall stops him");
+  const vz = p.vel[2];
+  tickPlayer(world, p, input([1, 0, 0], { hook, jump: true }));
+  assert.ok(p.vel[2] > vz + 300, `jumped off it (${vz.toFixed(1)} -> ${p.vel[2].toFixed(1)})`);
+  const heavy = start(0, 0);
+  run(world, heavy, 0.3, () => input([1, 0, 0], { hook }));
+  const hz = heavy.vel[2];
+  tickPlayer(world, heavy, input([1, 0, 0], { hook, jump: true, heavy: true }));
+  assert.ok(heavy.vel[2] < hz + 100, "the Heavy has no jump off a hook");
+});
+
+test("the sky brushes (the blob's section after its triangles): a trace that stops on one says so", () => {
+  const body = new Uint8Array(blob([[[-100, -100, -64], [100, 100, 0]], [[-100, -100, 500], [100, 100, 564]]]));
+  const withSky = new Uint8Array(body.length + 8);
+  withSky.set(body);
+  new DataView(withSky.buffer).setUint32(body.length, 1, true);
+  new DataView(withSky.buffer).setUint32(body.length + 4, 1, true);
+  const w = new WorldCollision(withSky.buffer);
+  const up = w.trace([0, 0, 10], [0, 0, 1000], [0, 0, 0], [0, 0, 0]);
+  assert.ok(up.fraction < 1 && up.sky === true, "the ceiling is sky");
+  const down = w.trace([0, 0, 10], [0, 0, -1000], [0, 0, 0], [0, 0, 0]);
+  assert.ok(down.fraction < 1 && !down.sky, "the floor is not");
+  assert.ok(!new WorldCollision(blob([[[-100, -100, -64], [100, 100, 0]]])).trace([0, 0, 10], [0, 0, -100], [0, 0, 0], [0, 0, 0]).sky, "an older blob has none");
+});

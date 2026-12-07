@@ -138,7 +138,8 @@ export interface ProjectileProfile {
 export interface ViewmodelInfo {
   hands: string;
   attached: boolean;
-  sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd" | "spinUp" | "spinDown", string>>;
+  /** (The Grappling Hook's: its fire and pull starts with their loops, fireIdle and pullIdle, and the pull's end: ACT_GRAPPLE_*.) */
+  sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd" | "spinUp" | "spinDown" | "fireIdle" | "pullStart" | "pullIdle" | "pullEnd", string>>;
   /** The Sandman's and the Wrap Assassin's ball: its model on the arms while it has one, the sequences with it in hand, how long a new one takes (s). */
   ball?: { model: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "throw" | "grab", string>>; recharge: number } | null;
 }

@@ -179,6 +179,36 @@ when Play ends, the player changes, or he is alive again; `respawn` checks the s
 
 Invariants: at most one blueprint; a building in `built` is in the scene (`alive`); the menu is hidden while placing.
 
+### 4.3 The Grappling Hook (`grapple.ts`, `play.ts`, `worldCollision.ts`)
+
+Copies `CTFGrapplingHook`, `CTFProjectile_GrapplingHook` and `CTFGameMovement::GrapplingHookMove`. Run once a world tick (66 a second)
+after the player's move; off a map there is nothing to hook (every shot is denied).
+
+Hook states: **none** → **flying** (1500 u/s, straight) → **latched** (world: 3 units off the surface, facing into it; player: riding
+him) or **fading** (struck sky: removed after 1 s) → none.
+
+| From | Event | Guard | To | Side effects |
+|---|---|---|---|---|
+| none | fire held (or the action key, H) | hook out; `now ≥ nextAttack`; something within 2000 units along the aim that is not sky | flying | WeaponGrapplingHook.Shoot; the body's grapple shot; the arms' fire start → fire idle; `nextAttack = now + 0.5` |
+| none | fire held | nothing (or sky) within 2000 | none | Player.DenyWeaponSelection, once a press |
+| flying | strikes a character of the other team | | latched (player) | ImpactFlesh, its flesh loop |
+| flying | strikes the world | not sky | latched (world) | ImpactDefault |
+| flying | strikes sky | | fading | |
+| latched | fire let go | latched in the world | none | the arms' pull end |
+| latched (player) | fire let go | | latched (player), `releasedAfterLatched` | kept until the next shot or his death |
+| latched | jump held (IN_JUMP) | | none | the move's jump off it this tick: +375 up, at most 750 (not the Heavy); `nextAttack = now + 0.5` |
+| latched | its think (every 0.1 s) | the owner dead, or the player it holds gone or down | none | |
+| any | the hook put away (Holster) | not holding a player | none | |
+| any | Play stops, the player dies or respawns | | none | everything let go |
+
+While latched, the move (each tick): off the ground; velocity straight at the target's centre from the player's at 750 (Heavy ×0.7, a
+Pyro on a player ×0.7), or what reaches it this tick; at a player, 64 short of him; within 100 units of the target's origin slowed to
+nothing at 80; the keys' move zeroed. The body plays its air walk, ACT_GRAPPLE_PULL_IDLE (the Engineer's own). The reel loop plays
+while latched (from its wave's cue point), ReelStop when it lets go.
+
+Invariants: at most one hook; `latched` only on a hook that is not fading; `nextAttack` never earlier than 0.5 s after a shot or a jump
+off; the action key's weapon switch is undone on its release only if the hook is still the weapon out.
+
 ---
 
 ## 5. Latest-wins loaders
