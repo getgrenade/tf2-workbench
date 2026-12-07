@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { simpleSpline, tauntMoveStep, tauntPoseValue, tauntTurnStep } from "../src/viewer/playLogic";
+import { simpleSpline, tauntMoveStep, tauntPoseValue, tauntSpeedStep, tauntTurnStep } from "../src/viewer/playLogic";
 import { CueClock } from "../src/viewer/cueClock";
 import { tauntMix, type TauntBlend } from "../src/viewer/play";
 import type { ClipData } from "../src/viewer/payload";
@@ -84,4 +84,19 @@ test("cues fire once as the clock passes them, and not again before where the sc
   const late = new CueClock().step(1, starts);
   assert.deepEqual(late.map((f) => f.i), [0, 1]);
   assert.ok(Math.abs(late[1].offset - 0.01) < 1e-9);
+});
+
+test("the taunt's forward move builds up eased over its acceleration time and falls off when let go", () => {
+  // the Victory Lap: 200 units a second, 0.3 s to it
+  let speed = 0, move = 0;
+  for (let i = 0; i < 10; i++) ({ speed, forwardMove: move } = tauntSpeedStep(speed, 1, 200, 0.3, 0.015));
+  assert.ok(Math.abs(speed - 100) < 1e-9);
+  assert.ok(Math.abs(move - 100) < 1e-9, `${move}`); // SimpleSpline(0.5) = 0.5
+  ({ speed, forwardMove: move } = tauntSpeedStep(200, -1, 200, 0.3, 0.015));
+  assert.equal(move, -200);
+  // let go: no move this step (the movement's friction slows him), the speed falls off
+  const r = tauntSpeedStep(200, 0, 200, 0.3, 0.015);
+  assert.equal(r.forwardMove, 0);
+  assert.ok(r.speed < 200);
+  assert.equal(tauntSpeedStep(0, 1, 65, 0, 0.015).forwardMove, 65);
 });

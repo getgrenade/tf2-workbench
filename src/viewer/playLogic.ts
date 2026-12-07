@@ -513,3 +513,14 @@ export function tauntMoveStep(value: number, dir: number, accelTime: number, dt:
 
 /** The pose parameter a taunt's move blend sets: Sign(v) * SimpleSpline(|v|). */
 export const tauntPoseValue = (v: number) => (v < 0 ? -1 : 1) * simpleSpline(Math.abs(v));
+
+/**
+ * CTFGameMovement::TauntMove for a step: the taunt's speed builds up over its acceleration time while moving (`dir`: the forward and back
+ * keys, 1 when it is forced forward) and falls off while not, and the forward move given to the movement is `dir` times that speed eased by
+ * SimpleSpline. With no acceleration time, full speed at once.
+ */
+export function tauntSpeedStep(speed: number, dir: number, maxSpeed: number, accelTime: number, dt: number): { speed: number; forwardMove: number } {
+  const next = accelTime > 0 ? Math.min(Math.max(speed + (dir !== 0 ? 1 : -1) * (dt / accelTime) * maxSpeed, 0), maxSpeed) : maxSpeed;
+  const smooth = maxSpeed > 0 ? simpleSpline(next / maxSpeed) * maxSpeed : 0;
+  return { speed: next, forwardMove: Math.max(-1, Math.min(1, dir)) * smooth };
+}

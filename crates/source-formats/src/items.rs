@@ -178,6 +178,15 @@ pub struct Item {
     pub taunt_attack_paths: BTreeMap<String, String>,
     /// Taunts only: how the player moves while taunting (a moving taunt: the Kazotsky Kick, the Rocket Jockey), none for one that holds him still.
     pub taunt_move: Option<TauntMove>,
+    /// Taunts only: class -> the scene its prop plays (`custom_taunt_prop_scene_per_class`, the path; its loop is the prop's own).
+    pub taunt_prop_scene_paths: BTreeMap<String, String>,
+    /// Taunts only: the buttons that play other scenes of it (`custom_taunt_input_remap`, in its order: the Bumper Car's honk on IN_ATTACK,
+    /// the Boxtrot's walk on IN_FORWARD pressed and hide on its release).
+    pub taunt_remaps: Vec<TauntRemap>,
+    /// Taunts only: a long taunt (`taunt is press and hold`: TAUNT_LONG), which goes on until stopped, and the seconds it lasts at the least
+    /// once stopped (`min_taunt_time`, 2 when not given: CTFTauntInfo).
+    pub taunt_long: bool,
+    pub taunt_min_time: f32,
     /// The sounds the item plays while its wearer taunts (see [`ItemSound`]).
     pub taunt_sounds: Vec<ItemSound>,
     /// `visuals/playback_activity`: the activity the item's own model plays while its wearer taunts (`start_taunting`, the Infernal
@@ -521,6 +530,19 @@ fn taunt_item(item: &mut Item, nodes: &[Node]) -> bool {
     let attack = get_block(taunt, "custom_taunt_input_remap").and_then(|b| get_block(b, "IN_ATTACK")).and_then(|b| get_block(b, "pressed"));
     item.taunt_attack_paths = class_map(attack, path);
     item.taunt_move = taunt_move(nodes);
+    item.taunt_remaps = get_block(taunt, "custom_taunt_input_remap")
+        .map(|b| {
+            b.iter()
+                .filter_map(|n| {
+                    let block = n.block()?;
+                    Some(TauntRemap { button: n.key.to_ascii_uppercase(), pressed: class_map(get_block(block, "pressed"), path), released: class_map(get_block(block, "released"), path) })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    item.taunt_prop_scene_paths = class_map(get_block(taunt, "custom_taunt_prop_scene_per_class"), path);
+    item.taunt_long = attribute_text(nodes, "enable_misc2_holdtaunt").and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| v != 0.0);
+    item.taunt_min_time = get_str(taunt, "min_taunt_time").and_then(|v| v.parse().ok()).unwrap_or(2.0);
     if item.classes.is_empty() {
         item.classes = item.taunt_scenes.keys().chain(props.keys()).cloned().collect();
         item.classes.sort();
@@ -531,6 +553,14 @@ fn taunt_item(item: &mut Item, nodes: &[Node]) -> bool {
         item.model = None;
     }
     true
+}
+
+/// A button a taunt remaps (`IN_ATTACK`, `IN_ATTACK2`, `IN_FORWARD`): class -> the scene it plays pressed (and held), and released.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TauntRemap {
+    pub button: String,
+    pub pressed: BTreeMap<String, String>,
+    pub released: BTreeMap<String, String>,
 }
 
 /// The movement of a moving taunt (its `taunt move speed` and the attributes that go with it; CTFGameMovement while taunting).
@@ -646,6 +676,10 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         taunt_outro_paths: BTreeMap::new(),
         taunt_attack_paths: BTreeMap::new(),
         taunt_move: None,
+        taunt_prop_scene_paths: BTreeMap::new(),
+        taunt_remaps: Vec::new(),
+        taunt_long: false,
+        taunt_min_time: 2.0,
         taunt_sounds: item_sounds(nodes),
         taunt_activity: get_block(nodes, "visuals")
             .and_then(|v| get_block(v, "playback_activity"))

@@ -151,7 +151,9 @@ is dropped):
 |---|---|---|
 | mouse capture | none / captured (`captureGeneration`) | a capture from an older start is released, its events ignored |
 | taunt | none / taunting (`main`, `outro`, `attack`) / fading | `startTaunt` is *async* (the plan), applied only if `tauntToken` is unchanged, it is running and not already taunting |
-| taunt remap (the attack's scene) | allowed from `remapAt` | `PlayTauntRemapInputScene`: no attack scene before the scene playing has run its `duration`; pressed plays it (again, if playing), held plays it only from another scene; never in the outro. Its next `remapAt` is its own scene's length |
+| taunt remaps (`IN_ATTACK`, `IN_ATTACK2`, `IN_FORWARD`) | allowed from `remapAt` | `PlayTauntRemapInputScene`, buttons in the item's order: nothing before the scene playing has run its `duration`; pressed plays its scene (again, if playing), held plays it only from another scene, let go of plays its released scene when its pressed one is playing; never in the outro. Its next `remapAt` is that scene's length |
+| taunt movement | `allowMove` off / on | off at the start; the part's `AE_TAUNT_ENABLE_MOVE` / `_DISABLE_MOVE` set it as its clock passes them (again after a loop back). Off: no speed, no turn, the leans back to 0. On a map the forward move goes through the world's movement (the hull, steps, friction), without footsteps |
+| long taunt stop | `stopAt` | EndLongTaunt: stopped before `minTime` (2 s, or the item's `min_taunt_time`), the outro waits for it |
 | taunt sounds | scene lines and sequence sounds fired once (`CueClock`); item sounds from the taunt's start | a loop back (`LoopToTime`) does not fire what starts before it again; the item's success sound plays until a sound on its channel takes it over (the outro's), its sound loop until the outro or the end |
 | meal | none / eating or drinking | the class's taunt04; then the item's meter |
 | taunt picker | closed / open (`picking`) | |

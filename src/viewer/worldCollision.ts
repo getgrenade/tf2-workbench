@@ -358,6 +358,8 @@ export interface WorldInput {
   maxSpeed: number;
   /** Air dashes the class has (tf_scout_air_dash_count: 1 for the Scout). */
   airJumps: number;
+  /** A moving taunt's forward move (units: CTFGameMovement::TauntMove's m_flForwardMove), in place of the keys'; no side move. */
+  forwardMove?: number;
   /** Where the view faces, pitch and all (AngleVectors of the view angles: what swimming goes along), and its right. Flat when left out. */
   viewForward?: Vec3;
   viewRight?: Vec3;
@@ -944,7 +946,7 @@ export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput,
   p.time += dt;
   const m: Move = {
     w, p, dt,
-    forwardMove: input.forward * KEY_SPEED, sideMove: input.right * KEY_SPEED,
+    forwardMove: input.forwardMove ?? input.forward * KEY_SPEED, sideMove: input.forwardMove !== undefined ? 0 : input.right * KEY_SPEED,
     maxSpeed: TF_MAX_SPEED, forward: input.forwardDir, right: input.rightDir,
     jump: input.jump, duck: input.crouch, airDashes: input.airJumps,
     clientMaxSpeed: input.maxSpeed, speedCropped: false,

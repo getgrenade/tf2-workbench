@@ -396,6 +396,13 @@ export interface ItemInfo {
   tauntAttackPaths?: Record<string, string>;
   /** Taunts only: how a moving taunt (the Kazotsky Kick, the Rocket Jockey) moves the player. */
   tauntMove?: import("./play").TauntMove;
+  /** The scene its prop plays, per class (a tf_taunt_prop's own: its loop is the prop's). */
+  tauntPropScenePaths?: Record<string, string>;
+  /** A long taunt (press and hold: TAUNT_LONG), and the seconds it lasts at the least once stopped. */
+  /** The buttons that play other scenes of the taunt (`IN_ATTACK`, `IN_ATTACK2`, `IN_FORWARD`): per class, pressed and released. */
+  tauntRemaps?: { button: string; pressed: Record<string, string>; released: Record<string, string> }[];
+  tauntLong?: boolean;
+  tauntMinTime?: number;
   /**
    * The sounds the item plays while its wearer taunts (sound script names): a taunt's success sound and its loop, `offset` seconds after the
    * taunt starts, or a cosmetic's taunt sound (the Boombox, the Infernal Orchestrina).

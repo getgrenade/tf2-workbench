@@ -588,6 +588,13 @@ struct ItemJson<'a> {
     taunt_attack_paths: &'a std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     taunt_move: Option<TauntMoveJson>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    taunt_prop_scene_paths: &'a std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    taunt_remaps: Vec<TauntRemapJson<'a>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    taunt_long: bool,
+    taunt_min_time: f32,
     /// The sounds the item plays while its wearer taunts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     taunt_sounds: Vec<ItemSoundJson<'a>>,
@@ -614,6 +621,15 @@ struct TauntMoveJson {
     move_accel: f32,
     turn_accel: f32,
     forward: bool,
+}
+
+/// A button a taunt remaps: the scenes it plays pressed and released, per class.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TauntRemapJson<'a> {
+    button: &'a str,
+    pressed: &'a std::collections::BTreeMap<String, String>,
+    released: &'a std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -695,6 +711,10 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         taunt_weapon_slot: &i.taunt_weapon_slot,
         taunt_outro_paths: &i.taunt_outro_paths,
         taunt_attack_paths: &i.taunt_attack_paths,
+        taunt_prop_scene_paths: &i.taunt_prop_scene_paths,
+        taunt_long: i.taunt_long,
+        taunt_remaps: i.taunt_remaps.iter().map(|r| TauntRemapJson { button: &r.button, pressed: &r.pressed, released: &r.released }).collect(),
+        taunt_min_time: i.taunt_min_time,
         taunt_move: i.taunt_move.map(|m| TauntMoveJson { speed: m.speed, turn: m.turn, move_accel: m.move_accel, turn_accel: m.turn_accel, forward: m.forward }),
         taunt_sounds: i.taunt_sounds.iter().map(|t| ItemSoundJson { name: &t.name, offset: t.offset, looping: t.looping }).collect(),
         taunt_activity: &i.taunt_activity,
