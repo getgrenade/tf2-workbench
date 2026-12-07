@@ -9,7 +9,8 @@
 import type { AnimEvent, SoundEntry } from "../api";
 import type { Playback } from "./animator";
 import type { ItemInfo } from "./payload";
-import { stopAll, syncVoice } from "./voicePlayer";
+import { CueClock } from "./cueClock";
+import { fireVoice, stopAll, syncVoice } from "./voicePlayer";
 
 /** A sound of the plan: a sound script entry (its waves) from `start` seconds into the sequence. */
 export interface TauntSound {
@@ -167,7 +168,11 @@ export class TauntFxDriver {
     private readonly audible: (pb: Playback) => boolean,
     private readonly particles: (running: RunningParticle[]) => void,
     private readonly hiding: (body: boolean, prop: boolean, weapon: boolean) => void = () => {},
+    /** Its sounds are fired as the game fires a sequence's sound events (Play mode's taunts: see CueClock), not kept in step with the clock. */
+    private readonly fire = false,
   ) {}
+  private readonly cues = new CueClock();
+  private readonly loops: { stop(): void }[] = [];
 
   /** Whether the plan hides anything (else it needs no driver for that). */
   get hides(): boolean { return this.plan.invisible.length > 0 || this.plan.propHidden.length > 0 || this.plan.weaponHidden.length > 0; }
@@ -175,7 +180,13 @@ export class TauntFxDriver {
   run(pb: Playback) {
     const { time, pass } = sequenceClock(pb);
     const audible = this.audible(pb);
-    this.plan.sounds.forEach((s, i) => {
+    if (this.fire) {
+      for (const { i, offset } of this.cues.step(time, this.plan.sounds.map((s) => s.start))) {
+        const buffer = this.buffers[i], s = this.plan.sounds[i];
+        const fired = buffer && audible ? fireVoice(buffer, offset, s.looping) : null;
+        if (fired && s.looping) this.loops.push(fired);
+      }
+    } else this.plan.sounds.forEach((s, i) => {
       const buffer = this.buffers[i];
       if (!buffer) return;
       let offset = time - s.start;
@@ -196,6 +207,7 @@ export class TauntFxDriver {
 
   dispose() {
     stopAll(this.owner);
+    for (const l of this.loops.splice(0)) l.stop();
     if (this.lastParticles) this.particles([]);
     this.lastParticles = "";
     if (this.lastHidden) this.hiding(false, false, false);

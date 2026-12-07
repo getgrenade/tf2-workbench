@@ -6,7 +6,8 @@
 import type { Playback } from "./animator";
 import { addLipSync, sceneFace, type LipSync, type PhonemeClasses, type SceneData } from "./faceScene";
 import type { FlexGlobals } from "./flex";
-import { stopAll, syncVoice } from "./voicePlayer";
+import { CueClock } from "./cueClock";
+import { fireVoice, stopAll, syncVoice } from "./voicePlayer";
 
 /** A line a speak event says. */
 export interface FaceLine {
@@ -35,6 +36,11 @@ export interface FaceSetup {
   running?: (pb: Playback) => boolean;
   /** Puts the face on the sliders while paused; null: the pause is over, the sliders are the character's own again. */
   show?: (values: FlexGlobals | null) => void;
+  /**
+   * The lines are said as the game's scene says them (Play mode's taunts): each once as the clock passes its start, left to play out, and
+   * not again when the scene loops back past it (see CueClock). Else they are kept in step with the clock, which can be scrubbed.
+   */
+  fire?: boolean;
 }
 
 export class FaceDriver {
@@ -46,6 +52,9 @@ export class FaceDriver {
   /** The sliders were edited while paused: the face is theirs, the scene does not go over them until the time moves. */
   private touched = false;
   private touchTime = NaN;
+  private readonly cues = new CueClock();
+  /** Fired lines (see FaceSetup.fire): when each began, on the page's clock (ms), for its mouth shapes. */
+  private readonly saidAt = new Map<number, number>();
   constructor(readonly setup: FaceSetup) {}
 
   /** The character's own values changed: the face is worked out again on the next frame. */
@@ -77,7 +86,13 @@ export class FaceDriver {
     const s = this.setup;
     const time = s.clock(pb);
     const audible = s.audible(pb);
-    s.lines.forEach((line, i) => {
+    if (s.fire) {
+      for (const { i, offset } of this.cues.step(time, s.lines.map((l) => l.start))) {
+        const line = s.lines[i];
+        this.saidAt.set(i, performance.now() - offset * 1000);
+        if (line.buffer && audible) fireVoice(line.buffer, offset);
+      }
+    } else s.lines.forEach((line, i) => {
       if (line.buffer) syncVoice(s.owner, String(i), line.buffer, time - line.start, audible);
     });
     const running = s.running ? s.running(pb) : true;
@@ -109,9 +124,10 @@ export class FaceDriver {
     const s = this.setup;
     const out = sceneFace(s.scene, time, this.held ?? s.base(), s.controllers);
     if (s.classes) {
-      for (const line of s.lines) {
+      for (const [i, line] of s.lines.entries()) {
         if (!line.lip) continue;
-        const t = time - line.start;
+        const said = this.saidAt.get(i);
+        const t = s.fire ? (said === undefined ? -1 : (performance.now() - said) / 1000) : time - line.start;
         const length = line.buffer?.duration ?? Math.max(0, ...line.lip.phonemes.map((p) => p[2]));
         if (t >= 0 && t <= length) addLipSync(out, s.classes, line.lip, t, length);
       }

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
+import { Playback, Rig, SOURCE_TO_VIEWER, type ClipMix } from "./animator";
 import { eyeFragmentShader } from "./eyeShader";
 import { applyMeshFlexes, runFlexRules, type FlexGlobals } from "./flex";
 import { GeometryCache, buildGeometry } from "./geometryCache";
@@ -2542,6 +2542,8 @@ export class Actor {
    */
   /** The flinch of a hit playing over the character's animation (a delta clip, see animator's deltaClip) and how far in it is (s). */
   private flinch: { clip: ClipData; time: number } | null = null;
+  /** The playback clip baked at other blend settings, mixed into it (a moving taunt turning: see ClipMix); only while `base` is the clip shown. */
+  clipMix: (ClipMix & { base: ClipData }) | null = null;
   /** Plays a hit's flinch over whatever the character plays (the game's gesture slot, GESTURE_SLOT_FLINCH: it starts again on each hit). */
   playFlinch(delta: ClipData) { this.flinch = { clip: delta, time: 0 }; }
   private flinchOverlay() {
@@ -2586,7 +2588,7 @@ export class Actor {
     if (!this.rig || !this.modelGroup) return;
     const clip = this.playback.clip;
     if (clip) {
-      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay());
+      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay(), this.clipMix?.base === clip ? this.clipMix : null);
       this.rootMatrix(this.modelGroup.matrix, true);
     } else {
       this.rig.setBindPose();

@@ -73,7 +73,8 @@ export async function playSoundEntry(name: string, volume = 1) {
  * Starts a sound script entry (or a .wav path) at `volume` (a number, or how loud for its sound level in dB: the script's, as the
  * sound emitter plays a script's own, SNDLVL_NORM for a bare wave); looped when asked. Its stop ends it (as the engine's StopSound).
  */
-export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop = false): Promise<{ stop(): void } | null> {
+/** `loop`: true loops it (from its wave's cue point when it has one); "cue": only a wave with a cue point loops (as the engine plays any sound). */
+export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop: boolean | "cue" = false): Promise<{ stop(): void } | null> {
   if (!name || voiceMuted() || (typeof volume === "number" && volume <= 0)) return null;
   let p = entries.get(name.toLowerCase());
   if (!p) {
@@ -94,9 +95,9 @@ export async function startSoundEntry(name: string, volume: number | ((soundleve
   const level = typeof volume === "number" ? volume : volume(e.soundlevel ?? 75);
   if (level <= 0) return null;
   gain.gain.value = level * (e.volume ?? 1);
-  source.loop = loop;
   // (looped, from the wave's cue point when it has one, as the engine loops it: a start, then its loop)
   const loopStart = loop ? waveLoopStart.get(buffer) : undefined;
+  source.loop = loop === true || loopStart !== undefined;
   if (loopStart !== undefined && loopStart < buffer.duration) { source.loopStart = loopStart; source.loopEnd = buffer.duration; }
   source.connect(gain).connect(soundOutput());
   source.start();

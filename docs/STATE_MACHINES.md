@@ -151,6 +151,8 @@ is dropped):
 |---|---|---|
 | mouse capture | none / captured (`captureGeneration`) | a capture from an older start is released, its events ignored |
 | taunt | none / taunting (`main`, `outro`, `attack`) / fading | `startTaunt` is *async* (the plan), applied only if `tauntToken` is unchanged, it is running and not already taunting |
+| taunt remap (the attack's scene) | allowed from `remapAt` | `PlayTauntRemapInputScene`: no attack scene before the scene playing has run its `duration`; pressed plays it (again, if playing), held plays it only from another scene; never in the outro. Its next `remapAt` is its own scene's length |
+| taunt sounds | scene lines and sequence sounds fired once (`CueClock`); item sounds from the taunt's start | a loop back (`LoopToTime`) does not fire what starts before it again; the item's success sound plays until a sound on its channel takes it over (the outro's), its sound loop until the outro or the end |
 | meal | none / eating or drinking | the class's taunt04; then the item's meter |
 | taunt picker | closed / open (`picking`) | |
 | weapon | idle / firing / spinning / scoped / healing | `resetWeaponInput` puts it back to idle on a switch, a death, a respawn, a stop |
