@@ -6755,6 +6755,8 @@ export function createViewTab(els: Els) {
 
   function removeEntity(e: Entity) {
     if (!entities.includes(e)) return;
+    // (the character being played: Play mode ends first, its controller let go of before its actor leaves the view)
+    if (play && e.actor === playActor) stopPlay();
     clearTauntFx(e);
     clearFace(e);
     const i = entities.indexOf(e);
@@ -13238,9 +13240,10 @@ export function createViewTab(els: Els) {
         mapStatus = text ? text.replace(`${name}: `, "").replace(/^Reading .*/, "reading") : "";
         syncMapRow();
       }));
+      // (a newer map's load has the status now: this one, superseded, leaves it alone)
+      if (worldMap !== map) return;
       mapStatus = "";
       syncMapRow();
-      if (worldMap !== map) return;
       applyMapSettings();
       mapPanel.refresh();
       for (const n of moved) map.setPropHidden(n, true);

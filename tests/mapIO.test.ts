@@ -88,3 +88,80 @@ test("func_movelinear cycles on its own outputs", () => {
   run(io, 1.2, []);
   assert.ok(io.doors[0].goal === 100, "and again at its near end");
 });
+
+// --- regressions (docs/STATE_MACHINES.md, issue 1 and 2) ---
+
+const auto = (target: string, input: string, delay = 0, param = "") => ({ output: "onmapspawn", target, input, param, delay, times: 1 });
+
+test("func_movelinear: Open where it already is does nothing (CFuncMoveLinear::InputOpen moves only when not at m_vecPosition2)", () => {
+  const arrived: string[] = [];
+  const io = new MapIO([door({ name: "saw", linear: true })], [], [], [auto("saw", "open"), auto("saw", "open", 3), auto("saw", "setposition", 3.5, "1")], {
+    sound: (_d, what) => { if (what === "arrive") arrived.push(what); },
+  });
+  run(io, 2, []);
+  assert.equal(arrived.length, 1, "arrived once");
+  run(io, 2.5, []);
+  assert.equal(arrived.length, 1, "no MoveDone (OnFullyOpen) for an Open or SetPosition where it stands");
+});
+
+test("a blocked door stays put while blocked: forced closed or never returning, it neither turns back nor goes through", () => {
+  for (const over of [{ forceClosed: true }, { wait: -1 }]) {
+    const io = new MapIO([door({ dir: [1, 0, 0], toggle: true, ...over })], [], [], [auto("gate", "open"), auto("gate", "close", 2)]);
+    const inWay = [{ id: 1, feet: [20, 0, 0] as [number, number, number], team: 2 as const }];
+    run(io, 2.6, inWay);
+    const d = io.doors[0];
+    assert.equal(d.state, "down", JSON.stringify(over));
+    assert.ok(d.pos > 60, `held where the player stops it (${d.pos})`);
+    run(io, 1.5, []);
+    assert.equal(d.state, "bottom", "and goes on once he is out of the way");
+  }
+});
+
+test("a door with no distance to go arrives at once (LinearMove to where it is: MoveDone)", () => {
+  const io = new MapIO([door({ distance: 0, toggle: true, outputs: [{ output: "onfullyopen", target: "b", input: "open", param: "", delay: 0, times: -1 }] }), door({ name: "b", toggle: true })], [], [], [auto("gate", "open")]);
+  run(io, 0.2, []);
+  assert.equal(io.doors[0].state, "top");
+  assert.equal(io.doors[1].state, "up", "its OnFullyOpen fired");
+});
+
+test("a door blocked drives its named group too, a door of it at rest included (CBaseDoor::Blocked: DoorGoDown unless going down)", () => {
+  const arrivals: number[] = [];
+  let io: MapIO | null = null;
+  io = new MapIO([door({ dir: [1, 0, 0], toggle: true }), door({ dir: [1, 0, 0], toggle: true, locked: true, min: [1000, -10, 0], max: [1100, 10, 100] })], [], [], [
+    auto("gate", "open"), auto("gate", "close", 2),
+  ], { sound: (d, what) => { if (what === "arrive" && io) arrivals.push(io.doors.indexOf(d)); } });
+  // (the second is locked shut: Open leaves it; the first, closing on the player, turns back and sends the second down where it is)
+  run(io, 2.3, [{ id: 1, feet: [20, 0, 0], team: 2 }]);
+  assert.equal(io.doors[0].state === "up" || io.doors[0].state === "top", true);
+  assert.equal(io.doors[1].state, "bottom");
+  assert.ok(arrivals.includes(1), "the one at rest went down to where it is: arrived (OnFullyClosed)");
+});
+
+test("a touch door opens again for a player still touching it when it shuts (DoorTouch is re-armed at the bottom)", () => {
+  const io = new MapIO([door({ touch: true, wait: 0.5 })], [], [], []);
+  // (beside it, touching but not in its way)
+  const beside = [{ id: 1, feet: [74.5, 0, 0] as [number, number, number], team: 2 as const }];
+  run(io, 0.1, beside);
+  assert.equal(io.doors[0].state, "up");
+  run(io, 1.2, beside);
+  assert.equal(io.doors[0].state, "top");
+  run(io, 0.6, beside);
+  assert.equal(io.doors[0].state, "down", "closes after its wait while he stands there");
+  run(io, 1.2, beside);
+  assert.ok(io.doors[0].state === "up" || io.doors[0].state === "top", "and opens again when it is shut, as he still touches it");
+});
+
+test("holding the doors and letting go: held open opens them; back to auto the map starts again and its sounds are stopped", () => {
+  let resets = 0;
+  const io = new MapIO([door()], [], [], [], { reset: () => { resets++; } });
+  io.setHold("open");
+  run(io, 1.2, []);
+  assert.equal(io.doors[0].state, "top");
+  const before = resets;
+  io.setHold("auto");
+  assert.equal(io.doors[0].state, "bottom");
+  assert.equal(io.doors[0].pos, 0);
+  assert.equal(resets, before + 1);
+  io.setHold("auto");
+  assert.equal(resets, before + 1, "no restart when it is already auto");
+});

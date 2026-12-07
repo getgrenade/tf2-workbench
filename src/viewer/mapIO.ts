@@ -54,8 +54,11 @@ export interface IoDoor {
   /** Its area portals are open: from when it starts opening until half a second after it is shut (CloseAreaPortalsThink). */
   portalOpen: boolean;
   portalCloseAt: number | null;
-  /** Players touching it last step (DoorTouch). */
-  touched: Set<number>;
+  /**
+   * Its touch is armed (SetTouch(DoorTouch)): from spawn, cleared when a touch sets it moving, armed again when it gets to the bottom (and
+   * to the top for a toggle door). While armed, a player touching it sets it going, each step he touches it, as Touch is called each tick.
+   */
+  touchArmed: boolean;
   /** Blocked last step (StartBlocked / EndBlocked). */
   blocked: boolean;
 }
@@ -70,6 +73,8 @@ export interface IoHooks {
   sound?(door: IoDoor, what: "start" | "arrive", closing: boolean): void;
   /** A prop's SetAnimation (target name, sequence). */
   animate?(target: string, sequence: string): void;
+  /** The map started again (see start): the doors' sounds stop. */
+  reset?(): void;
 }
 
 /** Whether an entity's name is what an output targets (a name, or the start of names when it ends in `*`; lower case). */
@@ -96,7 +101,7 @@ export class MapIO {
     this.hooks = hooks;
     this.doors = doors.map((def) => {
       const open = def.startOpen;
-      return { def, pos: def.linear ? 0 : open ? def.closedAt + def.distance : def.closedAt, state: open ? "top" : "bottom", speed: def.speed, locked: def.locked, returnAt: null, goal: null, portalOpen: open, portalCloseAt: null, touched: new Set(), blocked: false };
+      return { def, pos: def.linear ? 0 : open ? def.closedAt + def.distance : def.closedAt, state: open ? "top" : "bottom", speed: def.speed, locked: def.locked, returnAt: null, goal: null, portalOpen: open, portalCloseAt: null, touchArmed: true, blocked: false };
     });
     this.triggers = triggers.map((def) => ({ def, disabled: def.disabled, touching: new Set(), nextTrigger: 0, removed: false }));
     this.relays = relays.map((def) => ({ def, disabled: def.disabled }));
@@ -105,6 +110,7 @@ export class MapIO {
 
   /** The map starts (again): the doors where they spawn, logic_auto's outputs, and the doors the round's logic opens opened. */
   start() {
+    this.hooks.reset?.();
     this.queue = [];
     this.fired.clear();
     this.now = 0;
@@ -117,7 +123,7 @@ export class MapIO {
       d.goal = null;
       d.portalOpen = d.state === "top";
       d.portalCloseAt = null;
-      d.touched.clear();
+      d.touchArmed = true;
       d.blocked = false;
     }
     for (const t of this.triggers) { t.disabled = t.def.disabled; t.touching.clear(); t.nextTrigger = 0; t.removed = false; }
@@ -183,6 +189,7 @@ export class MapIO {
   private hitTop(d: IoDoor) {
     this.hooks.sound?.(d, "arrive", false);
     d.state = "top";
+    if (d.def.toggle) d.touchArmed = true;
     // (toggle doors wait for the next input; the others close after their wait, unless it is -1)
     d.returnAt = !d.def.toggle && d.def.wait !== -1 ? this.now + Math.max(0, d.def.wait) : null;
     this.fire(d.def.outputs, d.def.obsoleteOpen ? "onfullyclosed" : "onfullyopen", d.def.name);
@@ -198,6 +205,7 @@ export class MapIO {
   private hitBottom(d: IoDoor) {
     this.hooks.sound?.(d, "arrive", true);
     d.state = "bottom";
+    d.touchArmed = true;
     this.fire(d.def.outputs, d.def.obsoleteOpen ? "onfullyopen" : "onfullyclosed", d.def.name);
     d.portalCloseAt = this.now + 0.5;
   }
@@ -213,7 +221,9 @@ export class MapIO {
   private linearInput(d: IoDoor, input: string, param: string) {
     const to = (f: number) => {
       const goal = d.def.closedAt + Math.min(1, Math.max(0, f)) * d.def.distance;
-      if (d.goal === null && goal !== d.pos) this.hooks.sound?.(d, "start", goal < d.pos);
+      // (where it already is: no MoveTo, no MoveDone, no outputs; InputOpen / InputClose / SetPosition's 0.001)
+      if (Math.abs(goal - d.pos) <= 0.001) return;
+      if (d.goal === null) this.hooks.sound?.(d, "start", goal < d.pos);
       d.goal = goal;
       d.portalOpen = true;
     };
@@ -286,30 +296,31 @@ export class MapIO {
     for (const d of this.doors) {
       if (d.portalCloseAt !== null && this.now >= d.portalCloseAt) { d.portalOpen = false; d.portalCloseAt = null; }
       if (!d.def.linear && d.state === "top" && d.returnAt !== null && this.now >= d.returnAt) { d.returnAt = null; this.goDown(d); }
-      // a player touching a door that opens on touch (DoorTouch: SF_DOOR_PTOUCH)
-      if (!d.def.linear && d.def.touch && !this.hold) {
-        const touching = new Set(hulls.filter((h) => this.overlaps(d, h, 1)).map((h) => h.id));
-        for (const id of touching) if (!d.touched.has(id) && !d.locked && (d.state === "bottom" || d.state === "top")) {
-          if (d.def.toggle && d.state === "top") this.goDown(d);
-          else if (d.state !== "top") this.goUp(d);
-        }
-        d.touched = touching;
+      // a player touching a door that opens on touch (DoorTouch: SF_DOOR_PTOUCH; not while it is locked; its touch put away until it
+      // arrives, see touchArmed)
+      if (!d.def.linear && d.def.touch && d.touchArmed && !d.locked && !this.hold && hulls.some((h) => this.overlaps(d, h, 1))) {
+        // (DoorActivate)
+        if (d.def.toggle && d.state === "top") this.goDown(d);
+        else if (d.state !== "top" && d.state !== "up") this.goUp(d);
+        d.touchArmed = false;
       }
       const target = this.target(d);
-      if (target === null || target === d.pos) {
-        if (d.def.linear && d.goal !== null) this.linearDone(d);
+      if (target === null) continue;
+      if (target === d.pos) {
+        // (nothing to go: LinearMove's MoveDone at once)
+        if (d.def.linear) { if (d.goal !== null) this.linearDone(d); }
+        else if (d.state === "up") this.hitTop(d);
+        else if (d.state === "down") this.hitBottom(d);
         continue;
       }
       const step = d.speed * dt;
       const next = d.pos < target ? Math.min(target, d.pos + step) : Math.max(target, d.pos - step);
-      // (a player in its way: CBaseDoor::Blocked turns it back, and every door of its name with it; force-closed or never-returning, on)
-      if (!d.def.linear && hulls.some((h) => this.overlaps(d, h, 0, next)) && !hulls.some((h) => this.overlaps(d, h, 0, d.pos))) {
-        if (!d.def.forceClosed && d.def.wait >= 0) {
-          for (const g of this.doors) if (g === d || (d.def.name && !g.def.linear && g.def.name === d.def.name)) {
-            if (g.state === "down") this.goUp(g); else if (g.state === "up") this.goDown(g);
-          }
-          continue;
-        }
+      // (a player in its way: the push fails, it does not move this step, and CBaseDoor::Blocked turns it back, unless it is forced
+      // closed, and drives every door of its name; one that never returns, wait -1, waits for him to go)
+      d.blocked = !d.def.linear && hulls.some((h) => this.overlaps(d, h, 0, next)) && !hulls.some((h) => this.overlaps(d, h, 0, d.pos));
+      if (d.blocked) {
+        if (!d.def.forceClosed) this.blocked(d);
+        continue;
       }
       d.pos = next;
       moved = true;
@@ -320,6 +331,14 @@ export class MapIO {
       }
     }
     return moved;
+  }
+
+  /** CBaseDoor::Blocked past its damage (none here) and m_bForceClosed: it turns back (wait >= 0), and so does each door of its name. */
+  private blocked(d: IoDoor) {
+    const turn = (g: IoDoor) => { if (g.state === "down") this.goUp(g); else this.goDown(g); };
+    if (d.def.wait >= 0) turn(d);
+    if (!d.def.name) return;
+    for (const g of this.doors) if (g !== d && !g.def.linear && g.def.name === d.def.name && g.def.wait >= 0) turn(g);
   }
 
   /** A func_movelinear arrives (MoveDone): its stop sound, OnFullyOpen at its far end, OnFullyClosed at its near one. */
@@ -336,6 +355,18 @@ export class MapIO {
     for (let i = 0; i < 3; i++) {
       if (h.max[i] <= d.def.min[i] + off[i] - grow || h.min[i] >= d.def.max[i] + off[i] + grow) return false;
     }
+    return true;
+  }
+
+  /**
+   * The Map panel's Doors: held open or shut (the triggers and outputs not run), or back to the map's own logic, which then starts again
+   * (the doors where they spawn). Returns whether it changed.
+   */
+  setHold(mode: "auto" | "open" | "closed"): boolean {
+    const next = mode === "auto" ? null : mode;
+    if (next === this.hold) return false;
+    this.hold = next;
+    if (!next) this.start();
     return true;
   }
 
