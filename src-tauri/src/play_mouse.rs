@@ -13,6 +13,16 @@ impl Drop for Capture {
         if let Some(thread) = self.thread.take() { let _ = thread.join(); }
     }
 }
+/// Lets a capture go without waiting on its thread here: it is told to stop at once (the cursor freed by it within a millisecond or
+/// two) and joined on a thread of its own. The commands that end a capture ran on the app's main thread and joined it there, which held
+/// the whole window (its drawing, its events) until the capture's thread had undone the cursor clip and its raw input and told the page:
+/// the pause on leaving Play mode with Esc.
+fn release(capture: Option<Capture>) {
+    if let Some(c) = capture {
+        c.stop.store(true, Ordering::Release);
+        std::thread::spawn(move || drop(c));
+    }
+}
 
 #[cfg(windows)]
 mod win {
@@ -43,23 +53,26 @@ mod win {
         fn GetRawInputData(handle: Hwnd, command: u32, data: *mut c_void, size: *mut u32, header: u32) -> u32;
     }
 
-    pub fn start(window: tauri::WebviewWindow, x: f64, y: f64, id: String) -> Result<Capture, String> {
-        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
-        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    /// `previous`: a capture this one replaces, let go of by the new thread before it registers its own raw input (so the old one's
+    /// restoring of the registration cannot undo the new one's).
+    pub fn start(window: tauri::WebviewWindow, x: f64, y: f64, id: String, previous: Option<Capture>) -> Result<Capture, String> {
+        // (a failure lets the capture it replaces go too, without waiting on it here)
+        let fail = |previous: Option<Capture>, e: String| -> Result<Capture, String> { super::release(previous); Err(e) };
+        let hwnd = match window.hwnd() { Ok(h) => h.0 as usize, Err(e) => return fail(previous, e.to_string()) };
+        let scale = match window.scale_factor() { Ok(s) => s, Err(e) => return fail(previous, e.to_string()) };
         let mut center = Point { x: (x * scale) as i32, y: (y * scale) as i32 };
         let mut saved = Point::default();
-        unsafe {
-            if GetForegroundWindow() as usize != hwnd || GetCursorPos(&mut saved) == 0 || ClientToScreen(hwnd as Hwnd, &mut center) == 0 {
-                return Err("The viewer must be focused to capture the mouse".into());
-            }
-        }
+        let focused = unsafe { GetForegroundWindow() as usize == hwnd && GetCursorPos(&mut saved) != 0 && ClientToScreen(hwnd as Hwnd, &mut center) != 0 };
+        if !focused { return fail(previous, "The viewer must be focused to capture the mouse".into()); }
         let stop = Arc::new(AtomicBool::new(false));
         let running = stop.clone();
         let capture_id = id.clone();
         let motion: Arc<[AtomicI32; 2]> = Arc::new([AtomicI32::new(0), AtomicI32::new(0)]);
         let moved = motion.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        if let Some(p) = &previous { p.stop.store(true, Ordering::Release); }
         let thread = std::thread::spawn(move || unsafe {
+            drop(previous);
             // A thread-owned message-only window receives raw motion even with a stationary cursor.
             let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
             let sink = CreateWindowExW(0, class.as_ptr(), null(), 0, 0, 0, 0, 0, -3isize as Hwnd, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
@@ -119,9 +132,9 @@ mod win {
 #[tauri::command]
 pub fn play_mouse_start(window: tauri::WebviewWindow, state: tauri::State<PlayMouse>, x: f64, y: f64, id: String) -> Result<(), String> {
     let mut capture = state.0.lock().map_err(|e| e.to_string())?;
-    capture.take();
-    #[cfg(windows)] { *capture = Some(win::start(window, x, y, id)?); Ok(()) }
-    #[cfg(not(windows))] { let _ = (window, x, y, id); Err("Native play input requires Windows".into()) }
+    let previous = capture.take();
+    #[cfg(windows)] { *capture = Some(win::start(window, x, y, id, previous)?); Ok(()) }
+    #[cfg(not(windows))] { release(previous); let _ = (window, x, y, id); Err("Native play input requires Windows".into()) }
 }
 
 /// The raw mouse motion since it was last taken (x, y counts), for the capture `id`.
@@ -137,7 +150,10 @@ pub async fn play_mouse_take(state: tauri::State<'_, PlayMouse>, id: String) -> 
 
 #[tauri::command]
 pub fn play_mouse_stop(state: tauri::State<PlayMouse>, id: String) {
-    if let Ok(mut capture) = state.0.lock() {
-        if capture.as_ref().is_some_and(|c| c.id == id) { capture.take(); }
-    }
+    // (taken out under the lock, let go of after it, without waiting: see release)
+    let taken = match state.0.lock() {
+        Ok(mut capture) if capture.as_ref().is_some_and(|c| c.id == id) => capture.take(),
+        _ => None,
+    };
+    release(taken);
 }
