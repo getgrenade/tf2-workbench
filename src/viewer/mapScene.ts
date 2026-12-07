@@ -154,7 +154,7 @@ function split(buf: ArrayBuffer) {
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
 export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** A prop_physics: it falls and is knocked about in Play mode. */ physics?: boolean; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null; /** A health or ammo kit with the game's own model (medkit_small, ammopack_large...): its model goes by the holiday; none for a kit the map gives a model of its own. */ kit?: string | null; /** (one of a kit's models, the one drawn when it is the kit's; the map's prop it stands for) */ kitOf?: number }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** A prop_physics: it falls and is knocked about in Play mode. */ physics?: boolean; /** Its solidity (m_Solid / the entity's solid): 0 nothing meets it, not a player, a shot or the camera; 2 its box; 6 its collision model. */ solid?: number; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null; /** A health or ammo kit with the game's own model (medkit_small, ammopack_large...): its model goes by the holiday; none for a kit the map gives a model of its own. */ kit?: string | null; /** (one of a kit's models, the one drawn when it is the kit's; the map's prop it stands for) */ kitOf?: number }
 
 
 /** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
@@ -2117,8 +2117,9 @@ export class MapScene {
             this.propParts.set(placed[0], [...(this.propParts.get(placed[0]) ?? []), { inst, i: 0, collider: null }]);
             continue;
           }
-          // (not the kits: triggers, which shots and players go through, FSOLID_TRIGGER)
-          const collider = sky || placed.every((n) => props[n].kitOf != null) ? null : { geo, matrices: placed.map((n) => MapScene.propMatrix(props[n])), key, surface: { model: path } };
+          // (not the kits: triggers, which shots and players go through, FSOLID_TRIGGER; nor the props the map made not solid, SOLID_NONE,
+          // as 2fort's window frames over their openings: the game's traces pass them, so they are left out where all are)
+          const collider = sky || !placed.some((n) => MapScene.meetsTraces(props[n])) ? null : { geo, matrices: placed.map((n) => (MapScene.meetsTraces(props[n]) ? MapScene.propMatrix(props[n]) : new THREE.Matrix4().makeScale(0, 0, 0))), key, surface: { model: path } };
           if (collider) this.colliders.push(collider);
           placed.forEach((n, i) => this.propParts.set(n, [...(this.propParts.get(n) ?? []), { inst, i, collider }]));
         }
@@ -2378,7 +2379,7 @@ export class MapScene {
   private setPropsSolid(ns: number[], solid: boolean) {
     if (!ns.length) return;
     for (const n of ns) for (const part of this.propParts.get(n) ?? []) {
-      if (part.collider?.matrices) part.collider.matrices[part.i] = solid ? MapScene.propMatrix(this.props[n]) : new THREE.Matrix4().makeScale(0, 0, 0);
+      if (part.collider?.matrices) part.collider.matrices[part.i] = solid ? this.colliderMatrix(n) : new THREE.Matrix4().makeScale(0, 0, 0);
     }
     this.buildColliders();
   }
@@ -2408,6 +2409,16 @@ export class MapScene {
     });
   }
 
+  /** Whether shots, the camera and the like meet a prop: not a kit (a trigger), not made SOLID_NONE by the map. */
+  static meetsTraces(p: MapProp): boolean {
+    return p.kitOf == null && p.solid !== 0;
+  }
+  /** A prop's place among the solid triangles: where it stands, or nowhere when traces pass through it. */
+  private colliderMatrix(n: number): THREE.Matrix4 {
+    const p = this.props[n];
+    return p && MapScene.meetsTraces(p) && !this.kitsOff.has(n) ? MapScene.propMatrix(p) : new THREE.Matrix4().makeScale(0, 0, 0);
+  }
+
   /** Puts a prop's meshes where it stands, or out of sight when it is hidden or a kit's model not drawn. */
   private placeProp(n: number) {
     const hidden = this.hiddenProps.has(n) || this.kitsOff.has(n);
@@ -2433,7 +2444,7 @@ export class MapScene {
       part.inst.setMatrixAt(part.i, m);
       part.inst.instanceMatrix.needsUpdate = true;
       part.inst.computeBoundingSphere();
-      if (part.collider?.matrices) part.collider.matrices[part.i] = m.clone();
+      if (part.collider?.matrices) part.collider.matrices[part.i] = hidden ? m.clone() : this.colliderMatrix(n);
     }
     this.buildColliders();
   }
