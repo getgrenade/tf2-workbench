@@ -642,7 +642,9 @@ interface MapWindowJson { key: number; mins: V3; maxs: V3; fadeStart: number; fa
 interface AreaPortalJson { key: number; door: string | null; startOpen: boolean; toggled: boolean; window: boolean }
 
 interface MapDoor {
-  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null; cycle: boolean; closedAt: number; idle: boolean;
+  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null;
+  /** Counts the door's sounds started: a moving sound that comes after a newer start or arrival is stopped, not kept. */
+  soundToken: number; cycle: boolean; closedAt: number; idle: boolean;
   anims: { on: string; target: string; sequence: string }[];
 }
 
@@ -1384,7 +1386,7 @@ export class MapScene {
       // (from where it stands: a door's closed place; a func_movelinear's start position, between its ends)
       const closedAt = d.closedAt ?? 0;
       const pos = d.startOpen ? closedAt + d.distance : 0;
-      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null, cycle: !!d.cycle, closedAt, idle: !!d.idle };
+      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null, soundToken: 0, cycle: !!d.cycle, closedAt, idle: !!d.idle };
       // (one that goes back and forth sets off from where it starts at once)
       if (door.cycle) door.open = !d.startOpen;
       group.matrix.makeTranslation(door.dir.x * pos, door.dir.y * pos, door.dir.z * pos);
@@ -1407,7 +1409,11 @@ export class MapScene {
     this.io = new MapIO(doorDefs, triggerDefs, json.relays ?? [], json.autos ?? [], {
       sound: (io, what, closing) => { const d = this.doors[this.io!.doors.indexOf(io)]; if (d) this.doorSound(d, what, closing); },
       animate: (target, sequence) => this.animateProp(target, sequence),
+      // (the map started again: no door is moving, its sound with it)
+      reset: () => { for (const d of this.doors) { d.soundToken++; d.movingSound?.stop(); d.movingSound = null; d.moving = false; } },
     });
+    // (the Map panel's Doors as it was set while the map was read: held from the first frame)
+    this.io.setHold(this.doorMode);
     this.syncDoors();
     for (const m of json.meshes) {
       // the sky's faces are not drawn: the scene's sky (the World settings', made the map's) shows through them
@@ -2651,6 +2657,7 @@ export class MapScene {
    */
   private doorSound(d: MapDoor, what: "start" | "arrive", closing = !d.open) {
     d.moving = what === "start";
+    const token = ++d.soundToken;
     d.movingSound?.stop();
     d.movingSound = null;
     const s = d.sounds;
@@ -2660,7 +2667,7 @@ export class MapScene {
     if (what === "start") {
       const name = closing && s.movingClosed ? s.movingClosed : s.moving;
       void this.onDoorSound(name, at, s.loop).then((h) => {
-        if (d.moving && !d.movingSound) d.movingSound = h;
+        if (token === d.soundToken && d.moving) d.movingSound = h;
         else h?.stop();
       });
     } else {
@@ -2672,12 +2679,9 @@ export class MapScene {
   /** The doors: opened by the triggers characters stand in (as the game), or held open or closed. */
   private doorMode: "auto" | "open" | "closed" = "auto";
   setDoorMode(mode: "auto" | "open" | "closed") {
-    if (mode === this.doorMode) return;
     this.doorMode = mode;
-    if (!this.io) return;
-    this.io.hold = mode === "auto" ? null : mode;
-    // (back to the triggers: the map starts again, its doors where they spawn)
-    if (mode === "auto") { this.io.start(); this.syncDoors(); }
+    // (a map still being read takes it when its doors are made; back to the triggers, the map starts again, its doors where they spawn)
+    if (this.io?.setHold(mode)) this.syncDoors();
   }
   /** Where a spawn point of the map is in the view, and the turn a character standing on it has (as the game faces it). */
   spawnPlacement(n: number): { position: THREE.Vector3; yaw: number } | null {
