@@ -465,3 +465,18 @@ export function findReplacedAttack(activities: ReadonlyMap<string, number[]>, na
   return null;
 }
 const nameOf = (names: ReadonlyMap<string, number>, index: number): string => { for (const [n, i] of names) if (i === index) return n; return ""; };
+
+/** TF_ARROW_MAX_CHARGE_TIME: past this long drawn, the Huntsman's arms strain (ACT_ITEM2_VM_CHARGE_IDLE_3, then ACT_ITEM2_VM_IDLE_3). */
+export const BOW_STRAIN_SECONDS = 5;
+export type BowArms = "rest" | "drawn" | "strained";
+/**
+ * The Huntsman's first-person arms as CTFCompoundBow sends them, a frame at a time from how long the bow has been drawn (null: not drawn)
+ * and whether an arrow was just let go: the pull when it starts being drawn, the strain past 5 s, the let-down (ACT_ITEM2_VM_DRYFIRE)
+ * when it stops without a shot (the shot plays the fire). The arms' sequence to start, if any.
+ */
+export function bowArmsStep(state: BowArms, drawn: number | null, fired: boolean): { state: BowArms; play: "charge" | "chargeStrain" | "dryfire" | null } {
+  if (drawn === null) return { state: "rest", play: state !== "rest" && !fired ? "dryfire" : null };
+  if (state === "rest") return { state: "drawn", play: "charge" };
+  if (state === "drawn" && drawn >= BOW_STRAIN_SECONDS) return { state: "strained", play: "chargeStrain" };
+  return { state, play: null };
+}

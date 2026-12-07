@@ -315,6 +315,14 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             if let Some(name) = vm_seq(action) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
         }
     }
+    // the Huntsman's draw as CTFCompoundBow::SendWeaponAnim sends it: the pull (ACT_VM_PULLBACK made ACT_ITEM2_VM_CHARGE), held drawn
+    // (ACT_VM_IDLE made ACT_ITEM2_VM_IDLE_2), past TF_ARROW_MAX_CHARGE_TIME the strain (ACT_ITEM2_VM_CHARGE_IDLE_3 into ACT_ITEM2_VM_IDLE_3),
+    // and the arrow let down (LowerBow's ACT_ITEM2_VM_DRYFIRE)
+    if weapon_class == "tf_weapon_compound_bow" {
+        for (key, action) in [("charge", "VM_CHARGE"), ("chargeIdle", "VM_IDLE_2"), ("chargeStrain", "VM_CHARGE_IDLE_3"), ("chargeStrainIdle", "VM_IDLE_3"), ("dryfire", "VM_DRYFIRE")] {
+            if let Some(name) = vm_seq(action) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+        }
+    }
     // the Grappling Hook's arms play their own grapple sequences (ACT_GRAPPLE_DRAW...: activities without a VM_), not its anim slot's
     if weapon_class == "tf_weapon_grapplinghook" {
         if let Some(set) = animations.as_ref() {
@@ -785,6 +793,11 @@ mod viewmodel_tests {
         // with its own reload
         assert_eq!(p["viewmodel"]["sequences"]["reload"], "mangler_reload_loop", "{}", p["viewmodel"]);
         assert_eq!(p["viewmodel"]["sequences"]["reloadStart"], "mangler_reload_start");
+        // the Huntsman's arms: its pull, held drawn, its strain, its let-down (the arms' bw_ sequences)
+        let p = weapon_profile(&vpk, 56, "sniper", 0).unwrap();
+        for k in ["charge", "chargeIdle", "chargeStrain", "chargeStrainIdle", "dryfire", "fire"] { assert!(p["viewmodel"]["sequences"][k].is_string(), "{k}: {}", p["viewmodel"]); }
+        assert_eq!(p["viewmodel"]["sequences"]["charge"], "bw_charge");
+        assert_eq!(p["flipViewmodel"], true);
         // the Grappling Hook plays the arms' grapple sequences; the Rocket Launcher has its shot and its rockets' burst
         let p = weapon_profile(&vpk, 1152, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].as_str().is_some_and(|s| s.to_lowercase().contains("grapple")), "{}", p["viewmodel"]);

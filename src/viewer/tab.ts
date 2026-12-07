@@ -2606,7 +2606,7 @@ export function createViewTab(els: Els) {
     v.viewmodelOn = vm.on;
     v.viewmodelFov = vm.fov;
     const e = vmEntity();
-    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; v.viewmodelFlipped = false; return; }
+    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; v.viewmodelFlipped = false; v.viewmodelSwapping = false; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
     const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null, e.equippedArm?.id ?? null]);
@@ -2627,6 +2627,9 @@ export function createViewTab(els: Els) {
       if (token !== vm.token) return;
       const actor = v.viewmodelActor();
       actor.setSkin(e.team);
+      // (the new arms are hidden until they hold the new weapon in its draw; mirrored or not as that weapon is, from the same moment)
+      v.viewmodelSwapping = true;
+      v.viewmodelFlipped = !!profile?.flipViewmodel;
       v.setViewmodelModel(data, materials);
       // (the Short Circuit out: the arms' own right hand put away, its own taking its place: CTFMechanicalArm::UpdateBodygroups sets the
       // viewmodel's body group 1 to 1 while it is the active weapon)
@@ -2639,7 +2642,6 @@ export function createViewTab(els: Els) {
       if (token !== vm.token) return;
       vm.info = info;
       vm.hands = hands;
-      v.viewmodelFlipped = !!profile?.flipViewmodel;
       // the hands' sequences in the Animation panel's state of their own (in tabs by slot); the weapon drawn
       await learnVmSlots(cls).catch(() => undefined);
       await anim.attach(actor, vmAnim, hands);
@@ -2658,6 +2660,9 @@ export function createViewTab(els: Els) {
       if (!pending || !anim.selectByName(actor, vmAnim, [pending])) await viewmodelPlay("draw");
     } catch (err) {
       console.error("viewmodel", hands, err);
+    } finally {
+      // (the newest change shows its arms once done; one overtaken leaves that to the newer)
+      if (token === vm.token) v.viewmodelSwapping = false;
     }
   }
   /**
@@ -2825,7 +2830,10 @@ export function createViewTab(els: Els) {
     if (action === "reload" && seqs.reloadStart && seqs.reloadEnd) return;
     // (the Grappling Hook's starts run into their loops: ACT_GRAPPLE_FIRE_START into FIRE_IDLE, PULL_START into PULL_IDLE, held until the
     // weapon sends another, as its SendWeaponAnim does once the start's timer is up)
-    const grappleLoop = action === "fire" && seqs.fireIdle ? seqs.fireIdle : action === "pullStart" && seqs.pullIdle ? seqs.pullIdle : undefined;
+    // (the Huntsman's pull runs into its drawn loop, ACT_ITEM2_VM_IDLE_2, and its strain into its own, ACT_ITEM2_VM_IDLE_3: WeaponIdle
+    // sends ACT_VM_IDLE as each ends, which CTFCompoundBow::SendWeaponAnim makes these while it is drawn)
+    const grappleLoop = action === "fire" && seqs.fireIdle ? seqs.fireIdle : action === "pullStart" && seqs.pullIdle ? seqs.pullIdle
+      : action === "charge" && seqs.chargeIdle ? seqs.chargeIdle : action === "chargeStrain" && seqs.chargeStrainIdle ? seqs.chargeStrainIdle : undefined;
     const next = grappleLoop ?? (inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle);
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
@@ -7733,6 +7741,7 @@ export function createViewTab(els: Els) {
       switchSlot: (slot) => takeWeapon(slot),
       ...(engy ? { pda: engy.host } : {}),
       grapple: grapple.host,
+      onGameSound: (name) => void playSoundEntry(name, 1),
       onViewmodel: (action) => {
         if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
         else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }

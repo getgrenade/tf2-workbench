@@ -154,6 +154,7 @@ is dropped):
 | meal | none / eating or drinking | the class's taunt04; then the item's meter |
 | taunt picker | closed / open (`picking`) | |
 | weapon | idle / firing / spinning / scoped / healing | `resetWeaponInput` puts it back to idle on a switch, a death, a respawn, a stop |
+| the Huntsman's arms (`bowArmsStep`) | rest → drawn (the pull, then its drawn loop) → strained past 5 s (its strain, then its loop) → rest (the shot's fire, or the let-down's dry fire without one) | reset to rest with the weapon input |
 
 ### 4.1 Dead and respawning
 
@@ -225,6 +226,7 @@ Every async load that a newer one can supersede carries a token and drops its re
 | `Viewer.propSimToken` | the props' physics (`startProps` / `stopProps`) |
 | `PlayController.tauntToken`, `captureGeneration` | a taunt being made, a mouse capture |
 | `MapDoor.soundToken` | a door's moving sound (section 2) |
+| `vm.token` with `viewmodelSwapping` | the first-person arms and weapon: hidden from the new model until its weapon is on and drawing, mirrored (flip_viewmodel) from the same moment |
 | `worldMap === map` (identity) | everything a map's load applies (section 3) |
 
 Invariant: after an `await`, a loader compares its token (or identity) before it changes shared state, and also checks that its
