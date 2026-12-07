@@ -68,6 +68,8 @@ impl AppState {
         self.materials.lock().unwrap().retain(|k, _| !is_workshop(k));
         self.anims.lock().unwrap().retain(|k, _| !is_workshop(k));
         *self.items.lock().unwrap() = None;
+        // (the scenes and sound scripts the zips bring: a taunt's)
+        *self.voice.lock().unwrap() = None;
         self.forget_schema();
         Ok(())
     }

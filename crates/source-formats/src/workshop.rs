@@ -208,7 +208,10 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
     vpk.mount_compiled(files);
     let set = AnimSet::load(vpk, &animation).map_err(|e| e.to_string())?;
     let sequences = set.sequences();
-    let wanted = item.taunt_scenes.get(class).map(String::as_str).unwrap_or("");
+    // the sequence the taunt's scene plays (the zip's own VCD, as the item test reads it), else one named as the scene is
+    let from_scene = item.taunt_scene_paths.get(class).and_then(|p| zip.read(p)).and_then(|text| crate::choreo::parse_text_vcd(&String::from_utf8_lossy(&text)).ok())
+        .and_then(|scene| scene.all_events().find(|e| e.kind == crate::choreo::SEQUENCE).map(|e| e.params.clone()));
+    let wanted = from_scene.as_deref().or_else(|| item.taunt_scenes.get(class).map(String::as_str)).unwrap_or("");
     let sequence = sequences.iter().find(|s| s.name.eq_ignore_ascii_case(wanted))
         .or_else(|| sequences.iter().find(|s| !s.hidden && s.frames > 1))
         .ok_or("Compiled taunt has no playable sequence")?.name.clone();
