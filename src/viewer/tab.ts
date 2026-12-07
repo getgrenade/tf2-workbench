@@ -8097,7 +8097,7 @@ export function createViewTab(els: Els) {
         // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
         els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
-        if (mode === "behind" || mode === "first") { v.setFacingMarker(null); return; }
+        if (mode === "behind" || mode === "first" || !settings().playFacingArrow) { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
         v.setFacingMarker({ x: x + Math.sin(yaw) * reach * 0.95, z: z + Math.cos(yaw) * reach * 0.95, yaw, size: reach * 0.32 });
       },

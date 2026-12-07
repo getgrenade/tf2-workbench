@@ -254,6 +254,7 @@ pub fn build(
                         .and_then(|s| s.get(mesh.material as usize))
                         .map(|&t| t as usize)
                         .unwrap_or(mesh.material.max(0) as usize);
+                    let tex = family.map_or(tex, |f| swapped_by_name(&mdl.textures, mdl.skin_families.first(), f, mesh.material.max(0) as usize, tex));
                     resolve(mdl.textures.get(tex).map(String::as_str).unwrap_or(""), &mdl.cd_textures)
                 };
                 let materials: Vec<String> = if mdl.skin_families.is_empty() {
@@ -440,5 +441,31 @@ mod collapse_tests {
     fn parent_folders_are_taken_out() {
         assert_eq!(super::collapse_dots("materials/models/props_trainyard/../props_forest/train_gate002_forest.vmt"), "materials/models/props_forest/train_gate002_forest.vmt");
         assert_eq!(super::collapse_dots("materials/./models//a.vmt"), "materials/models/a.vmt");
+    }
+}
+
+/// A skin family's texture for a mesh whose own column the family leaves as it is, when another column of the first family names the same
+/// texture and the family swaps that one: a model whose `$texturegroup` named its textures as new ones (studiomdl adds a texture it cannot
+/// match to the model's, as for full-path material names under an empty `$cdmaterials`, which is how the workshop taunt props are compiled
+/// here), so the swap is on a copy no mesh uses. Otherwise the family's own.
+fn swapped_by_name(textures: &[String], first: Option<&Vec<i16>>, family: &[i16], column: usize, tex: usize) -> usize {
+    let Some(first) = first else { return tex };
+    if first.get(column).map(|&t| t as usize) != Some(tex) { return tex; }
+    let Some(name) = textures.get(tex) else { return tex };
+    first.iter().zip(family).enumerate()
+        .find(|&(k, (&a, &b))| k != column && a != b && textures.get(a as usize).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        .map_or(tex, |(_, (_, &b))| b as usize)
+}
+
+#[cfg(test)]
+mod skin_name_tests {
+    #[test]
+    fn a_texturegroup_on_copies_still_swaps_the_meshes() {
+        let t: Vec<String> = ["a", "a_1", "a_1", "a", "a_1_blue", "a_blue"].iter().map(|s| s.to_string()).collect();
+        let first = vec![0i16, 1, 2, 3, 4, 5];
+        let blue = vec![0i16, 1, 4, 5, 4, 5];
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &blue, 0, 0), 5);
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &blue, 1, 1), 4);
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &first, 0, 0), 0);
     }
 }

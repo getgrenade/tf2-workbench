@@ -13,6 +13,7 @@ export const DEFAULTS: Settings = {
   playHitReactions:true,
   playWeaponReports:false,
   playRespawnWaves:true,
+  playFacingArrow:false,
   scrollStrength: 1,
   behindDistance: 1.8,
   behindHeight: 0,
