@@ -12,6 +12,8 @@ import { WeaponCycle, type WeaponEvent } from "./weaponCycle";
 import { GrapplingHook, grappleMaxSpeed, GRAPPLE, type GrappleEvent, type GrappleTargetPlace, type GrappleWorld } from "./grapple";
 import {
   CLASS_SPEED,
+  bowArmsStep,
+  type BowArms,
   blendPoses,
   cycleRate,
   encodeParam,
@@ -94,7 +96,9 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop" | "idle" | "pullStart" | "pullEnd") => void;
+  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop" | "idle" | "pullStart" | "pullEnd" | "charge" | "chargeStrain" | "dryfire") => void;
+  /** A sound script entry the weapon's code plays (not its script's sounds: the Huntsman's Weapon_CompoundBow.SinglePull). */
+  onGameSound?: (name: string) => void;
   /**
    * The Grappling Hook (see grapple.ts), on a map: the characters its hook can strike (view space) and where a struck one is (null: gone or
    * down); what happens to it (its sounds); where its hook is each frame (null: none), for its model and its cable. `actionIsGrapple`: the
@@ -661,6 +665,8 @@ export class PlayController {
 
   // --- the Grappling Hook (grapple.ts) ---------------------------------------------------------------------------------------------
 
+  /** The Huntsman's arms: at rest, drawn or straining (see bowArmsStep). */
+  private bowArms: BowArms = "rest";
   private readonly grapple = new GrapplingHook();
   /** It was the weapon out last tick (its Deploy / Holster on a change). */
   private grappleOut = false;
@@ -794,6 +800,7 @@ export class PlayController {
 
   private resetWeaponInput() {
     this.meleeHits=[];
+    this.bowArms = "rest";
     this.weapon?.cancel(); this.weapon = null;
     this.host.onFiring?.(false);this.host.onHealing?.(this.aimDirection(),false);
     this.primaryDown = this.secondaryDown = this.scoped = false;
@@ -916,6 +923,13 @@ export class PlayController {
     }
     const events=this.weapon.step(dt,attack);
     for (const event of events) this.weaponEvent(event);
+    if (profile.weaponClass === "tf_weapon_compound_bow") {
+      // the Huntsman's arms as it is drawn, strained and let down (see bowArmsStep), and the pull's sound (CTFCompoundBow::PrimaryAttack)
+      const next = bowArmsStep(this.bowArms, this.weapon.chargeTime, events.some((e) => e.type === "shot"));
+      this.bowArms = next.state;
+      if (next.play) this.host.onViewmodel?.(next.play);
+      if (next.play === "charge") this.host.onGameSound?.("Weapon_CompoundBow.SinglePull");
+    } else this.bowArms = "rest";
     const firing=(profile.charge ? this.weapon.chargeTime!==null : attack) && !this.weapon.phase && (this.weapon.hasAmmo || events.some(event=>event.type==="shot"));
     this.host.onFiring?.(firing);
     if (profile.weaponClass === "tf_weapon_flamethrower") this.flameBody(dt, firing); else this.flame = null;

@@ -1438,6 +1438,11 @@ void main() {
   }
   /** Whether the viewmodel shows now (in first person, with the hands on). */
   viewmodelShown = false;
+  /**
+   * The viewmodel is being changed to another weapon's (its arms in, their sequences and the weapon not yet): not drawn meanwhile, so the
+   * new arms are not seen for a moment in the old weapon's pose, or the other way round from a mirrored weapon (the Huntsman's).
+   */
+  viewmodelSwapping = false;
   /** The viewmodel came into the view or left it (the animation panel goes over to it, or back). */
   onViewmodelShown: (shown: boolean) => void = () => {};
   /** Carries the viewmodel with the camera (at its eye, turned as it looks) and moves its animation on. */
@@ -1477,7 +1482,7 @@ void main() {
     const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
-    a.setFirstPersonHidden(!shown);
+    a.setFirstPersonHidden(!shown || this.viewmodelSwapping);
     if (!shown) return;
     // the player's conditions on his first-person arms and weapon too (the Ubercharge material, Jarate's yellow, the crit glow, the fire,
     // the cloak), as the viewmodel's materials take them from the player in the game
