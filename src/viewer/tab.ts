@@ -513,7 +513,7 @@ interface Entity {
   /** The sequence of the taunt Play mode is playing (its sounds, particles and face follow it, not the Animation panel's). */
   playTauntSeq?: string | null;
   /** Which part of the taunt that is, its scene, and whether the taunt is the held one's (not a weapon's own). */
-  playTauntPart?: { kind: "main" | "attack" | "outro"; scene?: string; own: boolean } | null;
+  playTauntPart?: { kind: "main" | "remap" | "outro"; scene?: string; own: boolean } | null;
   /** The sounds the held taunt's item plays in Play mode (its success sound and sound loop: see playTauntItemSounds). */
   playTauntSounds?: { name: string; looping: boolean; channel: string; timer: number; handle: { stop(): void } | null; stopped: boolean }[];
   /** What the character played before a taunt was picked (it comes back when the taunt is put away). */
@@ -1659,7 +1659,8 @@ export function createViewTab(els: Els) {
           prop = loaded;
           continue;
         }
-        await add(path, null, team, loaded?.clip ?? null, it.id);
+        // (its own looping animation runs on its own clock, as the entity's does: the Panzer Pants' tracks roll on, not with the taunt's loop)
+        await add(path, null, team, loaded?.clip ?? null, it.id, false, !!loaded?.clip?.looping);
         if (list.length) list[list.length - 1].tauntProp = true;
         continue;
       }
@@ -7644,16 +7645,16 @@ export function createViewTab(els: Els) {
     const tauntPart = async (scenePath: string | undefined, fallback?: string, baked?: ClipData | null): Promise<TauntPart | null> => {
       const scene = scenePath ? await loadSceneCached(scenePath) : null;
       const event = scene?.events.find((x) => x.kind === "sequence");
-      const loopEvent = scene?.events.find((x) => x.kind === "loop");
       const names = [event?.params, fallback].filter((n): n is string => !!n).map((n) => n.toLowerCase());
       const seq = e.anim.info?.sequences.find((s) => names.includes(s.name.toLowerCase()));
       if (!seq || !e.anim.modelPath) return null;
       const clip = baked ?? (await bakeClip(e.anim.modelPath, seq.index, e.anim.encoded.slice(), e.anim.targetPath));
-      const offset = event?.start ?? 0;
-      const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
       // (how long the scene runs: its last event's end)
       const duration = scene?.events.length ? Math.max(...scene.events.map((x) => Math.max(x.start, x.end))) : undefined;
-      const part: TauntPart = { clip, sequence: seq.name, loop: at > to && to >= 0 ? { to, at } : null, scene: scene ? scenePath : undefined, duration };
+      // (the sequence's own events that let the player move during the taunt and stop him: CTFPlayer::HandleAnimEvent)
+      const own = await sequenceEvents(e.anim.modelPath, seq.index).catch(() => null);
+      const moveEvents = (own?.events ?? []).filter((x) => x.name === "AE_TAUNT_ENABLE_MOVE" || x.name === "AE_TAUNT_DISABLE_MOVE").map((x) => ({ time: x.time, enable: x.name === "AE_TAUNT_ENABLE_MOVE" }));
+      const part: TauntPart = { clip, sequence: seq.name, loop: sceneLoop(scene), scene: scene ? scenePath : undefined, duration, moveEvents };
       if (taunt?.tauntMove && scenePath) void bakeTauntBlend(part, seq.index);
       return part;
     };
@@ -7687,14 +7688,27 @@ export function createViewTab(els: Els) {
       }
       part.blend = x || y ? { x, y, xy } : null;
     };
+    /** The loop a scene makes, in seconds of the sequence it plays (at `at` it goes back to `to`). */
+    function sceneLoop(scene: SceneData | null): { to: number; at: number } | null {
+      const offset = scene?.events.find((x) => x.kind === "sequence")?.start ?? 0;
+      const loopEvent = scene?.events.find((x) => x.kind === "loop");
+      const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
+      return at > to && to >= 0 ? { to, at } : null;
+    }
     let tauntPlan: Promise<TauntPlan | null> | null = null;
     const makeTauntPlan = async (): Promise<TauntPlan | null> => {
       if (!taunt) return null;
       const main = await tauntPart(taunt.tauntScenePaths?.[cls], tauntName, tauntBaked);
       if (!main) return null;
       tauntBaked = main.clip;
-      const [outro, attack] = await Promise.all([tauntPart(taunt.tauntOutroPaths?.[cls]), tauntPart(taunt.tauntAttackPaths?.[cls])]);
-      return { main, outro, attack, move: taunt.tauntMove ?? null };
+      const propScenePath = taunt.tauntPropScenePaths?.[cls];
+      const [outro, propScene, remaps] = await Promise.all([
+        tauntPart(taunt.tauntOutroPaths?.[cls]),
+        propScenePath ? loadSceneCached(propScenePath) : null,
+        Promise.all((taunt.tauntRemaps ?? []).map(async (r) => ({ button: r.button, pressed: await tauntPart(r.pressed[cls]), released: await tauntPart(r.released[cls]) }))),
+      ]);
+      // (a tf_taunt_prop plays its own scene, with its own loop: the Engineer's chair loops a stretch of its own)
+      return { main, outro, remaps: remaps.filter((r) => r.pressed), move: taunt.tauntMove ?? null, long: !!taunt.tauntLong, minTime: taunt.tauntMinTime ?? 2, ...(propScene ? { propLoop: sceneLoop(propScene) } : {}) };
     };
     play = new PlayController({
       actor: e.actor,
@@ -7730,7 +7744,7 @@ export function createViewTab(els: Els) {
         const slot = heldSlotOf(e);
         const name = of(w.id) ?? of(slot && slot !== "taunt" ? defaults.get(slot)?.id : undefined);
         const main = name ? await tauntPart(undefined, name) : null;
-        return main ? { main, outro: null, attack: null, move: null } : null;
+        return main ? { main, outro: null, remaps: [], move: null } : null;
       },
       orbitCamera: (dx, dy) => v.orbitFollowed(dx, dy),
       panCamera: (dx, dy) => v.panFollowed(dx, dy),
@@ -7769,7 +7783,8 @@ export function createViewTab(els: Els) {
         e.playTauntSeq = sequence;
         e.playTauntPart = sequence && part ? { kind: part.kind, scene: part.scene, own: !part.weapon } : null;
         if (part?.begins) playTauntItemSounds(e, part.weapon ? null : taunt);
-        else if (!sequence) stopTauntItemSounds(e, false);
+        // (over: its sound loop stops; with no outro to take its channel over, everything it started does, rather than loop on unheard of)
+        else if (!sequence) stopTauntItemSounds(e, !taunt?.tauntOutroPaths?.[cls]);
         else if (part?.kind === "outro") void tauntOutroSounds(e, sequence);
         void refreshTauntFx(e);
         void refreshFace(e);
@@ -9130,9 +9145,11 @@ export function createViewTab(els: Els) {
     const seq = e.anim.info?.sequences.find((s) => s.name.toLowerCase() === sequence.toLowerCase());
     if (!seq || !e.anim.modelPath) return;
     const own = await sequenceEvents(e.anim.modelPath, seq.index).catch(() => null);
-    for (const ev of own?.events ?? []) {
-      if (ev.name !== "AE_CL_PLAYSOUND" || !ev.options) continue;
-      const channel = own?.sounds[ev.options.toLowerCase()]?.channel ?? "";
+    const plays = (own?.events ?? []).filter((ev) => ev.name === "AE_CL_PLAYSOUND" && !!ev.options);
+    // (the sound scripts' channels: the sequence's own list of its sounds has their waves only)
+    const entries = await soundsNamed(plays.map((ev) => ev.options));
+    for (const ev of plays) {
+      const channel = entries[ev.options.toLowerCase()]?.channel ?? "";
       if (!channel || channel === "CHAN_STATIC" || channel === "CHAN_AUTO") continue;
       for (const x of e.playTauntSounds ?? []) {
         if (x.looping || x.stopped || x.channel !== channel) continue;

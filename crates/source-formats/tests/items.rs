@@ -315,3 +315,19 @@ fn the_passtime_jack_is_an_action_item_held_in_the_hand() {
     assert_eq!(jack.slot, "action");
     assert_eq!(jack.display_name, "PASS Time JACK");
 }
+
+#[test]
+fn long_taunts_keep_their_minimum_time_and_props_their_own_scene() {
+    let Some(db) = db() else { return };
+    let lap = db.taunts.iter().find(|t| t.id == 1172).expect("Victory Lap");
+    assert!(lap.taunt_long);
+    assert_eq!(lap.taunt_min_time, 2.0);
+    let chair = db.taunts.iter().find(|t| t.taunt_prop_scene_paths.get("engineer").is_some_and(|p| p.ends_with("engys_new_chair_intro.vcd"))).expect("chair");
+    assert_eq!(chair.taunt_min_time, 5.0);
+    assert_eq!(lap.taunt_remaps.len(), 1);
+    assert_eq!(lap.taunt_remaps[0].button, "IN_ATTACK");
+    assert!(lap.taunt_remaps[0].pressed.get("scout").is_some_and(|p| p.ends_with("taunt_vehicle_honk_allclass.vcd")));
+    let boxtrot = db.taunts.iter().find(|t| t.id == 30615).expect("Boxtrot");
+    assert_eq!(boxtrot.taunt_remaps[0].button, "IN_FORWARD");
+    assert!(boxtrot.taunt_remaps[0].released.get("spy").is_some_and(|p| p.ends_with("taunt_spy_boxtrot_hide.vcd")));
+}

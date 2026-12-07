@@ -45,6 +45,7 @@ import {
   tauntMoveStep,
   tauntPoseValue,
   tauntTurnStep,
+  tauntSpeedStep,
 } from "./playLogic";
 
 /** What happens while a lunchbox is used: the Scout's drink starts its effect, a Heavy takes a bite (the first is the bitten one), the food is thrown out. */
@@ -183,7 +184,7 @@ export interface PlayHost {
    * A part of a taunt starts (its sequence) or the taunt ends (null): its sounds, particles, props and face go with it as out of Play mode.
    * `part`: which, the scene it is, and whether the taunt just began with it.
    */
-  onTauntPart?: (sequence: string | null, part?: { kind: "main" | "attack" | "outro"; scene?: string; begins: boolean; weapon: boolean }) => void;
+  onTauntPart?: (sequence: string | null, part?: { kind: "main" | "remap" | "outro"; scene?: string; begins: boolean; weapon: boolean }) => void;
 }
 
 /** One scene of a taunt: its sequence's clip, and the loop its scene makes (seconds of the clip: at `at` it goes back to `to`). */
@@ -197,6 +198,15 @@ export interface TauntPart {
   duration?: number;
   /** A moving taunt's: its sequence baked at the ends of move_x and move_y (filled in once baked; see TauntBlend). */
   blend?: TauntBlend | null;
+  /** Its sequence's AE_TAUNT_ENABLE_MOVE / AE_TAUNT_DISABLE_MOVE events (seconds into it): from when the player can move, and stops. */
+  moveEvents?: { time: number; enable: boolean }[];
+}
+
+/** A button the taunt remaps (CTFTauntInfo's input remaps): the scene it plays pressed (and held), and released. */
+export interface TauntRemap {
+  button: "IN_ATTACK" | "IN_ATTACK2" | "IN_FORWARD" | string;
+  pressed: TauntPart | null;
+  released: TauntPart | null;
 }
 
 /**
@@ -236,8 +246,14 @@ export interface TauntMove {
 export interface TauntPlan {
   main: TauntPart;
   outro: TauntPart | null;
-  attack: TauntPart | null;
+  /** The buttons that play its other scenes, in its order (the Bumper Car's honk, the Boxtrot's walk and hide). */
+  remaps: TauntRemap[];
   move: TauntMove | null;
+  /** A long taunt (press and hold: TAUNT_LONG): stopped, it goes on to `minTime` seconds at the least (EndLongTaunt). */
+  long?: boolean;
+  minTime?: number;
+  /** The loop of its prop's own scene (a tf_taunt_prop's), in seconds of the prop's sequence; absent: the prop goes with the main scene. */
+  propLoop?: { to: number; at: number } | null;
 }
 
 /** A clip sampled at a frame with a mix of its blend in (the pose ClipMix gives when shown: see Rig.poseFromClip). */
@@ -251,8 +267,6 @@ function mixedSample(clip: ClipData, frame: number, mix: ClipMix | null): RawPos
   return y ? blend(near, blend(y, xy, x ? mix.wx : 0), mix.wy) : near;
 }
 
-/** `v` moved toward `goal` by at most `step`. */
-const approach = (v: number, goal: number, step: number) => (v < goal ? Math.min(goal, v + step) : Math.max(goal, v - step));
 
 /** Seconds a taunt crossfades in from the pose the player was in, and out into play mode's again (studiomdl's default sequence fade, 0.2 s: the game's sequence transition). */
 const TAUNT_FADE = 0.2;
@@ -654,6 +668,8 @@ export class PlayController {
     }
     this.keys.add(code);
     if (action) this.held.add(action);
+    // (IN_FORWARD pressed: a taunt that remaps it plays its scene, the Boxtrot walks)
+    if ((action === "play.forward" || code === "ArrowUp") && this.taunting) this.tauntRemap("IN_FORWARD");
     if (action === "play.jump") this.jumpQueued = true;
     else if (action === "play.exit") this.host.onExit();
     else if (action === "play.nextWeapon") this.cycleWeapon(1);
@@ -881,13 +897,15 @@ export class PlayController {
     }
     // the taunt's slot: the attack plays the taunt (again: stops it)
     if (this.host.heldSlot() === "taunt") {
-      if (flags & 2) this.tauntAttackHeld = false;
+      if (flags & 2) this.tauntButtons.delete("IN_ATTACK");
+      if (flags & 8) this.tauntButtons.delete("IN_ATTACK2");
+      if (flags & 4) { this.tauntButtons.add("IN_ATTACK2"); this.tauntRemap("IN_ATTACK2"); }
       if (flags & 1) {
-        this.tauntAttackHeld = true;
+        this.tauntButtons.add("IN_ATTACK");
         const tg = this.taunting;
-        // (a taunt with an attack scene plays it when the game takes it: the Bumper Car honks, the Rocket Jockey cheers; else the attack
-        // stops the taunt, as playing it again would)
-        if (tg?.plan.attack) this.tauntRemap(true);
+        // (a taunt that remaps the attack plays its scene when the game takes it: the Bumper Car honks, the Rocket Jockey cheers; else the
+        // attack stops the taunt, as playing it again would)
+        if (tg?.plan.remaps.some((r) => r.button === "IN_ATTACK")) this.tauntRemap("IN_ATTACK");
         else if (tg) this.stopTaunt();
         else void this.startTaunt(false);
       }
@@ -1080,9 +1098,18 @@ export class PlayController {
    * speed `turn`, and the move_x / move_y blends `moveX`, `moveY` before easing: see tauntMoveStep), seconds since it began (`clock`) and the
    * time from which the game takes its remapped input (the attack's scene) again (`remapAt`).
    */
-  private taunting: { plan: TauntPlan; kind: "main" | "attack" | "outro"; part: TauntPart; t: number; propT: number; speed: number; turn: number; moveX: number; moveY: number; clock: number; remapAt: number; weapon: boolean } | null = null;
-  /** The attack held in the taunt's slot (the game's IN_ATTACK, for the taunt's remapped input). */
-  private tauntAttackHeld = false;
+  private taunting: {
+    plan: TauntPlan; kind: "main" | "remap" | "outro"; part: TauntPart; t: number; propT: number; speed: number; turn: number; moveX: number; moveY: number;
+    clock: number; remapAt: number; weapon: boolean;
+    /** The player can move (m_bAllowMoveDuringTaunt, from the parts' move events), and where in the part those were last looked at. */
+    allowMove: boolean; eventT: number;
+    /** Stopped before its least time (a long taunt): the clock time its outro plays at. */
+    stopAt: number | null;
+    /** The forward move this step (CTFGameMovement::TauntMove's m_flForwardMove), what the world's movement takes. */
+    forwardMove: number;
+  } | null = null;
+  /** The buttons held for the taunt's remapped input (IN_ATTACK, IN_ATTACK2; IN_FORWARD is the forward key). */
+  private tauntButtons = new Set<string>();
   private tauntToken = 0;
   /** The slot out before the taunt's: a taunt that is over puts its weapon back in the hand (the game's player is in his weapon again). */
   private slotBeforeTaunt: PlaySlot | null = null;
@@ -1103,9 +1130,13 @@ export class PlayController {
     this.fight = this.jump = null;
     this.motion.crouching = false;
     this.motion.vx = this.motion.vz = 0;
+    // (CTFPlayer::Taunt: "Slam velocity to zero", the world's player's too)
+    if (this.worldPlayer) this.worldPlayer.p.vel = [0, 0, this.worldPlayer.p.vel[2]];
     const t = Math.min(Math.max(0, from), (clip.frames - 1) / clip.fps);
     const scene = plan.main.duration ?? (clip.frames - 1) / clip.fps;
-    this.taunting = { plan, kind: "main", part: plan.main, t, propT: t, speed: 0, turn: 0, moveX: 0, moveY: 0, clock: 0, remapAt: scene - t, weapon };
+    this.taunting = { plan, kind: "main", part: plan.main, t, propT: t, speed: 0, turn: 0, moveX: 0, moveY: 0, clock: 0, remapAt: scene - t, weapon, allowMove: false, eventT: -1e-6, stopAt: null, forwardMove: 0 };
+    // (started part way in: the move events before that have happened)
+    if (t > 0) this.tauntMoveEvents(t);
     this.host.onTauntCamera?.(true);
     this.host.onTauntPart?.(plan.main.sequence ?? null, { kind: "main", scene: plan.main.scene, begins: true, weapon });
     const snap = continuing ? null : this.host.actor.snapshotPose();
@@ -1114,15 +1145,15 @@ export class PlayController {
   }
 
   /** Goes on to another scene of the taunt playing (its attack's, its outro), from its start, blending into it. */
-  private playTauntPart(kind: "attack" | "outro") {
+  private playTauntPart(kind: "remap" | "outro", part: TauntPart | null) {
     const tg = this.taunting;
-    const part = tg?.plan[kind];
     if (!tg || !part || part.clip.frames < 2) return;
     const snap = this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     tg.kind = kind;
     tg.part = part;
     tg.t = 0;
+    tg.eventT = -1e-6;
     this.host.onTauntPart?.(part.sequence ?? null, { kind, scene: part.scene, begins: false, weapon: tg.weapon });
     this.showTauntFrame();
   }
@@ -1132,19 +1163,44 @@ export class PlayController {
    * attack scene (again, if it is the one playing), and held plays it when it is not the one playing; the next is taken when that has run its
    * own length. Not in the outro.
    */
-  private tauntRemap(pressed: boolean) {
-    const tg = this.taunting, attack = tg?.plan.attack;
-    if (!tg || !attack || tg.kind === "outro" || tg.clock < tg.remapAt) return;
-    if (!pressed && !(this.tauntAttackHeld && tg.kind !== "attack")) return;
-    this.playTauntPart("attack");
-    tg.remapAt = tg.clock + (attack.duration ?? (attack.clip.frames - 1) / attack.clip.fps);
+  private tauntRemap(pressed: string | null) {
+    const tg = this.taunting;
+    if (!tg || !tg.plan.remaps.length || tg.kind === "outro" || tg.clock < tg.remapAt) return;
+    const held = (button: string) => (button === "IN_FORWARD" ? this.held.has("play.forward") || this.keys.has("ArrowUp") : this.tauntButtons.has(button));
+    // (the press is the game's m_afButtonPressed: taken only this step)
+    let next: TauntPart | null = null;
+    for (const r of tg.plan.remaps) {
+      if (!r.pressed) continue;
+      if (pressed === r.button) { next = r.pressed; break; }
+      if (held(r.button)) {
+        // (already in its scene: the next state waits)
+        if (tg.part === r.pressed) return;
+        next = r.pressed;
+        break;
+      }
+      if (tg.part === r.pressed && r.released) { next = r.released; break; }
+    }
+    if (!next) return;
+    this.playTauntPart("remap", next);
+    tg.remapAt = tg.clock + (next.duration ?? (next.clip.frames - 1) / next.clip.fps);
+  }
+
+  /** The part's move events passed up to `t` (seconds into it) since they were last looked at (CTFPlayer::HandleAnimEvent). */
+  private tauntMoveEvents(t: number) {
+    const tg = this.taunting;
+    if (!tg) return;
+    for (const ev of tg.part.moveEvents ?? []) if (ev.time > tg.eventT && ev.time <= t) tg.allowMove = ev.enable;
+    tg.eventT = t;
   }
 
   /** Stops the taunt the way the game does: its outro plays when it has one (then it ends), else it ends now. */
   private stopTaunt() {
     const tg = this.taunting;
     if (!tg || tg.kind === "outro") return;
-    if (tg.plan.outro) this.playTauntPart("outro");
+    // (EndLongTaunt: a long taunt lasts its least time; its outro plays then)
+    const least = tg.plan.long ? tg.plan.minTime ?? 2 : 0;
+    if (tg.clock < least) { tg.stopAt = least; return; }
+    if (tg.plan.outro) this.playTauntPart("outro", tg.plan.outro);
     else this.endTaunt(true);
   }
 
@@ -1155,17 +1211,22 @@ export class PlayController {
     tg.t += dt;
     tg.propT += dt;
     tg.clock += dt;
-    this.tauntRemap(false);
+    if (tg.stopAt !== null && tg.clock >= tg.stopAt) { tg.stopAt = null; this.stopTaunt(); if (this.taunting !== tg) return; }
+    this.tauntRemap(null);
     if (this.taunting !== tg) return;
     const main = tg.plan.main;
-    if (main.loop && tg.propT >= main.loop.at) tg.propT -= main.loop.at - main.loop.to;
+    // (a tf_taunt_prop loops as its own scene does, else as the player's)
+    const propLoop = tg.plan.propLoop !== undefined ? tg.plan.propLoop : main.loop;
+    if (propLoop && tg.propT >= propLoop.at) tg.propT -= propLoop.at - propLoop.to;
+    this.tauntMoveEvents(tg.t);
     const loop = tg.part.loop;
-    if (loop && tg.t >= loop.at) tg.t -= loop.at - loop.to;
+    if (loop && tg.t >= loop.at) { tg.t -= loop.at - loop.to; tg.eventT = tg.t - 1e-6; }
     if (tg.t < (tg.part.clip.frames - 1) / tg.part.clip.fps) return;
-    if (tg.kind === "attack" && main.loop) {
+    if (tg.kind === "remap" && main.loop) {
       const snap = this.host.actor.snapshotPose();
       this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
-      tg.kind = "main"; tg.part = main; tg.t = tg.propT = main.loop.to;
+      tg.kind = "main"; tg.part = main; tg.t = main.loop.to; tg.eventT = tg.t;
+      if (tg.plan.propLoop === undefined) tg.propT = main.loop.to;
       this.host.onTauntPart?.(main.sequence ?? null, { kind: "main", scene: main.scene, begins: false, weapon: tg.weapon });
     } else this.endTaunt(true);
   }
@@ -1174,15 +1235,17 @@ export class PlayController {
    * A moving taunt's step (CTFGameMovement while taunting): forward (or always, `forward`) and back at its speed, the strafe keys turn the
    * player at its turn speed, each reached over its acceleration time. Its outro holds him where he is.
    */
-  private moveTaunt(dt: number, forward: number, right: number) {
+  private moveTaunt(dt: number, forward: number, right: number, direct: boolean) {
     const tg = this.taunting, mv = tg?.plan.move, m = this.motion;
-    if (!tg || !mv || tg.kind === "outro") {
-      if (tg) tg.speed = tg.turn = tg.moveX = tg.moveY = 0;
-      m.vx = m.vz = 0;
+    // (CanMoveDuringTaunt: not before the taunt's move event, nor after its stop; the speed goes, the view holds, the leans go back)
+    if (!tg || !mv || !tg.allowMove) {
+      if (tg) { tg.speed = tg.turn = tg.moveX = tg.moveY = tg.forwardMove = 0; }
+      if (direct) m.vx = m.vz = 0;
       return;
     }
-    const want = mv.forward ? 1 : forward;
-    tg.speed = approach(tg.speed, want * mv.speed, mv.moveAccel > 0 ? (mv.speed / mv.moveAccel) * dt : Infinity);
+    const step = tauntSpeedStep(tg.speed, mv.forward ? 1 : forward, mv.speed, mv.moveAccel, dt);
+    tg.speed = step.speed;
+    tg.forwardMove = step.forwardMove;
     const turned = tauntTurnStep(tg.turn, right, mv.turn, mv.turnAccel, dt);
     tg.turn = turned.turnSpeed;
     m.yaw += THREE.MathUtils.degToRad(turned.degrees);
@@ -1190,8 +1253,10 @@ export class PlayController {
     tg.moveX = tauntMoveStep(tg.moveX, forward, mv.moveAccel, dt);
     tg.moveY = tauntMoveStep(tg.moveY, turned.degrees, mv.turnAccel, dt);
     m.feetYaw = m.goalFeetYaw = m.yaw;
-    m.vx = Math.sin(m.yaw) * tg.speed;
-    m.vz = Math.cos(m.yaw) * tg.speed;
+    if (!direct) return;
+    // (no map: straight along, nothing in the way)
+    m.vx = Math.sin(m.yaw) * tg.forwardMove;
+    m.vz = Math.cos(m.yaw) * tg.forwardMove;
     m.x += m.vx * dt;
     m.z += m.vz * dt;
   }
@@ -1379,7 +1444,9 @@ export class PlayController {
     const aiming = this.scoped || this.spin !== "idle" || this.weapon?.chargeTime!==null && this.weapon?.chargeTime!==undefined;
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
-    if (moving) this.moveTaunt(dt, (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0), (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0));
+    // (a moving taunt on a map goes through the world as the game's movement takes it: its TauntMove's forward move, the hull and all)
+    const tauntWorld = moving && !this.noclip ? this.host.world?.() ?? null : null;
+    if (moving) this.moveTaunt(dt, (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0), (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0), !tauntWorld);
     const o = this.startPose;
     this.floorY ??= o.y;
     const keys = {
@@ -1405,8 +1472,9 @@ export class PlayController {
     }
     // on a map with its solid world: moved as the game moves the player (its hull through the world, a tick at a time); noclip flies
     // through it (let go of, the world's player starts again from where he is)
-    const bridge = !moving && !this.noclip ? this.host.world?.() ?? null : null;
-    const moved = !!bridge && this.worldStep(bridge, keys, run, dt);
+    const bridge = moving ? tauntWorld : !this.noclip ? this.host.world?.() ?? null : null;
+    const tauntMove = moving && this.taunting ? { forwardMove: this.taunting.forwardMove, maxSpeed: this.taunting.allowMove ? this.taunting.plan.move?.speed ?? 0 : 0 } : undefined;
+    const moved = !!bridge && this.worldStep(bridge, keys, tauntMove?.maxSpeed ?? run, dt, tauntMove);
     if (!bridge) { this.worldPlayer = null; this.host.actor.liveDuck = null; this.grappleTick(null, null, keys.jumpHeld, dt); }
     this.showGrapple(bridge);
     if (!moved && !moving && !this.noclip) {
@@ -1542,7 +1610,7 @@ export class PlayController {
    * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
    * ducked or not. False when it can not (the feet not placed yet).
    */
-  private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean; jumpHeld?: boolean }, run: number, dt: number): boolean {
+  private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean; jumpHeld?: boolean }, run: number, dt: number, taunt?: { forwardMove: number; maxSpeed: number }): boolean {
     const m = this.motion, o = this.startPose;
     if (this.floorY === null) return false;
     this.lastBridge = bridge;
@@ -1586,12 +1654,14 @@ export class PlayController {
         eyeHeight: p.ducked ? 45 : this.host.actor.viewHeight ?? 68,
         maxSpeed: run,
         airJumps: this.host.gameClass === "scout" ? 1 : 0,
+        ...(taunt ? { forwardMove: taunt.forwardMove } : {}),
       });
       // (after the move, the weapon's ItemPostFrame and the hook's flight: IN_JUMP held lets go of a latched hook)
       this.grappleTick(bridge, p, jump || !!keys.jumpHeld);
       jump = false;
       this.waterEvents(bridge, p, oldLevel);
-      this.stepSound(bridge, p, run);
+      // (C_TFPlayer::UpdateStepSound: no steps while taunting)
+      if (!taunt) this.stepSound(bridge, p, run);
     }
     // (a jump pressed between ticks waits for the next one)
     this.jumpLeft = jump;
