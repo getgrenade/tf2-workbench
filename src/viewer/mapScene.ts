@@ -1881,7 +1881,11 @@ export class MapScene {
       m.depthWrite = false;
     }
     if (flag("$alphatest")) u.uAlphaTest.value = Number(p["$alphatestreference"] ?? 0.5) || 0.5;
-    if (flag("$translucent") || flag("$additive")) {
+    // (CBaseVSShader::EvaluateBlendRequirements: the base texture's alpha blends only when the material is not alpha tested; with $alphatest,
+    // $translucent or not, it is cut out and drawn opaque, writing depth, as props_moonbase/radar_outpost02's. Additive still adds.)
+    const alphaTested = flag("$alphatest");
+    const blendsAlpha = flag("$translucent") && (!alphaTested || flag("$vertexalpha") || Number(p["$alpha"] ?? 1) < 1);
+    if (blendsAlpha || flag("$additive")) {
       m.transparent = true;
       m.depthWrite = false;
       if (flag("$additive")) m.blending = THREE.AdditiveBlending;
