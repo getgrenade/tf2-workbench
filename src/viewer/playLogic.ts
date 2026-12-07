@@ -524,3 +524,64 @@ export function tauntSpeedStep(speed: number, dir: number, maxSpeed: number, acc
   const smooth = maxSpeed > 0 ? simpleSpline(next / maxSpeed) * maxSpeed : 0;
   return { speed: next, forwardMove: Math.max(-1, Math.min(1, dir)) * smooth };
 }
+
+/** CTFSniperRifle's constants: the charge a second zoomed and its loss a second when not, the least and most a shot does, the zoom's time. */
+export const SNIPER = { chargePerSec: 50, unchargePerSec: 75, damageMin: 50, damageMax: 150, zoomTime: 0.3, noCritAfterZoom: 0.2, unzoomDelay: 0.5, rezoomDelay: 0.9, zoomFov: 20 } as const;
+
+/**
+ * A sniper rifle's zoom and charge (CTFSniperRifle, seconds on one clock): zoomed (TF_COND_ZOOMED and TF_COND_AIMING), the damage charged,
+ * when the zoom key and the shot are taken next (m_flNextSecondaryAttack, m_flNextPrimaryAttack), the unzoom and rezoom after a shot, and
+ * when it last zoomed in (the player's FOV time, which a headshot's crit waits on).
+ */
+export interface SniperState { zoomed: boolean; charge: number; nextSecondary: number; nextPrimary: number; unzoomAt: number; rezoomAt: number; rezoomAfterShot: boolean; zoomedAt: number }
+export const newSniper = (): SniperState => ({ zoomed: false, charge: 0, nextSecondary: 0, nextPrimary: 0, unzoomAt: -1, rezoomAt: -1, rezoomAfterShot: false, zoomedAt: -Infinity });
+
+function sniperZoomIn(s: SniperState, t: number) { s.zoomed = true; s.zoomedAt = t; }
+/** ZoomOut: the aim, the timers, the rezoom and the charge go. */
+function sniperZoomOut(s: SniperState) { s.zoomed = false; s.unzoomAt = -1; s.rezoomAt = -1; s.rezoomAfterShot = false; s.charge = 0; }
+
+/**
+ * CTFSniperRifle::ItemPostFrame for a step at time `t`: HandleZooms (the unzoom and rezoom after a shot; the zoom key held toggles the zoom
+ * each time it is taken, not in the air), then the charge (jumping unzooms and loses it; zoomed, once the zoom key's wait is over and not
+ * between a shot and its unzoom, it builds; else it drains). `taunting`: HandleZooms takes the zoom down and holds the timers.
+ */
+export function sniperStep(s: SniperState, t: number, dt: number, zoomHeld: boolean, jumping: boolean, taunting = false) {
+  if (taunting) { if (s.zoomed) sniperZoomOut(s); s.unzoomAt = s.rezoomAt = -1; s.rezoomAfterShot = false; }
+  if (s.unzoomAt > 0 && t > s.unzoomAt) {
+    const again = s.rezoomAfterShot;
+    sniperZoomOut(s);
+    // (ZoomOutIn: cl_autorezoom, on by default, zooms back in)
+    if (again) s.rezoomAt = t + SNIPER.rezoomDelay;
+  }
+  if (s.rezoomAt > 0 && t > s.rezoomAt) { sniperZoomIn(s, t); s.rezoomAt = -1; }
+  if (zoomHeld && s.nextSecondary <= t) {
+    if (s.rezoomAt > 0 || s.unzoomAt > 0) {
+      // (rezooming: cancelled, and not sooner than it would have been)
+      s.nextSecondary = s.rezoomAt + SNIPER.zoomTime;
+      s.rezoomAt = -1;
+    } else if (!(jumping && !s.zoomed)) {
+      if (s.zoomed) sniperZoomOut(s); else sniperZoomIn(s, t);
+      s.nextPrimary = Math.max(s.nextPrimary, t + 0.1);
+      s.nextSecondary = t + SNIPER.zoomTime;
+    }
+  }
+  if (jumping) {
+    if (s.zoomed) sniperZoomOut(s);
+    s.charge = 0; s.rezoomAfterShot = false; s.rezoomAt = -1;
+  } else if (s.nextSecondary <= t) {
+    if (s.zoomed && !s.rezoomAfterShot) s.charge = Math.min(s.charge + dt * SNIPER.chargePerSec, SNIPER.damageMax);
+    else s.charge = Math.max(0, s.charge - dt * SNIPER.unchargePerSec);
+  }
+}
+
+/**
+ * The shot (CTFSniperRifle::Fire, GetProjectileDamage, CanFireCriticalShot): its damage (the charge, at least 50), whether a headshot crits
+ * (zoomed in for 0.2 s at least), then zoomed it unzooms in half a second and comes back in after (more ammo), or, not zoomed, the zoom key
+ * waits for the shot's animation (`shotSeconds`).
+ */
+export function sniperFire(s: SniperState, t: number, shotSeconds: number, ammoLeft = true): { damage: number; headshots: boolean } {
+  const out = { damage: Math.max(s.charge, SNIPER.damageMin), headshots: s.zoomed && t - s.zoomedAt >= SNIPER.noCritAfterZoom };
+  if (s.zoomed) { s.unzoomAt = t + SNIPER.unzoomDelay; s.rezoomAfterShot = ammoLeft; }
+  else s.nextSecondary = t + shotSeconds;
+  return out;
+}

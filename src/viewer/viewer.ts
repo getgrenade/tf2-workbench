@@ -1478,8 +1478,10 @@ void main() {
   }
   private updateViewmodel(dt: number) {
     this.updateScreenOverlay(dt);
+    // (the zoom easing in or out: the lens each frame until it is there)
+    if (this.zoomMoving) { this.applyFov(); this.zoomMoving = (performance.now() - this.zoom.at) / 1000 < this.zoom.rate; if (!this.zoomMoving) this.applyFov(); }
     const a = this.vmActor;
-    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam;
+    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam && !this.zoomHidesViewmodel;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
     a.setFirstPersonHidden(!shown || this.viewmodelSwapping);
@@ -4537,6 +4539,11 @@ void main() {
       this.backdropTimer = window.setTimeout(() => { this.rebuildBackdropTexture(); this.applyBackground(); }, 120);
     }
     this.camera.aspect = w / h;
+    this.applyFov();
+  }
+
+  /** The camera's lens from the field of view in use (see resize). */
+  private applyFov() {
     // hlmv specifies a horizontal FOV; three wants vertical.
     // (from a character's eyes the field of view is the game's: fov_desired is across a 4:3 picture, a wider one sees more at the sides,
     // ScaleFOVByWidthRatio; elsewhere it is across the view itself, as hlmv has it)
@@ -4554,7 +4561,31 @@ void main() {
     this.resize();
   }
   /** The horizontal field of view in use: the view's, or the camera behind a followed character's own. */
-  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.followState?.mode === "first" ? this.firstFovX : this.fovX; }
+  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.followState?.mode === "first" ? this.zoomedFov() : this.fovX; }
+
+  /**
+   * The player's own field of view set by his weapon (CBasePlayer::SetFOV: the sniper rifle's zoom, 20 degrees, over 0.1 s), from his eyes:
+   * eased from where it was to it (C_BasePlayer::GetFOV, SimpleSplineRemapValClamped); 0 is his wanted one (fov_desired).
+   */
+  private zoom = { from: 0, to: 0, at: 0, rate: 0.1 };
+  setZoomFov(fov: number | null, rate = 0.1) {
+    const to = fov ?? 0;
+    if (to === this.zoom.to) return;
+    this.zoom = { from: this.zoomedFov(), to, at: performance.now(), rate };
+    this.zoomMoving = true;
+  }
+  private zoomMoving = false;
+  private zoomedFov(): number {
+    const want = this.zoom.to || this.firstFovX;
+    const t = (performance.now() - this.zoom.at) / 1000 / this.zoom.rate;
+    if (t >= 1) return want;
+    const k = Math.max(0, t) * Math.max(0, t) * (3 - 2 * Math.max(0, t));
+    return this.zoom.from + (want - this.zoom.from) * k;
+  }
+  /** How much the mouse turns the view now (the view.cpp FOV sensitivity adjust: the field of view in use over the wanted one). */
+  zoomSensitivity(): number { return this.followState?.mode === "first" && this.zoom.to ? this.zoomedFov() / this.firstFovX : 1; }
+  /** Zoomed in (TF_COND_ZOOMED): the viewmodel is not drawn. */
+  zoomHidesViewmodel = false;
   /** The view's own horizontal field of view (not the one behind a followed character). */
   get viewFov(): number { return this.fovX; }
   /** The field of view of the camera behind a followed character (horizontal degrees; TF2's own is 90). */
