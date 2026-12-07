@@ -7927,12 +7927,16 @@ export function createViewTab(els: Els) {
   /** Puts away the Engineer's PDAs of the Play mode that runs (see startPlay). */
   let engyStop: (() => void) | null = null;
   function stopPlay(keepView = false) {
+    // (how long leaving takes, step by step, and the first frames after: told in the status line when it is slow, to find the pause)
+    const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
+    const lap = (what: string) => { const now = performance.now(); laps.push([what, now - lastLap]); lastLap = now; };
     cancelRespawn();
     engyStop?.();
     engyStop = null;
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
+    lap("voice menu and weapon sounds");
     const p = play;
     const e = entities.find((x) => x.actor === playActor) ?? null;
     if (!p) return;
@@ -7945,15 +7949,22 @@ export function createViewTab(els: Els) {
     playReturn = null;
     syncFollowChip();
     viewer?.stopProps();
+    lap("view and props");
     viewer?.setFacingMarker(null);viewer?.freezeHitReactions();viewer?.setConditionsPaused(true);
     const pose = e?.actor.snapshotPose() ?? null;
+    lap("pose");
     if(e) viewer?.freezeWeaponEffects(e.actor);
+    lap("weapon effects");
     p.stop();
+    lap("play controls");
     // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
     if (e?.playTauntSeq) { e.playTauntSeq = null; void refreshTauntFx(e); void refreshFace(e); }
+    lap("taunt");
     e?.actor.clearPropTime();
+    lap("prop time");
     // (Play mode's equipped Gunslinger: outside it, the arm goes with the weapon held)
     if (e?.equippedArm) { e.equippedArm = null; void applyLoadout(e, e.applied); }
+    lap("Gunslinger");
     ammoLabel.textContent="";
     if (e && viewer) {
       const a = e.actor;
@@ -7968,8 +7979,24 @@ export function createViewTab(els: Els) {
         playWeaponAnimation(e, e.held);
       }
     }
+    lap("placing the character");
     syncHud();
+    lap("the HUD");
     renderEntities();
+    lap("the scene list and panels");
+    reportSlowStop(t0, laps);
+  }
+  /** Says in the status line what took long in leaving Play mode (over half a second, its steps and the frames after). */
+  function reportSlowStop(t0: number, laps: [string, number][]) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const frames = performance.now() - t0 - laps.reduce((n, [, ms]) => n + ms, 0);
+      const total = performance.now() - t0;
+      if (total < 500) return;
+      const parts = [...laps, ["the frames after", frames] as [string, number]].filter(([, ms]) => ms >= 50).sort((x, y) => y[1] - x[1]);
+      const text = `Leaving Play mode took ${(total / 1000).toFixed(1)} s: ${parts.map(([w, ms]) => `${w} ${Math.round(ms)} ms`).join(", ")}`;
+      console.warn(text);
+      els.info.textContent = text;
+    }));
   }
 
   // The buttons in the corner of the 3D view: play / pause and pose mode on / off for the selected character.
@@ -11447,6 +11474,7 @@ export function createViewTab(els: Els) {
             hint: pickHint,
             disabled: ents.length !== 1,
             children: ents.length === 1 ? mapList((name) => void previewEntityInGame(ents[0], mapLabel(name).replace(/\.bsp$/i, "")), true) : undefined,
+            deepSearch: true,
           },
           // (the preview's binds and camera settings are the game's own, kept in its config: given back, and its files deleted)
           { label: "Clean up TF2", icon: "trash2", hint: "binds back, files deleted", separator: true, run: () => void cleanUpPreview() },
@@ -13314,7 +13342,7 @@ export function createViewTab(els: Els) {
         void loadWorldMap(name, moved);
       } });
     }
-    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
+    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children, deepSearch: true };
   }
   /**
    * The maps as menu entries, by game mode (the part of the name before the first "_"), the scene's checked: the game's own, then the
