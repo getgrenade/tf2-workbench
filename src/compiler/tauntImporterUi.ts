@@ -8,6 +8,9 @@
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { loadSegments, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntSegments } from "../viewer/tauntSegments";
 
+/** Sent when the workshop zips (tf/workshop/import_source) have been read again. */
+export const WORKSHOP_RELOADED_EVENT = "tf2workbench:workshopReloaded";
+
 /** What the importer made of a taunt, for one of its classes. */
 export interface TauntClassCheck {
   cls: string;
@@ -101,6 +104,9 @@ export function createTauntImporterUi(host: TauntImporterHost) {
   let order: Order = (() => { try { const v = localStorage.getItem("tf2workbench.tauntListOrder"); return v === "newest" || v === "class" ? v : "alpha"; } catch { return "alpha" as Order; } })();
 
   const say = (text: string, error = false) => { status = text; statusError = error; render(); };
+
+  // the folder changed (a zip the game's importer wrote, one copied in or deleted): the list as it is now
+  window.addEventListener(WORKSHOP_RELOADED_EVENT, () => { if (active && !busy) void reload().catch(() => {}); });
 
   async function reload() {
     taunts = await host.list();
