@@ -9,6 +9,7 @@ import { sampleClip } from "./poseRig";
 import { capturePlayMouse, type CaptureMouse } from "./playMouse";
 import type { WeaponProfile } from "../api";
 import { WeaponCycle, type WeaponEvent } from "./weaponCycle";
+import { GrapplingHook, grappleMaxSpeed, GRAPPLE, type GrappleEvent, type GrappleTargetPlace, type GrappleWorld } from "./grapple";
 import {
   CLASS_SPEED,
   blendPoses,
@@ -93,7 +94,19 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop") => void;
+  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop" | "idle" | "pullStart" | "pullEnd") => void;
+  /**
+   * The Grappling Hook (see grapple.ts), on a map: the characters its hook can strike (view space) and where a struck one is (null: gone or
+   * down); what happens to it (its sounds); where its hook is each frame (null: none), for its model and its cable. `actionIsGrapple`: the
+   * action slot holds it (the action key, H, then fires it as the game's +use_action_slot_item does).
+   */
+  grapple?: {
+    character(start: THREE.Vector3, end: THREE.Vector3): { id: number; at: THREE.Vector3 } | null;
+    place(id: number): { centre: THREE.Vector3; feet: THREE.Vector3 } | null;
+    event(event: "deny" | "shoot" | "latchWorld" | "latchPlayer" | "removed"): void;
+    show(hook: { at: THREE.Vector3; dir: THREE.Vector3; normal: THREE.Vector3 | null; latched: boolean } | null): void;
+    actionIsGrapple?(): boolean;
+  };
   /** The flamethrower's compression blast (mouse 2): its puff at the muzzle. */
   onAirblast?: (direction: THREE.Vector3) => void;
   /** A taunt (or a lunchbox's eating, drinking) starts or ends: from the player's eyes the game puts the camera behind him meanwhile. */
@@ -477,6 +490,7 @@ export class PlayController {
     this.tauntFade = null;
     this.tauntToken++;
     this.host.actor.setHeldBodyState(0);
+    this.grappleReset();
   }
 
   /**
@@ -509,6 +523,9 @@ export class PlayController {
     this.tauntFade = null;
     this.tauntToken++;
     this.resetWeaponInput();
+    this.grappleReset();
+    this.actionHeld = false;
+    this.slotBeforeAction = null;
     this.ammo.clear();
     this.weapon = null;
     this.host.actor.setPlacement(x, y, z, yaw);
@@ -565,6 +582,7 @@ export class PlayController {
     if (!down) {
       this.keys.delete(code);
       if (action) this.held.delete(action);
+      if (action === "play.action") this.useActionSlot(false);
       return;
     }
     if (ev.repeat) return;
@@ -592,6 +610,7 @@ export class PlayController {
     else if (action === "play.reload") this.trigger("reload");
     else if (action === "play.noclip") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
     else if (action === "play.inspect") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
+    else if (action === "play.action") this.useActionSlot(true);
     // the class, in the game's order (Scout, Soldier, Pyro, Demoman, Heavy, Engineer, Medic, Sniper, Spy)
     else if (action?.startsWith("play.class")) this.host.switchClass?.(Number(action.slice(10)) - 1);
     else if (action?.startsWith("play.slot")) this.selectSlot(PLAY_SLOTS[Number(action.slice(9)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
@@ -615,7 +634,7 @@ export class PlayController {
 
   damage(action:PlayDamageAction){
     if(!this.running)return;
-    if(action==="ragdoll" || action==="explode")this.resetWeaponInput();
+    if(action==="ragdoll" || action==="explode") { this.resetWeaponInput(); this.grappleReset(); }
     this.host.onDamage?.(action,this.aimDirection());
   }
   /** Takes out the weapon of a slot (its number key), when the character has one there. */
@@ -638,6 +657,136 @@ export class PlayController {
       // the taunt's slot plays it: standing in it with its prop and the weapon's stand is not a state the game has
       if (next === "taunt") void this.startTaunt(false);
     }
+  }
+
+  // --- the Grappling Hook (grapple.ts) ---------------------------------------------------------------------------------------------
+
+  private readonly grapple = new GrapplingHook();
+  /** It was the weapon out last tick (its Deploy / Holster on a change). */
+  private grappleOut = false;
+  /** Its clock (seconds of ticks run). */
+  private grappleClock = 0;
+  /** Where the hook is in the character it struck, from his feet (map units): it goes where he goes (FollowEntity). */
+  private grappleOffset: Vec3 = [0, 0, 0];
+  /** The action key held (IsUsingActionSlot), and the slot it took the hook out from. */
+  private actionHeld = false;
+  private slotBeforeAction: PlaySlot | null = null;
+
+  /** The hook is the weapon out (and the player can use it: not taunting, eating or down). */
+  private grappleHeld(): boolean {
+    return this.host.weaponProfile?.()?.weaponClass === "tf_weapon_grapplinghook" && !this.taunting && !this.meal && !this.host.isDamaged?.();
+  }
+
+  /** The action key (+use_action_slot_item): held, the hook out (from the weapon that was) and fired; let go, that weapon back. */
+  private useActionSlot(down: boolean) {
+    if (down) {
+      if (this.actionHeld || this.host.isDamaged?.() || !this.host.grapple?.actionIsGrapple?.()) return;
+      const before = this.host.heldSlot();
+      if (before !== "action") { this.selectSlot("action"); this.slotBeforeAction = before; }
+      this.actionHeld = true;
+      return;
+    }
+    if (!this.actionHeld) return;
+    this.actionHeld = false;
+    const back = this.slotBeforeAction;
+    this.slotBeforeAction = null;
+    if (back && this.host.heldSlot() === "action") this.selectSlot(back);
+  }
+
+  /** Everything of the hook let go of (Play mode ends, the player dies or respawns). */
+  private grappleReset() {
+    this.grappleEvents(this.grapple.reset());
+    this.grappleOut = false;
+    this.host.grapple?.show(null);
+  }
+
+  /** What the hook sees of the map and the scene (map space). */
+  private grappleWorld(bridge: WorldBridge | null): GrappleWorld {
+    if (!bridge) return { trace: (_a, b) => ({ fraction: 1, end: b, normal: [0, 0, 0], sky: false }) };
+    const v = (p: Vec3) => { const q = bridge.fromMap(p); return new THREE.Vector3(q.x, q.y, q.z); };
+    return {
+      trace: (a, b) => { const tr = bridge.collision.trace(a, b, [0, 0, 0], [0, 0, 0]); return { fraction: tr.fraction, end: tr.end, normal: tr.normal, sky: !!tr.sky }; },
+      character: (a, b) => { const hit = this.host.grapple?.character(v(a), v(b)); return hit ? { id: hit.id, at: bridge.toMap(hit.at) } : null; },
+      alive: (id) => !!this.host.grapple?.place(id),
+    };
+  }
+
+  /** Its target this tick for the move (map space): the hook in the world, or the character it is in (the pull's speed with it). */
+  private grappleTarget(bridge: WorldBridge): (GrappleTargetPlace & { maxSpeed: number }) | null {
+    const l = this.grapple.latched, h = this.grapple.hook;
+    if (!l || !h) return null;
+    if (l.kind === "world") return { center: h.pos, origin: h.pos, player: false, maxSpeed: grappleMaxSpeed(this.host.gameClass, false) };
+    const place = this.host.grapple?.place(l.id);
+    if (!place) return null;
+    return { center: bridge.toMap(place.centre), origin: bridge.toMap(place.feet), player: true, maxSpeed: grappleMaxSpeed(this.host.gameClass, true) };
+  }
+
+  /**
+   * GetProjectileFireSetup with the hook's offset (23.5 forward, 8 left, 3 down from the eyes): where it leaves, and the way to what the eyes
+   * look at (the world 2000 units along the view, or that far).
+   */
+  private grappleFireSetup(p: WorldPlayer, bridge: WorldBridge): { from: Vec3; dir: Vec3 } {
+    const m = this.motion, pitch = (m.pitch * Math.PI) / 180;
+    const eye: Vec3 = [p.pos[0], p.pos[1], p.pos[2] + (p.ducked ? 45 : this.host.actor.viewHeight ?? 68)];
+    const f = bridge.dirToMap({ x: Math.sin(m.yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(m.yaw) * Math.cos(pitch) });
+    const r = bridge.dirToMap({ x: -Math.cos(m.yaw), y: 0, z: Math.sin(m.yaw) });
+    const u: Vec3 = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    const [ox, oy, oz] = GRAPPLE.fireOffset;
+    const from: Vec3 = [0, 1, 2].map((k) => eye[k] + f[k] * ox + r[k] * oy + u[k] * oz) as Vec3;
+    const end = bridge.collision.trace(eye, [eye[0] + f[0] * 2000, eye[1] + f[1] * 2000, eye[2] + f[2] * 2000], [0, 0, 0], [0, 0, 0]).end;
+    const d: Vec3 = [end[0] - from[0], end[1] - from[1], end[2] - from[2]];
+    const l = Math.hypot(d[0], d[1], d[2]) || 1;
+    return { from, dir: [d[0] / l, d[1] / l, d[2] / l] };
+  }
+
+  /** A tick of the hook: Deploy / Holster as it comes out or goes away, ItemPostFrame while out, the hook's flight and think. */
+  private grappleTick(bridge: WorldBridge | null, p: WorldPlayer | null, jump: boolean, dt = TICK) {
+    this.grappleClock += dt;
+    const out = this.grappleHeld();
+    const events: GrappleEvent[] = [];
+    if (out !== this.grappleOut) { events.push(...(out ? this.grapple.deploy() : this.grapple.holster())); this.grappleOut = out; }
+    const world = this.grappleWorld(bridge);
+    if (out) {
+      const shot = bridge && p ? this.grappleFireSetup(p, bridge) : { from: [0, 0, 0] as Vec3, dir: [1, 0, 0] as Vec3 };
+      events.push(...this.grapple.postFrame(this.grappleClock, { attack: this.primaryDown || this.actionHeld, jump }, shot.from, shot.dir, world));
+    }
+    // (in a character, it goes where he goes)
+    const h = this.grapple.hook, l = h?.latched;
+    if (bridge && h && l?.kind === "player") {
+      const place = this.host.grapple?.place(l.id);
+      if (place) { const feet = bridge.toMap(place.feet); h.pos = [feet[0] + this.grappleOffset[0], feet[1] + this.grappleOffset[1], feet[2] + this.grappleOffset[2]]; }
+    }
+    events.push(...this.grapple.stepHook(this.grappleClock, dt, world, !this.host.isDamaged?.()));
+    this.grappleEvents(events, bridge);
+  }
+
+  /** What the hook did: its sounds (the host's), the body's shot, the arms' grapple animations. */
+  private grappleEvents(events: GrappleEvent[], bridge: WorldBridge | null = null) {
+    for (const e of events) {
+      if (e.type === "deny") this.host.grapple?.event("deny");
+      else if (e.type === "shoot") { this.host.grapple?.event("shoot"); this.animate("attack"); }
+      else if (e.type === "removed") this.host.grapple?.event("removed");
+      else if (e.type === "latch") {
+        if (e.latch.kind === "player" && bridge) {
+          const place = this.host.grapple?.place(e.latch.id);
+          const feet = place ? bridge.toMap(place.feet) : e.at;
+          this.grappleOffset = [e.at[0] - feet[0], e.at[1] - feet[1], e.at[2] - feet[2]];
+        }
+        this.host.grapple?.event(e.latch.kind === "player" ? "latchPlayer" : "latchWorld");
+      } else if (e.type === "anim" && e.anim !== "draw") this.host.onViewmodel?.(e.anim);
+    }
+  }
+
+  /** Where the hook is this frame (view space), for its model and cable. */
+  private showGrapple(bridge: WorldBridge | null) {
+    const h = this.grapple.hook;
+    if (!h || !bridge) { this.host.grapple?.show(null); return; }
+    const at = bridge.fromMap(h.pos), dir = bridge.dirFromMap(h.dir);
+    const n = h.latched?.kind === "world" ? bridge.dirFromMap(h.latched.normal) : null;
+    this.host.grapple?.show({
+      at: new THREE.Vector3(at.x, at.y, at.z), dir: new THREE.Vector3(dir.x, dir.y, dir.z),
+      normal: n ? new THREE.Vector3(n.x, n.y, n.z) : null, latched: !!this.grapple.latched,
+    });
   }
 
   /** Flying through everything (V), as the game's noclip. */
@@ -753,10 +902,9 @@ export class PlayController {
       this.ammo.set(profile.itemId,this.weapon);
     }
     if (profile.consumable) { this.updateMeal(profile, dt); return; }
-    // (the Grappling Hook shoots its hook once a press, as the game's does: its script's 1/60 s refire is the pull's, not more shots)
-    const grapple = this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook";
-    if (!this.primaryDown) this.grappleShot = false;
-    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready") && !(grapple && this.grappleShot);
+    // (the Grappling Hook is not a gun: it runs a tick at a time, see grappleTick)
+    if (profile.weaponClass === "tf_weapon_grapplinghook") { this.host.onFiring?.(false); this.host.onAmmo?.(""); return; }
+    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready");
     if(profile.healing) {
       const healing=this.host.onHealing?.(this.aimDirection(),attack) ?? false;
       if(healing!==this.healing || (healing && this.motion.crouching!==this.healingCrouch)) {
@@ -826,15 +974,12 @@ export class PlayController {
     this.host.onAirblast?.(this.aimDirection());
   }
 
-  /** The Grappling Hook shot this press (it shoots again only once the button is let go). */
-  private grappleShot = false;
 
   private weaponEvent(event: WeaponEvent) {
     // (the viewmodel plays it too: the shot, each step of a reload)
     // (the minigun's arms go by its spin: see updateWeaponInput)
     if (!(event.type === "shot" && this.weaponMode() === "minigun")) this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
-      if (this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook") this.grappleShot = true;
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
       // (a flamethrower's body is its own: see flameBody)
       if (this.weapon?.profile.weaponClass !== "tf_weapon_flamethrower" && (!this.weapon?.profile.continuous || !this.fight?.looping)) {
@@ -1160,7 +1305,8 @@ export class PlayController {
     // through it (let go of, the world's player starts again from where he is)
     const bridge = !moving && !this.noclip ? this.host.world?.() ?? null : null;
     const moved = !!bridge && this.worldStep(bridge, keys, run, dt);
-    if (!bridge) { this.worldPlayer = null; this.host.actor.liveDuck = null; }
+    if (!bridge) { this.worldPlayer = null; this.host.actor.liveDuck = null; this.grappleTick(null, null, keys.jumpHeld, dt); }
+    this.showGrapple(bridge);
     if (!moved && !moving && !this.noclip) {
       stepMotion(m, keys, dt, run, 1,
         // the Scout jumps a second time in the air
@@ -1330,6 +1476,8 @@ export class PlayController {
       const oldLevel = p.waterLevel;
       tickPlayer(bridge.collision, p, {
         ...keys, jump: jump || !!keys.jumpHeld,
+        // (the Grappling Hook's pull: GrapplingHookMove before the move)
+        hook: this.grappleTarget(bridge), heavy: this.host.gameClass === "heavy",
         forwardDir: [f[0], f[1], 0], rightDir: [r[0], r[1], 0],
         viewForward: vf, viewRight: [r[0], r[1], 0],
         // (the eyes: the class's, VEC_DUCK_VIEW ducked)
@@ -1337,6 +1485,8 @@ export class PlayController {
         maxSpeed: run,
         airJumps: this.host.gameClass === "scout" ? 1 : 0,
       });
+      // (after the move, the weapon's ItemPostFrame and the hook's flight: IN_JUMP held lets go of a latched hook)
+      this.grappleTick(bridge, p, jump || !!keys.jumpHeld);
       jump = false;
       this.waterEvents(bridge, p, oldLevel);
       this.stepSound(bridge, p, run);
@@ -1388,7 +1538,8 @@ export class PlayController {
     const water = this.worldPlayer?.p.waterLevel ?? 0;
     if (water >= WL_FEET) { this.jumping = false; this.inAirWalk = false; }
     if (water >= WL_WAIST && !m.crouching) want = "swim";
-    else if (!m.crouching && (m.vy > 300 || this.inAirWalk)) {
+    // (hooked, an air walk too: HandleJumping's GetGrapplingHookTarget())
+    else if (!m.crouching && (m.vy > 300 || this.inAirWalk || !!this.grapple.latched)) {
       if (ground && this.inAirWalk) { this.inAirWalk = false; restart = true; this.jumpGesture("ACT_MP_JUMP_LAND"); }
       else if (!ground) { want = "airwalk"; this.inAirWalk = true; }
     } else if (this.jumping) {
@@ -1400,7 +1551,9 @@ export class PlayController {
     // the sequence is looked up again every frame: a new weapon has its own set of animations
     const bowCharging=this.weapon?.profile.weaponClass==="tf_weapon_compound_bow" && this.weapon.chargeTime!==null;
     const deployed = this.scoped || this.spin !== "idle" || bowCharging;
-    const seq = (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets());
+    // (hooked, the air walk is the hook's pull, ACT_GRAPPLE_PULL_IDLE, in s_grapplinghook_normal_acttable; the Engineer's table keeps his own)
+    const pull = want === "airwalk" && this.grapple.latched && this.host.gameClass !== "engineer" && this.host.weaponProfile?.()?.weaponClass === "tf_weapon_grapplinghook" ? this.activitySequence("ACT_GRAPPLE_PULL_IDLE") : null;
+    const seq = pull ?? (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets());
     if (seq === null) return;
     // (RestartMainSequence: the animation from its start)
     if (this.cur && this.cur.loco === want && this.cur.seq === seq) { if (restart) this.cur.cycle = 0; return; }

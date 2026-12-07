@@ -314,6 +314,18 @@ export class Viewer {
   onCharacterHurt:(actor:Actor,amount:number,hit:{group?:number;burn?:boolean})=>void=()=>{};
   /** Where a character's middle is (WorldSpaceCenter, Source space): what the game measures a hit's distance from. */
   private centreOf(actor:Actor){return this.reactionSystem().blastHull(actor).getCenter(new THREE.Vector3());}
+  /** The muzzle of the weapon a character holds, as it is drawn (the viewmodel's from his eyes), in the view; null: none. */
+  weaponMuzzle(actor:Actor){const p=this.weaponEffects.get(actor)?.effect?.drawnMuzzlePosition;return p ? p.clone().applyMatrix4(SOURCE_TO_VIEWER) : null;}
+  /** A character's middle and feet in the view (its hull's centre, WorldSpaceCenter; its origin): what a Grappling Hook pulls toward. */
+  characterPlace(actor:Actor){
+    const hull=this.reactionSystem().blastHull(actor);
+    return {centre:hull.getCenter(new THREE.Vector3()).applyMatrix4(SOURCE_TO_VIEWER),feet:new THREE.Vector3((hull.min.x+hull.max.x)/2,(hull.min.y+hull.max.y)/2,hull.min.z).applyMatrix4(SOURCE_TO_VIEWER)};
+  }
+  /** The first character other than `owner` (and those `skip` passes over) along a segment of the view, and where it is struck (view space): a Grappling Hook's hook. */
+  characterAlong(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,skip?:(actor:Actor)=>boolean):{actor:Actor;point:THREE.Vector3}|null{
+    const hit=this.reactionSystem().trace(owner,start.clone().applyMatrix4(VIEWER_TO_SOURCE),end.clone().applyMatrix4(VIEWER_TO_SOURCE),0,skip);
+    return hit ? {actor:hit.actor,point:hit.point.clone().applyMatrix4(SOURCE_TO_VIEWER)} : null;
+  }
   freezeHitReactions(){this.reactions?.freeze();}
   /** What bullets, blasts and flames treat as a character: not the props (they have a physics of their own). */
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}

@@ -6,7 +6,7 @@
 import { impactData, loadMaterial, modelSurfaceprop, soundEntries, type SoundEntry, type SurfaceInfo } from "../api";
 import { parseMaterial } from "./payload";
 import type { MapSurface } from "./mapScene";
-import { audioContext, loadVoice, soundOutput, voiceMuted } from "./voicePlayer";
+import { audioContext, loadVoice, soundOutput, voiceMuted, waveLoopStart } from "./voicePlayer";
 
 type Tables = { surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]>; groups?: Record<string, string[]> };
 let tables: Promise<Tables> | null = null;
@@ -95,6 +95,9 @@ export async function startSoundEntry(name: string, volume: number | ((soundleve
   if (level <= 0) return null;
   gain.gain.value = level * (e.volume ?? 1);
   source.loop = loop;
+  // (looped, from the wave's cue point when it has one, as the engine loops it: a start, then its loop)
+  const loopStart = loop ? waveLoopStart.get(buffer) : undefined;
+  if (loopStart !== undefined && loopStart < buffer.duration) { source.loopStart = loopStart; source.loopEnd = buffer.duration; }
   source.connect(gain).connect(soundOutput());
   source.start();
   return { stop: () => { try { source.stop(); } catch { /* ended */ } } };

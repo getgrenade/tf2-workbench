@@ -3,6 +3,7 @@
  * remembered.
  */
 import { readSound } from "../api";
+import { waveCueSeconds } from "./waveCue";
 
 const KEY = "tf2workbench.voiceMuted";
 /** How far the sound may drift from the clock before it is started again at the right place. */
@@ -66,11 +67,19 @@ function audio(): AudioContext {
 }
 
 /** A wave (`vo/heavy_laugh01.mp3`), decoded; null when it cannot be read or decoded. */
+/** The loop start of each decoded wave that has one (see waveCueSeconds). */
+export const waveLoopStart = new WeakMap<AudioBuffer, number>();
+
 export function loadVoice(wave: string): Promise<AudioBuffer | null> {
   let p = buffers.get(wave);
   if (!p) {
     p = readSound(wave)
-      .then((bytes) => audio().decodeAudioData(bytes.slice(0)))
+      .then(async (bytes) => {
+        const cue = waveCueSeconds(bytes);
+        const buffer = await audio().decodeAudioData(bytes.slice(0));
+        if (cue !== null) waveLoopStart.set(buffer, cue);
+        return buffer;
+      })
       .catch((err) => {
         console.warn(`could not play ${wave}:`, err);
         return null;

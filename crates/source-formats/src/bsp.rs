@@ -793,6 +793,8 @@ impl MapLight {
             }
         }
         let mut brushes: Vec<(usize, usize)> = self.brushes.iter().enumerate().filter(|(i, b)| world[*i] && b.0 & MASK_PLAYERSOLID != 0).map(|(_, b)| (b.1, b.2)).collect();
+        // (the world's brushes with a sky face, by their place in the list: where a grappling hook is not let latch)
+        let sky: Vec<u32> = self.brushes.iter().enumerate().filter(|(i, b)| world[*i] && b.0 & MASK_PLAYERSOLID != 0).map(|(_, b)| b.3).enumerate().filter(|(_, s)| *s).map(|(k, _)| k as u32).collect();
         // the solid brush entities' brushes, where the entity puts them: their sides' planes turned and moved (added after the world's)
         let mut planes = self.planes.clone();
         let mut sides: Vec<usize> = self.sides.iter().map(|(p, _)| *p).collect();
@@ -832,6 +834,9 @@ impl MapLight {
         for b in &brushes { out.extend_from_slice(&(b.0 as u32).to_le_bytes()); out.extend_from_slice(&(b.1 as u32).to_le_bytes()); }
         for plane in &sides { out.extend_from_slice(&(*plane as u32).to_le_bytes()); }
         for t in tris { for p in t { for v in p { out.extend_from_slice(&v.to_le_bytes()); } } }
+        // then, a section the older readers stop before: the sky brushes, a count and their numbers
+        out.extend_from_slice(&(sky.len() as u32).to_le_bytes());
+        for b in &sky { out.extend_from_slice(&b.to_le_bytes()); }
         out
     }
 
