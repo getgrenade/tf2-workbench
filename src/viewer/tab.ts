@@ -2463,6 +2463,8 @@ export function createViewTab(els: Els) {
     const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
     return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
       key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true,
+      /** The weapon the arms hold is drawn mirrored (its item's flip_viewmodel): kept with them, applied whenever they show again. */
+      flipped: false,
       /** When the ball is back (performance.now() ms): it has one from then (CTFBat_Wood's TF_AMMO_GRENADES1). */
       ballReadyAt: 0, ballTimer: 0 };
   })();
@@ -2606,12 +2608,14 @@ export function createViewTab(els: Els) {
     v.viewmodelOn = vm.on;
     v.viewmodelFov = vm.fov;
     const e = vmEntity();
-    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; v.viewmodelFlipped = false; v.viewmodelSwapping = false; return; }
+    // (no arms shown: nothing mirrored; the arms are made again when they show, so the weapon's mirroring comes back with them)
+    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; vm.key = ""; v.viewmodelFlipped = false; v.viewmodelSwapping = false; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
     const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null, e.equippedArm?.id ?? null]);
     // (the same arms and weapon: only what goes on the weapon may have changed)
-    if (key === vm.key && !force) { await vmExtras(e, held, vm.token); return; }
+    // (the same arms and weapon: only what goes on the weapon may have changed; mirrored as they were)
+    if (key === vm.key && !force) { v.viewmodelFlipped = vm.flipped; await vmExtras(e, held, vm.token); return; }
     vm.key = key;
     const token = ++vm.token;
     const profile = held ? await getWeaponProfile(held.id, cls, e.team).catch(() => null) : null;
@@ -2629,7 +2633,8 @@ export function createViewTab(els: Els) {
       actor.setSkin(e.team);
       // (the new arms are hidden until they hold the new weapon in its draw; mirrored or not as that weapon is, from the same moment)
       v.viewmodelSwapping = true;
-      v.viewmodelFlipped = !!profile?.flipViewmodel;
+      vm.flipped = !!profile?.flipViewmodel;
+      v.viewmodelFlipped = vm.flipped;
       v.setViewmodelModel(data, materials);
       // (the Short Circuit out: the arms' own right hand put away, its own taking its place: CTFMechanicalArm::UpdateBodygroups sets the
       // viewmodel's body group 1 to 1 while it is the active weapon)
@@ -8051,17 +8056,32 @@ export function createViewTab(els: Els) {
     lap("the scene list and panels");
     reportSlowStop(t0, laps);
   }
-  /** Says in the status line what took long in leaving Play mode (over half a second, its steps and the frames after). */
+  /** When Esc was last pressed in Play mode (performance.now()): how long it took for leaving to begin. */
+  let playEscAt = 0;
+  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && play?.active) playEscAt = performance.now(); }, true);
+  /**
+   * Says what took long in leaving Play mode, when it all took over half a second: the wait from Esc to leaving, each step of leaving,
+   * and the frames over the next 3 seconds (their longest gap, and when), on screen and in the console.
+   */
   function reportSlowStop(t0: number, laps: [string, number][]) {
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const frames = performance.now() - t0 - laps.reduce((n, [, ms]) => n + ms, 0);
-      const total = performance.now() - t0;
+    const fromEsc = playEscAt && t0 - playEscAt < 10000 ? t0 - playEscAt : 0;
+    playEscAt = 0;
+    const end = performance.now();
+    let last = end, longest = 0, longestAt = 0;
+    const watch = (now: number) => {
+      const gap = now - last;
+      if (gap > longest) { longest = gap; longestAt = now - end; }
+      last = now;
+      if (now - end < 3000) { requestAnimationFrame(watch); return; }
+      const total = fromEsc + (end - t0) + Math.max(0, longest - 33);
       if (total < 500) return;
-      const parts = [...laps, ["the frames after", frames] as [string, number]].filter(([, ms]) => ms >= 50).sort((x, y) => y[1] - x[1]);
-      const text = `Leaving Play mode took ${(total / 1000).toFixed(1)} s: ${parts.map(([w, ms]) => `${w} ${Math.round(ms)} ms`).join(", ")}`;
+      const parts = [...(fromEsc >= 50 ? [["from Esc to leaving", fromEsc] as [string, number]] : []), ...laps.filter(([, ms]) => ms >= 50)];
+      const text = `Leaving Play mode was slow: ${parts.map(([w, ms]) => `${w} ${Math.round(ms)} ms`).join(", ") || "its steps were quick"}; the longest frame after it ${Math.round(longest)} ms, ${Math.round(longestAt)} ms in`;
       console.warn(text);
       els.info.textContent = text;
-    }));
+      playNotice(text);
+    };
+    requestAnimationFrame(watch);
   }
 
   // The buttons in the corner of the 3D view: play / pause and pose mode on / off for the selected character.
