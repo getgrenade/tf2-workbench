@@ -131,3 +131,19 @@ export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offs
   source.onended = () => { if (playing.get(key) === entry) playing.delete(key); };
   playing.set(key, entry);
 }
+
+/**
+ * Plays a sound once from `offset` seconds into it and leaves it to play out, as the game's fired sound events are (nothing to keep in step).
+ * `loop`: it goes on from its cue point when the wave has one (the engine loops such a wave), until stopped. Null when muted or past its end.
+ */
+export function fireVoice(buffer: AudioBuffer, offset: number, loop = false): { stop(): void } | null {
+  const cue = loop ? waveLoopStart.get(buffer) : undefined;
+  if (muted || offset < 0 || (cue === undefined && offset >= buffer.duration - 0.02)) return null;
+  const a = audio();
+  const source = a.createBufferSource();
+  source.buffer = buffer;
+  if (cue !== undefined && cue < buffer.duration) { source.loop = true; source.loopStart = cue; source.loopEnd = buffer.duration; }
+  source.connect(soundOutput());
+  source.start(0, cue !== undefined && offset >= buffer.duration ? cue + ((offset - cue) % Math.max(1e-3, buffer.duration - cue)) : offset);
+  return { stop: () => { try { source.stop(); } catch { /* ended */ } } };
+}

@@ -480,3 +480,36 @@ export function bowArmsStep(state: BowArms, drawn: number | null, fired: boolean
   if (state === "drawn" && drawn >= BOW_STRAIN_SECONDS) return { state: "strained", play: "chargeStrain" };
   return { state, play: null };
 }
+
+/** mathlib's SimpleSpline: an ease-in, ease-out curve over 0..1. */
+export const simpleSpline = (v: number) => 3 * v * v - 2 * v * v * v;
+
+/**
+ * A moving taunt's turn for a step (C_TFPlayer::CreateMove while taunting): the turn speed (degrees per second, unsigned) builds up over the
+ * taunt's turn acceleration time while a strafe key is held and falls off while none is, and the view turns, eased by SimpleSpline, only
+ * while one is held (left: positive yaw). Returns the new turn speed and the degrees turned.
+ */
+export function tauntTurnStep(turnSpeed: number, right: number, maxTurn: number, accelTime: number, dt: number): { turnSpeed: number; degrees: number } {
+  const sign = right !== 0 ? 1 : -1;
+  const speed = accelTime > 0 ? Math.min(Math.max(turnSpeed + sign * (dt / accelTime) * maxTurn, 0), maxTurn) : maxTurn;
+  const smooth = maxTurn > 0 ? simpleSpline(speed / maxTurn) * maxTurn : 0;
+  return { turnSpeed: speed, degrees: right < 0 ? smooth * dt : right > 0 ? -smooth * dt : 0 };
+}
+
+/**
+ * CTFPlayerAnimState::Taunt_ComputePoseParam_MoveX / _MoveY: a moving taunt's blend toward -1..1 for a step. `dir`: the way it is pushed
+ * (move_x: forward minus back keys; move_y: the sign of the yaw turned this step), 0 when it is not, when it eases back to 0. It changes by
+ * dt / `accelTime` a step (the taunt's move or turn acceleration time); with none, by 1 (unsigned, as the game's code has it). The pose
+ * parameter set is `tauntPoseValue` of it.
+ */
+export function tauntMoveStep(value: number, dir: number, accelTime: number, dt: number): number {
+  // (mathlib's Sign: 0 is positive)
+  const step = accelTime > 0 ? (dir < 0 ? -1 : 1) * (dt / accelTime) : 1;
+  if (dir !== 0) return Math.min(Math.max(value + step, -1), 1);
+  if (value < 0) return Math.min(Math.max(value + Math.abs(step), -1), 0);
+  if (value > 0) return Math.min(Math.max(value - Math.abs(step), 0), 1);
+  return 0;
+}
+
+/** The pose parameter a taunt's move blend sets: Sign(v) * SimpleSpline(|v|). */
+export const tauntPoseValue = (v: number) => (v < 0 ? -1 : 1) * simpleSpline(Math.abs(v));
