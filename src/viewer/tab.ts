@@ -47,6 +47,7 @@ import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { SniperScope } from "./sniperScope";
 import { loadSegments, segmentPlan } from "./tauntSegments";
+import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
@@ -3729,6 +3730,8 @@ export function createViewTab(els: Els) {
         purgeIcons(loaded.image);
       }
       const db = await reloadItemDb();
+      // (the compiler's Taunt list shows what is in the folder now)
+      window.dispatchEvent(new CustomEvent(WORKSHOP_RELOADED_EVENT));
       const fresh = new Map([...db.items, ...db.taunts].filter((i) => i.workshop).map((i) => [i.id, i]));
       // every character's loadout: workshop items are swapped for their reloaded definitions, and dropped when their zip is gone
       const remap = (list: Equipped[]) => list.filter((x) => !x.item.workshop || fresh.has(x.item.id)).map((x) => (x.item.workshop ? { ...x, item: fresh.get(x.item.id)! } : x));
@@ -3867,17 +3870,22 @@ export function createViewTab(els: Els) {
       })();
     });
   }
-  // coming back to the window (from the game, say, after recompiling an item): reload when the zips changed
-  window.addEventListener("focus", () => {
-    if (document.getElementById("view")?.hidden) return;
-    void workshopStampCommand().then(
+  // a zip added to, changed in or taken from tf/workshop/import_source (the game's importer writing one, a file copied in): reloaded
+  // as it happens, without leaving the app; looked at every couple of seconds while the window shows, and when coming back to it
+  let stampCheck: Promise<void> | null = null;
+  const checkWorkshop = () => {
+    if (stampCheck || refreshRun || document.hidden || play?.active) return;
+    stampCheck = workshopStampCommand().then(
       (stamp) => {
         if (workshopStamp === null) workshopStamp = stamp;
         else if (stamp !== workshopStamp) void refreshWorkshopItems(true);
       },
       () => {},
-    );
-  });
+    ).finally(() => { stampCheck = null; });
+  };
+  window.addEventListener("focus", checkWorkshop);
+  document.addEventListener("visibilitychange", checkWorkshop);
+  window.setInterval(checkWorkshop, 2000);
   void workshopStampCommand().then((s) => (workshopStamp ??= s), () => {});
 
   /** Creates the 3D view (once) with the current light, shadow and field of view settings. */
