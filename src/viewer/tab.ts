@@ -44,6 +44,7 @@ import { particleSystemFile } from "../api";
 import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
+import { SniperScope } from "./sniperScope";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
@@ -1470,7 +1471,7 @@ export function createViewTab(els: Els) {
    * (the caller then bonemerges it).
    */
   async function loadProp(path: string, taunt: ItemInfo, cls: string, separate: boolean, team: number) {
-    let seqs: { name: string; index: number }[];
+    let seqs: { name: string; index: number; onClock?: boolean }[];
     let defaults: number[];
     try {
       const info = parseAnimInfo(await listSequences(path));
@@ -1489,8 +1490,10 @@ export function createViewTab(els: Els) {
     await ensureMaterials(data, team);
     const name = tauntPropSequence(separate ? taunt.tauntPropScenes[cls] : undefined, cls, seqs.map((s) => s.name));
     const seq = seqs.find((s) => s.name === name);
-    const clip = seq ? await bakeClip(path, seq.index, defaults) : null;
-    return { data, skin: team, clip };
+    // (an autoplay sequence runs on the game's clock, CalcAutoplaySequences, whatever the model is asked to play: baked at the clock's
+    // moments, or it is held at its start; the Panzer Pants' tracks)
+    const clip = seq ? (seq.onClock ? await cosmeticClockClip(path) : await bakeClip(path, seq.index, defaults)) : null;
+    return { data, skin: team, clip, onClock: !!seq?.onClock };
   }
 
   /** Loads the equipped cosmetics for a character's class and bonemerges them onto its skeleton. */
@@ -1660,7 +1663,7 @@ export function createViewTab(els: Els) {
           continue;
         }
         // (its own looping animation runs on its own clock, as the entity's does: the Panzer Pants' tracks roll on, not with the taunt's loop)
-        await add(path, null, team, loaded?.clip ?? null, it.id, false, !!loaded?.clip?.looping);
+        await add(path, null, team, loaded?.clip ?? null, it.id, false, !!loaded?.clip?.looping || !!loaded?.onClock);
         if (list.length) list[list.length - 1].tauntProp = true;
         continue;
       }
@@ -7927,6 +7930,15 @@ export function createViewTab(els: Els) {
         }
       },
       onAirblast: () => v.airblastWeapon(e.actor),
+      // the sniper rifle's zoom (CTFWeaponBaseGun::ZoomIn: the player's FOV to 20 over 0.1 s, the viewmodel put away) and, from his eyes, the
+      // scope and its charge meter (CHudScope, CHudScopeCharge: the Classic's own scope, the Sydney Sleeper's own numbers)
+      onScope: (zoomed, charge) => {
+        v.setZoomFov(zoomed ? 20 : null);
+        v.zoomHidesViewmodel = zoomed;
+        const cls = e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
+        (sniperScope ??= new SniperScope(v.renderer.domElement)).update(zoomed && v.following?.actor === e.actor && v.following.mode === "first", charge, cls === "tf_weapon_sniperrifle_classic", e.held?.id === 230);
+      },
+      zoomSensitivity: () => v.zoomSensitivity(),
       // a taunt from the player's eyes: the game's taunt camera, out behind him while it plays and back into his eyes after
       onTauntCamera: (on) => { if (v.following?.actor === e.actor) v.setTauntCamera(on); },
       turnTauntCamera: (yaw, pitch) => v.turnTauntCamera(yaw, pitch),
@@ -8065,6 +8077,8 @@ export function createViewTab(els: Els) {
   let engyStop: (() => void) | null = null;
   /** Takes away the Grappling Hook's hook, cable and sounds of the Play mode that runs. */
   let grappleStop: (() => void) | null = null;
+  /** The sniper rifle's scope over the view (see sniperScope.ts). */
+  let sniperScope: SniperScope | null = null;
   /** The crit boost's hum the player hears (UpdateCritBoostEffect's Weapon_General.CritPower, to the local player only). */
   let critHum: Promise<{ stop(): void } | null> | null = null;
   function syncCritHum(on: boolean) {
@@ -8105,6 +8119,9 @@ export function createViewTab(els: Els) {
     grappleStop?.();
     grappleStop = null;
     syncCritHum(false);
+    sniperScope?.update(false, 0);
+    viewer?.setZoomFov(null);
+    if (viewer) viewer.zoomHidesViewmodel = false;
     lap("play controls");
     // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
     if (e) { e.actor.clipMix = null; stopTauntItemSounds(e, true); }

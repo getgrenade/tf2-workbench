@@ -42,6 +42,11 @@ import {
   type PlaySlot,
   normalizeAngle,
   type RawPose,
+  newSniper,
+  sniperFire,
+  sniperStep,
+  SNIPER,
+  type SniperState,
   tauntMoveStep,
   tauntPoseValue,
   tauntTurnStep,
@@ -135,6 +140,10 @@ export interface PlayHost {
   onShot?: (direction: THREE.Vector3, charge?:number) => void;
   /** A sound of the weapon held (by the kinds of its profile's sounds: single_shot, reload, melee_miss, special1...): once, or (with `on`) a loop on or off. */
   onWeaponSound?: (kind: string, on?: boolean) => void;
+  /** The sniper rifle zoomed in or out, and its charge (0..1): the view's zoom, the scope and its charge meter. */
+  onScope?: (zoomed: boolean, charge: number) => void;
+  /** How much the mouse turns the view zoomed in (the field of view now over the one wanted). */
+  zoomSensitivity?: () => number;
   /**
    * A footstep (CBasePlayer::UpdateStepSound): the left or right foot, its loudness before the surface's (walking or running, crouched),
    * and the ray down from the feet to what they stand on (the view's space) that says what it sounds like.
@@ -350,9 +359,9 @@ export class PlayController {
   /** Where the player looks across (the view's yaw: forward is (sin, 0, cos)). */
   get lookYaw(): number { return this.motion.yaw; }
   private secondaryDown = false;
-  private scoped = false;
-  /** When the scope went up, or the last scoped shot was fired (performance.now() ms): the sniper rifle's charge counts from then. */
-  private scopedAt = 0;
+  /** The sniper rifle's zoom and charge (see SniperState; seconds of performance.now()). */
+  private sniper: SniperState = newSniper();
+  private get scoped() { return this.sniper.zoomed; }
   /** The held weapon's profile (null: none, or not loaded). */
   heldProfile() { return this.weapon?.profile ?? null; }
   /**
@@ -360,11 +369,11 @@ export class PlayController {
    * shot doing at least 50; a headshot crits once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME (0.2 s). The charge starts again.
    */
   sniperShot(): { damage: number; headshots: boolean } {
-    if (!this.scoped) return { damage: 50, headshots: false };
-    const seconds = (performance.now() - this.scopedAt) / 1000;
-    this.scopedAt = performance.now();
-    return { damage: Math.min(150, 50 * seconds), headshots: seconds >= 0.2 };
+    // (not zoomed, the zoom key waits for the shot's animation: the rifle's time between shots)
+    return sniperFire(this.sniper, performance.now() / 1000, this.weapon?.profile.fireDelay ?? 1.5);
   }
+  /** The sniper rifle's zoom and its charge (0..1 of the most), for the view's zoom and the scope. */
+  get sniperScope(): { zoomed: boolean; charge: number } { return { zoomed: this.sniper.zoomed, charge: this.sniper.charge / SNIPER.damageMax }; }
   /**
    * How long the minigun has been spun up past the time it needs, or has fired, whichever is longer (CTFMinigun::GetWeaponSpread: its
    * bullets spread half as wide again at first, its own after a second). Undefined for any other weapon.
@@ -861,12 +870,20 @@ export class PlayController {
   /** Flying through everything (V), as the game's noclip. */
   private noclip = false;
 
+  /** The sniper rifle's step (CTFSniperRifle::ItemPostFrame's zoom and charge), with the zoom shown (the view's field of view, the scope). */
+  private updateSniper(dt: number) {
+    if (this.weaponMode() !== "scope") { if (this.sniper.zoomed) this.sniper = newSniper(); this.host.onScope?.(false, 0); return; }
+    sniperStep(this.sniper, performance.now() / 1000, dt, this.secondaryDown, !grounded(this.motion), !!this.taunting);
+    this.host.onScope?.(this.sniper.zoomed, this.sniper.charge / SNIPER.damageMax);
+  }
+
   private resetWeaponInput() {
     this.meleeHits=[];
     this.bowArms = "rest";
     this.weapon?.cancel(); this.weapon = null;
     this.host.onFiring?.(false);this.host.onHealing?.(this.aimDirection(),false);
-    this.primaryDown = this.secondaryDown = this.scoped = false;
+    this.primaryDown = this.secondaryDown = false;
+    this.sniper = newSniper();
     this.spin = "idle"; this.spinTime = 0;this.healing=false;this.vmSpin=null;
     this.barrelVelocity = this.barrelAngle = 0;
     this.host.actor.setWeaponBarrel?.(null);
@@ -919,7 +936,8 @@ export class PlayController {
     } }
     if (flags & 2) { this.primaryDown = false; this.host.onFiring?.(false); }
     if (flags & 4) {
-      if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.scopedAt = performance.now(); this.fight = null; }
+      // (the sniper rifle's zoom key: taken in the frame, as CTFSniperRifle::HandleZooms takes IN_ATTACK2 held)
+      if (!this.secondaryDown && this.weaponMode() === "scope") { this.secondaryDown = true; this.updateSniper(0); this.fight = null; }
       if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.airblast();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
       this.secondaryDown = true;
     }
@@ -1419,9 +1437,11 @@ export class PlayController {
     // (a taunt holds the player as he stands: the mouse turns the taunt camera about him instead, as the game's does)
     if (this.taunting || this.meal) { this.host.turnTauntCamera?.(x * MOUSE_DEGREES_PER_PIXEL, y * MOUSE_DEGREES_PER_PIXEL); return; }
     const m = this.motion;
-    m.yaw -= x * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);
+    // (zoomed in, the mouse turns the view by as much less as the field of view is narrower: zoom_sensitivity_ratio 1)
+    const k = this.host.zoomSensitivity?.() ?? 1;
+    m.yaw -= x * k * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);
     // (the view looks as far up and down as the game's, cl_pitchup / cl_pitchdown 89; the body's aim follows only as far as it bends)
-    m.pitch = Math.min(Math.max(m.pitch - y * MOUSE_DEGREES_PER_PIXEL, -89), 89);
+    m.pitch = Math.min(Math.max(m.pitch - y * k * MOUSE_DEGREES_PER_PIXEL, -89), 89);
   }
 
   private frame(dt: number) {
@@ -1493,7 +1513,7 @@ export class PlayController {
     if (moved ? (this.worldPlayer?.p.airJumps ?? 0) > airDashes : !wasGround && m.airJumps < airJumpsLeft) this.jumpEvent = "double";
     else if (wasGround && !grounded(m) && m.vy > 0) this.jumpEvent = "jump";
     // TF2 cancels rifle zoom when the player jumps.
-    if (this.scoped && !grounded(m)) this.scoped = false;
+    this.updateSniper(dt);
     if (!moving) stepFeet(m, isMoving(m, run), dt);
     // the height is over the floor under the feet: the start's, or a map's where the character is
     let y = this.floorY + m.h;
