@@ -16,6 +16,9 @@ export interface LaneTarget {
   burst?: { every: number; phase: number };
   /** Control point 1 (the end of a beam), in the space of control point 0. */
   target?: () => number[];
+  /** It is on the viewmodel now: drawn as the viewmodel is (its depth range, after it), as the game puts the local player's crit boost
+   * effect in RENDER_GROUP_VIEW_MODEL_TRANSLUCENT. Else the viewmodel, drawn in front of everything, hides it. */
+  viewmodel?: () => boolean;
 }
 
 /**
@@ -38,7 +41,26 @@ export class ConditionLane {
     // (seen from the player's eyes only the crit boost's sparks show, and on the viewmodel's weapon: the rest is on his body)
     this.group.userData.hideFirstPerson = !system.startsWith("critgun_");
     this.group.visible = false;
-    for (const draw of draws) this.group.add(draw.mesh);
+    for (const draw of draws) { this.group.add(draw.mesh); this.viewmodelDepth(draw.mesh); }
+  }
+
+  /** While its target is on the viewmodel, the mesh is drawn in the viewmodel's depth range (0 to 0.1) and after it. */
+  private viewmodelDepth(mesh: THREE.Object3D) {
+    const lane = this;
+    let order = mesh.renderOrder;
+    const before = mesh.onBeforeRender, after = mesh.onAfterRender;
+    let set = false;
+    mesh.onBeforeRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onBeforeRender"]>) {
+      before.apply(this, args);
+      set = !!lane.target?.viewmodel?.() && (args[2] as THREE.PerspectiveCamera).isPerspectiveCamera === true;
+      if (set) args[0].getContext().depthRange(0, 0.1);
+    };
+    mesh.onAfterRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D["onAfterRender"]>) {
+      after.apply(this, args);
+      if (set) { args[0].getContext().depthRange(0, 1); set = false; }
+    };
+    // (sorted after the viewmodel, which is drawn at 1000, while on it)
+    Object.defineProperty(mesh, "renderOrder", { get: () => (lane.target?.viewmodel?.() ? 1001 : order), set: (v: number) => { order = v; }, configurable: true });
   }
 
   static async create(system: string, onError: (error: unknown) => void = console.error): Promise<ConditionLane> {
