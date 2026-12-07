@@ -2353,11 +2353,26 @@ export class MapScene {
       out.push({
         center, quaternion: q, half, model: p.model,
         move: (c, rot) => place(inverse.clone().multiply(new THREE.Matrix4().compose(c, rot, s).multiply(new THREE.Matrix4().makeTranslation(-local.x, -local.y, -local.z)))),
-        restore: () => { place(MapScene.propMatrix(p)); this.setPropsSolid([n], true); },
+        restore: () => { place(MapScene.propMatrix(p)); this.solidAgain(n); },
       });
     }
     this.setPropsSolid(taken, false);
     return out;
+  }
+  /** The physics props to be put back into the map's solid triangles, all at once (see solidAgain). */
+  private readonly solidPending = new Set<number>();
+  /**
+   * Puts a physics prop back into the map's solid triangles once Play mode lets it go. Every prop is let go of in the same moment, and
+   * each putting back rebuilt the colliders of the whole map: with a map's many physics props that held the window for seconds on leaving
+   * Play mode. They are gathered and put back together, with one rebuild.
+   */
+  private solidAgain(n: number) {
+    if (!this.solidPending.size) queueMicrotask(() => {
+      const ns = [...this.solidPending];
+      this.solidPending.clear();
+      if (!this.disposed) this.setPropsSolid(ns, true);
+    });
+    this.solidPending.add(n);
   }
   /** Takes props out of the map's solid triangles (or puts them back). */
   private setPropsSolid(ns: number[], solid: boolean) {
