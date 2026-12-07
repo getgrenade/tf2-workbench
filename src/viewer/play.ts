@@ -1140,6 +1140,15 @@ export class PlayController {
     const snap = this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.taunting = null;
+    // (held in the taunt's last frame, where it stands, until play mode's first pose comes back: its pose is asked of the game's code and
+    // comes a few frames later, and meanwhile the character showed what its playback had then, its bind pose turned on its own axes
+    // after a weapon or prop change, or the panel's animation)
+    this.shown.length = 0;
+    if (snap) {
+      const a = this.host.actor;
+      this.shown.push({ t: performance.now(), x: a.offset.x, y: a.offset.y, z: a.offset.z, yaw: a.yaw, pose: snap });
+      a.setLive(snap);
+    }
     this.host.onTauntPart?.(null);
     if (!this.meal) this.host.onTauntCamera?.(false);
     this.motion.vx = this.motion.vz = 0;
