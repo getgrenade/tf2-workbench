@@ -96,3 +96,38 @@ export function saveSegments(name: string, cls: string, s: TauntSegments | null)
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch { /* not kept */ }
 }
+
+/**
+ * How a taunt behaves, set by its maker in the compiler's Taunt side over what its item schema says (the game's taunt attributes): press
+ * and hold (TAUNT_LONG: it loops until stopped, `minTime` at the least), and moving while taunting (`taunt move speed`, `taunt turn speed`,
+ * their acceleration times, `taunt force move forward`). A field left out keeps the schema's.
+ */
+export interface TauntBehavior {
+  long?: boolean;
+  minTime?: number;
+  /** Null: it does not move (whatever the schema says). */
+  move?: { speed: number; turn: number; moveAccel: number; turnAccel: number; forward: boolean } | null;
+}
+
+const BEHAVIOR_KEY = "tf2workbench.tauntBehavior";
+export function loadBehavior(name: string): TauntBehavior | null {
+  try { return (JSON.parse(localStorage.getItem(BEHAVIOR_KEY) ?? "{}") as Record<string, TauntBehavior>)[name] ?? null; } catch { return null; }
+}
+export function saveBehavior(name: string, b: TauntBehavior | null) {
+  try {
+    const all = JSON.parse(localStorage.getItem(BEHAVIOR_KEY) ?? "{}") as Record<string, TauntBehavior>;
+    if (b && Object.keys(b).length) all[name] = b; else delete all[name];
+    localStorage.setItem(BEHAVIOR_KEY, JSON.stringify(all));
+  } catch { /* not kept */ }
+}
+
+/** The plan with the maker's behavior over the schema's. */
+export function behaviorPlan(plan: TauntPlan, b: TauntBehavior | null | undefined): TauntPlan {
+  if (!b) return plan;
+  return {
+    ...plan,
+    ...(b.long !== undefined ? { long: b.long } : {}),
+    ...(b.minTime !== undefined ? { minTime: b.minTime } : {}),
+    ...(b.move !== undefined ? { move: b.move && (b.move.speed > 0 || b.move.turn > 0) ? { ...b.move } : null } : {}),
+  };
+}

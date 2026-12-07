@@ -46,7 +46,7 @@ import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { SniperScope } from "./sniperScope";
-import { loadSegments, segmentPlan } from "./tauntSegments";
+import { behaviorPlan, loadBehavior, loadSegments, segmentPlan } from "./tauntSegments";
 import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
@@ -2242,7 +2242,7 @@ export function createViewTab(els: Els) {
         // (its sounds by the scene's speak events: what neither the game's sound scripts nor the zip's have is silent in the game too)
         const known = sounds.length ? await soundsNamed(sounds) : {};
         const unknown = sounds.filter((n) => !known[n.toLowerCase()]?.waves.length);
-        if (unknown.length) problems.push(`The ${label}'s scene says ${unknown.length} sound${unknown.length === 1 ? "" : "s"} no sound script has (silent in the game too): ${unknown.slice(0, 4).join(", ")}${unknown.length > 4 ? "…" : ""}.`);
+        if (unknown.length) problems.push(`The ${label}'s scene says ${unknown.length} sound${unknown.length === 1 ? "" : "s"} no sound script or animation has: ${unknown.slice(0, 4).join(", ")}${unknown.length > 4 ? "…" : ""}.`);
         classes.push({
           cls, scene: path, found: !!scene && !!seq, sequence: seq?.params ?? null,
           loop: at > to && to >= 0 ? { to, at } : null, length, outro: item.tauntOutroPaths?.[cls] ?? null,
@@ -2314,7 +2314,12 @@ export function createViewTab(els: Els) {
       classLabel: (cls) => CLASSES.find((c) => c[2] === cls)?.[0] ?? cls,
       maps: () => listMaps().catch(() => []),
       currentMap: () => worldMap?.name ?? null,
-      preview: async (id, cls) => { await equip(id, cls); },
+      preview: async (id, cls) => {
+        const e = await equip(id, cls);
+        // (played where it is, in the compiler: the compiler holds the characters still, but not the one a taunt is previewed on)
+        e.actor.playback.playing = true;
+        if (e === selected) els.anim.play.textContent = "Pause";
+      },
       showClass: (cls) => {
         const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
         if (!mdl || play?.active || (selected && gameClassOf(selected.cls) === cls)) return;
@@ -2334,9 +2339,8 @@ export function createViewTab(els: Els) {
       play: async (id, cls, map) => {
         if (map && worldMap?.name !== map) await loadWorldMap(map);
         await equip(id, cls);
-        // to the Viewer (the compiler pauses the characters) and into Play mode, the taunt out and played from its start, as G and a pick
+        // into Play mode where it is (the Taunt side stays open beside it), the taunt out and played from its start, as G and a pick
         // would play it
-        document.getElementById("tabView")?.click();
         await startPlay({ tauntFromStart: true });
       },
     };
@@ -7860,7 +7864,8 @@ export function createViewTab(els: Els) {
       // (a tf_taunt_prop plays its own scene, with its own loop: the Engineer's chair loops a stretch of its own)
       const plan: TauntPlan = { main, outro, remaps: remaps.filter((r) => r.pressed), move: taunt.tauntMove ?? null, long: !!taunt.tauntLong, minTime: taunt.tauntMinTime ?? 2, ...(propScene ? { propLoop: sceneLoop(propScene) } : {}) };
       // (its maker's frame ranges over its one animation, set in the compiler's Taunt side: its intro, loop, flairs and outro)
-      return segmentPlan(plan, main, loadSegments(taunt.name, cls)) ?? plan;
+      // (and how it behaves, as its maker set it there over its schema's: press and hold, moving)
+      return behaviorPlan(segmentPlan(plan, main, loadSegments(taunt.name, cls)) ?? plan, loadBehavior(taunt.name));
     };
     play = new PlayController({
       actor: e.actor,
