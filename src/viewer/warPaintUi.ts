@@ -1,5 +1,6 @@
 import type { WarPaint } from "./warPaintCompositor";
-import { randomSeed, WEARS } from "./warPaints";
+import { randomSeed } from "./warPaints";
+import { createWearSlider } from "./wearSlider";
 import { addGrouped, createSortSelect } from "./browserView";
 
 /** A war paint offered for a weapon: its grade on it, and its collection (the case it came in) and that collection's update. */
@@ -52,9 +53,8 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
   host.classList.add("warPaint");
   const kit = document.createElement("select");
   kit.title = "The War Paint on the held weapon (the game's own paint kits for it)";
-  const wear = document.createElement("select");
-  wear.title = "How worn it is: the scratches and dirt the paint shows";
-  WEARS.forEach((w, i) => wear.add(new Option(w, String(i + 1))));
+  // (a slider of the game's five wears, as its inspect panel has)
+  const wear = createWearSlider();
   const seed = document.createElement("input");
   seed.className = "text";
   seed.inputMode = "numeric";
@@ -102,7 +102,7 @@ export function createWarPaintUi(host: HTMLElement, hooks: WarPaintHooks) {
     wear.disabled = seed.disabled = random.disabled = !on;
   };
   kit.onchange = () => { tintKit(); changed(); };
-  wear.onchange = changed;
+  wear.addEventListener("change", changed);
   seed.onchange = changed;
   seed.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); changed(); } };
   random.onclick = () => { seed.value = randomSeed(); changed(); };

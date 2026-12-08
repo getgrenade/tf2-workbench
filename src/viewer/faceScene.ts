@@ -40,7 +40,7 @@ export interface SceneData {
   /** Expression file (lower case, forward slashes) -> setting (lower case) -> [controller, weight, influence]. */
   expressions: Record<string, Record<string, [string, number, number][]>>;
   /** The sounds the speak events play: name (lower case) -> the waves (several: the game picks one at random). */
-  sounds: Record<string, { name: string; waves: string[] }>;
+  sounds: Record<string, { name: string; waves: string[]; /** CHAN_VOICE...: a later line on it cuts this one off */ channel?: string }>;
 }
 
 /** A class's mouth shapes: phoneme code -> [controller, weight] for the normal, weak and strong phoneme classes. */

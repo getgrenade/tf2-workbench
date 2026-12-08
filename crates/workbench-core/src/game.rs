@@ -691,7 +691,7 @@ pub fn gib_definitions(vpk:&VpkSet,path:&str)->Result<serde_json::Value,String> 
         let model=if model.starts_with("models/"){model}else{format!("models/{model}")};
         let model=if model.ends_with(".mdl"){model}else{format!("{model}.mdl")};
         let vector=|key:&str|{let mut out=[0f64;3];for (i,v) in value(key).split_whitespace().take(3).enumerate(){out[i]=v.parse().unwrap_or(0.);}out};
-        result.push(serde_json::json!({"model":model,"bone":value("placementbone"),"attachment":value("placementattachment"),"offset":vector("offset"),"velocity":vector("velocity"),"burst":value("burst").parse::<f64>().unwrap_or(1.),"fadeTime":value("fadetime").parse::<f64>().unwrap_or(15.)}));
+        result.push(serde_json::json!({"model":model,"bone":value("placementbone"),"attachment":value("placementattachment"),"offset":vector("offset"),"velocity":vector("velocity"),"burst":value("burst").parse::<f64>().unwrap_or(1.),"fadeTime":value("fadetime").parse::<f64>().unwrap_or(20.)}));
     }
     Ok(serde_json::Value::Array(result))
 }

@@ -136,8 +136,10 @@ export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offs
  * Plays a sound once from `offset` seconds into it and leaves it to play out, as the game's fired sound events are (nothing to keep in step).
  * `loop`: it goes on from its cue point when the wave has one (the engine loops such a wave), until stopped. Null when muted or past its end.
  */
-export function fireVoice(buffer: AudioBuffer, offset: number, loop = false): { stop(): void } | null {
+export function fireVoice(buffer: AudioBuffer, offset: number, loop = false, channel?: string): { stop(): void } | null {
   const cue = loop ? waveLoopStart.get(buffer) : undefined;
+  // (a sound on an entity's channel stops the one playing on it, as the engine's channels do: CHAN_STATIC and CHAN_AUTO play on top)
+  if (channel) { firedOn.get(channel)?.(); firedOn.delete(channel); }
   if (muted || offset < 0 || (cue === undefined && offset >= buffer.duration - 0.02)) return null;
   const a = audio();
   const source = a.createBufferSource();
@@ -145,5 +147,24 @@ export function fireVoice(buffer: AudioBuffer, offset: number, loop = false): { 
   if (cue !== undefined && cue < buffer.duration) { source.loop = true; source.loopStart = cue; source.loopEnd = buffer.duration; }
   source.connect(soundOutput());
   source.start(0, cue !== undefined && offset >= buffer.duration ? cue + ((offset - cue) % Math.max(1e-3, buffer.duration - cue)) : offset);
-  return { stop: () => { try { source.stop(); } catch { /* ended */ } } };
+  const stopIt = () => { try { source.stop(); } catch { /* ended */ } };
+  if (channel) { firedOn.set(channel, stopIt); source.onended = () => { if (firedOn.get(channel) === stopIt) firedOn.delete(channel); }; }
+  return { stop: stopIt };
+}
+
+/** The fired sound playing on each entity's channel (`<owner>|CHAN_VOICE`): the next one on it stops it. */
+const firedOn = new Map<string, () => void>();
+
+/**
+ * Whether a channel cuts off what played on it before (CHAN_VOICE, CHAN_WEAPON, CHAN_BODY...): the engine plays one sound at a time on such
+ * a channel of an entity; CHAN_STATIC and CHAN_AUTO (and a script that names none) play any number on top of each other.
+ */
+export const exclusiveChannel = (channel: string | undefined): boolean => !!channel && channel !== "CHAN_STATIC" && channel !== "CHAN_AUTO";
+
+/**
+ * Of sounds started at their times on an entity, those cut off by a time (by a later one on the same channel that has started by then,
+ * see exclusiveChannel): a sound kept in step with a clock is silent once cut.
+ */
+export function cutOff(sounds: readonly { start: number; channel?: string }[], time: number): boolean[] {
+  return sounds.map((s, i) => exclusiveChannel(s.channel) && sounds.some((o, j) => j !== i && o.channel === s.channel && (o.start > s.start || (o.start === s.start && j > i)) && o.start <= time));
 }

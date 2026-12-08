@@ -110,7 +110,10 @@ pub fn scene(state: &AppState, path: &str) -> Result<Value, String> {
             choreo::SPEAK => {
                 // a speak event names a sound script entry, or (rarely) a wave itself
                 let waves = waves_of(&v, &e.params);
-                sounds.insert(e.params.to_ascii_lowercase(), json!({ "name": e.params, "waves": waves }));
+                // (on the entry's channel: CSceneEntity::DispatchStartSpeak asks CHAN_VOICE, which a script entry's own channel
+                // overrides in the sound emitter; a wave named itself stays on CHAN_VOICE)
+                let channel = v.sounds.get(&e.params.to_ascii_lowercase()).map_or("CHAN_VOICE", |s| s.channel.as_str());
+                sounds.insert(e.params.to_ascii_lowercase(), json!({ "name": e.params, "waves": waves, "channel": channel }));
             }
             _ => {}
         }
@@ -370,7 +373,8 @@ pub fn sequence_events(state: &AppState, path: &str, sequence: usize) -> Result<
         .map(|e| {
             let options = e.options.trim().to_string();
             if e.name == "AE_CL_PLAYSOUND" && !options.is_empty() {
-                sounds.entry(options.to_ascii_lowercase()).or_insert_with(|| json!({ "name": options, "waves": waves_of(&v, &options) }));
+                let channel = v.sounds.get(&options.to_ascii_lowercase()).map_or("", |s| s.channel.as_str());
+                sounds.entry(options.to_ascii_lowercase()).or_insert_with(|| json!({ "name": options, "waves": waves_of(&v, &options), "channel": channel }));
             }
             json!({ "time": e.time, "name": e.name, "options": options })
         })
@@ -493,7 +497,10 @@ fn taunt_dmx_sounds(vpk: &VpkSet, served: &source_formats::zipfs::ZipFile) -> Ve
             let file = wave.rsplit('/').next().unwrap_or(&wave);
             let stem = file.rsplit_once('.').map_or(file, |(a, _)| a);
             let name = format!("{cls}_{taunt}_{stem}");
-            out.push((name.clone(), soundscript::SoundEntry { name, waves: vec![other_extension(vpk, &wave)], volume: 1.0, channel: String::new(), pitch: (1.0, 1.0), soundlevel: 75.0 }));
+            // (as the importer writes them, by what the game's own imported taunts have in scripts/game_sounds_taunt_workshop.txt: a voice
+            // line on CHAN_VOICE, where the next one cuts it off, anything else on CHAN_STATIC, on top; VOL_NORM, SNDLVL_95dB)
+            let channel = if wave.starts_with("vo/") { "CHAN_VOICE" } else { "CHAN_STATIC" };
+            out.push((name.clone(), soundscript::SoundEntry { name, waves: vec![other_extension(vpk, &wave)], volume: 1.0, channel: channel.into(), pitch: (1.0, 1.0), soundlevel: 95.0 }));
         }
     }
     out

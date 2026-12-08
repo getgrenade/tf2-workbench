@@ -9265,7 +9265,7 @@ export function createViewTab(els: Els) {
       Promise.all(speaks.map(async (s) => {
         const wave = waveFor(e, s.sound);
         const [buffer, lip] = await Promise.all([loadVoice(wave), lipOf(wave)]);
-        return { start: s.start, wave, buffer, lip } satisfies FaceLine;
+        return { start: s.start, wave, buffer, lip, channel: s.sound.channel || undefined } satisfies FaceLine;
       })),
     ]);
     if (token !== e.faceToken) return;
@@ -9547,7 +9547,7 @@ export function createViewTab(els: Els) {
       Promise.all(speaks.map(async (s) => {
         const wave = waveFor(e, s.sound);
         const [buffer, lip] = await Promise.all([loadVoice(wave), lipOf(wave)]);
-        return { start: s.start, wave, buffer, lip } satisfies FaceLine;
+        return { start: s.start, wave, buffer, lip, channel: ("channel" in s.sound ? s.sound.channel : undefined) || "CHAN_VOICE" } satisfies FaceLine;
       })),
     ]);
     if (selected !== e || token !== voicePick) return 0;
