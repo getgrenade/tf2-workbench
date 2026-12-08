@@ -2860,7 +2860,12 @@ export function createViewTab(els: Els) {
       const weaponPath = held && vm.attached ? held.vmModel ?? itemModelFor(held, cls, 0) : null;
       if (held && weaponPath) {
         const skin = itemSkinFor(held, e.team, 0) ?? e.team;
-        list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
+        // (its bones the arms do not have are posed by its own first sequence, as the game's bone merge poses them from the weapon's
+        // sequence: the AWPer Hand's bolt, which its idle puts elsewhere than its bind pose does; as on the character, see cosmeticIdleClip)
+        const handsBones = new Set((v.viewmodelActor().particleModel?.bones ?? []).map((b) => b.name.toLowerCase()));
+        const weaponData = await load(weaponPath, skin);
+        const own = handsBones.size && weaponData.bones.some((b) => !handsBones.has(b.name.toLowerCase())) ? await weaponIdleClip(weaponPath) : null;
+        list.push({ data: weaponData, paint: null, skin, clip: own, idle: !!own, itemId: held.id, weapon: true });
         for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
         if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
         if (ballInfo && ballShown) { const ballSkin = e.team === 1 ? 1 : 0; list.push({ data: await load(ballInfo.model, ballSkin), paint: null, skin: ballSkin, clip: null, itemId: held.id }); }
@@ -3073,6 +3078,20 @@ export function createViewTab(els: Els) {
 
   /** The first frame of a worn item's own first sequence, for the item's bones that the class does not have (null when it has none). */
   const idleClips = new Map<string, Promise<ClipData | null>>();
+  /** A model's first sequence at its start (cached): what poses the bones of a weapon on the viewmodel's arms that the arms do not have. */
+  async function weaponIdleClip(path: string): Promise<ClipData | null> {
+    const key = `vm|${path}`;
+    let clip = idleClips.get(key);
+    if (!clip) {
+      clip = (async () => {
+        const info = parseAnimInfo(await listSequences(path));
+        if (!info.sequences.length) return null;
+        return await bakeClip(path, info.sequences[0].index, info.poseParams.map((p) => p.default));
+      })().catch(() => null);
+      idleClips.set(key, clip);
+    }
+    return clip;
+  }
   async function cosmeticIdleClip(path: string, cls: string): Promise<ClipData | null> {
     const classBones = new Set((models.get(classPath(cls))?.bones ?? []).map((b) => b.name.toLowerCase()));
     if (classBones.size === 0) return null;
@@ -7890,6 +7909,13 @@ export function createViewTab(els: Els) {
       // (and how it behaves, as its maker set it there over its schema's: press and hold, moving)
       return behaviorPlan(segmentPlan(plan, main, loadSegments(taunt.name, cls)) ?? plan, loadBehavior(taunt.name));
     };
+    /** The other players standing (not buildings, nor the dead), their feet in the view and of which team: see playerHulls.ts. */
+    const otherPlayers = () => entities
+      .filter((x) => x !== e && !isBuildingCls(x.cls) && !x.hidden && !x.actor.hiddenInList && !v.isDamaged(x.actor))
+      .map((x) => {
+        const feet = new THREE.Vector3().setFromMatrixPosition(x.actor.particleRootFrame());
+        return { feet: { x: feet.x, y: feet.y, z: feet.z }, height: 82, enemy: x.team !== e.team };
+      });
     play = new PlayController({
       actor: e.actor,
       anim: e.anim,
@@ -7897,8 +7923,19 @@ export function createViewTab(els: Els) {
       team: () => e.team,
       collide: (x, y, z, vx, vz) => {
         const at = v.collidePlayer(new THREE.Vector3(x, y, z), new THREE.Vector3(vx, 0, vz));
-        return at ? { x: at.x, z: at.z } : null;
+        // (no map: an enemy's hull still stops him, put back out of it the shorter way; a teammate's he walks through)
+        const p = at ?? new THREE.Vector3(x, y, z);
+        let moved = !!at;
+        for (const o of otherPlayers()) {
+          if (!o.enemy) continue;
+          const dx = p.x - o.feet.x, dz = p.z - o.feet.z;
+          if (Math.abs(dx) >= 48 || Math.abs(dz) >= 48 || p.y >= o.feet.y + o.height || o.feet.y >= p.y + 82) continue;
+          if (48 - Math.abs(dx) < 48 - Math.abs(dz)) p.x = o.feet.x + Math.sign(dx || 1) * 48; else p.z = o.feet.z + Math.sign(dz || 1) * 48;
+          moved = true;
+        }
+        return moved ? { x: p.x, z: p.z } : null;
       },
+      others: () => otherPlayers(),
       ground: (x, y, z) => v.groundAt(x, y, z),
       world: worldForPlay,
       setHeldHidden: (hidden) => e.actor.setHeldHidden(hidden),
