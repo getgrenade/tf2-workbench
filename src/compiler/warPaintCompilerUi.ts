@@ -9,6 +9,7 @@ import { addGrouped, createSortSelect } from "../viewer/browserView";
 /** A name to search: lowercase, accents and punctuation aside ("high rollers" finds "High Roller's"). */
 const plain = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 import { randomSeed } from "../viewer/warPaints";
+import { createWearSlider } from "../viewer/wearSlider";
 import type { TextureRole } from "../viewer/customWarPaints";
 
 /** A war paint of your own, as the list shows it. */
@@ -299,6 +300,20 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       d.textures = null;
       render();
     };
+    /** The paint before or after the one picked (in the list as it is shown: its order and search), as if picked from it. */
+    const step = (by: -1 | 1) => {
+      const b = h("button", { className: "wpStep", textContent: by < 0 ? "▲" : "▼", title: by < 0 ? "The paint above it in the list" : "The paint below it in the list", disabled: busy });
+      b.onclick = () => {
+        const options = [...base.options].filter((o) => o.value && !o.disabled);
+        if (!options.length) return;
+        const at = options.findIndex((o) => o.value === base.value);
+        const next = options[at < 0 ? (by > 0 ? 0 : options.length - 1) : Math.min(options.length - 1, Math.max(0, at + by))];
+        if (!next || next.value === base.value) return;
+        base.value = next.value;
+        base.onchange?.(new Event("change"));
+      };
+      return b;
+    };
     const rows: HTMLElement[] = [];
     if (d.base !== null && !d.textures) rows.push(h("div", { className: "dim hint", textContent: weapon ? "Reading its textures…" : "Hold a weapon it is made for to see its textures." }));
     for (const t of d.textures ?? []) {
@@ -367,9 +382,10 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     // seeing it on the held weapon as it changes
     const liveBox = h("input", { type: "checkbox", checked: live });
     liveBox.onchange = () => { live = liveBox.checked; render(); };
-    const wearSel = h("select", { title: "How worn it is in the preview", disabled: !live });
-    ["Factory New", "Minimal Wear", "Field-Tested", "Well-Worn", "Battle Scarred"].forEach((w, i) => wearSel.append(h("option", { value: String(i + 1), textContent: w, selected: wear === i + 1 })));
-    wearSel.onchange = () => { wear = Number(wearSel.value); render(); };
+    // (a slider of the game's five wears, as its inspect panel has)
+    const wearSel = createWearSlider(wear, "How worn it is in the preview");
+    wearSel.disabled = !live;
+    wearSel.addEventListener("change", () => { wear = Number(wearSel.value); render(); });
     // the seed: where the paint's random parts land (as the game's inspect panel shows it), typed or rolled
     const seedBox = h("input", { className: "text wpSeed", type: "text", inputMode: "numeric", value: seed ?? "", placeholder: "Seed", spellcheck: false, disabled: !live, title: "The seed: it decides where the paint's random parts land (the weapon's own when empty)" });
     seedBox.onchange = () => { const digits = seedBox.value.replace(/\D/g, ""); seed = digits || undefined; render(); };
@@ -397,7 +413,8 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       h("div", { className: "cmpHead", textContent: d.folder ? `Edit ${paints.find((p) => p.folder === d.folder)?.name ?? d.name}` : "New War Paint" }),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Name" }), name),
       d.kind === "import" ? null : h("div", { className: "cmpRow" }, h("label", { textContent: "Find" }), h("div", { className: "wpBaseFind" }, search, sortHost)),
-      h("div", { className: "cmpRow" }, h("label", { textContent: d.kind === "import" ? "Paint" : "Made from" }), base),
+      h("div", { className: "cmpRow" }, h("label", { textContent: d.kind === "import" ? "Paint" : "Made from" }),
+        d.kind === "import" ? base : h("div", { className: "wpBaseStep" }, base, step(-1), step(1))),
       previewRow,
       h("div", { className: "cmpHead", textContent: "Textures" }),
       h("div", { className: "wpTexList" }, ...rows),

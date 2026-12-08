@@ -1808,9 +1808,21 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpWeaponPick img { width: 18px; height: 18px; object-fit: contain; }
 .wpWeaponPick span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wpWeaponPick .wpCaret { flex: 0 0 auto; color: var(--dim); }
-.wpBaseFind { display: flex; gap: 4px; min-width: 0; }
+/* the search box and the order side by side, the same height, centred on one line with the row's label */
+.wpBaseFind { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .wpBaseFind input { flex: 1; min-width: 0; }
+.wpBaseFind > input, .wpBaseSort, .wpBaseSort select { height: var(--ui-h); box-sizing: border-box; margin: 0; }
+.wpBaseSort { display: flex; align-items: center; }
 .wpBaseSort select { min-width: 0; }
+/* Made from: the paint, and the one above or below it in the list */
+.wpBaseStep { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.wpBaseStep > select { flex: 1; min-width: 0; }
+.wpBaseStep > .wpStep { flex: none; width: var(--ui-h); height: var(--ui-h); padding: 0; margin: 0; font-size: 9px; line-height: 1; }
+/* a war paint's wear: the game's five stops on a slider, the stop's name beside it */
+.wearSlider { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 0; height: var(--ui-h); }
+.wearSlider input[type="range"] { flex: 1; min-width: 40px; margin: 0; }
+.wearSlider .wearName { flex: none; min-width: 7.5em; font-size: 11px; white-space: nowrap; }
+.wearSlider.off { opacity: 0.5; }
 /* the preview's controls: "Show on the held weapon", then team and wear, then seed, Random and Inspect, each line filling the width */
 .wpPreviewRow { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .wpPreviewLine { display: flex; align-items: center; gap: 4px; min-width: 0; }

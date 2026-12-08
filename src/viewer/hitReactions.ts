@@ -84,7 +84,13 @@ export class SkeletonRagdoll {
   }
 }
 
-interface Piece {group:THREE.Group;simulation:ArticulatedRagdoll|null;skeleton:THREE.Skeleton|null}
+/**
+ * A gib: a C_PhysPropClientside of the break model. It fades (StartFadeOut) after its break block's "fadetime" (20 s when the block names none,
+ * breakmodel_t's default), over FADEOUT_TIME, then is gone.
+ */
+interface Piece {group:THREE.Group;simulation:ArticulatedRagdoll|null;skeleton:THREE.Skeleton|null;age:number;fadeTime:number;faded?:boolean}
+/** C_PhysPropClientside's FADEOUT_TIME: how long a gib takes to fade once its time is up. */
+const GIB_FADEOUT_TIME=1;
 /** Everything about one gib model that does not depend on the victim: loaded once and shared by every character that bursts into it. */
 interface GibAsset {model:ModelData;materials:Map<string,MaterialData|null>;metadata:ParticleModelInfo;physics:ModelPhysics;rig:Rig;meshes:{mesh:ModelData["bodyParts"][number]["models"][number]["meshes"][number];geo:THREE.BufferGeometry}[]}
 interface Reaction {actor:Actor;clip:Actor["playback"]["clip"];time:number;playing:boolean;hidden:boolean;rootInverse:THREE.Matrix4;ragdoll?:SkeletonRagdoll|ArticulatedRagdoll;pieces:Piece[];savedPose:ReturnType<Actor["snapshotCustomPose"]>;floor:number}
@@ -329,6 +335,29 @@ export class HitReactions {
     for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}
     e.pieces=[];
   }
+  /** The pieces' fade (C_PhysPropClientside::ClientThink): each goes see-through over GIB_FADEOUT_TIME once its fade time is up, then is gone. */
+  private fadeGibs(e:Reaction,dt:number){
+    if(!e.pieces.length)return;
+    let gone=false;
+    for(const p of e.pieces){
+      p.age+=dt;
+      if(p.age<p.fadeTime)continue;
+      const alpha=1-(p.age-p.fadeTime)/GIB_FADEOUT_TIME;
+      if(alpha<=0){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();this.fadedMaterials(p,null);gone=true;continue;}
+      this.fadedMaterials(p,alpha);
+    }
+    if(gone)e.pieces=e.pieces.filter(p=>p.age<p.fadeTime+GIB_FADEOUT_TIME);
+  }
+  /** A fading piece draws with materials of its own (the shared ones stay opaque), at `alpha`; null lets them go. */
+  private fadedMaterials(p:Piece,alpha:number|null){
+    p.group.traverse(o=>{
+      const mesh=o as THREE.Mesh;if(!mesh.isMesh)return;
+      if(alpha===null){if(p.faded){const m=mesh.material as THREE.Material;m.dispose();}return;}
+      if(!p.faded){const own=(mesh.material as THREE.Material).clone();own.transparent=true;own.depthWrite=false;mesh.material=own;}
+      (mesh.material as THREE.Material).opacity=alpha;
+    });
+    if(alpha!==null)p.faded=true;
+  }
   /** Removes the pieces of the oldest gibbed characters (the character stays gone) while there are more than MAX_GIB_PIECES. */
   private trimGibs(){
     let total=0;for(const e of this.entries.values())total+=e.pieces.length;
@@ -372,6 +401,9 @@ export class HitReactions {
       const assets=await Promise.all(definitions.map(d=>this.gibAsset(d.model,load)));
       if(this.entries.get(actor)!==entry)return;
       const pieces:Piece[]=[];entry.pieces=pieces;
+      // one spin for the whole burst (CreatePlayerGibs: RandomFloat(0,120) about x and y, none about z, in degrees a second), which each
+      // piece takes about its own axes (IPhysicsObject::AddVelocity's angular velocity is in the object's space)
+      const spin=new THREE.Vector3(Math.random()*120,Math.random()*120,0).multiplyScalar(Math.PI/180);
       definitions.forEach((definition,n)=>{
         const {model:gib,metadata,physics,rig,meshes,materials}=assets[n],group=new THREE.Group();
         let matrix=root.clone();
@@ -380,8 +412,10 @@ export class HitReactions {
         else {const attachment=metadata.attachments.find(a=>a.name.toLowerCase()==="placementorigin");const origin=attachment ? new THREE.Vector3().setFromMatrixPosition(rig.bindWorld[attachment.bone].clone().multiply(attachment.local)) : new THREE.Vector3();matrix.multiply(new THREE.Matrix4().makeTranslation(...new THREE.Vector3().fromArray(definition.offset).sub(origin).toArray()));}
 
         const velocity=new THREE.Vector3().fromArray(definition.velocity);if(!velocity.lengthSq())velocity.copy(gibVelocity(direction));else velocity.transformDirection(root).multiplyScalar(new THREE.Vector3().fromArray(definition.velocity).length());
+        // (BreakModelCreateSingle: the velocity off by up to 2.5 %, then the piece's burst away from the origin)
+        velocity.multiplyScalar(1+(Math.random()*0.05-0.025));
         const burst=new THREE.Vector3().setFromMatrixPosition(matrix).sub(new THREE.Vector3().setFromMatrixPosition(root));velocity.addScaledVector(burst.normalize(),definition.burst);
-        const angular=new THREE.Vector3(Math.random()*120,Math.random()*120,0).multiplyScalar(Math.PI/180);
+        const angular=spin.clone().applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(matrix)));
         const frames=rig.bindWorld.map(m=>matrix.clone().multiply(m));
         const simulation=gib.bones.length?this.inWorld(new ArticulatedRagdoll(gib,frames,physics,velocity,this.worldOf?.()?floor-4096:floor,angular)):null;
         if(simulation && metadata.bloodSplat)simulation.onImpact=point=>{if(this.enabled && !this.frozen)this.decals().add(point,new THREE.Vector3(0,0,1));};
@@ -395,7 +429,7 @@ export class HitReactions {
           object.frustumCulled=false;group.add(object);
         }
         if(!simulation)matrix.decompose(group.position,group.quaternion,group.scale);
-        pieces.push({group,simulation,skeleton});
+        pieces.push({group,simulation,skeleton,age:0,fadeTime:definition.fadeTime>0?definition.fadeTime:Infinity});
       });
       entry.hidden=true;actor.setReactionHidden(true);this.stuck?.clearActor(actor);
       for(const piece of pieces){const wrapper=new THREE.Group();wrapper.matrixAutoUpdate=false;wrapper.matrix.copy(SOURCE_TO_VIEWER);wrapper.add(piece.group);this.scene.add(wrapper);piece.group.userData.wrapper=wrapper;}
@@ -415,6 +449,7 @@ export class HitReactions {
       for(const p of e.pieces)if(p.simulation && p.skeleton && p.simulation.step(dt,passes)!==false){
         p.simulation.worlds().forEach((m,i)=>p.skeleton!.bones[i].matrixWorld.copy(m));p.skeleton.update();
       }
+      this.fadeGibs(e,dt);
     }
   }
 }
