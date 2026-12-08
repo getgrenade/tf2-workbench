@@ -1,5 +1,6 @@
 import { hotkeyMatches, isPlayKey, playKeyOf, type HotkeyId } from "../hotkeys";
 import * as THREE from "three";
+import { avoidTeammates, withPlayers, type OtherPlayer } from "./playerHulls";
 import { blastPush, CONTENTS_WATER, DUCK_HULL_MAX, HULL_MAX, HULL_MIN, newWorldPlayer, tickPlayer, TICK, WL_EYES, WL_FEET, WL_WAIST, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
 import type { Actor } from "./actor";
@@ -94,6 +95,11 @@ export interface PlayHost {
   collide?: (x: number, y: number, z: number, vx: number, vz: number) => { x: number; z: number } | null;
   /** With a map: how high its floor is under a point (view units, looked for from a step above `y` down); null: the flat floor. */
   ground?: (x: number, y: number, z: number) => number | null;
+  /**
+   * The other players (their feet, view space; how tall their hull is; whether they are of the other team): an enemy's hull is solid to
+   * the player's movement, a teammate's only pushes him aside (see playerHulls.ts).
+   */
+  others?: () => { feet: { x: number; y: number; z: number }; height: number; enemy: boolean }[];
   /** With a map whose solid world is read: it and the map's axes to and from the view's; the player moves through it as the game's does. */
   world?: () => WorldBridge | null;
   /** Called every frame with where the character is on the floor (viewer units) and the way it faces. */
@@ -1656,6 +1662,9 @@ export class PlayController {
     }
     const p = w.p;
     w.acc += Math.min(dt, 0.25);
+    // the other players, in the map's axes: the enemies' hulls in the world his hull moves through, the teammates to be pushed aside by
+    const others: OtherPlayer[] = (this.host.others?.() ?? []).map((o) => ({ pos: bridge.toMap(o.feet), height: o.height, enemy: o.enemy }));
+    const world = withPlayers(bridge.collision, others);
     let jump = keys.jump;
     while (w.acc >= TICK) {
       w.acc -= TICK;
@@ -1666,8 +1675,16 @@ export class PlayController {
       const pitch = (m.pitch * Math.PI) / 180;
       const vf = bridge.dirToMap({ x: Math.sin(m.yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(m.yaw) * Math.cos(pitch) });
       const oldLevel = p.waterLevel;
-      tickPlayer(bridge.collision, p, {
-        ...keys, jump: jump || !!keys.jumpHeld,
+      // (C_TFPlayer::AvoidPlayers: a teammate he stands in adds to his moves, which stay within cl_forwardspeed / cl_sidespeed)
+      let { forward, right } = keys;
+      const avoid = taunt ? null : avoidTeammates({ pos: p.pos, height: p.ducked ? DUCK_HULL_MAX[2] : HULL_MAX[2], enemy: false }, others, p.vel, [f[0], f[1], 0], [r[0], r[1], 0]);
+      if (avoid) {
+        forward += avoid.forward / 450; right += avoid.side / 450;
+        const over = Math.max(1, Math.abs(forward), Math.abs(right));
+        forward /= over; right /= over;
+      }
+      tickPlayer(world, p, {
+        ...keys, forward, right, jump: jump || !!keys.jumpHeld,
         // (the Grappling Hook's pull: GrapplingHookMove before the move)
         hook: this.grappleTarget(bridge), heavy: this.host.gameClass === "heavy",
         forwardDir: [f[0], f[1], 0], rightDir: [r[0], r[1], 0],
