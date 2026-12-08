@@ -2414,7 +2414,8 @@ void main() {
    * The map's solid world, set by the tab once it is read (view space): where a box swept along a segment first meets it, and the normal
    * there. Until then the map's drawn surfaces are used.
    */
-  worldTrace: ((start: THREE.Vector3, end: THREE.Vector3, radius: number) => { point: THREE.Vector3; normal: THREE.Vector3 } | null) | null = null;
+  /** `startSolid`: the box was in the map where it started (the point is its start). */
+  worldTrace: ((start: THREE.Vector3, end: THREE.Vector3, radius: number) => { point: THREE.Vector3; normal: THREE.Vector3; startSolid?: boolean } | null) | null = null;
   /** The world for what flies, in its axes (Source's, x forward and z up): null with no map in the scene. */
   private projectileWorld() {
     if(!this.world?.visible || (!this.worldTrace && !this.worldRaycast)) return null;
@@ -2422,14 +2423,14 @@ void main() {
     const a=new THREE.Vector3(),b=new THREE.Vector3(),dir=new THREE.Vector3();
     return (start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{
       a.copy(start).applyMatrix4(toView);b.copy(end).applyMatrix4(toView);
-      let hit:{point:THREE.Vector3;normal:THREE.Vector3}|null=null;
+      let hit:{point:THREE.Vector3;normal:THREE.Vector3;startSolid?:boolean}|null=null;
       if(this.worldTrace) hit=this.worldTrace(a,b,radius);
       else {
         const len=dir.subVectors(b,a).length();if(len<1e-6)return null;
         const r=this.worldRaycast!(a,dir.divideScalar(len),len);
         if(r) hit={point:r.point,normal:r.normal};
       }
-      return hit ? {point:hit.point.clone().applyMatrix4(toSource),normal:hit.normal.clone().transformDirection(toSource)} : null;
+      return hit ? {point:hit.point.clone().applyMatrix4(toSource),normal:hit.normal.clone().transformDirection(toSource),startSolid:hit.startSolid} : null;
     };
   }
   private sourceFromView: THREE.Matrix4 | null = null;
