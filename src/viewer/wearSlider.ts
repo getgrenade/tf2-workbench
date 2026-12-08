@@ -1,6 +1,6 @@
 /**
- * The wear of a war paint as the game's inspect panel picks it ("Preview Wear"): a slider of five stops, Battle Scarred at the left and
- * Factory New at the right, the stop's name under it. It stands in for a select: `value` is the wear, "1" (Factory New) to "5" (Battle
+ * The wear of a war paint as the game's inspect panel picks it ("Preview Wear"): a slider of five stops, Factory New at the left and
+ * Battle Scarred (the heaviest wear) at the right, the stop's name beside it. It stands in for a select: `value` is the wear, "1" (Factory New) to "5" (Battle
  * Scarred), `disabled` greys it, and it sends "change" (and "input") as it is moved.
  */
 import { WEARS } from "./warPaints";
@@ -17,19 +17,19 @@ export function createWearSlider(wear = 1, title = "How worn it is: the scratche
   range.max = "5";
   range.step = "1";
   range.setAttribute("aria-label", "Wear");
-  // (the slider's left is the most worn, as the game's)
-  const stop = (w: number) => String(6 - w);
+  // (the slider's right is the most worn)
+  const stop = (w: number) => String(w);
   const name = document.createElement("span");
   name.className = "wearName";
   const ends = document.createElement("div");
   ends.className = "wearEnds dim";
-  ends.append(Object.assign(document.createElement("span"), { textContent: WEARS[4] }), Object.assign(document.createElement("span"), { textContent: WEARS[0] }));
+  ends.append(Object.assign(document.createElement("span"), { textContent: WEARS[0] }), Object.assign(document.createElement("span"), { textContent: WEARS[4] }));
   box.append(range, name);
   let value = Math.min(5, Math.max(1, Math.round(wear)));
   const show = () => { range.value = stop(value); name.textContent = WEARS[value - 1]; range.setAttribute("aria-valuetext", WEARS[value - 1]); };
   show();
   range.oninput = () => {
-    value = 6 - Number(range.value);
+    value = Number(range.value);
     show();
     box.dispatchEvent(new Event("input"));
   };

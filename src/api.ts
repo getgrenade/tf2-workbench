@@ -252,7 +252,7 @@ export const sequenceEvents = (path: string, sequence: number) =>
 /** Sound script entries by name, keyed by the lower case name. */
 export const soundEntries = (names: string[]) => invoke<Record<string, SoundEntry>>("sound_entries", { names });
 /** A surface property's game material (a letter: C concrete, M metal, W wood...) and its step and bullet impact sounds. */
-export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string }
+export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string; impactHard?: string; impactSoft?: string; hardness?: number; hardThreshold?: number; hardVelocity?: number }
 /** Every surface property (lower case) and each game material's impact decal materials. */
 export const impactData = () => invoke<{ surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> }>("impact_data");
 /** A model's surface property (its QC's $surfaceprop; "" none). */

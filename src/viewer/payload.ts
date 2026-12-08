@@ -373,6 +373,8 @@ export interface ItemInfo {
   medal: boolean;
   /** Worn only at Halloween or a full moon. */
   halloween?: boolean;
+  /** It falls off its wearer when he dies (`drop_type` "drop"). */
+  drops?: boolean;
   /** Seen only in Pyroland (the Rainblower, the Lollichop, Balloonicorn). */
   pyroland?: boolean;
   /** Definition quality (`unique`, `vintage`, `selfmade`, ...), lowercase. */

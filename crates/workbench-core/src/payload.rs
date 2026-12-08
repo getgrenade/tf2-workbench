@@ -560,6 +560,8 @@ struct ItemJson<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     halloween: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    drops: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pyroland: bool,
     quality: &'a str,
     /// The localized item type and description (what the search looks in besides the name).
@@ -700,6 +702,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         jingle: i.jingle,
         medal: i.is_medal(),
         halloween: i.halloween,
+        drops: i.drops,
         pyroland: i.pyroland,
         quality: &i.quality,
         type_name: &i.type_name,

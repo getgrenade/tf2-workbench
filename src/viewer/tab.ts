@@ -4233,6 +4233,8 @@ export function createViewTab(els: Els) {
   function ensureViewer(): Viewer {
     if (!viewer) {
       viewer = new Viewer(els.wrap, () => [models, materials]);
+      // (the hats and the like that fall off a player who dies)
+      void loadItemDb().then((db) => { if (viewer) viewer.droppingItems = new Set(db.items.filter((i) => i.drops).map((i) => i.id)); }).catch(() => {});
       viewer.setSelectionOutline(document.getElementById("hudOutline")?.classList.contains("on") ?? true);
       // a prop dragged out of the browser, or an entry of the Add menu, dropped on the view is put where it is dropped; while it is
       // dragged over the view a see-through ghost of it shows where that is
@@ -5799,6 +5801,8 @@ export function createViewTab(els: Els) {
   function applyHoliday() {
     const s = mapSettings;
     worldMap?.setHoliday(els.worldHoliday.value as Holiday, !!worldMap && s.pyroland);
+    // (and the gibs: Pyrovision's silly ones, the birthday's party ones, as the local player sees them)
+    viewer?.setGibVision(!!worldMap && s.pyroland, els.worldHoliday.value === "birthday");
   }
   /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
   function viewSpawn(n: number) {

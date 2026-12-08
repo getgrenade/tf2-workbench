@@ -14,6 +14,14 @@ pub struct Surface {
     pub step_left: String,
     pub step_right: String,
     pub bullet_impact: String,
+    /** The sounds of a physics object of it striking something (`impacthard`, `impactsoft`). */
+    pub impact_hard: String,
+    pub impact_soft: String,
+    /** How hard it sounds to what strikes it (`audiohardnessfactor`), and what it takes to strike it hard: a surface at least that hard
+    (`impactHardThreshold`) and, when given, at least that speed (`audioHardMinVelocity`): vphysics_sound.h's PlayImpactSounds. */
+    pub hardness: f32,
+    pub hard_threshold: f32,
+    pub hard_velocity: f32,
 }
 
 /// The surface properties of the files in the manifest's order (a later one's entry replaces an earlier's), each resolved through its
@@ -40,7 +48,12 @@ pub fn parse_surfaces(texts: &[&str]) -> BTreeMap<String, Surface> {
             let f = resolve(name, &raw, 0);
             let get = |k: &str| f.get(k).cloned().unwrap_or_default();
             let game_material = f.get("gamematerial").and_then(|v| v.chars().next()).unwrap_or('C');
-            (name.clone(), Surface { game_material, step_left: get("stepleft"), step_right: get("stepright"), bullet_impact: get("bulletimpact") })
+            let num = |k: &str, d: f32| f.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d);
+            (name.clone(), Surface {
+                game_material, step_left: get("stepleft"), step_right: get("stepright"), bullet_impact: get("bulletimpact"),
+                impact_hard: get("impacthard"), impact_soft: get("impactsoft"),
+                hardness: num("audiohardnessfactor", 1.0), hard_threshold: num("impacthardthreshold", 0.5), hard_velocity: num("audiohardminvelocity", 0.0),
+            })
         })
         .collect()
 }
