@@ -50,7 +50,7 @@ export class ArticulatedRagdoll {
    * The map the body falls on and against (as VPhysics collides a ragdoll with the world): a box of half size `radius` swept from `start`
    * to `end`, returning where it stops (its centre) and the surface's normal, or null. Without it, only the floor stops it.
    */
-  world:((start:T.Vector3,end:T.Vector3,radius:number)=>{point:T.Vector3;normal:T.Vector3}|null)|null=null;
+  world:((start:T.Vector3,end:T.Vector3,radius:number)=>{point:T.Vector3;normal:T.Vector3;startSolid?:boolean}|null)|null=null;
   private readonly frameStart:T.Vector3[]=[];
   /** `speed`: how fast it struck (in/s, along the surface's normal), as VPhysics' collision event gives it: the impact sounds go by it. */
   onImpact:((point:T.Vector3,speed:number)=>void)|null=null;
@@ -213,8 +213,32 @@ export class ArticulatedRagdoll {
   step(dt:number,passes=SOLVER_PASSES){if(this.sleeping)return false;
     if(this.world)this.bodies.forEach((b,i)=>(this.frameStart[i]??=new T.Vector3()).copy(b.p));
     const moved=this.substeps(dt,passes);
-    if(this.world && moved)this.collideWorld();
+    // (a ragdoll meets the map at every step, inside its solver: see mapContacts; a single body once a frame)
+    if(this.world && moved && this.bodies.length===1 && !this.joints.length)this.collideWorld();
     return moved;}
+  /**
+   * A ragdoll's bodies against the map at the end of a step: each one's box swept from where it was at the step's start (where the map
+   * let it be) to where the joints and gravity put it, stopped where it meets the map. Done every step, the joints pull the rest of the
+   * body against a limb the map holds, as VPhysics solves them together, rather than parting from it (a leg stretched from a foot held in
+   * the ground once a frame).
+   */
+  private mapContacts(){
+    this.bodies.forEach((b,i)=>{
+      const from=this.previousP[i];if(from.distanceToSquared(b.p)<1e-8)return;
+      const radius=Math.max(1,Math.min(b.half.x,b.half.y,b.half.z)*.6);
+      let hit=this.world!(from,b.p,radius);if(!hit)return;
+      // (one that began in the map (a foot on the ground as he fell, in its box) is swept in from the body it hangs from instead, which
+      // is out of the map: it comes to the surface there rather than staying held or sinking)
+      if(hit.startSolid){
+        const parent=this.joints.find(j=>j.b===b)?.a;if(!parent)return;
+        hit=this.world!(parent.p,b.p,radius);if(!hit || hit.startSolid)return;
+      }
+      b.p.copy(hit.point).addScaledVector(hit.normal,0.05);
+      this.mapTouch[i]=true;
+      if(!this.bodyTouch[i] && -this.bodies[i].v.dot(hit.normal)>30)this.impact(hit.point,-this.bodies[i].v.dot(hit.normal));
+    });
+  }
+  private readonly mapTouch:boolean[]=[];
   /**
    * The bodies against the map, once a frame: each body's box (its smallest half size) swept from where it was to where it went; one
    * that went into the map is put back where it met it, its speed into the surface taken away and some of its sliding along it.
@@ -223,7 +247,7 @@ export class ArticulatedRagdoll {
     this.bodies.forEach((b,i)=>{
       const from=this.frameStart[i];if(!from || from.distanceToSquared(b.p)<1e-6)return;
       const radius=Math.max(1.5,Math.min(b.half.x,b.half.y,b.half.z));
-      const hit=this.world!(from,b.p,radius);if(!hit)return;
+      const hit=this.world!(from,b.p,radius);if(!hit || hit.startSolid)return;
       b.p.copy(hit.point).addScaledVector(hit.normal,0.05);
       const into=b.v.dot(hit.normal);
       // (its speed into the surface taken away, and a quarter of it given back the other way when it struck hard: it bounces off the
@@ -253,11 +277,12 @@ export class ArticulatedRagdoll {
       }
       this.hold();
     }
+    if(this.world){this.mapTouch.fill(false);this.mapContacts();this.hold();}
     let speed=0;this.bodies.forEach((b,i)=>{b.v.copy(b.p).sub(this.previousP[i]).divideScalar(H).multiplyScalar(.985);
       // (the floor stops a body: it does not throw it up; being lifted out of it is not speed it keeps, VPhysics' contacts are not springs)
       if(this.floorPush[i]>0)b.v.z=Math.min(b.v.z,this.riseBefore[i]);const dq=qa.copy(b.q).multiply(qb.copy(this.previousQ[i]).invert());if(dq.w<0)dq.set(-dq.x,-dq.y,-dq.z,-dq.w);const angle=2*Math.acos(T.MathUtils.clamp(dq.w,-1,1)),axis=va.set(dq.x,dq.y,dq.z);b.w.copy(axis.lengthSq()>1e-10?axis.normalize().multiplyScalar(Math.min(12,angle/H)*.92):vb.set(0,0,0));
       let lowest=Infinity;for(const c of b.corners){const z=va.copy(c).applyQuaternion(b.q).z;if(z<lowest){lowest=z;vc.copy(va);}}
-      const ground=b.p.z+lowest<this.floor+.2;
+      const ground=b.p.z+lowest<this.floor+.2 || !!this.mapTouch[i];
       if(ground!==!!this.bodyTouch[i]){this.bodyTouch[i]=ground;if(ground)this.impact(vd.copy(b.p).add(vc),Math.max(0,-this.fallSpeed[i]));}
       if(ground){b.v.x*=.8;b.v.y*=.8;b.w.multiplyScalar(.8);}speed=Math.max(speed,b.v.length(),b.w.length()*5);
     });this.quiet=speed<3?this.quiet+H:0;if(this.quiet>.75 || this.age>=20){this.sleeping=true;this.remainder=0;break;}

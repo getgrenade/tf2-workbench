@@ -13819,7 +13819,7 @@ export function createViewTab(els: Els) {
           const w = worldForPlay();
           if (!w) return null;
           const tr = w.collision.trace(w.toMap(start), w.toMap(end), [-radius, -radius, -radius], [radius, radius, radius]);
-          if (tr.startSolid) return { point: start.clone(), normal: end.clone().sub(start).normalize().negate() };
+          if (tr.startSolid) return { point: start.clone(), normal: end.clone().sub(start).normalize().negate(), startSolid: true };
           if (tr.fraction >= 1) return null;
           const p = w.fromMap(tr.end), n = w.dirFromMap(tr.normal);
           return { point: new THREE.Vector3(p.x, p.y, p.z), normal: new THREE.Vector3(n.x, n.y, n.z) };
