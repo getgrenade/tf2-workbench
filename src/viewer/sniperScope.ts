@@ -2,15 +2,15 @@
  * The sniper rifle's scope over the view while zoomed, as TF2's HUD draws it (tf_hud_scope.cpp):
  *
  * - CHudScope: the four quarters of the scope (HUD/scope_sniper_ul, _ur, _lr, _ll; the Classic's HUD/scope_sniper_alt_*), each a Refract
- *   material whose tint texture (the upper left's for all four, mirrored) darkens the picture outside the lens, over a 4:3 square in the
- *   middle of the screen, and black beside it.
- *   (The quarters' slight bending of the picture at the lens's edge is left out: the tint is multiplied over the view.)
+ *   material that bends the picture by its normal map and darkens it by its tint texture (the upper left's for all four, turned over), over
+ *   a 4:3 square in the middle of the screen, and black beside it: drawn in the view's last pass (see setScope in screenOverlay.ts).
  * - CHudScopeCharge: the charge meter (HUD/sniperscope_numbers, UnlitTwoTexture, additive), 64 by 128 at 64 right of and 64 above the
  *   middle (hudlayout.res, in the HUD's 480-high units), its base texture slid by the charge (CProxySniperRifleCharge: scaled to a quarter
  *   of its height about the middle and moved by (1 - charge) * 0.8 + 0.6), times its second texture.
  */
 import { loadTextureFrames } from "../api";
 import { parseTextureFrames } from "./sourceMaterials";
+import { setScope } from "./screenOverlay";
 
 type Picture = HTMLCanvasElement;
 
@@ -43,8 +43,7 @@ function picture(name: string, flat: boolean): Promise<Picture | null> {
 }
 
 export class SniperScope {
-  /** The scope, multiplied over the view, and the charge meter, added to it. */
-  private readonly lens = document.createElement("canvas");
+  /** The charge meter, added to the view (the scope itself is in the view's last pass). */
   private readonly meter = document.createElement("canvas");
   private shown = false;
   private alt = false;
@@ -53,7 +52,7 @@ export class SniperScope {
   private token = 0;
 
   constructor(private readonly view: HTMLCanvasElement) {
-    for (const [c, blend] of [[this.lens, "multiply"], [this.meter, "plus-lighter"]] as const) {
+    for (const [c, blend] of [[this.meter, "plus-lighter"]] as const) {
       c.style.position = "absolute";
       c.style.pointerEvents = "none";
       c.style.mixBlendMode = blend;
@@ -65,58 +64,27 @@ export class SniperScope {
   /** Shows the scope (zoomed, in the player's eyes) with the charge (0..1); `alt`: the Classic's; `jar`: the Sydney Sleeper's numbers. */
   update(shown: boolean, charge: number, alt = false, jar = false) {
     if (!shown) {
-      if (this.shown) { this.shown = false; this.lens.style.display = this.meter.style.display = "none"; }
+      if (this.shown) { this.shown = false; this.meter.style.display = "none"; setScope(null, 1); }
       return;
     }
     const parent = this.view.parentElement;
     if (!parent) return;
-    if (this.lens.parentElement !== parent) { parent.appendChild(this.lens); parent.appendChild(this.meter); }
+    if (this.meter.parentElement !== parent) parent.appendChild(this.meter);
     const w = this.view.clientWidth, h = this.view.clientHeight;
-    const moved = this.lens.width !== w || this.lens.height !== h || this.lens.style.left !== `${this.view.offsetLeft}px` || this.lens.style.top !== `${this.view.offsetTop}px`;
+    setScope({ alt }, w / Math.max(1, h));
+    const moved = this.meter.width !== w || this.meter.height !== h || this.meter.style.left !== `${this.view.offsetLeft}px` || this.meter.style.top !== `${this.view.offsetTop}px`;
     if (!this.shown || moved || alt !== this.alt) {
       this.shown = true;
       this.alt = alt;
-      for (const c of [this.lens, this.meter]) {
+      for (const c of [this.meter]) {
         c.width = w; c.height = h;
         c.style.left = `${this.view.offsetLeft}px`; c.style.top = `${this.view.offsetTop}px`;
         c.style.width = `${w}px`; c.style.height = `${h}px`;
         c.style.display = "block";
       }
-      void this.drawLens(w, h, alt);
       this.charge = -1;
     }
     if (Math.abs(charge - this.charge) > 1e-3 || jar !== this.jar) { this.charge = charge; this.jar = jar; void this.drawMeter(w, h, charge, jar); }
-  }
-
-  private async drawLens(w: number, h: number, alt: boolean) {
-    const token = ++this.token;
-    // (the four quarters' materials all tint with the upper left's texture, HUD/scope_sniper_ul (the Classic's _alt_ul), turned over for
-    // the others by their $scaleamount: [-1 1] the upper right, [-1 -1] the lower right, [1 -1] the lower left)
-    const tint = await picture(`hud/scope_sniper_${alt ? "alt_" : ""}ul`, true);
-    if (token !== this.token) return;
-    const flips: [number, number][] = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
-    const ctx = this.lens.getContext("2d")!;
-    // (CHudScope::Paint: a 4:3 square as tall as the screen in the middle, black either side of it)
-    const wide = w > h ? (h * 4) / 3 : w, tall = w > h ? h : (w * 3) / 4;
-    const xMid = w / 2, yMid = h / 2, xLeft = xMid - wide / 2, xRight = xMid + wide / 2, yTop = yMid - tall / 2, yBottom = yMid + tall / 2;
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, w, h);
-    // (the upper right a pixel wider and taller, as CHudScope::Paint draws it, except the Classic's)
-    const at: [number, number, number, number][] = [[xLeft, yTop, xMid, yMid], alt ? [xMid, yTop, xRight, yMid] : [xMid - 1, yTop, xRight, yMid + 1], [xMid, yMid, xRight, yBottom], [xLeft, yMid, xMid, yBottom]];
-    at.forEach(([x0, y0, x1, y1], i) => {
-      if (!tint) { ctx.fillStyle = "#000"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); return; }
-      const [fx, fy] = flips[i];
-      ctx.save();
-      ctx.translate(fx < 0 ? x1 : x0, fy < 0 ? y1 : y0);
-      ctx.scale(fx, fy);
-      ctx.drawImage(tint, 0, 0, x1 - x0, y1 - y0);
-      ctx.restore();
-    });
-    ctx.fillStyle = "#000";
-    if (xLeft > 0) ctx.fillRect(0, 0, xLeft, h);
-    if (w > xRight) ctx.fillRect(xRight, 0, w - xRight, h);
-    if (yTop > 0) ctx.fillRect(0, 0, w, yTop);
-    if (h > yBottom) ctx.fillRect(0, yBottom, w, h - yBottom);
   }
 
   private async drawMeter(w: number, h: number, charge: number, jar: boolean) {
@@ -145,7 +113,7 @@ export class SniperScope {
 
   dispose() {
     this.token++;
-    this.lens.remove();
+    setScope(null, 1);
     this.meter.remove();
   }
 }

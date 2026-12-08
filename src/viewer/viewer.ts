@@ -972,7 +972,7 @@ ${OVERLAY_GLSL}
 varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
-  vec3 c = lookScene(tScene, overlayUv(vUv)).rgb;
+  vec3 c = lookScene(tScene, scopeUv(overlayUv(vUv))).rgb;
   c = aoApply(c, su);
   vec3 fogOver;
   float fogA = fogLayers(su, fogOver) * (1.0 - fogFree(su));
@@ -999,6 +999,7 @@ void main() {
     c = mix(c, uOutlineColor, clamp(n * (1.0 - m) * uSelOutline, 0.0, 1.0));
   }
   c = overlayColor(c, vUv);
+  c = scopeColor(c, vUv);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += lookDither(vUv);
