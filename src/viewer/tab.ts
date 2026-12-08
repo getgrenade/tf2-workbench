@@ -2403,7 +2403,8 @@ export function createViewTab(els: Els) {
         if (e === selected) els.anim.play.textContent = "Pause";
       },
       refresh: () => { const e = selected; if (e?.held?.slot === "taunt" && e.held.workshop) void applyLoadout(e, e.applied ?? []); },
-      refreshFx: () => { const e = selected; if (e) void refreshTauntFx(e); },
+      // (the particles it had are put out at once: an edited or removed one must not linger, nor keep a lane busy)
+      refreshFx: () => { const e = selected; if (!e) return; viewer?.cutTauntParticles(e.actor); void refreshTauntFx(e); },
       showClass: (cls) => {
         const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
         if (!mdl || play?.active || (selected && gameClassOf(selected.cls) === cls)) return;

@@ -36,6 +36,14 @@ export class ConditionLane {
   private accumulated = 0;
   private disposed = false;
   private burstClock = 0;
+  /** How long it has been let go and still not died out; past FADE_LIMIT it is put out at once (see expired). */
+  private releasedFor = 0;
+  /**
+   * Put out: a system whose particles never die by themselves (an emitter that keeps them alive, a lifetime of none) would keep its lane
+   * busy for good, still drawn where it was; such a lane is taken away and made anew when the system is wanted again.
+   */
+  expired = false;
+  static readonly FADE_LIMIT = 6;
 
   private constructor(readonly system: string, private readonly sim: NativeSimulation, private readonly draws: (ParticleDraw | ParticleRopeDraw)[]) {
     this.group.matrixAutoUpdate = false;
@@ -79,13 +87,14 @@ export class ConditionLane {
     } catch (error) { sim.dispose(); throw error; }
   }
 
-  get free() { return !this.target; }
+  get free() { return !this.target && !this.expired; }
   /** No particle is alive (a released lane is free again only then, so a new character never inherits the old one's drips). */
   private get idle() { return [...this.sim.walk()].every((node) => node.particles.length === 0); }
 
   bind(target: LaneTarget) {
     this.target = target;
     this.releasing = this.abandoned = false;
+    this.releasedFor = 0;
     this.group.visible = true;
     this.burstClock = target.burst ? target.burst.every - target.burst.phase : 0;
     this.sim.emission(3);
@@ -95,7 +104,17 @@ export class ConditionLane {
   release() {
     if (!this.target || this.releasing) return;
     this.releasing = true;
+    this.releasedFor = 0;
     this.sim.emission(2);
+  }
+
+  /** Gone at once, what is in the air too (a taunt's own particle changed or taken away in its editor). */
+  cut() {
+    this.expired = true;
+    this.target = null;
+    this.releasing = this.abandoned = false;
+    this.group.visible = false;
+    this.group.removeFromParent();
   }
 
   /** The character is gone: no longer attached to it (its group is going away), the rest of the particles die out unseen. */
@@ -117,6 +136,8 @@ export class ConditionLane {
     }
     this.accumulated += Math.min(dt, 0.1) * Math.max(0, this.target.timeScale ?? 1);
     while (this.accumulated >= 1 / 60) { this.sim.step(1 / 60); this.accumulated -= 1 / 60; }
+    if (this.releasing) this.releasedFor += dt;
+    if (this.releasing && !this.idle && this.releasedFor > ConditionLane.FADE_LIMIT) { this.cut(); return; }
     if (this.releasing && this.idle) {
       this.target = null;
       this.releasing = this.abandoned = false;
@@ -189,7 +210,8 @@ export class ConditionParticles {
   }
 
   /** Makes the character's particles what it `wants`: starts the ones it lacks, releases the ones it no longer is in. */
-  sync(actor: Actor, wants: LaneWant[]) {
+  /** `cut`: what it no longer wants is put out at once rather than left to die out. */
+  sync(actor: Actor, wants: LaneWant[], cut = false) {
     let leases = this.leases.get(actor);
     if (!leases) this.leases.set(actor, (leases = new Map()));
     const mine = leases;
@@ -197,7 +219,7 @@ export class ConditionParticles {
     for (const [id, lease] of [...mine]) {
       if (wanted.get(id)?.key === lease.key) continue;
       mine.delete(id);
-      lease.lane?.release();
+      if (cut) lease.lane?.cut(); else lease.lane?.release();
     }
     for (const want of wants) {
       const id = want.id ?? want.system;
@@ -225,6 +247,13 @@ export class ConditionParticles {
 
   step(dt: number, camera: THREE.Camera) {
     for (const lane of this.all) lane.step(dt, camera);
+    // (the lanes put out are let go: a new one is made when their system is wanted again)
+    for (const [system, list] of this.lanes) {
+      if (!list.some((lane) => lane.expired)) continue;
+      for (const lane of list) if (lane.expired) lane.dispose();
+      const left = list.filter((lane) => !lane.expired);
+      if (left.length) this.lanes.set(system, left); else this.lanes.delete(system);
+    }
   }
 
   dispose() {

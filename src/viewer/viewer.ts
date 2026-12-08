@@ -1796,6 +1796,12 @@ void main() {
     }).catch((error) => console.error("Taunt effects unavailable", error));
   }
 
+  /** Puts out a character's taunt particles at once, what is in the air too (its own particles were changed in the Taunt importer). */
+  cutTauntParticles(actor: Actor) {
+    this.tauntTokens.set(actor, (this.tauntTokens.get(actor) ?? 0) + 1);
+    this.tauntParticles.sync(actor, [], true);
+  }
+
   /** Builds lanes for a system ahead of the moment a taunt starts it (starting a helper takes longer than a frame). */
   warmTauntParticles(systems: string[]) {
     for (const system of new Set(systems)) this.tauntParticles.warm(system, 1);
