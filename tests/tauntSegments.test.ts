@@ -40,3 +40,17 @@ test("a gib's keyvalues start its trail of blood", () => {
   const kv = 'mdlkeyvalue\n{\nparticles {\n"effect" {\n"name" "blood_trail_red_01_goop" "attachment_type" "follow_attachment" "attachment_point" "bloodpoint"  }\n }\nprop_data {\n }\n}';
   assert.deepEqual(modelEffects(kv), [{ name: "blood_trail_red_01_goop", attachment: "bloodpoint", follow: true }]);
 });
+
+import { behaviorPlan } from "../src/viewer/tauntSegments.ts";
+test("a taunt made to move here may move once its loop starts, with no move event of its own", () => {
+  const main = { clip: {} as never, sequence: "x", loop: { to: 1.5, at: 4 }, duration: 5, moveEvents: [] };
+  const plan = { main, outro: null, remaps: [], move: null, long: true, minTime: 2 } as never;
+  const moved = behaviorPlan(plan, { move: { speed: 100, turn: 70, moveAccel: 0, turnAccel: 0, forward: false } });
+  assert.deepEqual(moved.main.moveEvents, [{ time: 1.5, enable: true }]);
+  assert.equal(moved.move?.speed, 100);
+  // (one whose animation enables moving keeps its own moment)
+  const own = behaviorPlan({ ...(plan as object), main: { ...main, moveEvents: [{ time: 3, enable: true }] } } as never, { move: { speed: 100, turn: 70, moveAccel: 0, turnAccel: 0, forward: false } });
+  assert.deepEqual(own.main.moveEvents, [{ time: 3, enable: true }]);
+  // (not made to move: nothing added)
+  assert.deepEqual(behaviorPlan(plan, { long: false }).main.moveEvents, []);
+});

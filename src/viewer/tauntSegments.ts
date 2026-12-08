@@ -160,10 +160,17 @@ export function saveBehavior(name: string, b: TauntBehavior | null) {
 /** The plan with the maker's behavior over the schema's. */
 export function behaviorPlan(plan: TauntPlan, b: TauntBehavior | null | undefined): TauntPlan {
   if (!b) return plan;
+  const move = b.move !== undefined ? (b.move && (b.move.speed > 0 || b.move.turn > 0) ? { ...b.move } : null) : plan.move;
+  // (made to move here, and its animation has no AE_TAUNT_ENABLE_MOVE, which is what lets the game move a taunting player
+  // (CTFPlayer::HandleAnimEvent): it may move from the start of its loop, or from its start when it has none)
+  const main = move && b.move && !plan.main.moveEvents?.some((e) => e.enable)
+    ? { ...plan.main, moveEvents: [...(plan.main.moveEvents ?? []), { time: plan.main.loop?.to ?? 0, enable: true }] }
+    : plan.main;
   return {
     ...plan,
+    main,
     ...(b.long !== undefined ? { long: b.long } : {}),
     ...(b.minTime !== undefined ? { minTime: b.minTime } : {}),
-    ...(b.move !== undefined ? { move: b.move && (b.move.speed > 0 || b.move.turn > 0) ? { ...b.move } : null } : {}),
+    ...(b.move !== undefined ? { move } : {}),
   };
 }
