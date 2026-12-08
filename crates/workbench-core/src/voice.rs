@@ -395,7 +395,8 @@ pub fn impact_data(state: &AppState) -> Result<Value, String> {
     let decals = decal_text.as_deref().map(source_formats::surface::impact_decals).unwrap_or_default();
     let groups = decal_text.as_deref().map(source_formats::surface::decal_groups).unwrap_or_default();
     let surfaces: serde_json::Map<String, Value> = surfaces.into_iter().map(|(k, s)| (k, json!({
-        "material": s.game_material.to_string(), "stepLeft": s.step_left, "stepRight": s.step_right, "bulletImpact": s.bullet_impact }))).collect();
+        "material": s.game_material.to_string(), "stepLeft": s.step_left, "stepRight": s.step_right, "bulletImpact": s.bullet_impact,
+        "impactHard": s.impact_hard, "impactSoft": s.impact_soft, "hardness": s.hardness, "hardThreshold": s.hard_threshold, "hardVelocity": s.hard_velocity }))).collect();
     let decals: serde_json::Map<String, Value> = decals.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
     Ok(json!({ "surfaces": surfaces, "decals": decals, "groups": groups }))
 }

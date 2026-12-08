@@ -4,7 +4,8 @@ import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
-import { decalGroup, impactDecalsOf, playSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
+import { decalGroup, impactDecalsOf, playSoundEntry, startSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
+import { soundGain } from "./mapSounds";
 import {HitReactions} from "./hitReactions";
 import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { bulletDirections } from "./spread";
@@ -333,18 +334,35 @@ export class Viewer {
    * A player's water effect, as C_TFPlayer::OnDataChanged starts it (PATTACH_ABSORIGIN_FOLLOW, control point 1 at his middle): the splash and
    * bubbles of "water_playerdive" going under, the drips of "water_playeremerge" coming up. Spread over his hitboxes; let die out after a while.
    */
-  async waterEffect(actor: Actor, system: string) {
+  async waterEffect(actor: Actor, system: string, at?: { height: number; seconds: number }) {
     const path = actor.particleModel?.path;
     const model = path ? await loadParticleModel(path).catch(() => null) : null;
     if (!model || !this.actorList.includes(actor)) return;
-    const middle = Math.max(1, actor.bindHeight) / 2;
+    const middle = at?.height ?? Math.max(1, actor.bindHeight) / 2;
     this.waterParticles.sync(actor, [{ system, key: `${system}:${++this.waterShots}`, target: () => ({ actor, cp: () => new THREE.Matrix4(), boxes: () => nativeHitboxes(actor, model), target: () => [0, 0, middle] }) }]);
-    this.waterTimers.set(actor, system === "water_playeremerge" ? 4 : 2);
+    this.waterTimers.set(actor, at?.seconds ?? (system === "water_playeremerge" ? 4 : 2));
   }
+  /**
+   * How the local player sees gibs (HitReactions.vision): in Pyrovision every gib is a silly one, on the birthday most are party gibs;
+   * either way a burst throws confetti ("bday_confetti" 32 units over the feet), and on the birthday plays its song (C_TFRagdoll::CreateTFGibs).
+   */
+  setGibVision(pyro: boolean, birthday: boolean) {
+    this.gibVision = { pyro, birthday };
+    if (this.reactions) this.reactions.vision = { pyro, birthday };
+  }
+  private gibVision = { pyro: false, birthday: false };
+  /** The items that fall off their wearer when he dies (`drop_type` "drop"), by id. */
+  droppingItems: ReadonlySet<number> = new Set();
   private readonly waterParticles = new ConditionParticles();
   private readonly waterTimers = new Map<Actor, number>();
   private waterShots = 0;
   private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
+    this.reactions.vision={...this.gibVision};
+    this.reactions.dropsItem=(id)=>this.droppingItems.has(id);
+    this.reactions.onPartyGib=(a,birthday)=>{
+      void this.waterEffect(a,"bday_confetti",{height:32,seconds:5});
+      if(birthday){const at=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());void startSoundEntry("Game.HappyBirthday",(level)=>soundGain(level,this.camera.position.distanceTo(at)));}
+    };
     // (a body falls to the map's floor under it, not the scene's: one standing below it was thrown up out of the ground)
     this.reactions.worldOf=()=>this.projectileWorld();
     this.reactions.groundOf=(a)=>{const feet=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());const y=this.groundAt(feet.x,feet.y+44,feet.z);return y===null?null:Math.min(y,feet.y+1);};}return this.reactions;}

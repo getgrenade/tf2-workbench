@@ -129,6 +129,8 @@ pub struct Item {
     pub festive_models: Vec<String>,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
     pub halloween: bool,
+    /// It falls off its wearer when he dies (`drop_type` "drop": ITEM_DROP_TYPE_DROP, C_TFPlayer::CreatePlayerGibs' wearable gibs).
+    pub drops: bool,
     /// Seen only in Pyroland (`vision_filter_flags` with the Pyro filter: the Rainblower, the Lollichop, Balloonicorn), not the
     /// Pyrovision Goggles that let one see it.
     pub pyroland: bool,
@@ -701,6 +703,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         festive_models: festive_models(nodes),
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
+        drops: get_str(nodes, "drop_type").is_some_and(|d| d.trim().eq_ignore_ascii_case("drop")),
         pyroland: get_str(nodes, "vision_filter_flags").and_then(|v| v.trim().parse::<i64>().ok()).is_some_and(|f| f & 1 != 0)
             // (or the attribute that says so: "pyrovision only", the Rainblower's; the goggles' is "pyrovision opt in")
             || ["attributes", "static_attrs"].iter().filter_map(|b| get_block(nodes, b)).flatten().any(|n| {

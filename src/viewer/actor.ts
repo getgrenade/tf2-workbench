@@ -2087,6 +2087,26 @@ export class Actor {
     this.syncHidden();
   }
   setReactionHidden(hidden: boolean) { this.reactionHidden = hidden; this.syncHidden(); }
+  /**
+   * The worn items (not the held weapon): each one's model, skin, item, its place in the worn list and the class bone its root follows,
+   * for the ones that fall off when he dies (C_TFPlayer::DropWearable).
+   */
+  wornItems(): { data: ModelData; skin: number; itemId?: number; index: number; root: number; classBone: number }[] {
+    return this.cosmeticList.flatMap((c, index) => {
+      const worn = this.cosmetics[index];
+      if (c.weapon || !worn) return [];
+      const root = c.data.bones.findIndex((b) => b.parent < 0);
+      const classBone = root >= 0 ? worn.map[root] : -1;
+      return classBone >= 0 ? [{ data: c.data, skin: c.skin, itemId: c.itemId, index, root, classBone }] : [];
+    });
+  }
+  /** Worn items no longer drawn on him (by their place in the worn list): fallen off (null: all drawn again). */
+  setDroppedItems(indices: ReadonlySet<number> | null) {
+    this.cosmeticGroup?.traverse((o) => {
+      const slot = o.userData.cosmeticSlot as number | undefined;
+      if (slot) o.visible = !indices?.has(slot - 1);
+    });
+  }
   /** Hidden from the scene list (the eye of the hierarchy): not drawn, not cast as a shadow, not clickable. */
   setListHidden(hidden: boolean) { this.listHidden = hidden; this.syncHidden(); }
   get hiddenInList(): boolean { return this.listHidden; }
