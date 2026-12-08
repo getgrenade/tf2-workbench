@@ -221,7 +221,10 @@ export class ArticulatedRagdoll {
       const hit=this.world!(from,b.p,radius);if(!hit)return;
       b.p.copy(hit.point).addScaledVector(hit.normal,0.05);
       const into=b.v.dot(hit.normal);
-      if(into<0)b.v.addScaledVector(hit.normal,-into);
+      // (its speed into the surface taken away, and a quarter of it given back the other way when it struck hard: it bounces off the
+      // map as it does off the floor, the default surface's elasticity 0.25; a single body (a gib, a dropped hat) only: a ragdoll's limbs
+      // would jitter)
+      if(into<0)b.v.addScaledVector(hit.normal,-into*(into<-30 && this.bodies.length===1 && !this.joints.length?1.25:1));
       // (the floor's friction: what slides along it slows, as the floor plane's contact does)
       const along=vf.copy(b.v).addScaledVector(hit.normal,-b.v.dot(hit.normal));
       b.v.addScaledVector(along,-0.2);b.w.multiplyScalar(0.8);
