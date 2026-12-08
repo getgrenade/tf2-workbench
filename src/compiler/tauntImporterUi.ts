@@ -6,7 +6,7 @@
  * sounds), on the map loaded or one picked here.
  */
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
-import { loadBehavior, loadSegments, saveBehavior, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntBehavior, type TauntSegments } from "../viewer/tauntSegments";
+import { editsOf, loadBehavior, loadSegments, restoreEdits, sameEdits, saveBehavior, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntBehavior, type TauntEdits, type TauntSegments, type TauntWeapon } from "../viewer/tauntSegments";
 
 /** Sent when the workshop zips (tf/workshop/import_source) have been read again. */
 export const WORKSHOP_RELOADED_EVENT = "tf2workbench:workshopReloaded";
@@ -67,6 +67,8 @@ export interface TauntImporterHost {
   play(id: number, cls: string, map: string | null): Promise<void>;
   /** The selected character to a class (the taunt picked is for it). */
   showClass(cls: string): void;
+  /** Its behavior changed in a way the character shows now (what is in its hands): put on again. */
+  refresh?(): void;
   /** The selected character's team (0 RED, 1 BLU), and a switch of it: the taunt's prop shows the team's skin. */
   team(): number | null;
   setTeam(team: number): Promise<void>;
@@ -98,6 +100,8 @@ export function createTauntImporterUi(host: TauntImporterHost) {
   let busy = false;
   /** The taunt open for editing (its behavior and frame parts), by id. */
   let editingId: number | null = null;
+  /** What was set for the taunt being edited when Edit was pressed: Revert changes goes back to it. */
+  let editStart: TauntEdits | null = null;
   let active = false;
   let search = "";
   /** Whether Your Taunts is unfolded (remembered), and the list's order (remembered: A–Z, newest first, by class). */
@@ -168,7 +172,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       const edit = h("button", { textContent: editingId === t.id ? "Done" : "Edit", className: editingId === t.id ? "on" : "", title: "Edit how it behaves and its parts (frames)", disabled: busy });
       edit.onclick = () => {
         if (editingId === t.id) { editingId = null; render(); return; }
-        editingId = t.id; selectedId = t.id;
+        editingId = t.id; selectedId = t.id; editStart = editsOf(t.name);
         if (!t.classes.some((c) => c.cls === selectedClass)) selectedClass = t.classes.find((c) => c.found)?.cls ?? t.classes[0]?.cls ?? null;
         if (selectedClass) host.showClass(selectedClass);
         render();
@@ -261,7 +265,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       details(t, c),
       editingId === t.id ? behaviorView(t) : null,
       editingId === t.id && c ? segmentsView(t, c.cls) : null,
-      editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit behavior and parts…" }); b.onclick = () => { editingId = t.id; render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
+      editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit behavior and parts…" }); b.onclick = () => { editingId = t.id; editStart = editsOf(t.name); render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel),
       // (Play mode: walking around and taunting as in the game, on the map picked; only when asked for)
       (() => {
@@ -297,11 +301,26 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     const forward = h("input", { type: "checkbox", checked: !!move?.forward, disabled: !move });
     forward.onchange = () => set((x) => { x.move = { ...(move ?? { speed: 0, turn: 0, moveAccel: 0, turnAccel: 0, forward: false }), forward: forward.checked }; });
     const reset = h("button", { textContent: "Reset", title: "As its item schema has it", disabled: !Object.keys(b).length });
-    reset.onclick = () => { saveBehavior(t.name, null); render(); };
+    reset.onclick = () => { const was = b.weapon; saveBehavior(t.name, null); if (was) host.refresh?.(); render(); };
+    // what is in its hands: its prop, or a weapon (a weapon taunt)
+    const hasProp = t.classes.some((c) => c.prop);
+    const hands: TauntWeapon = b.weapon ?? (hasProp ? "prop" : "held");
+    const weapon = h("select", { title: "What is in the hands while it plays: its prop, or (a weapon taunt) a weapon, which its weapon bone moves" });
+    weapon.add(new Option(hasProp ? "Its prop" : "Its prop (it has none)", "prop", false, hands === "prop"));
+    weapon.add(new Option("The weapon held before (weapon taunt)", "held", false, hands === "held"));
+    weapon.add(new Option("Primary weapon (weapon taunt)", "primary", false, hands === "primary"));
+    weapon.add(new Option("Secondary weapon (weapon taunt)", "secondary", false, hands === "secondary"));
+    weapon.add(new Option("Melee weapon (weapon taunt)", "melee", false, hands === "melee"));
+    weapon.onchange = () => { set((x) => { x.weapon = weapon.value as TauntWeapon; if (x.weapon === (hasProp ? "prop" : "held")) delete x.weapon; }); host.refresh?.(); };
+    // everything set while editing it let go: its behavior and parts as they were when Edit was pressed
+    const start = editStart;
+    const revert = h("button", { textContent: "Revert changes", title: "Back to how it was when you pressed Edit (its behavior and its parts)", disabled: !start || sameEdits(start, editsOf(t.name)) });
+    revert.onclick = () => { if (!start) return; const weaponBefore = loadBehavior(t.name)?.weapon; restoreEdits(t.name, start); if (weaponBefore !== start.behavior?.weapon) host.refresh?.(); render(); };
     const row = (label: string, ...c: Child[]) => h("div", { className: "cmpRow" }, h("label", { textContent: label }), ...c);
     return h("div", { className: "cmpSection tiSegs" },
       h("div", { className: "cmpHead", textContent: "Behavior" }),
       row("Kind", kind),
+      row("In the hands", weapon),
       long ? row("Lasts at least", minTime, h("span", { className: "dim", textContent: " s" })) : null,
       h("label", { className: "cmpCheck" }, moves, " Moves while taunting (W/S move, A/D turn)"),
       move ? row("Speed", field("speed", "5", "Units per second (taunt_move_speed)"), h("span", { className: "dim", textContent: " u/s" })) : null,
@@ -309,7 +328,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       move ? row("Speed up", field("moveAccel", "0.1", "Seconds to full speed (taunt_move_acceleration_time)"), h("span", { className: "dim", textContent: " s" })) : null,
       move ? row("Turn up", field("turnAccel", "0.1", "Seconds to full turning speed (taunt_turn_acceleration_time)"), h("span", { className: "dim", textContent: " s" })) : null,
       move ? h("label", { className: "cmpCheck" }, forward, " Always forward (taunt_force_move_forward)") : null,
-      h("div", { className: "row2 wpButtons" }, reset));
+      h("div", { className: "row2 wpButtons" }, revert, reset));
   }
 
   /** Frames of the animation known for a taunt and class (once compiled), by key. */
