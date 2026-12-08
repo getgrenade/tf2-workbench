@@ -208,6 +208,8 @@ export const maxHealth = (className: string, items: number[]) => invoke<number>(
 export const getWeaponProfile = (itemId: number, className: string, team: number) =>
   invoke<WeaponProfile>("get_weapon_profile", { itemId, class: className, team });
 export const particleSystemFile = (system: string) => invoke<string>("particle_system_file", { system });
+/** Every particle system of the game's particles/*.pcf, with its file, by name. */
+export const particleSystemNames = () => invoke<[string, string][]>("particle_system_names");
 export const stopNativeParticles = (handle: number) => invoke<void>("native_particle_stop", { handle });
 
 /** Sequence list and pose parameters (JSON bytes); decode with `parseAnimInfo`. */

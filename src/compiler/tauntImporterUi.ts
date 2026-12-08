@@ -6,7 +6,7 @@
  * sounds), on the map loaded or one picked here.
  */
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
-import { particleFromNote, type TauntOwnParticle } from "../viewer/tauntSegments";
+import type { TauntOwnParticle } from "../viewer/tauntSegments";
 import { editsOf, loadBehavior, loadSegments, restoreEdits, sameEdits, saveBehavior, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntBehavior, type TauntEdits, type TauntSegments, type TauntWeapon } from "../viewer/tauntSegments";
 
 /** Sent when the workshop zips (tf/workshop/import_source) have been read again. */
@@ -45,6 +45,8 @@ export interface ImportedTaunt {
   move: { speed: number; turn: number; forward: boolean } | null;
   /** What looks wrong, said plainly (the zip's, not the importer's). */
   problems: string[];
+  /** Its backpack icon (a data URL), when it has one. */
+  icon: string | null;
 }
 
 export interface TauntImporterHost {
@@ -60,6 +62,8 @@ export interface TauntImporterHost {
   reveal?(zip: string): void;
   classIcon(cls: string): string;
   classLabel(cls: string): string;
+  /** Every particle system of the game, with its .pcf file, by name. */
+  particleSystems?(): Promise<[string, string][]>;
   maps(): Promise<string[]>;
   currentMap(): string | null;
   /** Puts the taunt on a character of the class and plays it in the Animation panel. */
@@ -138,7 +142,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
 
   const bring = (paths: string[]) => run(async () => {
     if (!paths.length) return;
-    say(`Copying ${paths.length === 1 ? paths[0].replace(/\\/g, "/").split("/").pop() : `${paths.length} zips`} into tf/workshop/import_source…`);
+    say("Importing…");
     const r = await host.importZips(paths);
     await reload();
     if (r.taunts[0]) { selectedId = r.taunts[0].id; selectedClass = r.taunts[0].classes[0]?.cls ?? null; listOpen = true; }
@@ -150,10 +154,10 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     if (!t.classes.some((c) => c.cls === selectedClass)) selectedClass = t.classes.find((c) => c.found)?.cls ?? t.classes[0]?.cls ?? null;
     const cls = selectedClass;
     if (!cls) throw new Error("It is for no class.");
-    say(what === "play" ? `Compiling and starting “${t.displayName}” in Play mode…` : `Compiling “${t.displayName}” for the ${host.classLabel(cls)}…`);
+    say("Compiling…");
     if (what === "play") await host.play(t.id, cls, map);
     else await host.preview(t.id, cls);
-    say(what === "play" ? "Playing. G stops the taunt (its outro plays), the attack and the other buttons it remaps play its other scenes; Esc leaves Play mode." : "Playing on the character here, and in the Animation panel.");
+    say(what === "play" ? "G stops it, Esc leaves Play mode." : "");
   });
 
   function sorted(): ImportedTaunt[] {
@@ -168,26 +172,27 @@ export function createTauntImporterUi(host: TauntImporterHost) {
   /** Your Taunts: a box of their own that folds away, as Your War Paints is, its rows outlined as the workshop's items are. */
   function listView(): HTMLElement {
     const rows = sorted().map((t) => {
-      const sub = [t.classes.map((c) => host.classLabel(c.cls)).join(", "), t.zip ? `${t.zip}.zip` : null, t.problems.length ? `⚠ ${t.problems.length} to look at` : null].filter(Boolean).join(" · ");
+      const sub = [t.zip ? `${t.zip}.zip` : null, t.problems.length ? `⚠ ${t.problems.length}` : null].filter(Boolean).join(" · ");
+      const icons = t.classes.map((c) => host.classIcon(c.cls) ? h("img", { src: host.classIcon(c.cls), alt: host.classLabel(c.cls), title: host.classLabel(c.cls), draggable: false }) : h("span", { textContent: host.classLabel(c.cls) }));
       const canPlay = t.classes.some((c) => c.found);
-      const preview = h("button", { textContent: "Play", title: "Plays it on a character of its class, here", disabled: busy || !canPlay });
+      const preview = h("button", { textContent: "Play", title: "Play it here", disabled: busy || !canPlay });
       preview.onclick = () => void tryIt(t, "preview");
-      const edit = h("button", { textContent: editingId === t.id ? "Done" : "Edit", className: editingId === t.id ? "on" : "", title: "Edit how it behaves and its parts (frames)", disabled: busy });
+      const edit = h("button", { textContent: editingId === t.id ? "Done" : "Edit", className: editingId === t.id ? "on" : "", title: "Edit behavior, particles and parts", disabled: busy });
       edit.onclick = () => {
         if (editingId === t.id) { editingId = null; render(); return; }
-        editingId = t.id; selectedId = t.id; editStart = editsOf(t.name);
+        editingId = t.id; selectedId = t.id; editStart = editsOf(t.name); browsing = null;
         if (!t.classes.some((c) => c.cls === selectedClass)) selectedClass = t.classes.find((c) => c.found)?.cls ?? t.classes[0]?.cls ?? null;
         if (selectedClass) host.showClass(selectedClass);
         render();
       };
       const more: Child[] = [edit];
-      if (t.zip && host.reveal) { const b = h("button", { textContent: "Show zip", title: "Its zip in tf/workshop/import_source" }); b.onclick = () => host.reveal!(t.zip!); more.push(b); }
+      if (t.zip && host.reveal) { const b = h("button", { textContent: "Show zip", title: "Show in folder" }); b.onclick = () => host.reveal!(t.zip!); more.push(b); }
       if (t.zip) {
-        const remove = h("button", { textContent: "Delete", title: "Deletes its zip from tf/workshop/import_source", disabled: busy });
+        const remove = h("button", { textContent: "Delete", title: "Delete its zip", disabled: busy });
         remove.onclick = () => void run(async () => { if (await host.remove(t.zip!, t.displayName)) { if (selectedId === t.id) selectedId = null; await reload(); say(`Deleted ${t.displayName}.`); } });
         more.push(remove);
       }
-      const text = h("div", { className: "wpRowText", title: "Show what it plays" }, h("span", { className: "wpRowName", textContent: t.displayName }), h("span", { className: "dim", textContent: sub }));
+      const text = h("div", { className: "wpRowText", title: "Details" }, h("span", { className: "wpRowName", textContent: t.displayName }), h("span", { className: "dim tiRowSub" }, h("span", { className: "tiRowClasses" }, ...icons), sub));
       text.onclick = () => {
         if (selectedId === t.id) { selectedId = null; render(); return; }
         selectedId = t.id;
@@ -199,7 +204,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       const row = h("div", { className: "wpRow tiRow" + (selectedId === t.id ? " on" : "") + (t.problems.length ? " warn" : "") }, text, preview, ...more);
       return row;
     });
-    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "A taunt zip the game's workshop importer built: copied into tf/workshop/import_source, beside your cosmetics", disabled: busy });
+    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "Import a taunt zip (or drop one here)", disabled: busy });
     importBtn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); void host.pickZips().then((p) => { if (p) void bring(p); }); };
     const box = h("details", { className: "wpBox", open: listOpen });
     box.ontoggle = () => { listOpen = box.open; try { localStorage.setItem("tf2workbench.tauntListOpen", listOpen ? "1" : "0"); } catch { /* not kept */ } };
@@ -214,9 +219,8 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     box.append(
       h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Your Taunts" }), h("span", { className: "wpBoxCount", textContent: String(taunts.length) }), h("span", { className: "wpButtons" }, importBtn)),
       h("div", { className: "wpBoxBody" },
-        h("div", { className: "dim hint", textContent: "Taunt zips from the game's importer, kept in tf/workshop/import_source with your cosmetics (the ones the importer compiled there are here too). Import one, or drop it here; then Play it here, or try it in Play mode from its details." }),
         taunts.length ? h("div", { className: "cmpRow tiFind" }, h("label", { textContent: "Find" }), h("div", { className: "wpBaseFind" }, find, sort)) : null,
-        rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: taunts.length ? "None match." : "None yet: import one." })));
+        rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: taunts.length ? "None match." : "None yet." })));
     return box;
   }
 
@@ -249,7 +253,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       b.onclick = () => { selectedClass = x.cls; host.showClass(x.cls); render(); };
       return b;
     });
-    const mapSel = h("select", { title: "The map to play it on (the one loaded stays when none is picked)" });
+    const mapSel = h("select", { title: "Map for Play mode" });
     mapSel.append(h("option", { value: "", textContent: host.currentMap() ? `This map (${host.currentMap()})` : "No map (the studio)" }));
     for (const m of maps) mapSel.append(h("option", { value: m, textContent: m, selected: m === map }));
     mapSel.onchange = () => { map = mapSel.value || null; };
@@ -261,19 +265,20 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       return b;
     };
     return h("div", { className: "cmpSection tiDetail" },
-      h("div", { className: "cmpHead", textContent: t.displayName }),
-      h("div", { className: "tiClasses" }, ...chips),
+      h("div", { className: "tiHeader" },
+        t.icon ? h("img", { className: "tiIcon", src: t.icon, alt: "", draggable: false }) : h("div", { className: "tiIcon none" }),
+        h("div", { className: "tiHeaderText" }, h("div", { className: "cmpHead", textContent: t.displayName }), h("div", { className: "tiClasses" }, ...chips))),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Team" }), h("div", { className: "wpTeams", role: "group" }, teamBtn(0, "RED"), teamBtn(1, "BLU"))),
       t.problems.length ? h("ul", { className: "tiProblems" }, ...t.problems.map((p) => h("li", { textContent: p }))) : null,
       details(t, c),
       editingId === t.id ? behaviorView(t) : null,
       editingId === t.id ? particlesView(t) : null,
       editingId === t.id && c ? segmentsView(t, c.cls) : null,
-      editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit behavior and parts…" }); b.onclick = () => { editingId = t.id; editStart = editsOf(t.name); render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
+      editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit…" }); b.onclick = () => { editingId = t.id; editStart = editsOf(t.name); render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel),
       // (Play mode: walking around and taunting as in the game, on the map picked; only when asked for)
       (() => {
-        const b = h("button", { textContent: "Try in Play mode", title: "Into Play mode with it and taunt, as in the game: G stops it, the attack plays its flairs, Esc leaves", disabled: busy || !t.classes.some((x) => x.found) });
+        const b = h("button", { textContent: "Try in Play mode", title: "G stops it, attack plays flairs, Esc leaves", disabled: busy || !t.classes.some((x) => x.found) });
         b.onclick = () => void tryIt(t, "play");
         return h("div", { className: "row2 wpButtons" }, b);
       })());
@@ -304,12 +309,12 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       num(move?.[key] ?? 0, step, (v) => set((x) => { x.move = { ...(move ?? { speed: 0, turn: 0, moveAccel: 0, turnAccel: 0, forward: false }), [key]: v }; }), title);
     const forward = h("input", { type: "checkbox", checked: !!move?.forward, disabled: !move });
     forward.onchange = () => set((x) => { x.move = { ...(move ?? { speed: 0, turn: 0, moveAccel: 0, turnAccel: 0, forward: false }), forward: forward.checked }; });
-    const reset = h("button", { textContent: "Reset", title: "As its item schema has it", disabled: !Object.keys(b).length });
+    const reset = h("button", { textContent: "Reset", title: "Back to its schema's", disabled: !Object.keys(b).length });
     reset.onclick = () => { const was = b.weapon; saveBehavior(t.name, null); if (was) host.refresh?.(); render(); };
     // what is in its hands: its prop, or a weapon (a weapon taunt)
     const hasProp = t.classes.some((c) => c.prop);
     const hands: TauntWeapon = b.weapon ?? (hasProp ? "prop" : "held");
-    const weapon = h("select", { title: "What is in the hands while it plays: its prop, or (a weapon taunt) a weapon, which its weapon bone moves" });
+    const weapon = h("select", {});
     weapon.add(new Option(hasProp ? "Its prop" : "Its prop (it has none)", "prop", false, hands === "prop"));
     weapon.add(new Option("The weapon held before (weapon taunt)", "held", false, hands === "held"));
     weapon.add(new Option("Primary weapon (weapon taunt)", "primary", false, hands === "primary"));
@@ -318,7 +323,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     weapon.onchange = () => { set((x) => { x.weapon = weapon.value as TauntWeapon; if (x.weapon === (hasProp ? "prop" : "held")) delete x.weapon; }); host.refresh?.(); };
     // everything set while editing it let go: its behavior and parts as they were when Edit was pressed
     const start = editStart;
-    const revert = h("button", { textContent: "Revert changes", title: "Back to how it was when you pressed Edit (its behavior and its parts)", disabled: !start || sameEdits(start, editsOf(t.name)) });
+    const revert = h("button", { textContent: "Revert changes", title: "Undo changes since Edit", disabled: !start || sameEdits(start, editsOf(t.name)) });
     revert.onclick = () => { if (!start) return; const weaponBefore = loadBehavior(t.name)?.weapon; restoreEdits(t.name, start); if (weaponBefore !== start.behavior?.weapon) host.refresh?.(); render(); };
     const row = (label: string, ...c: Child[]) => h("div", { className: "cmpRow" }, h("label", { textContent: label }), ...c);
     return h("div", { className: "cmpSection tiSegs" },
@@ -335,13 +340,84 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       h("div", { className: "row2 wpButtons" }, revert, reset));
   }
 
-  /**
-   * Particle systems of its own (what a maker's note asks of the game's developers: "pompson_impact_sparks, time scale 2, from frame 40,
-   * on prop_bone_3"): each started at a frame of its animation, at an attachment or bone of the class model, as fast as asked. Kept with
-   * its behavior; Play and Preview show them.
-   */
+  /** The game's particle systems (name, .pcf), read once when the Particles box is first opened; a lower-case set of the names. */
+  let systems: [string, string][] | null = null;
+  let systemSet: Set<string> | null = null;
+  let systemsAsked = false;
+  const askSystems = () => {
+    if (systemsAsked || !host.particleSystems) return;
+    systemsAsked = true;
+    void host.particleSystems().then((list) => {
+      systems = list;
+      systemSet = new Set(list.map(([n]) => n.toLowerCase()));
+      // (one list of the names for every system box to complete from)
+      let dl = document.getElementById("tiParticleNames") as HTMLDataListElement | null;
+      if (!dl) { dl = h("datalist", { id: "tiParticleNames" }); document.body.append(dl); }
+      dl.replaceChildren(...list.map(([n]) => h("option", { value: n })));
+      if (active) render();
+    }).catch(() => { systemsAsked = false; });
+  };
+  /** The names closest to a name that is not a system (a typo: pompson_impact_sparks → pomson_impact_sparks01). */
+  const near = new Map<string, string[]>();
+  function closest(name: string): string[] {
+    const key = name.toLowerCase();
+    const known = near.get(key);
+    if (known) return known;
+    const dist = (a: string, b: string) => {
+      let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= a.length; i++) {
+        const cur = [i];
+        for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = cur;
+      }
+      return prev[b.length];
+    };
+    const out = (systems ?? [])
+      .map(([n]) => [n, dist(key, n.toLowerCase())] as const)
+      .filter(([n, d]) => d <= Math.max(3, Math.floor(key.length / 3)) || n.toLowerCase().includes(key))
+      .sort((a, b) => a[1] - b[1]).slice(0, 3).map(([n]) => n);
+    near.set(key, out);
+    return out;
+  }
+  /** The row whose system is being picked from the list, and the list's search and file. */
+  let browsing: number | null = null;
+  let browseQuery = "";
+  let browseFile = "";
+  let focusBrowse = false;
+  let particlesOpen = (() => { try { return localStorage.getItem("tf2workbench.tauntParticlesOpen") === "1"; } catch { return false; } })();
+
+  /** A searchable list of the game's particle systems (by name, and by .pcf file); a click picks one. */
+  function browser(pick: (system: string) => void): HTMLElement {
+    const box = h("div", { className: "tiBrowse" });
+    if (!systems) { box.append(h("div", { className: "dim", textContent: "Reading the game's particles…" })); return box; }
+    const all = systems;
+    const files = [...new Set(all.map(([, f]) => f))].sort();
+    const find = h("input", { className: "text", type: "search", value: browseQuery, placeholder: "Search particles", spellcheck: false });
+    const file = h("select", {});
+    file.add(new Option("All files", ""));
+    for (const f of files) file.add(new Option(f.replace(/^particles\//, ""), f, false, f === browseFile));
+    const list = h("div", { className: "tiBrowseList" });
+    const fill = () => {
+      const q = browseQuery.toLowerCase().trim();
+      const shown = all.filter(([n, f]) => (!browseFile || f === browseFile) && (!q || n.toLowerCase().includes(q)));
+      list.replaceChildren(...shown.slice(0, 300).map(([n, f]) => {
+        const b = h("button", { type: "button", className: "tiBrowseItem", title: f }, h("span", { textContent: n }), h("span", { className: "dim", textContent: f.replace(/^particles\//, "") }));
+        b.onclick = () => pick(n);
+        return b;
+      }), ...(shown.length > 300 ? [h("div", { className: "dim", textContent: `${shown.length - 300} more: narrow the search.` })] : shown.length ? [] : [h("div", { className: "dim", textContent: "None match." })]));
+    };
+    find.oninput = () => { browseQuery = find.value; fill(); };
+    file.onchange = () => { browseFile = file.value; fill(); };
+    fill();
+    box.append(h("div", { className: "tiBrowseHead" }, find, file), list);
+    if (focusBrowse) { focusBrowse = false; queueMicrotask(() => find.focus()); }
+    return box;
+  }
+
+  /** Its own particle systems: each started at a frame of its animation, at a bone or attachment of the class model (prop_bone_3...). */
   function particlesView(t: ImportedTaunt): HTMLElement {
     const list: TauntOwnParticle[] = loadBehavior(t.name)?.particles ?? [];
+    if (particlesOpen) askSystems();
     const save = (next: TauntOwnParticle[]) => {
       const b = loadBehavior(t.name) ?? {};
       if (next.length) b.particles = next; else delete b.particles;
@@ -351,45 +427,51 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     };
     const rows = list.map((p, i) => {
       const change = (patch: Partial<TauntOwnParticle>) => save(list.map((q, j) => (j === i ? { ...q, ...patch } : q)));
-      const system = h("input", { className: "text", value: p.system, placeholder: "system", title: "The particle system's name (as in the game's .pcf files)" });
+      const system = h("input", { className: "text", value: p.system, placeholder: "Particle system", spellcheck: false });
+      system.setAttribute("list", "tiParticleNames");
       system.onchange = () => change({ system: system.value.trim() });
-      const frame = h("input", { className: "text tiFrame", type: "number", min: "0", step: "1", value: String(p.frame), title: "The frame of its animation it starts at" });
+      const browse = h("button", { type: "button", textContent: browsing === i ? "Close" : "Browse…", className: browsing === i ? "on" : "" });
+      browse.onclick = () => { browsing = browsing === i ? null : i; focusBrowse = browsing !== null; askSystems(); render(); };
+      const frame = h("input", { className: "text tiFrame", type: "number", min: "0", step: "1", value: String(p.frame), title: "Start frame" });
       frame.onchange = () => change({ frame: Math.max(0, Math.round(Number(frame.value) || 0)) });
-      const scale = h("input", { className: "text tiFrame", type: "number", min: "0.05", step: "0.1", value: String(p.timeScale), title: "How fast it runs: 1 as made, 2 twice as fast" });
+      const scale = h("input", { className: "text tiFrame", type: "number", min: "0.05", step: "0.1", value: String(p.timeScale), title: "Time scale" });
       scale.onchange = () => change({ timeScale: Math.max(0.05, Number(scale.value) || 1) });
-      const at = h("input", { className: "text", value: p.at, placeholder: "origin", title: "An attachment or bone of the class model it is at (prop_bone_3...); empty: the character's feet" });
+      const at = h("input", { className: "text", value: p.at, placeholder: "origin", spellcheck: false, title: "Bone or attachment (empty: the feet)" });
+      at.setAttribute("list", "tiParticleBones");
       at.onchange = () => change({ at: at.value.trim() });
-      const follow = h("input", { type: "checkbox", checked: p.follow, title: "It moves with what it is at; off: it stays where it started" });
+      const follow = h("input", { type: "checkbox", checked: p.follow, title: "Moves with its bone" });
       follow.onchange = () => change({ follow: follow.checked });
-      const del = h("button", { textContent: "✕", title: "Take it away" });
-      del.onclick = () => save(list.filter((_, j) => j !== i));
+      const del = h("button", { textContent: "✕", title: "Remove" });
+      del.onclick = () => { if (browsing === i) browsing = null; save(list.filter((_, j) => j !== i)); };
+      // a name the game has no system of plays nothing: say so, with the closest ones
+      const name = p.system.trim();
+      let warn: HTMLElement | null = null;
+      if (name && systemSet && !systemSet.has(name.toLowerCase())) {
+        const like = closest(name);
+        warn = h("div", { className: "tiWarn" }, h("span", { textContent: like.length ? "No such particle. Did you mean " : "No such particle in the game." }),
+          ...like.flatMap((n, k) => { const b = h("button", { type: "button", className: "link", textContent: n }); b.onclick = () => change({ system: n }); return [k ? ", " : "", b]; }),
+          like.length ? "?" : "");
+      }
       return h("div", { className: "tiParticle" },
-        system,
+        h("div", { className: "tiParticleRow" }, system, browse, del),
+        warn,
+        browsing === i ? browser((n) => { browsing = null; change({ system: n }); }) : null,
         h("div", { className: "tiParticleRow" },
           h("label", { textContent: "Frame" }), frame,
           h("label", { textContent: "Speed" }), scale,
           h("label", { textContent: "At" }), at,
-          h("label", { className: "cmpCheck", title: follow.title }, follow, " Follow"),
-          del));
+          h("label", { className: "cmpCheck", title: follow.title }, follow, " Follow")));
     });
     const add = h("button", { textContent: "Add particle" });
-    add.onclick = () => save([...list, { system: "", frame: 0, timeScale: 1, at: "", follow: true }]);
-    // a note's particle read into a row: the maker's words, as their friends write them
-    const note = h("textarea", { className: "text tiNote", rows: 2, placeholder: "Paste a note: pompson_impact_sparks, time scale 2, starting at frame 40, connected to prop_bone_3" });
-    const fromNote = h("button", { textContent: "Add from note", title: "Reads the system, frame, time scale and bone out of the note" });
-    fromNote.onclick = () => {
-      const found = note.value.split(/\n\s*\n|;/).map((part) => particleFromNote(part)).filter((p): p is TauntOwnParticle => !!p);
-      if (!found.length) { say("No particle system in that note."); return; }
-      save([...list, ...found]);
-      say(`Added ${found.map((p) => p.system).join(", ")}.`);
-    };
-    return h("div", { className: "cmpSection tiSegs" },
-      h("div", { className: "cmpHead", textContent: "Particles" }),
-      h("div", { className: "dim hint", textContent: "Particle systems of its own, started at a frame of its animation (its frames as it was made), on an attachment or bone of the class model." }),
-      ...rows,
-      h("div", { className: "row2 wpButtons" }, add),
-      note,
-      h("div", { className: "row2 wpButtons" }, fromNote));
+    add.onclick = () => { browsing = list.length; focusBrowse = true; askSystems(); save([...list, { system: "", frame: 0, timeScale: 1, at: "", follow: true }]); };
+    // (the class models' prop bones, which a taunt's prop rides)
+    if (!document.getElementById("tiParticleBones")) document.body.append(h("datalist", { id: "tiParticleBones" }, ...["prop_bone", ...[1, 2, 3, 4, 5, 6].map((n) => `prop_bone_${n}`)].map((v) => h("option", { value: v }))));
+    const box = h("details", { className: "wpBox tiFold", open: particlesOpen });
+    box.ontoggle = () => { if (box.open === particlesOpen) return; particlesOpen = box.open; try { localStorage.setItem("tf2workbench.tauntParticlesOpen", particlesOpen ? "1" : "0"); } catch { /* not kept */ } if (particlesOpen) askSystems(); };
+    box.append(
+      h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Particles" }), h("span", { className: "wpBoxCount", textContent: String(list.length) })),
+      h("div", { className: "wpBoxBody" }, ...rows, h("div", { className: "row2 wpButtons" }, add)));
+    return box;
   }
 
   /** Frames of the animation known for a taunt and class (once compiled), by key. */
@@ -431,10 +513,10 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     if (seg.outro && !seg.loop) problems.push("Without a loop the taunt plays once and ends: the outro plays when it is stopped before that.");
     const clear = h("button", { textContent: "Clear", title: "Play it as its scene has it", disabled: !Object.keys(seg).length });
     clear.onclick = () => { saveSegments(t.name, cls, null); render(); };
-    const about = info ? `${info.frames} frames (0–${info.frames - 1}) at ${info.fps} fps.` : "Its frames are known once it is compiled (Preview).";
+    const about = info ? `${info.frames} frames (0–${info.frames - 1}), ${info.fps} fps` : "Play it once to see its frames.";
     return h("div", { className: "cmpSection tiSegs" },
       h("div", { className: "cmpHead", textContent: `Parts (${host.classLabel(cls)})` }),
-      h("div", { className: "dim hint", textContent: `Frames of its animation, first and last. In Play: the intro runs into the loop until G stops it, then the outro; the attack plays Flair 1, the alt-fire Flair 2, each back to the loop. ${about}` }),
+      h("div", { className: "dim hint", textContent: about }),
       ...rows,
       problems.length ? h("ul", { className: "tiProblems" }, ...problems.map((p) => h("li", { textContent: p }))) : null,
       h("div", { className: "row2 wpButtons" }, clear));

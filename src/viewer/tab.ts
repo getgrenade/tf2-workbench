@@ -25,7 +25,7 @@ import { propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
-import { pyrolandMaps } from "../api";
+import { particleSystemNames, pyrolandMaps } from "../api";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
@@ -123,7 +123,7 @@ import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
 import type { JiggleParams } from "./jiggle";
 import { defaultBodyGroupsFor, type BodyGroup } from "./bodyGroups";
-import { purgeIcons } from "./itemIcons";
+import { itemIcon, purgeIcons } from "./itemIcons";
 import { reloadItemDb } from "./itemCatalog";
 import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
@@ -2271,8 +2271,10 @@ export function createViewTab(els: Els) {
       return {
         id: item.id, name: item.name, displayName: item.displayName, zip: item.zip ?? null, added: item.added ?? 0, classes, long: !!item.tauntLong, minTime: item.tauntMinTime ?? 2,
         move: item.tauntMove ? { speed: item.tauntMove.speed, turn: item.tauntMove.turn, forward: item.tauntMove.forward } : null, problems,
+        icon: item.image ? await itemIcon(item.image).catch(() => null) : null,
       };
     };
+    let particleNames: Promise<[string, string][]> | null = null;
     const workshopTaunts = async () => (await loadItemDb()).taunts.filter((t) => t.workshop);
     /** Puts the taunt on the selected character (on a character of its class), compiled, playing in the Animation panel. */
     const equip = async (id: number, cls: string) => {
@@ -2330,6 +2332,7 @@ export function createViewTab(els: Els) {
       reveal: (zip) => void importSourceDir().then((dir) => revealFile(`${dir}\\${zip}.zip`)).catch(() => {}),
       classIcon: (cls) => { const mdl = CLASSES.find((c) => c[2] === cls)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
       classLabel: (cls) => CLASSES.find((c) => c[2] === cls)?.[0] ?? cls,
+      particleSystems: () => (particleNames ??= particleSystemNames().catch((err) => { particleNames = null; throw err; })),
       maps: () => listMaps().catch(() => []),
       currentMap: () => worldMap?.name ?? null,
       preview: async (id, cls) => {

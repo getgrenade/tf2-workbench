@@ -113,7 +113,7 @@ export interface TauntBehavior {
    * with no prop), or the weapon of a slot, taken out for it as `taunt force weapon slot` does ("primary", "secondary", "melee").
    */
   weapon?: TauntWeapon;
-  /** Particle systems of its own, started at frames of its animation (a taunt maker's note: `pompson_impact_sparks`, time scale 2, frame 40, on prop_bone_3). */
+  /** Particle systems of its own, started at frames of its animation (the Taunt importer's Particles). */
   particles?: TauntOwnParticle[];
 }
 
@@ -122,21 +122,6 @@ export interface TauntBehavior {
  * an attachment or bone of the class model (`at`; none: the character's origin), following it or left where it started.
  */
 export interface TauntOwnParticle { system: string; frame: number; timeScale: number; at: string; follow: boolean }
-
-/**
- * A taunt maker's note of a particle read as one: its system (the first word that looks like one), "time scale ... 2", "frame 40",
- * "connected / attached to prop_bone_3". Null: no system in it.
- */
-export function particleFromNote(note: string): TauntOwnParticle | null {
-  const text = note.replace(/^.*?particles? used\s*:?/is, "");
-  const system = /\b([a-z][a-z0-9]*_[a-z0-9_]+)\b/i.exec(text)?.[1];
-  if (!system) return null;
-  const rest = text.slice(text.indexOf(system) + system.length);
-  const scale = /time\s*scale\D{0,12}?([\d.]+)/i.exec(rest)?.[1];
-  const frame = /frame\D{0,6}?(\d+)/i.exec(rest)?.[1];
-  const at = /(?:connected|attached|parented|on)\s+(?:to\s+)?(?:the\s+)?([a-z][\w.]*)/i.exec(rest)?.[1];
-  return { system, frame: frame ? Number(frame) : 0, timeScale: scale ? Number(scale) || 1 : 1, at: at && /_|bone|attach/i.test(at) ? at : "", follow: true };
-}
 
 export type TauntWeapon = "prop" | "held" | "primary" | "secondary" | "melee";
 
