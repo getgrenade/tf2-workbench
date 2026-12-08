@@ -96,7 +96,7 @@ const seconds = (s: number) => `${s.toFixed(2)} s`;
 const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 export function createTauntImporterUi(host: TauntImporterHost) {
-  const element = h("div", { className: "cmpTaunt" });
+  const element = h("div", { className: "cmpWarPaint cmpTaunt" });
   let taunts: ImportedTaunt[] = [];
   let selectedId: number | null = null;
   let selectedClass: string | null = null;
@@ -275,7 +275,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       editingId === t.id ? particlesView(t) : null,
       editingId === t.id && c ? segmentsView(t, c.cls) : null,
       editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit…" }); b.onclick = () => { editingId = t.id; editStart = editsOf(t.name); render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
-      h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel),
+      h("div", { className: "cmpRow tiPlayRow" }, h("label", { textContent: "Map" }), mapSel),
       // (Play mode: walking around and taunting as in the game, on the map picked; only when asked for)
       (() => {
         const b = h("button", { textContent: "Try in Play mode", title: "G stops it, attack plays flairs, Esc leaves", disabled: busy || !t.classes.some((x) => x.found) });
