@@ -35,6 +35,8 @@ export interface Settings {
   /** Play mode plays the game's hit sound when the player hurts another character (tf_dingalingaling), and which one (tf_dingalingaling_effect). */
   /** Play mode's attacks hurt teammates too (mp_friendlyfire 1). */
   playFriendlyFire:boolean;
+  /** tf/custom's addons (its folders and .vpks) replace the game's own models, animations and textures, as in the game. */
+  customOverrides:boolean;
   /** Play mode hides the game's own HUD drawn over the view (the crosshair, the sniper scope and its meter), as cl_drawhud 0. */
   playHideGameUi:boolean;
   /** The bell of a sniper rifle fully charged (tf_sniper_fullcharge_bell). */

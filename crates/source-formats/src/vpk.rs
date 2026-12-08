@@ -103,6 +103,9 @@ pub struct VpkSet {
     /// Folders of loose files the user mounted (an addon, a map's content, the output of the prop compiler): what the game's archives do not
     /// have is read from them. The game's own files win over them, so an addon cannot change the game's props.
     custom: RwLock<Vec<CustomMount>>,
+    /// The game's custom folder (`tf/custom`) when what is in it is to replace the game's files, as the game's search paths have it
+    /// (gameinfo.txt mounts `custom/*` before the VPKs): its addon folders and `.vpk`s win over the archives. None: they only add files.
+    overrides: RwLock<Option<PathBuf>>,
     /// Item zips the user dropped onto the view, mounted in place for this session (read-only; nothing is copied into the game folder).
     extra_item_zips: RwLock<Vec<PathBuf>>,
     /// The files packed in maps (`tf/maps/<name>.bsp`), mounted when a model only a map has is wanted (Versus Saxton Hale's bosses): read
@@ -450,7 +453,7 @@ impl VpkSet {
     }
 
     pub fn open_dirs(paths: &[PathBuf]) -> Result<Self, VpkError> {
-        let mut set = VpkSet { loose_root: None, dirs: Vec::new(), files: HashMap::new(), sorted: Vec::new(), workshop: RwLock::new(Mount::default()), workshop_dir: None, effects_dir: RwLock::new(None), custom: RwLock::new(Vec::new()), extra_item_zips: RwLock::new(Vec::new()), maps: RwLock::new(Vec::new()) };
+        let mut set = VpkSet { loose_root: None, dirs: Vec::new(), files: HashMap::new(), sorted: Vec::new(), workshop: RwLock::new(Mount::default()), workshop_dir: None, effects_dir: RwLock::new(None), custom: RwLock::new(Vec::new()), overrides: RwLock::new(None), extra_item_zips: RwLock::new(Vec::new()), maps: RwLock::new(Vec::new()) };
         for p in paths {
             set.add_dir(p, false)?;
         }
@@ -862,6 +865,19 @@ impl VpkSet {
         self.custom.read().unwrap().iter().find_map(|m| m.get(key))
     }
 
+    /// What `tf/custom` puts in place of a file (its folders and `.vpk`s in the order mounted), when it is to override the game's.
+    fn override_path(&self, key: &str) -> Option<CustomFile> {
+        let over = self.overrides.read().unwrap();
+        let dir = over.as_ref()?;
+        self.custom.read().unwrap().iter().filter(|m| !m.game && m.root.starts_with(dir)).find_map(|m| m.get(key))
+    }
+
+    /// Lets the addons of the game's custom folder (`dir`: `tf/custom`, its folders and `.vpk`s) replace the game's own files, as in the
+    /// game (None: the game's files win, and the addons only add what the game lacks).
+    pub fn set_custom_overrides(&self, dir: Option<&Path>) {
+        *self.overrides.write().unwrap() = dir.map(|d| std::fs::canonicalize(d).unwrap_or(d.to_path_buf()));
+    }
+
     pub fn archive_stamp(&self) -> u64 {
         let mut h: u64 = 0xcbf29ce484222325;
         let mut mix = |bytes: &[u8]| for b in bytes { h = (h ^ *b as u64).wrapping_mul(0x100000001b3); };
@@ -870,6 +886,15 @@ impl VpkSet {
             if let Ok(m) = std::fs::metadata(&d.path) {
                 mix(&m.len().to_le_bytes());
                 if let Some(t) = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) { mix(&t.as_secs().to_le_bytes()); }
+            }
+        }
+        // (with tf/custom over the game's files, what it has is part of what a picture shows: its addons and their dates)
+        if let Some(dir) = self.overrides.read().unwrap().as_ref() {
+            mix(b"overrides");
+            for m in self.custom.read().unwrap().iter().filter(|m| !m.game && m.root.starts_with(dir)) {
+                mix(m.root.to_string_lossy().as_bytes());
+                mix(&(m.files.len() as u64).to_le_bytes());
+                if let Some(t) = std::fs::metadata(&m.root).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) { mix(&t.as_secs().to_le_bytes()); }
             }
         }
         h
@@ -901,7 +926,7 @@ impl VpkSet {
                 return mount.zips[z].size_of(&key);
             }
         }
-        self.files.get(&key).map(Entry::size).or_else(|| self.custom_path(&key).and_then(|f| f.size())).or_else(|| self.map_size(&key))
+        self.override_path(&key).and_then(|f| f.size()).or_else(|| self.files.get(&key).map(Entry::size)).or_else(|| self.custom_path(&key).and_then(|f| f.size())).or_else(|| self.map_size(&key))
     }
 
     /// Lists the immediate children of `dir` ("" for the root).
@@ -952,6 +977,9 @@ impl VpkSet {
             let mut out = Vec::new();
             File::open(&p).map_err(io_err(&p))?.take(max as u64).read_to_end(&mut out).map_err(io_err(&p))?;
             return Ok(out);
+        }
+        if let Some(f) = self.override_path(&Self::norm(path)) {
+            return f.read(max);
         }
         if let Some(p) = self.loose_path(path) {
             let mut f = File::open(&p).map_err(io_err(&p))?;
