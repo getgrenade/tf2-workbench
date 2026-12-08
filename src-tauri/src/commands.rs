@@ -418,12 +418,14 @@ fn thumb_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// The state of the game's archives, worked out once for each game folder.
 fn archive_stamp(vpk: &VpkSet) -> u64 {
-    static STAMPS: std::sync::Mutex<Vec<(PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+    // (and once with tf/custom over them: what they show is not the same then)
+    static STAMPS: std::sync::Mutex<Vec<(PathBuf, bool, u64)>> = std::sync::Mutex::new(Vec::new());
     let root = vpk.game_root().map(PathBuf::from).unwrap_or_default();
+    let on = vpk.custom_overrides_on();
     let mut stamps = STAMPS.lock().unwrap();
-    if let Some((_, s)) = stamps.iter().find(|(r, _)| *r == root) { return *s; }
+    if let Some((_, _, s)) = stamps.iter().find(|(r, o, _)| *r == root && *o == on) { return *s; }
     let s = vpk.archive_stamp();
-    stamps.push((root, s));
+    stamps.push((root, on, s));
     s
 }
 
@@ -1161,7 +1163,17 @@ pub fn get_settings(app: tauri::AppHandle) -> crate::settings::Settings {
 
 /// Stores the app settings. Settings that are applied when the window opens need a restart.
 #[tauri::command]
-pub fn set_settings(app: tauri::AppHandle, settings: crate::settings::Settings) -> Result<(), String> {
+pub fn set_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: crate::settings::Settings) -> Result<(), String> {
+    // (tf/custom over the game's files, at once: what is read from now on is read through it, the models and animations read so far forgotten)
+    if let Ok(vpk) = state.vpk() {
+        if let Some(tf) = vpk.game_root().map(|p| p.to_path_buf()) {
+            let dir = tf.join("custom");
+            if vpk.custom_overrides_on() != settings.custom_overrides {
+                vpk.set_custom_overrides(settings.custom_overrides.then_some(dir.as_path()));
+                state.forget_everything_read();
+            }
+        }
+    }
     crate::settings::save(&app, &settings)
 }
 
