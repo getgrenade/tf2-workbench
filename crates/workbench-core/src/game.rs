@@ -398,7 +398,9 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         "buckshot":buckshot,"fixed":attribute("fixed_shot_pattern",0.)!=0.,"consecutive":attribute("mult_spread_scales_consecutive",0.)!=0.,
         "lowHealth":attribute("panic_attack_negative",1.),"recovers":wc=="tf_weapon_revolver" && attribute("set_weapon_mode",0.)==1.,"minigun":wc=="tf_weapon_minigun"});
     // (its crosshair: the weapon script's TextureData "crosshair", a part of a sprite sheet, as CHudCrosshair draws it)
-    let crosshair = kv::find(&script,"TextureData").and_then(kv::Node::block).and_then(|b| kv::find(b,"crosshair")).and_then(kv::Node::block)
+    // (none where its script says DrawCrosshair 0, nor for the PDAs, the Spy's watches and the decoy: their ShouldDrawCrosshair is false)
+    let no_crosshair = value(&script,"DrawCrosshair").trim()=="0" || weapon_class.starts_with("tf_weapon_pda") || weapon_class=="tf_weapon_invis" || weapon_class=="tf_weapon_decoy";
+    let crosshair = if no_crosshair {None} else {kv::find(&script,"TextureData").and_then(kv::Node::block).and_then(|b| kv::find(b,"crosshair")).and_then(kv::Node::block)}
         .map(|b| serde_json::json!({"file":value(b,"file"),"x":value(b,"x").parse::<f64>().unwrap_or(0.),"y":value(b,"y").parse::<f64>().unwrap_or(0.),
             "width":value(b,"width").parse::<f64>().unwrap_or(32.),"height":value(b,"height").parse::<f64>().unwrap_or(32.)}));
     Ok(serde_json::json!({"crosshair":crosshair,"sounds":sounds,"viewmodel":viewmodel,"flipViewmodel":value(&item,"flip_viewmodel")=="1","itemId":id,"hurt":hurt,"spread":spread,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},

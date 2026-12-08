@@ -8225,7 +8225,6 @@ export function createViewTab(els: Els) {
       onScope: (zoomed, charge) => {
         v.setZoomFov(zoomed ? 20 : null);
         v.zoomHidesViewmodel = zoomed;
-        scoped = zoomed;
         const cls = e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
         (sniperScope ??= new SniperScope(v.renderer.domElement)).update(zoomed && v.following?.actor === e.actor && v.following.mode === "first" && !settings().playHideGameUi, charge, cls === "tf_weapon_sniperrifle_classic", e.held?.id === 230);
         // the bell as the charge is full (CTFSniperRifle::ItemPostFrame: TFPlayer.ReCharged, once until it is spent; tf_sniper_fullcharge_bell)
@@ -8247,8 +8246,8 @@ export function createViewTab(els: Els) {
         // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
         els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
-        // the held weapon's crosshair in the middle of the view, in his eyes (none while zoomed: the scope has its own; none in the taunt camera)
-        const xhair = mode === "first" && !scoped && !v.inTauntCamera && !v.isDamaged(e.actor) && !settings().playHideGameUi && e.held ? profiles.get(e.held.id)?.crosshair ?? null : null;
+        // the held weapon's crosshair in the middle of the view, in his eyes, zoomed in too (CHudTFCrosshair: not while taunting)
+        const xhair = mode === "first" && !v.inTauntCamera && !v.isDamaged(e.actor) && !settings().playHideGameUi && e.held ? profiles.get(e.held.id)?.crosshair ?? null : null;
         setCrosshair(xhair, [v.renderer.domElement.clientWidth, v.renderer.domElement.clientHeight]);
         if (mode === "behind" || mode === "first" || !settings().playFacingArrow) { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
@@ -8378,8 +8377,7 @@ export function createViewTab(els: Els) {
   let grappleStop: (() => void) | null = null;
   /** The sniper rifle's scope over the view (see sniperScope.ts). */
   let sniperScope: SniperScope | null = null;
-  /** Zoomed in (the crosshair is the scope's then), and whether the full-charge bell has rung since the charge was last spent. */
-  let scoped = false;
+  /** Whether the full-charge bell has rung since the charge was last spent. */
   let bellRung = false;
   /** The crit boost's hum the player hears (UpdateCritBoostEffect's Weapon_General.CritPower, to the local player only). */
   let critHum: Promise<{ stop(): void } | null> | null = null;
