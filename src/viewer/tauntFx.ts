@@ -31,6 +31,10 @@ export interface TauntParticle {
   attachment: string | null;
   /** It follows what it is at (`follow_*`), or stays where it started (`start_at_*`). */
   follow: boolean;
+  /** `attachment` names a bone of the class model rather than an attachment (a taunt maker's own particle: on prop_bone_3, say). */
+  bone?: boolean;
+  /** How fast it runs (1 as made). */
+  timeScale?: number;
 }
 
 /** A stretch of the sequence, in seconds. */

@@ -2339,6 +2339,7 @@ export function createViewTab(els: Els) {
         if (e === selected) els.anim.play.textContent = "Pause";
       },
       refresh: () => { const e = selected; if (e?.held?.slot === "taunt" && e.held.workshop) void applyLoadout(e, e.applied ?? []); },
+      refreshFx: () => { const e = selected; if (e) void refreshTauntFx(e); },
       showClass: (cls) => {
         const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
         if (!mdl || play?.active || (selected && gameClassOf(selected.cls) === cls)) return;
@@ -9459,6 +9460,13 @@ export function createViewTab(els: Els) {
     // a class taunt played with its weapon puts it away where the taunt does (the guitar smashed)
     const weaponTaunt = !taunt && !!e.held && tauntWeaponIds(gameClassOf(e.cls), seqName).includes(e.held.id);
     const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting, weaponTaunt);
+    // (an imported taunt's own particles, as its maker set them on the compiler's Taunt side: from frames of its animation)
+    if (taunt?.workshop) {
+      const fps = e.anim.info?.sequences.find((q) => q.index === seq)?.fps || 30;
+      for (const p of loadBehavior(taunt.name)?.particles ?? []) {
+        if (p.system.trim()) plan.particles.push({ start: p.frame / fps, system: p.system.trim(), attachment: p.at.trim() || null, follow: p.follow, bone: true, timeScale: p.timeScale });
+      }
+    }
     if (!plan.sounds.length && !plan.particles.length && !plan.invisible.length && !plan.propHidden.length && !plan.weaponHidden.length) return;
     viewer.warmTauntParticles(plan.particles.map((p) => p.system));
     const buffers = await Promise.all(plan.sounds.map((s) => loadVoice(waveFor(e, s))));

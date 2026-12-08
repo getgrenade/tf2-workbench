@@ -6,6 +6,7 @@
  * sounds), on the map loaded or one picked here.
  */
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
+import { particleFromNote, type TauntOwnParticle } from "../viewer/tauntSegments";
 import { editsOf, loadBehavior, loadSegments, restoreEdits, sameEdits, saveBehavior, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntBehavior, type TauntEdits, type TauntSegments, type TauntWeapon } from "../viewer/tauntSegments";
 
 /** Sent when the workshop zips (tf/workshop/import_source) have been read again. */
@@ -69,6 +70,8 @@ export interface TauntImporterHost {
   showClass(cls: string): void;
   /** Its behavior changed in a way the character shows now (what is in its hands): put on again. */
   refresh?(): void;
+  /** Its own particles changed: the character's taunt effects read again. */
+  refreshFx?(): void;
   /** The selected character's team (0 RED, 1 BLU), and a switch of it: the taunt's prop shows the team's skin. */
   team(): number | null;
   setTeam(team: number): Promise<void>;
@@ -264,6 +267,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       t.problems.length ? h("ul", { className: "tiProblems" }, ...t.problems.map((p) => h("li", { textContent: p }))) : null,
       details(t, c),
       editingId === t.id ? behaviorView(t) : null,
+      editingId === t.id ? particlesView(t) : null,
       editingId === t.id && c ? segmentsView(t, c.cls) : null,
       editingId === t.id ? null : (() => { const b = h("button", { textContent: "Edit behavior and parts…" }); b.onclick = () => { editingId = t.id; editStart = editsOf(t.name); render(); }; return h("div", { className: "row2 wpButtons" }, b); })(),
       h("div", { className: "cmpRow" }, h("label", { textContent: "Map" }), mapSel),
@@ -329,6 +333,63 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       move ? row("Turn up", field("turnAccel", "0.1", "Seconds to full turning speed (taunt_turn_acceleration_time)"), h("span", { className: "dim", textContent: " s" })) : null,
       move ? h("label", { className: "cmpCheck" }, forward, " Always forward (taunt_force_move_forward)") : null,
       h("div", { className: "row2 wpButtons" }, revert, reset));
+  }
+
+  /**
+   * Particle systems of its own (what a maker's note asks of the game's developers: "pompson_impact_sparks, time scale 2, from frame 40,
+   * on prop_bone_3"): each started at a frame of its animation, at an attachment or bone of the class model, as fast as asked. Kept with
+   * its behavior; Play and Preview show them.
+   */
+  function particlesView(t: ImportedTaunt): HTMLElement {
+    const list: TauntOwnParticle[] = loadBehavior(t.name)?.particles ?? [];
+    const save = (next: TauntOwnParticle[]) => {
+      const b = loadBehavior(t.name) ?? {};
+      if (next.length) b.particles = next; else delete b.particles;
+      saveBehavior(t.name, b);
+      host.refreshFx?.();
+      render();
+    };
+    const rows = list.map((p, i) => {
+      const change = (patch: Partial<TauntOwnParticle>) => save(list.map((q, j) => (j === i ? { ...q, ...patch } : q)));
+      const system = h("input", { className: "text", value: p.system, placeholder: "system", title: "The particle system's name (as in the game's .pcf files)" });
+      system.onchange = () => change({ system: system.value.trim() });
+      const frame = h("input", { className: "text tiFrame", type: "number", min: "0", step: "1", value: String(p.frame), title: "The frame of its animation it starts at" });
+      frame.onchange = () => change({ frame: Math.max(0, Math.round(Number(frame.value) || 0)) });
+      const scale = h("input", { className: "text tiFrame", type: "number", min: "0.05", step: "0.1", value: String(p.timeScale), title: "How fast it runs: 1 as made, 2 twice as fast" });
+      scale.onchange = () => change({ timeScale: Math.max(0.05, Number(scale.value) || 1) });
+      const at = h("input", { className: "text", value: p.at, placeholder: "origin", title: "An attachment or bone of the class model it is at (prop_bone_3...); empty: the character's feet" });
+      at.onchange = () => change({ at: at.value.trim() });
+      const follow = h("input", { type: "checkbox", checked: p.follow, title: "It moves with what it is at; off: it stays where it started" });
+      follow.onchange = () => change({ follow: follow.checked });
+      const del = h("button", { textContent: "✕", title: "Take it away" });
+      del.onclick = () => save(list.filter((_, j) => j !== i));
+      return h("div", { className: "tiParticle" },
+        system,
+        h("div", { className: "tiParticleRow" },
+          h("label", { textContent: "Frame" }), frame,
+          h("label", { textContent: "Speed" }), scale,
+          h("label", { textContent: "At" }), at,
+          h("label", { className: "cmpCheck", title: follow.title }, follow, " Follow"),
+          del));
+    });
+    const add = h("button", { textContent: "Add particle" });
+    add.onclick = () => save([...list, { system: "", frame: 0, timeScale: 1, at: "", follow: true }]);
+    // a note's particle read into a row: the maker's words, as their friends write them
+    const note = h("textarea", { className: "text tiNote", rows: 2, placeholder: "Paste a note: pompson_impact_sparks, time scale 2, starting at frame 40, connected to prop_bone_3" });
+    const fromNote = h("button", { textContent: "Add from note", title: "Reads the system, frame, time scale and bone out of the note" });
+    fromNote.onclick = () => {
+      const found = note.value.split(/\n\s*\n|;/).map((part) => particleFromNote(part)).filter((p): p is TauntOwnParticle => !!p);
+      if (!found.length) { say("No particle system in that note."); return; }
+      save([...list, ...found]);
+      say(`Added ${found.map((p) => p.system).join(", ")}.`);
+    };
+    return h("div", { className: "cmpSection tiSegs" },
+      h("div", { className: "cmpHead", textContent: "Particles" }),
+      h("div", { className: "dim hint", textContent: "Particle systems of its own, started at a frame of its animation (its frames as it was made), on an attachment or bone of the class model." }),
+      ...rows,
+      h("div", { className: "row2 wpButtons" }, add),
+      note,
+      h("div", { className: "row2 wpButtons" }, fromNote));
   }
 
   /** Frames of the animation known for a taunt and class (once compiled), by key. */
