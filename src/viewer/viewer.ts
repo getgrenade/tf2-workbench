@@ -259,6 +259,30 @@ export class Viewer {
   /** The particle systems of what the characters play (a taunt's events, the Shred Alert's lightning), on lanes of their own (see setTauntParticles). */
   private readonly tauntParticles = new ConditionParticles();
   private readonly tauntTokens = new Map<Actor, number>();
+  /** The particles gibs carry (their trails of blood), on lanes of their own: enough for a few bursts' worth of pieces. */
+  private readonly gibParticles = new ConditionParticles(undefined, undefined, 24);
+  /** Each burst's gib particles: a stand-in for a character (lanes go to one) put in the scene, and where each one is now. */
+  private readonly gibEffects = new Map<object, { owner: Actor; effects: { system: string; follow: boolean; frame: () => THREE.Matrix4 | null }[]; alive: number }>();
+  private gibEffectsOf(key: object, effects: { system: string; follow: boolean; frame: () => THREE.Matrix4 | null }[]) {
+    // (the lanes want a character to put their group on: this one puts it in the scene, where the frames are)
+    const scene = this.scene;
+    const owner = { attachParticles(group: THREE.Group) { if (group.parent !== scene) scene.add(group); group.matrixAutoUpdate = false; group.matrix.identity(); group.matrixWorldNeedsUpdate = true; } } as unknown as Actor;
+    this.gibEffects.set(key, { owner, effects, alive: -1 });
+  }
+  /** The gib particles to where their gibs are; a gone gib's let go (its trail fades out). */
+  private stepGibEffects() {
+    for (const [key, g] of this.gibEffects) {
+      const live = g.effects.map((e, i) => ({ e, i })).filter(({ e }) => !!e.frame());
+      if (live.length !== g.alive) {
+        g.alive = live.length;
+        this.gibParticles.sync(g.owner, live.map(({ e, i }) => ({ system: e.system, id: `${e.system}:${i}`, key: "0", target: () => {
+          const start = e.follow ? null : e.frame();
+          return { actor: g.owner, cp: () => (start ?? e.frame() ?? new THREE.Matrix4()).clone(), boxes: () => [] };
+        } })));
+      }
+      if (!live.length) this.gibEffects.delete(key);
+    }
+  }
   /** Characters that are buildings: their particles are the building's (setBuildingFx), not those of player conditions. */
   private readonly buildingActors = new Set<Actor>();
   private readonly buildingTokens = new Map<Actor, number>();
@@ -306,11 +330,14 @@ export class Viewer {
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
+    this.onDamageDealt?.(victim,amount,left<=0);
     if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
     if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
     else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1,hit.velocity);
     return true;
   }
+  /** Damage done to a character (its amount; whether it killed him): the hit and kill sounds of whoever did it. */
+  onDamageDealt:(victim:Actor,amount:number,killed:boolean)=>void=()=>{};
   /** A character is hurt and lives (its pain). */
   onCharacterHurt:(actor:Actor,amount:number,hit:{group?:number;burn?:boolean})=>void=()=>{};
   /** Where a character's middle is (WorldSpaceCenter, Source space): what the game measures a hit's distance from. */
@@ -358,6 +385,7 @@ export class Viewer {
   private waterShots = 0;
   private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
     this.reactions.vision={...this.gibVision};
+    this.reactions.onGibEffects=(key,effects)=>this.gibEffectsOf(key,effects);
     this.reactions.dropsItem=(id)=>this.droppingItems.has(id);
     this.reactions.onPartyGib=(a,birthday)=>{
       void this.waterEffect(a,"bday_confetti",{height:32,seconds:5});
@@ -1035,6 +1063,8 @@ void main() {
       if (this.doorDecals.length) this.moveDoorDecals();
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
+      this.stepGibEffects();
+      this.gibParticles.step(dt, this.camera);
       this.waterParticles.step(dt, this.camera);
       if (!this.impactDebris.group.parent) this.scene.add(this.impactDebris.group);
       this.impactDebris.step(dt, this.camera);
@@ -1235,6 +1265,7 @@ void main() {
     for (const entry of this.unusualEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const lane of this.conditionParticles.all) effects.push(lane);
     for (const lane of this.tauntParticles.all) effects.push(lane);
+    for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
@@ -5545,6 +5576,7 @@ void main() {
     for (const entry of this.unusualEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const lane of this.conditionParticles.all) groups.push(lane.group);
     for (const lane of this.tauntParticles.all) groups.push(lane.group);
+    for (const lane of this.gibParticles.all) groups.push(lane.group);
     for (const entry of this.weaponEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) groups.push(effect.group);
     return groups;

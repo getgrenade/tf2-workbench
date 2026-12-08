@@ -135,3 +135,11 @@ export function overrideStepSound(base: string, set: number): string {
     default: return base;
   }
 }
+
+/** g_HitSounds and g_LastHitSounds (tf_hud_account.cpp), as tf_dingalingaling_effect / tf_dingalingaling_last_effect number them. */
+export const HIT_SOUND_NAMES = ["Default", "Electro", "Notes", "Percussion", "Retro", "Space", "Beepo", "Vortex", "Squasher"] as const;
+/** The sound script entry of a hit sound (or a kill sound, `kill`) by its number (the first one past the list). */
+export function hitSoundEntry(kill: boolean, effect: number): string {
+  const n = HIT_SOUND_NAMES[effect] ?? HIT_SOUND_NAMES[0];
+  return `Player.${kill ? "Kill" : "Hit"}Sound${n === "Default" ? "DefaultDing" : n}`;
+}
