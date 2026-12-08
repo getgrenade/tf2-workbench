@@ -37,6 +37,11 @@ export const overlayUniforms = {
   tScopeT: { value: null as THREE.Texture | null },
   uScopeAmount: { value: 0.1 },
   uScopeAspect: { value: 16 / 9 },
+  // its charge meter (CHudScopeCharge): on, its base texture (slid by the charge) and its second texture, and the slide
+  uMeterOn: { value: 0 },
+  tMeterBase: { value: null as THREE.Texture | null },
+  tMeterMask: { value: null as THREE.Texture | null },
+  uMeterOffset: { value: 0 },
 };
 
 /**
@@ -86,6 +91,22 @@ vec3 scopeColor(vec3 c, vec2 uv) {
   vec2 tc, flip;
   if (!scopeAt(uv, tc, flip)) return vec3(0.0);
   return c * pow(texture2D(tScopeT, tc).rgb, vec3(2.2));
+}
+uniform float uMeterOn;
+uniform sampler2D tMeterBase;
+uniform sampler2D tMeterMask;
+uniform float uMeterOffset;
+// The charge meter (HUD/sniperscope_numbers: UnlitTwoTexture, $additive): 64 by 128 at 64 right of and 64 above the middle, in the HUD's
+// 480-line units (hudlayout.res); its base texture's v is (v - 0.5) * 0.25 + 0.5 + the charge's slide (CProxySniperRifleCharge), times its
+// second texture, added to the picture as the HUD draws it (in gamma).
+vec3 meterColor(vec3 c, vec2 uv) {
+  if (uMeterOn < 0.5) return c;
+  vec2 p = (uv - 0.5) * vec2(uScopeAspect, 1.0) * 480.0;
+  vec2 st = vec2((p.x - 64.0) / 64.0, (64.0 - p.y) / 128.0);
+  if (st.x < 0.0 || st.x > 1.0 || st.y < 0.0 || st.y > 1.0) return c;
+  vec3 base = texture2D(tMeterBase, vec2(st.x, fract((st.y - 0.5) * 0.25 + 0.5 + uMeterOffset))).rgb;
+  vec3 add = base * texture2D(tMeterMask, st).rgb;
+  return pow(pow(max(c, 0.0), vec3(1.0 / 2.2)) + add, vec3(2.2));
 }
 vec3 overlayColor(vec3 c, vec2 uv) {
   if (uOvMode == 1) {
@@ -144,16 +165,23 @@ const scopeTextures = new Map<string, Promise<THREE.Texture | null>>();
  * The sniper rifle's scope in the present pass (null: none; `alt`: the Classic's): the picture bent by its quarters' normal map at the lens's
  * edge and darkened by their tint texture, black outside it, as CHudScope draws HUD/scope_sniper_* (Refract, $refractamount .1).
  */
-export function setScope(scope: { alt: boolean } | null, aspect: number) {
+export function setScope(scope: { alt: boolean; charge: number; jar: boolean } | null, aspect: number) {
   const u = overlayUniforms;
-  if (!scope) { u.uScopeOn.value = 0; return; }
-  const tex = (name: string) => {
-    let p = scopeTextures.get(name);
-    if (!p) { p = frames(name, 1).then((f) => { const t = f[0] ?? null; if (t) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }); scopeTextures.set(name, p); }
-    return p;
-  };
+  if (!scope) { u.uScopeOn.value = 0; u.uMeterOn.value = 0; return; }
+  // the meter: HUD/sniperscope_numbers (the Sydney Sleeper's _jar: its second texture HUD/sniperscope_numbers3), slid by (1 - charge) * 0.8 + 0.6
+  const meterWant = scope.jar ? "jar" : "std";
+  if (meterAsked !== meterWant) {
+    meterAsked = meterWant;
+    meterReady = false;
+    void Promise.all([tex("hud/sniperscope_numbers", true), tex(scope.jar ? "hud/sniperscope_numbers3" : "hud/sniperscope_numbers2")]).then(([b, m]) => {
+      if (meterAsked !== meterWant) return;
+      u.tMeterBase.value = b; u.tMeterMask.value = m; meterReady = !!b && !!m;
+    });
+  }
+  u.uMeterOn.value = meterReady ? 1 : 0;
+  u.uMeterOffset.value = (1 - Math.max(0, Math.min(1, scope.charge))) * 0.8 + 0.6;
   const alt = scope.alt ? "alt_" : "";
-  const want = `${alt}`;
+  const want = alt ? "alt" : "std";
   u.uScopeAspect.value = aspect;
   if (scopeWant !== want) {
     scopeWant = want;
@@ -170,6 +198,18 @@ export function setScope(scope: { alt: boolean } | null, aspect: number) {
 }
 let scopeWant = "";
 let scopeReady = false;
+let meterAsked = "";
+let meterReady = false;
+/** A HUD texture, once (clamped at its edges; `repeat`: repeating down, as the meter's sliding base). */
+function tex(name: string, repeat = false) {
+  const key = `${name}|${repeat}`;
+  let p = scopeTextures.get(key);
+  if (!p) {
+    p = frames(name, 1).then((f) => { const t = f[0] ?? null; if (t) { t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.needsUpdate = true; } return t; });
+    scopeTextures.set(key, p);
+  }
+  return p;
+}
 
 /** The overlay showing now, kept from frame to frame. */
 export class ScreenOverlay {

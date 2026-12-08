@@ -1000,6 +1000,7 @@ void main() {
   }
   c = overlayColor(c, vUv);
   c = scopeColor(c, vUv);
+  c = meterColor(c, vUv);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += lookDither(vUv);
