@@ -2,7 +2,8 @@
  * The sniper rifle's scope over the view while zoomed, as TF2's HUD draws it (tf_hud_scope.cpp):
  *
  * - CHudScope: the four quarters of the scope (HUD/scope_sniper_ul, _ur, _lr, _ll; the Classic's HUD/scope_sniper_alt_*), each a Refract
- *   material whose tint texture darkens the picture outside the lens, over a 4:3 square in the middle of the screen, and black beside it.
+ *   material whose tint texture (the upper left's for all four, mirrored) darkens the picture outside the lens, over a 4:3 square in the
+ *   middle of the screen, and black beside it.
  *   (The quarters' slight bending of the picture at the lens's edge is left out: the tint is multiplied over the view.)
  * - CHudScopeCharge: the charge meter (HUD/sniperscope_numbers, UnlitTwoTexture, additive), 64 by 128 at 64 right of and 64 above the
  *   middle (hudlayout.res, in the HUD's 480-high units), its base texture slid by the charge (CProxySniperRifleCharge: scaled to a quarter
@@ -89,20 +90,27 @@ export class SniperScope {
 
   private async drawLens(w: number, h: number, alt: boolean) {
     const token = ++this.token;
-    const names = ["ul", "ur", "lr", "ll"].map((q) => `hud/scope_sniper_${alt ? "alt_" : ""}${q}`);
-    const quarters = await Promise.all(names.map((n) => picture(n, true)));
+    // (the four quarters' materials all tint with the upper left's texture, HUD/scope_sniper_ul (the Classic's _alt_ul), turned over for
+    // the others by their $scaleamount: [-1 1] the upper right, [-1 -1] the lower right, [1 -1] the lower left)
+    const tint = await picture(`hud/scope_sniper_${alt ? "alt_" : ""}ul`, true);
     if (token !== this.token) return;
+    const flips: [number, number][] = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
     const ctx = this.lens.getContext("2d")!;
     // (CHudScope::Paint: a 4:3 square as tall as the screen in the middle, black either side of it)
     const wide = w > h ? (h * 4) / 3 : w, tall = w > h ? h : (w * 3) / 4;
     const xMid = w / 2, yMid = h / 2, xLeft = xMid - wide / 2, xRight = xMid + wide / 2, yTop = yMid - tall / 2, yBottom = yMid + tall / 2;
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, w, h);
-    const at: [number, number, number, number][] = [[xLeft, yTop, xMid, yMid], [xMid - 1, yTop, xRight, yMid + 1], [xMid, yMid, xRight, yBottom], [xLeft, yMid, xMid, yBottom]];
-    quarters.forEach((q, i) => {
-      const [x0, y0, x1, y1] = at[i];
-      if (q) ctx.drawImage(q, x0, y0, x1 - x0, y1 - y0);
-      else { ctx.fillStyle = "#000"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
+    // (the upper right a pixel wider and taller, as CHudScope::Paint draws it, except the Classic's)
+    const at: [number, number, number, number][] = [[xLeft, yTop, xMid, yMid], alt ? [xMid, yTop, xRight, yMid] : [xMid - 1, yTop, xRight, yMid + 1], [xMid, yMid, xRight, yBottom], [xLeft, yMid, xMid, yBottom]];
+    at.forEach(([x0, y0, x1, y1], i) => {
+      if (!tint) { ctx.fillStyle = "#000"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); return; }
+      const [fx, fy] = flips[i];
+      ctx.save();
+      ctx.translate(fx < 0 ? x1 : x0, fy < 0 ? y1 : y0);
+      ctx.scale(fx, fy);
+      ctx.drawImage(tint, 0, 0, x1 - x0, y1 - y0);
+      ctx.restore();
     });
     ctx.fillStyle = "#000";
     if (xLeft > 0) ctx.fillRect(0, 0, xLeft, h);
