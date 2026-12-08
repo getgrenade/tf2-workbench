@@ -182,7 +182,7 @@ export class MapParticles {
   get needsSceneDepth(): boolean { return this.running.some((r) => !r.sky && r.draws.some((d) => this.shown(d) && d.needsSceneDepth)); }
   get needsSceneColor(): boolean { return this.running.some((r) => !r.sky && r.draws.some((d) => this.shown(d) && d.needsSceneColor)); }
   setSceneDepth(texture: THREE.Texture | null, camera: THREE.Camera, width: number, height: number, color: THREE.Texture | null = null) {
-    for (const r of this.running) if (!r.sky) for (const d of r.draws) if ("setSceneDepth" in d) (d as ParticleDraw).setSceneDepth(texture, camera, width, height, color);
+    for (const r of this.running) if (!r.sky) for (const d of r.draws) d.setSceneDepth(texture, camera, width, height, color);
   }
 
   dispose() {
