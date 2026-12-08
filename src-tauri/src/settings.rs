@@ -34,6 +34,8 @@ pub struct Settings {
     /// Play mode draws an arrow on the floor in front of the player, which way he faces, from a still view (off by default).
     pub play_facing_arrow: bool,
     /// Play mode's hit and kill sounds (the game's tf_dingalingaling, tf_dingalingaling_lasthit), and which of the game's sounds each is.
+    /// Play mode's attacks hurt teammates too (the game's mp_friendlyfire).
+    pub play_friendly_fire: bool,
     pub play_hit_sounds: bool,
     pub play_hit_sound_effect: u32,
     pub play_kill_sounds: bool,
@@ -105,6 +107,7 @@ impl Default for Settings {
             play_weapon_reports: false,
             play_respawn_waves: true,
             play_facing_arrow: false,
+            play_friendly_fire: false,
             play_hit_sounds: true,
             play_hit_sound_effect: 0,
             play_kill_sounds: true,

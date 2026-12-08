@@ -304,11 +304,14 @@ export class HitReactions {
   }
   private readonly traceResult={distance:0,bone:-1,box:-1};
   /** The first character along a segment. */
-  trace(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,hull=0,skip?:(actor:Actor)=>boolean){
+  /** Whether an attack of one character goes through another (a teammate's, with friendly fire off: CTraceFilterIgnoreTeammates). */
+  passes:(owner:Actor,actor:Actor)=>boolean=()=>false;
+  /** `teammates`: a melee swing, which strikes teammates too (no damage: CTFGameRules::FPlayerCanTakeDamage). */
+  trace(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,hull=0,skip?:(actor:Actor)=>boolean,teammates=false){
     let nearest=start.distanceTo(end)+1e-6,found:Actor|null=null,foundBone=-1,foundBox=-1;
     const result=this.traceResult;
     for(const actor of this.actors()){
-      if(actor===owner || this.has(actor) || skip?.(actor))continue;
+      if(actor===owner || this.has(actor) || skip?.(actor) || (!teammates && this.passes(owner,actor)))continue;
       if(this.hitActor(actor,start,end,hull,nearest,result)){nearest=result.distance;found=actor;foundBone=result.bone;foundBox=result.box;traceBest.copy(traceHit);}
     }
     return found ? {point:traceBest.clone(),actor:found,bone:foundBone,box:foundBox} : null;
@@ -321,7 +324,7 @@ export class HitReactions {
     out.length=0;
     const length=start.distanceTo(end)+1e-6,result=this.traceResult,distances:number[]=[];
     for(const actor of this.actors()){
-      if(actor===owner || this.has(actor))continue;
+      if(actor===owner || this.has(actor) || this.passes(owner,actor))continue;
       if(this.hitActor(actor,start,end,hull,length,result)){
         let at=out.length;while(at>0 && distances[at-1]>result.distance)at--;
         out.splice(at,0,actor);distances.splice(at,0,result.distance);

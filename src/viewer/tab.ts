@@ -1266,8 +1266,51 @@ export function createViewTab(els: Els) {
     if (genteelRow) genteelRow.hidden = !smokes;
     if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
   }
+  /**
+   * The hat and taunt effects moved by hand (not the game's): forward, left and up from where the game puts them, in the character's
+   * axes, as the effect runs. Shown for an effect that is on.
+   */
+  const offsetRows = { hat: document.getElementById("unusualHatOffset"), taunt: document.getElementById("unusualTauntOffset") };
+  function syncOffsets() {
+    const e = selected;
+    for (const kind of ["hat", "taunt"] as const) {
+      const box = offsetRows[kind];
+      if (!box) continue;
+      const on = !!e && (kind === "hat" ? !!(e.unusuals.hatEffect || e.unusuals.silver) : !!(e.unusuals.tauntEffect || e.unusuals.arctic));
+      box.hidden = !on;
+      if (!on || !e) { box.replaceChildren(); continue; }
+      const key = kind === "hat" ? "hatOffset" : "tauntOffset";
+      const now = e.unusuals[key] ?? [0, 0, 0];
+      // (the boxes stay while one is typed in: only their values follow)
+      if (box.dataset.for === `${e.id}|${kind}` && box.querySelectorAll("input").length === 3) {
+        box.querySelectorAll("input").forEach((input, i) => { if (document.activeElement !== input) input.value = String(now[i]); });
+        (box.querySelector("button") as HTMLButtonElement).disabled = !e.unusuals[key];
+        continue;
+      }
+      box.dataset.for = `${e.id}|${kind}`;
+      const set = (next: [number, number, number]) => {
+        const { [key]: _, ...rest } = e.unusuals;
+        e.unusuals = next.some((n) => n !== 0) ? { ...rest, [key]: next } : rest;
+        void applyUnusuals(e);
+        (box.querySelector("button") as HTMLButtonElement).disabled = !e.unusuals[key];
+      };
+      const inputs = (["Forward", "Left", "Up"] as const).map((label, i) => {
+        const input = document.createElement("input");
+        input.type = "number"; input.step = "1"; input.className = "text"; input.value = String(now[i]); input.title = `${label} (units)`;
+        input.oninput = () => { const v = Number(input.value); if (!Number.isFinite(v)) return; const cur = [...(e.unusuals[key] ?? [0, 0, 0])] as [number, number, number]; cur[i] = v; set(cur); };
+        const l = document.createElement("label");
+        l.append(label, input);
+        return l;
+      });
+      const reset = document.createElement("button");
+      reset.textContent = "Reset"; reset.title = "Back to where the game puts it"; reset.disabled = !e.unusuals[key];
+      reset.onclick = () => { set([0, 0, 0]); box.querySelectorAll("input").forEach((input) => { input.value = "0"; }); };
+      box.replaceChildren(...inputs, reset);
+    }
+  }
   function syncPanePickers() {
     syncGenteel();
+    syncOffsets();
     const e = selected;
     for (const kind of ["hat", "taunt"] as const) {
       const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
@@ -4256,6 +4299,12 @@ export function createViewTab(els: Els) {
   function ensureViewer(): Viewer {
     if (!viewer) {
       viewer = new Viewer(els.wrap, () => [models, materials]);
+      // (only the other team is hurt, as mp_friendlyfire 0 has it; Play mode's Friendly fire setting lets teammates be hurt too)
+      viewer.canHurt = (attacker, victim) => {
+        if (settings().playFriendlyFire) return true;
+        const a = entities.find((x) => x.actor === attacker), b = entities.find((x) => x.actor === victim);
+        return !a || !b || a.team !== b.team;
+      };
       // (the hats and the like that fall off a player who dies)
       void loadItemDb().then((db) => { if (viewer) viewer.droppingItems = new Set(db.items.filter((i) => i.drops).map((i) => i.id)); }).catch(() => {});
       viewer.setSelectionOutline(document.getElementById("hudOutline")?.classList.contains("on") ?? true);

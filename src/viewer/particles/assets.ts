@@ -27,6 +27,12 @@ export interface UnusualSettings {
     file?: string;
     /** Emitted only while the character moves at this speed or more (units / s): a carried flag's papers (ManageTrailEffects). */
     moving?: number }[];
+  /**
+   * Where the hat effect and the taunt effect are moved from where the game puts them, in the character's axes (Source units: forward,
+   * left, up), set by hand in the Particles panel. Not the game's: none when unset.
+   */
+  hatOffset?: [number, number, number];
+  tauntOffset?: [number, number, number];
   /** The Genteel Smoke (`drg_pipe_smoke`, effect 28) of the pipes, cigars and cigarettes worn is put out. */
   noGenteel?: boolean;
 }
@@ -38,7 +44,14 @@ export function parseUnusualSettings(value: unknown): UnusualSettings {
   return { silver: v?.silver === true, arctic: v?.arctic === true, hatItem: Number.isInteger(v?.hatItem) ? v!.hatItem! : null,
     ...(Number.isInteger(v?.hatEffect) && v!.hatEffect! > 0 ? { hatEffect: v!.hatEffect } : {}),
     ...(Number.isInteger(v?.tauntEffect) && v!.tauntEffect! > 0 ? { tauntEffect: v!.tauntEffect } : {}),
-    ...(v?.noGenteel === true ? { noGenteel: true } : {}) };
+    ...(v?.noGenteel === true ? { noGenteel: true } : {}),
+    ...(offsetOf(v?.hatOffset) ? { hatOffset: offsetOf(v?.hatOffset)! } : {}),
+    ...(offsetOf(v?.tauntOffset) ? { tauntOffset: offsetOf(v?.tauntOffset)! } : {}) };
+}
+/** A kept offset ([forward, left, up]), or null when it is not one or moves nothing. */
+export function offsetOf(v: unknown): [number, number, number] | null {
+  if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+  return v.some((n) => n !== 0) ? [v[0], v[1], v[2]] : null;
 }
 let catalog: Promise<UnusualEffectInfo[]> | null = null;
 let customZips: CustomEffectInfo[] = [];

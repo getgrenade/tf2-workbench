@@ -119,6 +119,9 @@ export class ActorEffects {
               else if (own) ownControlPoint(actor, lane.item, hat, hatModel, ownAttachment, rootBoneFallback, cp);
               else hatControlPoint(actor, lane.item, hat, hatModel, attachmentName, rootBoneFallback, cp);
             }
+            // (moved by hand, in the character's axes: the chosen hat effect and the taunt effect, read live as they are set)
+            const offset = lane.chosen ? (kind === "hat" ? settings.hatOffset : settings.tauntOffset) : undefined;
+            if (offset) { cp.elements[12] += offset[0]; cp.elements[13] += offset[1]; cp.elements[14] += offset[2]; }
             return effect.world ? effect.inWorld(cp) : cp;
           },
           bone: (index) => actor.particleBoneFrame(index),

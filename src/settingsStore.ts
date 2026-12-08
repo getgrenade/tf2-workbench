@@ -14,6 +14,7 @@ export const DEFAULTS: Settings = {
   playWeaponReports:false,
   playRespawnWaves:true,
   playFacingArrow:false,
+  playFriendlyFire:false,
   playHitSounds:true,
   playHitSoundEffect:0,
   playKillSounds:true,
