@@ -2179,3 +2179,21 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .cameraTransforms legend .scaleLink { margin-left: auto; padding: 0 4px; height: 16px; min-height: 0; line-height: 14px; font-size: 10px; opacity: .55; }
 .cameraTransforms legend .scaleLink.on { opacity: 1; border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
 .cameraTransforms fieldset { display: flex; flex-direction: column; gap: 2px; }
+
+/* the War Paint and Taunt importers: room between the parts of a section, and a line above each part after the first */
+.cmpWarPaint { gap: 10px; }
+.cmpWarPaint .cmpSection { gap: 8px; }
+.cmpWarPaint > .cmpSection { padding: 8px 10px 10px; }
+.cmpWarPaint .cmpSection > .cmpHead:not(:first-child),
+.cmpWarPaint .cmpSection .cmpSection,
+.cmpWarPaint > .cmpSection > :not(.wpButtons) + .row2.wpButtons,
+.cmpTaunt .tiDetail > .tiFacts,
+.cmpWarPaint > .cmpSection > .wpPreviewRow,
+.cmpTaunt .tiDetail > .tiPlayRow { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--ui-line); }
+.cmpWarPaint .cmpSection .cmpSection > .cmpHead { margin-top: 0; }
+.cmpTaunt .tiDetail > .tiFold { margin: 2px 0; }
+.cmpTaunt .tiDetail > .tiHeader { padding-bottom: 2px; }
+.cmpWarPaint .wpBoxBody { gap: 8px; }
+.cmpWarPaint .wpList { gap: 6px; }
+.cmpTaunt .tiDetail > .tiPlayRow + .row2.wpButtons { margin-top: 0; padding-top: 0; border-top: 0; }
+.cmpTaunt .tiSegs .cmpRow { grid-template-columns: 72px minmax(0, 1fr) auto; }
