@@ -33,6 +33,9 @@ export interface UnusualSettings {
    */
   hatOffset?: [number, number, number];
   tauntOffset?: [number, number, number];
+  /** ... and turned about where they are (degrees about the character's X, Y and Z). */
+  hatRotation?: [number, number, number];
+  tauntRotation?: [number, number, number];
   /** The Genteel Smoke (`drg_pipe_smoke`, effect 28) of the pipes, cigars and cigarettes worn is put out. */
   noGenteel?: boolean;
 }
@@ -46,7 +49,9 @@ export function parseUnusualSettings(value: unknown): UnusualSettings {
     ...(Number.isInteger(v?.tauntEffect) && v!.tauntEffect! > 0 ? { tauntEffect: v!.tauntEffect } : {}),
     ...(v?.noGenteel === true ? { noGenteel: true } : {}),
     ...(offsetOf(v?.hatOffset) ? { hatOffset: offsetOf(v?.hatOffset)! } : {}),
-    ...(offsetOf(v?.tauntOffset) ? { tauntOffset: offsetOf(v?.tauntOffset)! } : {}) };
+    ...(offsetOf(v?.tauntOffset) ? { tauntOffset: offsetOf(v?.tauntOffset)! } : {}),
+    ...(offsetOf(v?.hatRotation) ? { hatRotation: offsetOf(v?.hatRotation)! } : {}),
+    ...(offsetOf(v?.tauntRotation) ? { tauntRotation: offsetOf(v?.tauntRotation)! } : {}) };
 }
 /** A kept offset ([forward, left, up]), or null when it is not one or moves nothing. */
 export function offsetOf(v: unknown): [number, number, number] | null {

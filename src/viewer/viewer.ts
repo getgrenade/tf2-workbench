@@ -18,6 +18,7 @@ const VIEWER_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import * as THREE from "three";
 import { rectsOverlap, type BoxHits, type BoxRect } from "./boxSelect";
 import { keyboardScaleFactor } from "./scaleGizmo";
+import { scaleLinked } from "./scaleLink";
 import { PlacementHistory, type PlacementSnapshot } from "./placementHistory";
 import { editHistory } from "./editHistory";
 import { CameraRig } from "./cameraRig";
@@ -121,7 +122,7 @@ import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, grainSeed,
 import { DofPass, MotionAccumulator, subframeOffsets } from "./lookPasses";
 import { FloorReflection } from "./floorReflection";
 import { DEFAULT_RIM_LIGHT, MAX_RIM_LIGHTS, parseRimLight, type RimLightState } from "./rimLight";
-import { ActorEffects, cosmeticHitboxes, nativeHitboxes } from "./particles/effects";
+import { ActorEffects, cosmeticHitboxes, nativeHitboxes, placeByHand } from "./particles/effects";
 import { ConditionParticles, type LaneWant } from "./particles/conditionLanes";
 import { loadParticleModel } from "./particles/assets";
 import { CONDITION_SECONDS, conditionParticles, type ConditionKey, type Conditions } from "./conditions";
@@ -1063,6 +1064,7 @@ void main() {
       }
       if (!moved && this.reactions?.animating) moved = true;
       for (const entry of this.unusualEffects.values()) entry.effect?.step(dt, this.camera);
+      this.placeEffectGizmo();
       if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
       if (this.doorDecals.length) this.moveDoorDecals();
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
@@ -1846,10 +1848,10 @@ void main() {
     if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { this.clearUnusuals(actor); return; }
     // (the model each item with an effect of its own wears too: a style is another model, and its effect is made again on it)
     // (the offsets set by hand move the running effects: they are read live, not made again)
-    const { hatOffset, tauntOffset, ...made } = settings;
+    const { hatOffset, tauntOffset, hatRotation, tauntRotation, ...made } = settings;
     const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), made]);
     const previous = this.unusualEffects.get(actor);
-    if (previous?.key === key && !restart) { previous.settings.hatOffset = hatOffset; previous.settings.tauntOffset = tauntOffset; return previous.pending; }
+    if (previous?.key === key && !restart) { Object.assign(previous.settings, { hatOffset, tauntOffset, hatRotation, tauntRotation }); return previous.pending; }
     this.clearUnusuals(actor);
     const entry = { key, settings: { ...settings }, effect: null as ActorEffects | null, pending: Promise.resolve() };
     this.unusualEffects.set(actor, entry);
@@ -1888,6 +1890,74 @@ void main() {
   private floorLevel(): number {
     const floor = this.actorList.reduce((y, a) => Math.min(y, a.floorY), Infinity);
     return Number.isFinite(floor) ? floor : 0;
+  }
+
+  /** The hat or taunt effect of a character being placed by hand with a gizmo (move and turn), and the gizmo's pivot. */
+  private effectEdit: { actor: Actor; kind: "hat" | "taunt" } | null = null;
+  private readonly effectPivot = new THREE.Object3D();
+  private effectGizmos: GizmoSet | null = null;
+  /** The effect was moved or turned with its gizmo: its offset and turn as they now are (for the panel and the scene to keep). */
+  onEffectPlaced: (actor: Actor, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number]) => void = () => {};
+  /** Puts the move and rotate gizmo on a character's hat or taunt effect (null: takes it away). */
+  editEffectPlacement(actor: Actor | null, kind: "hat" | "taunt" = "hat") {
+    this.effectEdit = actor ? { actor, kind } : null;
+    if (actor && !this.effectGizmos) {
+      if (!this.effectPivot.parent) this.scene.add(this.effectPivot);
+      const set = this.effectGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.effectPivot, space: { move: "world", rotate: "local" } });
+      set.on("dragging-changed", (_role, _control, e) => { this.controls.enabled = !e.value; });
+      set.on("objectChange", (role) => this.effectGizmoMoved(role));
+      set.exclusiveDrag(() => this.showEffectGizmo());
+    }
+    this.showEffectGizmo();
+  }
+  private showEffectGizmo() {
+    const on = !!this.effectEdit && !!this.effectBase();
+    this.effectGizmos?.show("move", on, this.effectPivot);
+    this.effectGizmos?.show("rotate", on, this.effectPivot);
+  }
+  /** Where the game puts the effect being placed, in the view (its control point before it is moved by hand), and its entry. */
+  private effectBase() {
+    const edit = this.effectEdit;
+    const entry = edit ? this.unusualEffects.get(edit.actor) : undefined;
+    const base = entry?.effect?.baseFrame(edit!.kind);
+    return edit && entry && base ? { edit, entry, base, root: edit.actor.particleRootFrame() } : null;
+  }
+  private placeEffectGizmo() {
+    if (!this.effectEdit) return;
+    const b = this.effectBase();
+    const shown = !!this.effectGizmos?.controls.move?.enabled;
+    if (!!b !== shown) this.showEffectGizmo();
+    if (!b || this.effectGizmos?.dragging) return;
+    const s = b.entry.settings, hat = b.edit.kind === "hat";
+    const cp = b.base.clone();
+    placeByHand(cp, hat ? s.hatOffset : s.tauntOffset, hat ? s.hatRotation : s.tauntRotation);
+    const world = b.root.clone().multiply(cp);
+    const scale = new THREE.Vector3();
+    world.decompose(this.effectPivot.position, this.effectPivot.quaternion, scale);
+    this.effectPivot.scale.set(1, 1, 1);
+    this.effectPivot.updateMatrixWorld(true);
+  }
+  private effectGizmoMoved(role: string) {
+    const b = this.effectBase();
+    if (!b) return;
+    const s = b.entry.settings, hat = b.edit.kind === "hat";
+    const offset = [...((hat ? s.hatOffset : s.tauntOffset) ?? [0, 0, 0])] as [number, number, number];
+    let rotation = [...((hat ? s.hatRotation : s.tauntRotation) ?? [0, 0, 0])] as [number, number, number];
+    const toCharacter = b.root.clone().invert();
+    if (role === "move") {
+      // (where the pivot is, in the character's space, less where the game puts it)
+      const at = this.effectPivot.position.clone().applyMatrix4(toCharacter), from = new THREE.Vector3().setFromMatrixPosition(b.base);
+      offset[0] = +(at.x - from.x).toFixed(2); offset[1] = +(at.y - from.y).toFixed(2); offset[2] = +(at.z - from.z).toFixed(2);
+    } else {
+      // (the turn in the character's axes that takes the game's orientation to the pivot's: R = root⁻¹ · pivot · base⁻¹)
+      const rootQ = new THREE.Quaternion(), baseQ = new THREE.Quaternion(), v = new THREE.Vector3();
+      b.root.decompose(v, rootQ, new THREE.Vector3()); b.base.decompose(v, baseQ, new THREE.Vector3());
+      const turn = rootQ.invert().multiply(this.effectPivot.quaternion).multiply(baseQ.invert());
+      const e = new THREE.Euler().setFromQuaternion(turn, "XYZ");
+      rotation = [e.x, e.y, e.z].map((r) => +THREE.MathUtils.radToDeg(r).toFixed(2)) as [number, number, number];
+    }
+    if (hat) { s.hatOffset = offset; s.hatRotation = rotation; } else { s.tauntOffset = offset; s.tauntRotation = rotation; }
+    this.onEffectPlaced(b.edit.actor, b.edit.kind, offset, rotation);
   }
 
   unusualUsesNativeSilver(actor: Actor) { return this.unusualEffects.get(actor)?.effect?.nativeSilver ?? false; }
@@ -2462,7 +2532,7 @@ void main() {
   /** The other selected characters, lights and cameras that the gizmo moves, turns and scales with the character it is on; the gizmo sits at their average. */
   /** True while the pointer is over a gizmo handle (of a character, a light, a camera or the pose rig): a press there belongs to the gizmo. */
   get gizmoHot(): boolean {
-    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
+    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || !!this.effectGizmos?.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
   }
 
   /** True while a mouse transform (Shift + W / E / R) of a character, a light or a camera is in progress: the next click confirms it. */
@@ -2901,7 +2971,7 @@ void main() {
         this.entityPivot.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),angle).multiply(g.q0);
       } else {
         const factor=keyboardScaleFactor(this.entityPointer.x-m.pointer.x,this.entityPointer.y-m.pointer.y);
-        const scale=g.s0.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key) scale[key]*=factor;
+        const scale=g.s0.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key||scaleLinked()) scale[key]*=factor;
         this.entityPivot.scale.copy(scale);
       }
       this.entityPivot.updateMatrixWorld(true);
@@ -2921,7 +2991,7 @@ void main() {
       a.setPlacement(m.position.x,m.position.y,m.position.z,m.yaw+angle);
     } else {
       const factor=keyboardScaleFactor(this.entityPointer.x-m.pointer.x,this.entityPointer.y-m.pointer.y);
-      const scale=m.scale.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key) scale[key]*=factor;
+      const scale=m.scale.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key||scaleLinked()) scale[key]*=factor;
       a.setScale(scale);
     }
     this.placed.add(a);this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);this.frame(false);
@@ -3088,7 +3158,7 @@ void main() {
 
   /** Everything drawn over the scene that is not part of it (gizmos, markers, camera and light symbols): left out of captures and of the shadow and lighting passes. */
   private get editorObjects(): THREE.Object3D[] {
-    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
+    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...(this.effectGizmos?.objects ?? []), ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
   }
 
   private buildGizmo() {

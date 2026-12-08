@@ -27,6 +27,21 @@ export async function buildDraws(sim: ParticleSimulation | NativeSimulation): Pr
   return draws;
 }
 
+const handTurn = new THREE.Matrix4(), handEuler = new THREE.Euler(), handAt = new THREE.Vector3();
+/**
+ * A control point moved by hand: turned about itself by `rotation` (degrees about the character's X, Y and Z), then moved by `offset`
+ * (Source units along them).
+ */
+export function placeByHand(cp: THREE.Matrix4, offset?: [number, number, number], rotation?: [number, number, number]) {
+  if (rotation) {
+    handAt.setFromMatrixPosition(cp);
+    cp.setPosition(0, 0, 0);
+    cp.premultiply(handTurn.makeRotationFromEuler(handEuler.set(...(rotation.map(THREE.MathUtils.degToRad) as [number, number, number]))));
+    cp.setPosition(handAt);
+  }
+  if (offset) { cp.elements[12] += offset[0]; cp.elements[13] += offset[1]; cp.elements[14] += offset[2]; }
+}
+
 /** Effects stay per actor; changing selection never transfers particles to another merc. */
 export class ActorEffects {
   readonly group = new THREE.Group();
@@ -49,6 +64,10 @@ export class ActorEffects {
 
   /** Held: the effect does not run with the clock (a picture is being taken of it as it is), though it is still drawn. */
   hold = false;
+  /** Where the game puts the hat effect and the taunt effect (the character's space, before they are moved by hand): what their gizmo moves from. */
+  private readonly bases = { hat: new THREE.Matrix4(), taunt: new THREE.Matrix4() };
+  private readonly hasBase = { hat: false, taunt: false };
+  baseFrame(kind: "hat" | "taunt"): THREE.Matrix4 | null { return this.hasBase[kind] ? this.bases[kind] : null; }
 
   /** The systems emitted only while the character moves fast enough (CCaptureFlag::ManageTrailEffects: 20% of the carrier's top speed). */
   private readonly moving: { sim: NativeSimulation; speed: number; on: boolean }[] = [];
@@ -119,9 +138,11 @@ export class ActorEffects {
               else if (own) ownControlPoint(actor, lane.item, hat, hatModel, ownAttachment, rootBoneFallback, cp);
               else hatControlPoint(actor, lane.item, hat, hatModel, attachmentName, rootBoneFallback, cp);
             }
-            // (moved by hand, in the character's axes: the chosen hat effect and the taunt effect, read live as they are set)
-            const offset = lane.chosen ? (kind === "hat" ? settings.hatOffset : settings.tauntOffset) : undefined;
-            if (offset) { cp.elements[12] += offset[0]; cp.elements[13] += offset[1]; cp.elements[14] += offset[2]; }
+            // (moved and turned by hand, in the character's axes: the chosen hat effect and the taunt effect, read live as they are set)
+            if (lane.chosen) {
+              effect.bases[kind].copy(cp); effect.hasBase[kind] = true;
+              placeByHand(cp, kind === "hat" ? settings.hatOffset : settings.tauntOffset, kind === "hat" ? settings.hatRotation : settings.tauntRotation);
+            }
             return effect.world ? effect.inWorld(cp) : cp;
           },
           bone: (index) => actor.particleBoneFrame(index),

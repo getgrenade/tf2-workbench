@@ -2164,7 +2164,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .tiBrowseItem:hover { background: var(--ui-accent-soft); }
 .tiBrowseItem > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tiBrowseItem .dim { flex: none; font-size: var(--ui-fs-small); }
-/* the hat and taunt effects moved by hand: forward, left, up and a reset under each picker */
-.particleOffset { display: flex; align-items: center; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
-.particleOffset label { display: flex; align-items: center; gap: 3px; font-size: var(--ui-fs-small); color: var(--dim); }
-.particleOffset input { width: 54px; }
+/* the hat and taunt effects moved by hand: Location and Rotation fields (as a selection's), and the gizmo's switch */
+.particleOffset { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.particleOffset[hidden] { display: none; }
+/* a Scale block's link: its three axes keep their proportions */
+.cameraTransforms legend .scaleLink { margin-left: 6px; padding: 0 4px; min-height: 0; line-height: 1.2; font-size: 11px; opacity: .55; }
+.cameraTransforms legend .scaleLink.on { opacity: 1; border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
