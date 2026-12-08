@@ -174,3 +174,23 @@ fn the_custom_folder_overrides_the_games_files_only_when_asked() {
     assert_eq!(set.read("models/player/scout.mdl").unwrap(), b"game-model");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn of_two_addons_overriding_one_file_the_first_by_name_wins() {
+    let dir = temp("override-order");
+    let game = dir.join("tf2_misc_dir.vpk");
+    fs::write(&game, vpk_of(&[("mdl", "models/weapons/c_models", "c_sniper_animations", b"game")])).unwrap();
+    let custom = dir.join("custom");
+    fs::create_dir_all(custom.join("aaa_folder/models/weapons/c_models")).unwrap();
+    fs::write(custom.join("aaa_folder/models/weapons/c_models/c_sniper_animations.mdl"), b"folder").unwrap();
+    fs::write(custom.join("!!first.vpk"), vpk_of(&[("mdl", "models/weapons/c_models", "c_sniper_animations", b"first")])).unwrap();
+    fs::write(custom.join("zz_last.vpk"), vpk_of(&[("mdl", "models/weapons/c_models", "c_sniper_animations", b"last")])).unwrap();
+    let set = VpkSet::open_dirs(&[game]).unwrap();
+    set.mount_custom(&custom, true).unwrap();
+    set.mount_custom_vpks(&custom);
+    set.set_custom_overrides(Some(&custom));
+    assert!(set.custom_overrides_on());
+    // (as the game's custom/* takes them: by name, folders and archives together)
+    assert_eq!(set.read("models/weapons/c_models/c_sniper_animations.mdl").unwrap(), b"first");
+    let _ = fs::remove_dir_all(&dir);
+}

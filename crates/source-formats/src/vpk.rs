@@ -865,12 +865,19 @@ impl VpkSet {
         self.custom.read().unwrap().iter().find_map(|m| m.get(key))
     }
 
-    /// What `tf/custom` puts in place of a file (its folders and `.vpk`s in the order mounted), when it is to override the game's.
+    /// What `tf/custom` puts in place of a file, when it is to override the game's: its folders and `.vpk`s in the order the game's
+    /// `custom/*` search path takes them, by name (the first has it: why an addon named `!!...` wins and one named `zz...` loses).
     fn override_path(&self, key: &str) -> Option<CustomFile> {
         let over = self.overrides.read().unwrap();
         let dir = over.as_ref()?;
-        self.custom.read().unwrap().iter().filter(|m| !m.game && m.root.starts_with(dir)).find_map(|m| m.get(key))
+        let mounts = self.custom.read().unwrap();
+        let mut ours: Vec<&CustomMount> = mounts.iter().filter(|m| !m.game && m.root.starts_with(dir)).collect();
+        ours.sort_by_key(|m| m.root.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default());
+        ours.into_iter().find_map(|m| m.get(key))
     }
+
+    /// Whether tf/custom is over the game's files (see [`Self::set_custom_overrides`]).
+    pub fn custom_overrides_on(&self) -> bool { self.overrides.read().unwrap().is_some() }
 
     /// Lets the addons of the game's custom folder (`dir`: `tf/custom`, its folders and `.vpk`s) replace the game's own files, as in the
     /// game (None: the game's files win, and the addons only add what the game lacks).
