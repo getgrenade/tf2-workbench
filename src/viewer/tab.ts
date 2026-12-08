@@ -7935,7 +7935,7 @@ export function createViewTab(els: Els) {
       const own = await sequenceEvents(e.anim.modelPath, seq.index).catch(() => null);
       const moveEvents = (own?.events ?? []).filter((x) => x.name === "AE_TAUNT_ENABLE_MOVE" || x.name === "AE_TAUNT_DISABLE_MOVE").map((x) => ({ time: x.time, enable: x.name === "AE_TAUNT_ENABLE_MOVE" }));
       const part: TauntPart = { clip, sequence: seq.name, loop: sceneLoop(scene), scene: scene ? scenePath : undefined, duration, moveEvents };
-      if (taunt?.tauntMove && scenePath) void bakeTauntBlend(part, seq.index);
+      if ((taunt?.tauntMove || (taunt && loadBehavior(taunt.name)?.move)) && scenePath) void bakeTauntBlend(part, seq.index);
       return part;
     };
     /**
