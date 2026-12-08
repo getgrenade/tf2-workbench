@@ -1,4 +1,5 @@
 import { attachNumberDrag } from "./numberDrag";
+import { onScaleLinked, proportional, scaleLinked, setScaleLinked } from "./scaleLink";
 
 type Vec3 = [number, number, number];
 
@@ -46,6 +47,17 @@ export function createTransformFields(hooks: TransformHooks, options: TransformO
   const column = (kind: Kind, label: string, title: string) =>
     `<fieldset><legend>${label}</legend>${AXES.map((axis) => `<label><span>${axis}</span><input data-field="${kind}-${axis}" type="number" step="${STEP[kind]}" aria-label="${label} ${axis}" title="${title}" /></label>`).join("")}</fieldset>`;
   el.innerHTML = `<div class="cameraTransformColumns">${column("position", options.positionLabel ?? "Location", options.positionTitle ?? "World position (Source units)")}${column("rotation", "Rotation (°)", "Degrees")}${column("scale", "Scale", "Size, 1 is the normal size")}</div>`;
+  // the Scale block's link: its axes keep their proportions (here, and on the scale gizmo)
+  const link = document.createElement("button");
+  link.type = "button";
+  link.className = "scaleLink";
+  link.textContent = "🔗";
+  link.title = "Keep proportions (scale all three axes together; Shift does it for one drag of the gizmo)";
+  const showLink = () => { link.classList.toggle("on", scaleLinked()); link.setAttribute("aria-pressed", String(scaleLinked())); link.disabled = !hooks.scale; };
+  link.onclick = () => setScaleLinked(!scaleLinked());
+  onScaleLinked(showLink);
+  showLink();
+  el.querySelectorAll("legend")[2]?.append(link);
   const inputs = Object.fromEntries(KINDS.map((k) => [k, AXES.map((a) => el.querySelector<HTMLInputElement>(`[data-field="${k}-${a}"]`)!)])) as Record<Kind, HTMLInputElement[]>;
   const scrubbing = new Set<HTMLInputElement>();
   let last: TransformState = { position: null, rotation: null };
@@ -64,7 +76,11 @@ export function createTransformFields(hooks: TransformHooks, options: TransformO
 
   for (const kind of KINDS) {
     const list = inputs[kind];
-    const send = (value: Vec3) => (kind === "position" ? hooks.position(value) : kind === "rotation" ? hooks.rotation(value) : hooks.scale?.(value));
+    const send = (value: Vec3, from?: Vec3) => {
+      // (linked: the axis changed takes the others with it, in proportion)
+      if (kind === "scale" && scaleLinked()) { const was = from ?? last.scale; if (was) value = proportional(was, value); }
+      return kind === "position" ? hooks.position(value) : kind === "rotation" ? hooks.rotation(value) : hooks.scale?.(value);
+    };
     list.forEach((input, axis) => {
       input.onchange = () => {
         if (list.some((field) => !field.value.trim() || !Number.isFinite(field.valueAsNumber))) { show(); return; }
@@ -81,7 +97,7 @@ export function createTransformFields(hooks: TransformHooks, options: TransformO
         change(value) {
           const next: Vec3 = [...baseline];
           next[axis] = value;
-          send(next);
+          send(next, baseline);
         },
         end() {
           list.forEach((field) => scrubbing.delete(field));

@@ -1267,45 +1267,63 @@ export function createViewTab(els: Els) {
     if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
   }
   /**
-   * The hat and taunt effects moved by hand (not the game's): forward, left and up from where the game puts them, in the character's
-   * axes, as the effect runs. Shown for an effect that is on.
+   * The hat and taunt effects moved and turned by hand (not the game's): Location (forward, left, up from where the game puts it, in the
+   * character's axes) and Rotation (degrees about them), as the effect runs; "Move in view" puts a gizmo on it to drag. Shown for an effect that is on.
    */
   const offsetRows = { hat: document.getElementById("unusualHatOffset"), taunt: document.getElementById("unusualTauntOffset") };
+  /** The effect whose gizmo is in the view (its character's id and which), or null. */
+  let effectGizmoOn: { id: number; kind: "hat" | "taunt" } | null = null;
+  const offsetFields = new Map<"hat" | "taunt", { fields: ReturnType<typeof createTransformFields>; move: HTMLButtonElement; reset: HTMLButtonElement }>();
+  const placeKeys = (kind: "hat" | "taunt") => (kind === "hat" ? ["hatOffset", "hatRotation"] as const : ["tauntOffset", "tauntRotation"] as const);
+  function setEffectPlace(e: Entity, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number], apply = true) {
+    const [ko, kr] = placeKeys(kind);
+    const { [ko]: _o, [kr]: _r, ...rest } = e.unusuals;
+    e.unusuals = { ...rest, ...(offset.some((n) => n !== 0) ? { [ko]: offset } : {}), ...(rotation.some((n) => n !== 0) ? { [kr]: rotation } : {}) };
+    if (apply) void applyUnusuals(e);
+    syncOffsets();
+  }
   function syncOffsets() {
     const e = selected;
+    if (effectGizmoOn && (!e || e.id !== effectGizmoOn.id)) { effectGizmoOn = null; viewer?.editEffectPlacement(null); }
     for (const kind of ["hat", "taunt"] as const) {
       const box = offsetRows[kind];
       if (!box) continue;
       const on = !!e && (kind === "hat" ? !!(e.unusuals.hatEffect || e.unusuals.silver) : !!(e.unusuals.tauntEffect || e.unusuals.arctic));
       box.hidden = !on;
-      if (!on || !e) { box.replaceChildren(); continue; }
-      const key = kind === "hat" ? "hatOffset" : "tauntOffset";
-      const now = e.unusuals[key] ?? [0, 0, 0];
-      // (the boxes stay while one is typed in: only their values follow)
-      if (box.dataset.for === `${e.id}|${kind}` && box.querySelectorAll("input").length === 3) {
-        box.querySelectorAll("input").forEach((input, i) => { if (document.activeElement !== input) input.value = String(now[i]); });
-        (box.querySelector("button") as HTMLButtonElement).disabled = !e.unusuals[key];
-        continue;
+      if (!on && effectGizmoOn?.kind === kind) { effectGizmoOn = null; viewer?.editEffectPlacement(null); }
+      if (!on || !e) continue;
+      let ui = offsetFields.get(kind);
+      if (!ui) {
+        const fields = createTransformFields({
+          position: (v) => { const t = selected; if (t) setEffectPlace(t, kind, v, t.unusuals[placeKeys(kind)[1]] ?? [0, 0, 0]); },
+          rotation: (v) => { const t = selected; if (t) setEffectPlace(t, kind, t.unusuals[placeKeys(kind)[0]] ?? [0, 0, 0], v); },
+        }, { positionLabel: "Location", positionTitle: "From where the game puts it (units, the character's axes: X forward, Y left, Z up)", speed: { position: 0.25 } });
+        const move = document.createElement("button");
+        move.textContent = "Move in view";
+        move.title = "Drag it with a gizmo in the view";
+        move.onclick = () => {
+          const t = selected;
+          if (!t || !viewer) return;
+          effectGizmoOn = effectGizmoOn?.kind === kind ? null : { id: t.id, kind };
+          viewer.editEffectPlacement(effectGizmoOn ? t.actor : null, kind);
+          syncOffsets();
+        };
+        const reset = document.createElement("button");
+        reset.textContent = "Reset";
+        reset.title = "Back to where the game puts it";
+        reset.onclick = () => { const t = selected; if (t) setEffectPlace(t, kind, [0, 0, 0], [0, 0, 0]); };
+        const buttons = document.createElement("div");
+        buttons.className = "row2";
+        buttons.append(move, reset);
+        box.replaceChildren(fields.el, buttons);
+        offsetFields.set(kind, (ui = { fields, move, reset }));
       }
-      box.dataset.for = `${e.id}|${kind}`;
-      const set = (next: [number, number, number]) => {
-        const { [key]: _, ...rest } = e.unusuals;
-        e.unusuals = next.some((n) => n !== 0) ? { ...rest, [key]: next } : rest;
-        void applyUnusuals(e);
-        (box.querySelector("button") as HTMLButtonElement).disabled = !e.unusuals[key];
-      };
-      const inputs = (["Forward", "Left", "Up"] as const).map((label, i) => {
-        const input = document.createElement("input");
-        input.type = "number"; input.step = "1"; input.className = "text"; input.value = String(now[i]); input.title = `${label} (units)`;
-        input.oninput = () => { const v = Number(input.value); if (!Number.isFinite(v)) return; const cur = [...(e.unusuals[key] ?? [0, 0, 0])] as [number, number, number]; cur[i] = v; set(cur); };
-        const l = document.createElement("label");
-        l.append(label, input);
-        return l;
-      });
-      const reset = document.createElement("button");
-      reset.textContent = "Reset"; reset.title = "Back to where the game puts it"; reset.disabled = !e.unusuals[key];
-      reset.onclick = () => { set([0, 0, 0]); box.querySelectorAll("input").forEach((input) => { input.value = "0"; }); };
-      box.replaceChildren(...inputs, reset);
+      const [ko, kr] = placeKeys(kind);
+      ui.fields.set({ position: e.unusuals[ko] ?? [0, 0, 0], rotation: e.unusuals[kr] ?? [0, 0, 0], scale: null });
+      ui.reset.disabled = !e.unusuals[ko] && !e.unusuals[kr];
+      const active = effectGizmoOn?.kind === kind;
+      ui.move.classList.toggle("on", active);
+      ui.move.textContent = active ? "Done" : "Move in view";
     }
   }
   function syncPanePickers() {
@@ -4299,6 +4317,8 @@ export function createViewTab(els: Els) {
   function ensureViewer(): Viewer {
     if (!viewer) {
       viewer = new Viewer(els.wrap, () => [models, materials]);
+      // (the hat or taunt effect dragged with its gizmo: its place kept, the panel's fields following)
+      viewer.onEffectPlaced = (actor, kind, offset, rotation) => { const t = entities.find((x) => x.actor === actor); if (t) setEffectPlace(t, kind, offset, rotation, false); };
       // (only the other team is hurt, as mp_friendlyfire 0 has it; Play mode's Friendly fire setting lets teammates be hurt too)
       viewer.canHurt = (attacker, victim) => {
         if (settings().playFriendlyFire) return true;
