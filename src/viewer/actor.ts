@@ -1122,7 +1122,7 @@ export class Actor {
       const spec = slot ? this.cosmeticList[slot - 1] : undefined;
       const group = child.userData.heldGroup as { part: string; model: number } | undefined;
       if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden && (!group || (this.heldBodygroups[group.part] ?? 0) === group.model);
-      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden;
+      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden && !this.tauntPropsGone;
     }
   }
 
@@ -2064,6 +2064,17 @@ export class Actor {
   private propTime: number | null = null;
   /** The character made invisible by its taunt (see setTauntHidden). */
   private tauntBodyHidden = false;
+  /**
+   * He is dead (a ragdoll, or burst): his taunt props are gone, the one he held in his weapon's place and the separate one (tf_taunt_prop):
+   * C_TFRagdoll copies his wearables only, and the taunt prop entity goes with the taunt.
+   */
+  private tauntPropsGone = false;
+  setTauntPropsGone(gone: boolean) {
+    if (this.tauntPropsGone === gone) return;
+    this.tauntPropsGone = gone;
+    this.applyHeldHidden();
+    this.syncHidden();
+  }
   private syncHidden() {
     const hidden = this.reactionHidden || this.listHidden || this.firstPersonHidden;
     // (seen from its own eyes the body and what it wears are not drawn, but its weapon's effects are: the muzzle flash, the flames,
@@ -2071,7 +2082,7 @@ export class Actor {
     if (this.modelGroup) this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
     for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden && (g !== this.classGroup || this.shownRegions.size > 0);
     if (this.fpParticles) this.fpParticles.visible = !this.firstPersonHidden;
-    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver;
+    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver && !this.tauntPropsGone;
     this.changed = true;
   }
   /** Play mode's taunt: the prop shown at a time of its scene, or put away (null). */
@@ -2106,6 +2117,8 @@ export class Actor {
       const slot = o.userData.cosmeticSlot as number | undefined;
       if (slot) o.visible = !indices?.has(slot - 1);
     });
+    // (what is held keeps its own rules: put away, or a taunt prop gone with its owner)
+    this.applyHeldHidden();
   }
   /** Hidden from the scene list (the eye of the hierarchy): not drawn, not cast as a shadow, not clickable. */
   setListHidden(hidden: boolean) { this.listHidden = hidden; this.syncHidden(); }

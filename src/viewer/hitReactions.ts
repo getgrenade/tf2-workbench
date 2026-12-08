@@ -254,7 +254,7 @@ export class HitReactions {
   setEnabled(enabled:boolean){this.enabled=enabled;if(!enabled)this.reset();}
   freeze(){this.frozen=true;this.bloodSink?.freeze();}
   reset(){for(const actor of [...this.entries.keys()])this.remove(actor);this.bloodSink?.dispose();this.bloodSink=null;this.decalSink?.dispose();this.decalSink=null;this.stuck?.dispose();this.stuck=null;this.frozen=false;}
-  remove(actor:Actor){const e=this.entries.get(actor);if(!e)return;this.entries.delete(actor);this.stuck?.clearActor(actor);actor.setReactionHidden(false);actor.endLive();actor.setClip(e.clip);actor.playback.time=e.time;actor.playback.playing=e.playing;actor.poseBones();if(e.dropped)actor.setDroppedItems(null);for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}}
+  remove(actor:Actor){const e=this.entries.get(actor);if(!e)return;this.entries.delete(actor);this.stuck?.clearActor(actor);actor.setReactionHidden(false);actor.setTauntPropsGone?.(false);actor.endLive();actor.setClip(e.clip);actor.playback.time=e.time;actor.playback.playing=e.playing;actor.poseBones();if(e.dropped)actor.setDroppedItems(null);for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}}
   /** The floor under a character where it stands (Source z), for its ragdoll and gibs to land on; null: the floor the caller gave. */
   groundOf:((actor:Actor)=>number|null)|null=null;
   /**
@@ -268,7 +268,8 @@ export class HitReactions {
     const root=TO_SOURCE.clone().multiply(actor.particleRootFrame());
     floor=this.groundOf?.(actor) ?? floor;
     const entry:Reaction={actor,clip:actor.playback.clip,time:actor.playback.time,playing:actor.playback.playing,hidden:false,rootInverse:root.clone().invert(),pieces:[],savedPose:actor.snapshotCustomPose(),floor};
-    this.entries.set(actor,entry);actor.playback.playing=false;return {entry,root};
+    // (his taunt props are gone as he goes down: the ragdoll has his wearables only, and the taunt ends with him)
+    this.entries.set(actor,entry);actor.playback.playing=false;actor.setTauntPropsGone?.(true);return {entry,root};
   }
   /**
    * Where a segment first meets a character (its posed hitboxes, or its bounds when its model has none), widened by `hull`: the distance,
