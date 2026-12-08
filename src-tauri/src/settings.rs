@@ -36,6 +36,8 @@ pub struct Settings {
     /// Play mode's hit and kill sounds (the game's tf_dingalingaling, tf_dingalingaling_lasthit), and which of the game's sounds each is.
     /// Play mode's attacks hurt teammates too (the game's mp_friendlyfire).
     pub play_friendly_fire: bool,
+    /// tf/custom's addons (folders and .vpks) replace the game's own files, as in the game.
+    pub custom_overrides: bool,
     /// Play mode hides the game's HUD over the view (crosshair, sniper scope).
     pub play_hide_game_ui: bool,
     /// The full-charge bell of a sniper rifle (tf_sniper_fullcharge_bell).
@@ -112,6 +114,7 @@ impl Default for Settings {
             play_respawn_waves: true,
             play_facing_arrow: false,
             play_friendly_fire: false,
+            custom_overrides: false,
             play_hide_game_ui: false,
             play_sniper_bell: true,
             play_hit_sounds: true,

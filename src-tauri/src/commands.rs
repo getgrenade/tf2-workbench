@@ -366,6 +366,8 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     mount_source_games(&vpk, &PathBuf::from(&tf_dir));
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
     apply_disabled_content(&app, &vpk);
+    // (the custom folder's addons over the game's own files, as in the game, when the setting asks: models, animations, textures)
+    if crate::settings::load(&app).custom_overrides { vpk.set_custom_overrides(Some(&PathBuf::from(&tf_dir).join("custom"))); }
     state.set_vpk(vpk);
     Ok(IndexDto {
         tf_dir,
