@@ -7927,9 +7927,10 @@ export function createViewTab(els: Els) {
       // G held: the class's taunts to pick from; the one picked goes on in the taunt's slot (in the hands, when the taunt is out) and plays
       tauntPicker: {
         open: () => {
-          const taunts = db.taunts.filter((w) => itemUsableBy(w, cls));
+          // (your imported taunts first, as in the Weapons panel's Taunt list)
+          const taunts = db.taunts.filter((w) => itemUsableBy(w, cls)).sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop));
           if (!taunts.length) return false;
-          tauntPicker.open(taunts.map((w) => ({ id: w.id, name: w.displayName, image: itemImageFor(w) })), taunt?.id ?? null);
+          tauntPicker.open(taunts.map((w) => ({ id: w.id, name: w.displayName, image: itemImageFor(w), workshop: !!w.workshop })), taunt?.id ?? null);
           return true;
         },
         move: (dx, dy) => tauntPicker.move(dx, dy),
