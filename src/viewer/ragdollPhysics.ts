@@ -23,6 +23,11 @@ const capA:Capsule={a:new T.Vector3(),b:new T.Vector3(),radius:0},capB:Capsule={
 function turn(b:Body,axis:T.Vector3){const n=axis.length();if(n>1e-8)b.q.premultiply(turnQ.setFromAxisAngle(turnAxis.copy(axis).divideScalar(n),Math.min(.12,n))).normalize();}
 /** Fixed-step articulated preview using the installed PHY's masses, joint limits and collision rules.
  * Collision hulls approximate the mesh; this is not the native VPhysics convex solver. */
+/**
+ * How much of its speed into a surface a single-body piece (a gib, a dropped item) gets back the other way when it strikes hard. The
+ * engine's VPhysics is not in the SDK; this is set by eye against the game's gibs, which hop off the ground several times.
+ */
+const DEBRIS_BOUNCE=0.45;
 export class ArticulatedRagdoll {
   readonly bodies:Body[]=[];
   readonly joints:Joint[]=[];
@@ -172,7 +177,7 @@ export class ArticulatedRagdoll {
       const r=vc.set(0,0,0);let count=0;for(const point of b.support)if(point.dot(down)<=minimum+.05){r.add(point);count++;}r.divideScalar(count).applyQuaternion(b.q);
       const normal=vd.set(0,0,1),contact=ve.copy(b.w).cross(r).add(b.v),closing=contact.z;
       if(landed)this.impact(vh.copy(b.p).add(r),Math.max(0,-closing));
-      const normalImpulse=Math.max(0,-closing*(closing<-30?1.25:1)/this.effectiveMass(b,r,normal));
+      const normalImpulse=Math.max(0,-closing*(closing<-30?1+DEBRIS_BOUNCE:1)/this.effectiveMass(b,r,normal));
       this.impulse(b,r,normal.multiplyScalar(normalImpulse));
       const slip=vd.copy(b.w).cross(r).add(b.v);slip.z=0;
       if(slip.lengthSq()>1e-10){const length=slip.length(),amount=Math.min(length/this.effectiveMass(b,r,slip.normalize()),.5*normalImpulse);this.impulse(b,r,slip.multiplyScalar(-amount));}
@@ -224,7 +229,7 @@ export class ArticulatedRagdoll {
       // (its speed into the surface taken away, and a quarter of it given back the other way when it struck hard: it bounces off the
       // map as it does off the floor, the default surface's elasticity 0.25; a single body (a gib, a dropped hat) only: a ragdoll's limbs
       // would jitter)
-      if(into<0)b.v.addScaledVector(hit.normal,-into*(into<-30 && this.bodies.length===1 && !this.joints.length?1.25:1));
+      if(into<0)b.v.addScaledVector(hit.normal,-into*(into<-30 && this.bodies.length===1 && !this.joints.length?1+DEBRIS_BOUNCE:1));
       // (the floor's friction: what slides along it slows, as the floor plane's contact does)
       const along=vf.copy(b.v).addScaledVector(hit.normal,-b.v.dot(hit.normal));
       b.v.addScaledVector(along,-0.2);b.w.multiplyScalar(0.8);

@@ -1,7 +1,7 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
+import { hitSoundEntry, overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
@@ -7514,6 +7514,15 @@ export function createViewTab(els: Els) {
       if(now<(painNext.get(actor) ?? 0)) return;
       painNext.set(actor,now+1000);
       void hurtLine(other).then(d=>painNext.set(actor,performance.now()+d*1000));
+    };
+    // the player's hits and kills on others: the game's hit sound (tf_dingalingaling) and kill sound (tf_dingalingaling_lasthit), on by
+    // default here; each on the player, at tf_dingaling_volume 0.75 and pitch 100 (CHudAccountPanel::FireGameEvent's player_hurt): a kill
+    // plays the kill sound alone, when that is on, else the hit sound
+    v.onDamageDealt=(actor,_amount,killed)=>{
+      if(actor===e.actor || !play?.active) return;
+      const s=settings();
+      const name=killed && s.playKillSounds ? hitSoundEntry(true,s.playKillSoundEffect) : s.playHitSounds ? hitSoundEntry(false,s.playHitSoundEffect) : null;
+      if(name) void startSoundEntry(name,()=>0.75);
     };
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{

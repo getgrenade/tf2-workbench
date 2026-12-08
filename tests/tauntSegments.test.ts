@@ -42,3 +42,9 @@ test("a maker's note of a particle reads as one", () => {
     { system: "pompson_impact_sparks", frame: 40, timeScale: 2, at: "prop_bone_3", follow: true });
   assert.equal(particleFromNote("no particles here"), null);
 });
+
+import { modelEffects } from "../src/viewer/particles/assets.ts";
+test("a gib's keyvalues start its trail of blood", () => {
+  const kv = 'mdlkeyvalue\n{\nparticles {\n"effect" {\n"name" "blood_trail_red_01_goop" "attachment_type" "follow_attachment" "attachment_point" "bloodpoint"  }\n }\nprop_data {\n }\n}';
+  assert.deepEqual(modelEffects(kv), [{ name: "blood_trail_red_01_goop", attachment: "bloodpoint", follow: true }]);
+});

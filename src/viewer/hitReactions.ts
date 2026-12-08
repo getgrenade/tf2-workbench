@@ -197,6 +197,11 @@ export class HitReactions {
     });
     if(dropped.size){actor.setDroppedItems(dropped);entry.dropped=true;}
   }
+  /**
+   * The particle systems a burst's gibs carry, as their models' keyvalues start them on them (C_BaseAnimating: a class gib's
+   * blood_trail_red_01_goop at its bloodpoint): each with where it is now (view space), null once the gib is gone.
+   */
+  onGibEffects:((owner:object,effects:{system:string;follow:boolean;frame:()=>THREE.Matrix4|null}[])=>void)|null=null;
   /** A gib burst on the birthday or in Pyrovision: its confetti and (the birthday's) its song (C_TFRagdoll::CreateTFGibs). */
   onPartyGib:((actor:Actor,birthday:boolean)=>void)|null=null;
   /**
@@ -541,6 +546,22 @@ export class HitReactions {
         pieces.push({group,simulation,skeleton,age:0,fadeTime:definition.fadeTime>0?definition.fadeTime:Infinity});
       });
       entry.hidden=true;actor.setReactionHidden(true);this.stuck?.clearActor(actor);
+      // (each gib's own particles: its trail of blood)
+      const effects:{system:string;follow:boolean;frame:()=>THREE.Matrix4|null}[]=[];
+      pieces.forEach((p,n)=>{
+        const metadata=assets[n].metadata;
+        for(const effect of metadata.effects ?? []){
+          const attachment=effect.attachment?metadata.attachments.find(a=>a.name.toLowerCase()===effect.attachment!.toLowerCase()):null;
+          if(effect.attachment && !attachment)continue;
+          effects.push({system:effect.name,follow:effect.follow,frame:()=>{
+            if(!p.group.parent || !p.skeleton || (p.faded && p.age>=p.fadeTime+GIB_FADEOUT_TIME))return null;
+            const bone=p.skeleton.bones[attachment?.bone ?? 0];if(!bone)return null;
+            const m=SOURCE_TO_VIEWER.clone().multiply(bone.matrixWorld);
+            return attachment?m.multiply(attachment.local):m;
+          }});
+        }
+      });
+      if(effects.length)this.onGibEffects?.(entry,effects);
       void this.dropWearables(actor,entry,root,direction,spin,floor);
       for(const piece of pieces){const wrapper=new THREE.Group();wrapper.matrixAutoUpdate=false;wrapper.matrix.copy(SOURCE_TO_VIEWER);wrapper.add(piece.group);this.scene.add(wrapper);piece.group.userData.wrapper=wrapper;}
       this.trimGibs();

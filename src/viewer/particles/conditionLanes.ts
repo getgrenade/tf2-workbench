@@ -160,7 +160,7 @@ export class ConditionParticles {
   private readonly creating = new Map<string, number>();
   private readonly leases = new Map<Actor, Map<string, { lane: ConditionLane | null; key: string }>>();
 
-  constructor(private readonly make: (system: string) => Promise<ConditionLane> = (system) => ConditionLane.create(system), private readonly onError: (error: unknown) => void = console.error) {}
+  constructor(private readonly make: (system: string) => Promise<ConditionLane> = (system) => ConditionLane.create(system), private readonly onError: (error: unknown) => void = console.error, private readonly maxLanes = ConditionParticles.MAX_LANES) {}
 
   get all(): ConditionLane[] { return [...this.lanes.values()].flat(); }
   /** How many characters have particles right now. */
@@ -169,7 +169,7 @@ export class ConditionParticles {
   private count(system: string) { return (this.lanes.get(system)?.length ?? 0) + (this.creating.get(system) ?? 0); }
 
   private build(system: string): Promise<ConditionLane> | null {
-    if (this.count(system) >= ConditionParticles.MAX_LANES) return null;
+    if (this.count(system) >= this.maxLanes) return null;
     this.creating.set(system, (this.creating.get(system) ?? 0) + 1);
     return this.make(system).then((lane) => {
       this.creating.set(system, (this.creating.get(system) ?? 1) - 1);

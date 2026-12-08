@@ -33,6 +33,11 @@ pub struct Settings {
     pub play_respawn_waves: bool,
     /// Play mode draws an arrow on the floor in front of the player, which way he faces, from a still view (off by default).
     pub play_facing_arrow: bool,
+    /// Play mode's hit and kill sounds (the game's tf_dingalingaling, tf_dingalingaling_lasthit), and which of the game's sounds each is.
+    pub play_hit_sounds: bool,
+    pub play_hit_sound_effect: u32,
+    pub play_kill_sounds: bool,
+    pub play_kill_sound_effect: u32,
     /// Mouse-wheel zoom multiplier (1 preserves the original strength).
     pub scroll_strength: f32,
     /// The camera behind a followed character: how far back (character heights), how much higher than its spine it looks (units), and
@@ -100,6 +105,10 @@ impl Default for Settings {
             play_weapon_reports: false,
             play_respawn_waves: true,
             play_facing_arrow: false,
+            play_hit_sounds: true,
+            play_hit_sound_effect: 0,
+            play_kill_sounds: true,
+            play_kill_sound_effect: 0,
             scroll_strength: 1.0,
             behind_distance: 1.8,
             behind_height: 0.0,
