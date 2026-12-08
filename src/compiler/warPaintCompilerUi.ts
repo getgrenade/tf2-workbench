@@ -408,6 +408,13 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       h("div", { className: "wpPreviewLine" }, teams, wearSel),
       h("div", { className: "wpPreviewLine" }, seedBox, roll, inspectBtn));
     close.onclick = () => { draft = null; status = ""; render(); };
+    // its changes since it was last saved let go (a new one: back to empty), the preview with them
+    const revert = h("button", { textContent: "Revert changes", title: d.folder ? "Back to it as it was last saved" : "Back to an empty new War Paint", disabled: busy || !unsaved });
+    revert.onclick = () => {
+      const was = d.folder ? paints.find((p) => p.folder === d.folder) : undefined;
+      startDraft(was);
+      say(d.folder ? "Back to it as it was saved." : "Started over.");
+    };
     const reveal = lastBuilt && host.reveal ? h("button", { textContent: "Show the zip", onclick: () => host.reveal!(lastBuilt) }) : null;
     return h("div", { className: "cmpSection" },
       h("div", { className: "cmpHead", textContent: d.folder ? `Edit ${paints.find((p) => p.folder === d.folder)?.name ?? d.name}` : "New War Paint" }),
@@ -418,7 +425,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       previewRow,
       h("div", { className: "cmpHead", textContent: "Textures" }),
       h("div", { className: "wpTexList" }, ...rows),
-      h("div", { className: "row2 wpButtons" }, close, saveNewBtn, saveBtn),
+      h("div", { className: "row2 wpButtons" }, close, revert, saveNewBtn, saveBtn),
       compileable ? h("div", { className: "row2 wpButtons" }, reveal, workshopBtn, modBtn) : null,
       compileable ? null : h("div", { className: "dim hint", textContent: "An imported War Paint is used as it came; your textures are kept over its own. To export one, make a new War Paint from it." }));
   }

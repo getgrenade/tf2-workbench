@@ -1507,9 +1507,21 @@ export function createViewTab(els: Els) {
    */
   async function tauntWeaponFor(e: Entity, slot: string, cls: string): Promise<ItemInfo | null> {
     const before = e.weaponBeforeTaunt;
+    // (a weapon taunt with the weapon held before it: that one, else the class's first: what the game has out when a taunt has no prop)
+    if (slot === "held") return before && itemUsableBy(before, cls) ? before : tauntWeaponFor(e, "primary", cls);
     if (before && itemUsableBy(before, cls) && slotForClass(before, cls) === slot) return before;
     const db = await loadItemDb();
     return db.weapons.find((w) => w.baseItem && itemUsableBy(w, cls) && slotForClass(w, cls) === slot) ?? null;
+  }
+
+  /**
+   * The weapon a taunt takes out (`taunt force weapon slot`), or for an imported taunt the one its maker picked on the compiler's Taunt side
+   * (a weapon taunt: "held", or a slot); null: none, its prop is in the hands.
+   */
+  function tauntWeaponSlotOf(item: ItemInfo): string | null {
+    const choice = item.workshop ? loadBehavior(item.name)?.weapon : undefined;
+    if (choice) return choice === "prop" ? null : choice;
+    return item.tauntWeaponSlot ?? null;
   }
 
   async function applyLoadout(e: Entity, loadout: Equipped[]) {
@@ -1552,7 +1564,8 @@ export function createViewTab(els: Els) {
     // The held weapon rides along with the cosmetics: it is bonemerged onto the class's weapon bones the same way.
     const weapon = e.held && itemUsableBy(e.held, cls) ? e.held : null;
     // a taunt that takes out a weapon of a slot (`taunt force weapon slot`: the Russian Rubdown's minigun) has it in the hands too
-    const forced = weapon?.slot === "taunt" && weapon.tauntWeaponSlot ? await tauntWeaponFor(e, weapon.tauntWeaponSlot, cls) : null;
+    const forcedSlot = weapon?.slot === "taunt" ? tauntWeaponSlotOf(weapon) : null;
+    let forced = forcedSlot ? await tauntWeaponFor(e, forcedSlot, cls) : null;
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     const held = (it: ItemInfo) => it === weapon || it === forced;
     let imported: WorkshopTaunt | null = null;
@@ -1564,6 +1577,11 @@ export function createViewTab(els: Els) {
       try {
         imported = await prepareTaunt(weapon, cls);
         if (token !== e.loadoutToken || !entities.includes(e)) return;
+        // a weapon taunt (no prop: the weapon out instead, as the game has it when a taunt has none; or its maker made it one)
+        const choice = loadBehavior(weapon.name)?.weapon;
+        if (!forced && !choice && !imported.prop) forced = await tauntWeaponFor(e, "held", cls);
+        if (token !== e.loadoutToken || !entities.includes(e)) return;
+        if (forced) imported = { ...imported, prop: null };
         if (imported.prop) {
           const info = parseAnimInfo(await listSequences(imported.animation));
           const seq = info.sequences.find((s) => s.name === imported!.sequence);
@@ -2320,6 +2338,7 @@ export function createViewTab(els: Els) {
         e.actor.playback.playing = true;
         if (e === selected) els.anim.play.textContent = "Pause";
       },
+      refresh: () => { const e = selected; if (e?.held?.slot === "taunt" && e.held.workshop) void applyLoadout(e, e.applied ?? []); },
       showClass: (cls) => {
         const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
         if (!mdl || play?.active || (selected && gameClassOf(selected.cls) === cls)) return;
@@ -7373,7 +7392,7 @@ export function createViewTab(els: Els) {
     // the taunt the character has on stays: it is one more slot to scroll to (clicking in it plays the taunt, G from any)
     // (let: the taunt picker, G held, puts another on)
     let taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
-    let tauntWeapon = taunt?.tauntWeaponSlot ? await tauntWeaponFor(e, taunt.tauntWeaponSlot, cls) : null;
+    let tauntWeapon = taunt && tauntWeaponSlotOf(taunt) ? await tauntWeaponFor(e, tauntWeaponSlotOf(taunt)!, cls) : null;
     if (selected !== e || play?.active) return;
     const available: PlaySlot[] = [...PLAY_SLOTS.filter((s) => defaults.has(s)), ...(taunt ? ["taunt" as const] : [])];
     playPicks.clear();
@@ -7922,7 +7941,7 @@ export function createViewTab(els: Els) {
           if (!item || !play?.active) return false;
           rememberTaunt(item.id);
           if (item.id === taunt?.id) return true;
-          const weapon = item.tauntWeaponSlot ? await tauntWeaponFor(e, item.tauntWeaponSlot, cls) : null;
+          const weapon = tauntWeaponSlotOf(item) ? await tauntWeaponFor(e, tauntWeaponSlotOf(item)!, cls) : null;
           if (!play?.active) return false;
           taunt = item;
           tauntWeapon = weapon;

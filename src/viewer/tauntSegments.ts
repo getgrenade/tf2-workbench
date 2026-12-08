@@ -107,7 +107,35 @@ export interface TauntBehavior {
   minTime?: number;
   /** Null: it does not move (whatever the schema says). */
   move?: { speed: number; turn: number; moveAccel: number; turnAccel: number; forward: boolean } | null;
+  /**
+   * What is in the hands (CTFWeaponBase::GetWorldModelIndex): its own prop, the game's way when it has one ("prop"); or a weapon taunt, no
+   * prop, the weapon out instead, moved by the taunt's weapon bone: the one held before taunting ("held", what the game shows for a taunt
+   * with no prop), or the weapon of a slot, taken out for it as `taunt force weapon slot` does ("primary", "secondary", "melee").
+   */
+  weapon?: TauntWeapon;
 }
+
+export type TauntWeapon = "prop" | "held" | "primary" | "secondary" | "melee";
+
+/** Everything set for a taunt here (its behavior, and its parts on each class), as it is now: what Revert changes goes back to. */
+export interface TauntEdits { behavior: TauntBehavior | null; segments: Record<string, TauntSegments> }
+export function editsOf(name: string): TauntEdits {
+  const segments: Record<string, TauntSegments> = {};
+  try {
+    for (const [key, s] of Object.entries(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, TauntSegments>)) {
+      const at = key.lastIndexOf("|");
+      if (key.slice(0, at) === name) segments[key.slice(at + 1)] = s;
+    }
+  } catch { /* none */ }
+  return { behavior: loadBehavior(name), segments };
+}
+/** Puts back what editsOf gave: the behavior, and the parts on each class (those set since are let go). */
+export function restoreEdits(name: string, edits: TauntEdits) {
+  saveBehavior(name, edits.behavior);
+  const now = editsOf(name).segments;
+  for (const cls of new Set([...Object.keys(now), ...Object.keys(edits.segments)])) saveSegments(name, cls, edits.segments[cls] ?? null);
+}
+export const sameEdits = (a: TauntEdits, b: TauntEdits) => JSON.stringify([a.behavior ?? {}, Object.entries(a.segments).sort()]) === JSON.stringify([b.behavior ?? {}, Object.entries(b.segments).sort()]);
 
 const BEHAVIOR_KEY = "tf2workbench.tauntBehavior";
 export function loadBehavior(name: string): TauntBehavior | null {
