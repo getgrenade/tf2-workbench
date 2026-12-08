@@ -32,8 +32,11 @@ body { background: var(--bg); color: var(--fg); font: var(--ui-fw-body) var(--ui
 .particleCustom:empty { display: none; }
 .particleCustomRow { display: flex; align-items: center; gap: var(--ui-2); padding: 1px 2px 1px 6px; border-radius: var(--ui-radius); background: var(--ui-raised); font-size: var(--ui-fs-small); }
 .particleCustomRow > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.particlePickers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 10px 0; }
-.particlePickers label { display: flex; flex-direction: column; gap: 6px; }
+.particlePickers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 6px 0; }
+/* each effect its own section, with a line between them (and below the last, before the panel's other settings) */
+.particlePickers > div { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--ui-line); }
+.particlePickers > div:first-child { padding-top: 4px; }
+.particlePickers > div > label { display: flex; flex-direction: column; gap: 6px; }
 .particlePickers select { width: 100%; }
 .particlePickerRow { display: flex; align-items: stretch; gap: 6px; }
 .particlePickerRow select { flex: 1; min-width: 0; }
@@ -2083,7 +2086,10 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the 3D view's frame failed (see showFrameError in viewer.ts) */
 .viewFrameError { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); z-index: 20; max-width: min(640px, 90%); padding: 10px 12px; background: #2a1a1a; border: 1px solid #b04a4a; border-radius: 4px; color: #eee; font-size: 12px; }
 .viewFrameError pre { margin: 6px 0; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; color: #f0b0b0; user-select: text; }
-.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 0; }
+/* the Particles panel's other parts, a line between each */
+.particlesPane > .particleFind { padding-bottom: 6px; border-bottom: 1px solid var(--ui-line); }
+.particlesPane > .particleGenteel, .particlesPane > .row2 { padding: 8px 0; border-bottom: 1px solid var(--ui-line); }
 .particleGenteel[hidden] { display: none; }
 
 /* room under the browsers' search rows and the cosmetics' class / all-class / workshop row */
@@ -2165,8 +2171,11 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .tiBrowseItem > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tiBrowseItem .dim { flex: none; font-size: var(--ui-fs-small); }
 /* the hat and taunt effects moved by hand: Location and Rotation fields (as a selection's), and the gizmo's switch */
-.particleOffset { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.particleOffset { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .particleOffset[hidden] { display: none; }
-/* a Scale block's link: its three axes keep their proportions */
-.cameraTransforms legend .scaleLink { margin-left: 6px; padding: 0 4px; min-height: 0; line-height: 1.2; font-size: 11px; opacity: .55; }
+.particleOffset .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* a Scale block's link: its three axes keep their proportions (kept to the legend's height, so the columns' fields line up) */
+.cameraTransforms legend { display: flex; align-items: center; height: 18px; width: 100%; white-space: nowrap; overflow: hidden; }
+.cameraTransforms legend .scaleLink { margin-left: auto; padding: 0 4px; height: 16px; min-height: 0; line-height: 14px; font-size: 10px; opacity: .55; }
 .cameraTransforms legend .scaleLink.on { opacity: 1; border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.cameraTransforms fieldset { display: flex; flex-direction: column; gap: 2px; }
