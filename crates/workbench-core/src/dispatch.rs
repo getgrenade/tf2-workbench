@@ -7,7 +7,19 @@ fn workshop_taunt_class(path: &str) -> Option<String> {
     let rest = lower.strip_prefix("models/workshop/workbench/")?;
     let mut parts = rest.split('/');
     let (_key, folder) = (parts.next()?, parts.next()?);
-    Some(format!("models/player/{}.mdl", if folder == "demo" { "demoman" } else { folder }))
+    // (the Demoman's class model is models/player/demo.mdl: his folder is `demo`, his class `demoman`)
+    Some(format!("models/player/{}.mdl", if folder == "demoman" { "demo" } else { folder }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_workshop_taunts_class_model_is_the_classs_own() {
+        assert_eq!(super::workshop_taunt_class("models/workshop/workbench/abc/demo/animation.mdl").as_deref(), Some("models/player/demo.mdl"));
+        assert_eq!(super::workshop_taunt_class("models/workshop/workbench/abc/demoman/animation.mdl").as_deref(), Some("models/player/demo.mdl"));
+        assert_eq!(super::workshop_taunt_class(r"models\workshop\workbench\abc\Heavy\animation.mdl").as_deref(), Some("models/player/heavy.mdl"));
+        assert_eq!(super::workshop_taunt_class("models/player/demo.mdl"), None);
+    }
 }
 
 /// Bakes a sequence at its native frame rate with the given encoded (0..1) pose parameters. `blend` (default on) plays a taunt over the
