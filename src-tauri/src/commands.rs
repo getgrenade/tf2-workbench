@@ -796,6 +796,18 @@ pub async fn load_particle_asset(state: State<'_, AppState>, path: String) -> Re
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Every particle system the game's particles/*.pcf define, with its file, sorted by name: what a taunt's own particles can name.
+#[tauri::command]
+pub async fn particle_system_names(app: tauri::AppHandle) -> Result<Vec<(String,String)>,String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let files=app.state::<AppState>().particle_files()?;
+        let mut out: Vec<(String,String)> = files.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
+        out.sort_by(|a,b|a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+        Ok(out)
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn particle_system_file(state: State<'_,AppState>, system: String) -> Result<String,String> {
     let files=state.particle_files()?;

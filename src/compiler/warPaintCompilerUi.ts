@@ -208,7 +208,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       const edit = h("button", { textContent: "Edit", title: p.kind === "clone" ? "Change its name and textures, or export it" : "Change its name, and swap its textures for your own", disabled: p.kind === "import" && !p.fits });
       if (p.kind === "import" && !p.fits) edit.title = weapon ? `Hold a weapon it is made for to edit it (not the ${weapon.name})` : "Hold a weapon it is made for to edit it";
       edit.onclick = () => startDraft(p);
-      const exportBtn = h("button", { textContent: "Export ▾", title: p.kind === "clone" ? "Export it: for the Workshop (.tga named after it, with instructions), or as a mod (.vtf for tf/custom)" : "Export it for the Workshop (.tga named after it, with instructions)", disabled: busy });
+      const exportBtn = h("button", { textContent: "Export ▾", title: p.kind === "clone" ? "Export for the Workshop or as a mod" : "Export for the Workshop", disabled: busy });
       exportBtn.onclick = () => openMenu(exportBtn, [
         { label: "Export for Workshop…", hint: ".tga + instructions", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "workshop"); if (built) { lastBuilt = built.path; say(built.message); } }) },
         // (a custom coded paint is not one of the game's: no mod of it)
@@ -220,9 +220,9 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
         h("div", { className: "wpRowText" }, h("span", { className: "wpRowName", textContent: p.name }), h("span", { className: "dim", textContent: sub })),
         equip, edit, exportBtn, remove);
     });
-    const importBtn = h("button", { textContent: "Import…", title: "War Paints made with other tools: a .zip or .vpk (rhgx's War Paint viewer exports these), their definition .json files, a proto_defs.vpd; or textures for the paint on the held weapon", disabled: busy });
+    const importBtn = h("button", { textContent: "Import…", title: "A .zip, .vpk, .json or proto_defs.vpd, or textures for the held weapon's paint", disabled: busy });
     importBtn.onclick = () => void run(async () => { const said = await host.importFiles(); await reload(); if (said) say(said); });
-    const newBtn = h("button", { className: "primary", textContent: "New War Paint", title: "A War Paint of your own: a paint of the game's, with textures of your own", disabled: busy || !weapon });
+    const newBtn = h("button", { className: "primary", textContent: "New War Paint", title: "Make a War Paint from one of the game's", disabled: busy || !weapon });
     newBtn.onclick = () => startDraft();
     // a box of their own, outlined as the workshop's items are (Community quality), that folds away: its title with what adds to it,
     // then what is in it
@@ -236,7 +236,6 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     box.append(
       h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Your War Paints" }), h("span", { className: "wpBoxCount", textContent: String(paints.length) }), h("span", { className: "wpButtons" }, importBtn, newBtn)),
       h("div", { className: "wpBoxBody" },
-        h("div", { className: "dim hint", textContent: "They are at the top of the War Paint list (Workshop) when you paint a weapon. A zip exported here can be imported again to edit it." }),
         rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet: import one, or make one." })));
     return box;
   }
@@ -245,7 +244,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     const weapon = host.weapon();
     const name = h("input", { className: "text", type: "text", value: d.name, placeholder: "its name", spellcheck: false, maxLength: 60 });
     name.oninput = () => { d.name = name.value; syncSave(); };
-    const base = h("select", { disabled: d.kind === "import", title: "The paint whose look it has (its patterns, stickers and how they are laid out). Choosing another keeps your textures: each goes to the new paint's texture of the same kind (its first pattern to the other's first pattern)" });
+    const base = h("select", { disabled: d.kind === "import", title: "The game's paint it's based on (your textures carry over)" });
     /** The paints offered: the imported ones first, then the game's war paints in their grades' colours, in the order chosen, as searched. */
     const fill = () => {
       base.replaceChildren(h("option", { value: "", textContent: weapon ? "Choose a paint…" : "Hold a weapon that can be painted" }));
@@ -336,7 +335,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     if (d.textures && !d.textures.length) rows.push(h("div", { className: "dim hint", textContent: "This paint uses no textures on the held weapon." }));
     const saved = paints.find((p) => p.folder === d.folder);
     const unsaved = !d.folder || d.swaps.size > 0 || d.name.trim() !== (saved?.name ?? "") || (d.kind === "clone" && d.base !== (saved?.base ?? null)) || JSON.stringify(d.own) !== JSON.stringify(saved?.textures ?? {});
-    const saveBtn = h("button", { className: "primary", textContent: "Save", title: "Keep it in your War Paints: it is at the top of the War Paint list (Workshop) to apply to your weapons, as workshop cosmetics are", disabled: busy });
+    const saveBtn = h("button", { className: "primary", textContent: "Save", title: "Save to Your War Paints", disabled: busy });
     const saveNewBtn = d.folder && d.kind === "clone" ? h("button", { textContent: "Save as new", title: "Keep it as another War Paint of yours: this one stays as it was saved", disabled: busy }) : null;
     const exportBtns: HTMLButtonElement[] = [];
     const syncSave = () => { saveBtn.disabled = busy || !d.name.trim() || d.base === null; if (saveNewBtn) saveNewBtn.disabled = saveBtn.disabled; for (const b of exportBtns) b.disabled = saveBtn.disabled || d.kind !== "clone"; };
@@ -374,10 +373,10 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       exportBtns.push(b);
       return b;
     };
-    const workshopBtn = exportAs("workshop", "Export for Workshop…", "Its textures as .tga named after it (Name_Primary.tga, Name_Sticker.tga), with instructions saying which texture of the template each replaces: what Valve makes the game's files from");
-    const modBtn = exportAs("mod", "Export as Mod…", "Its textures as the game's .vtf at the template's own paths, in a folder to put in tf/custom: the template looks like it in the game (offline, and on servers that allow custom files)");
+    const workshopBtn = exportAs("workshop", "Export for Workshop…", "Its textures as .tga, with instructions for the Workshop");
+    const modBtn = exportAs("mod", "Export as Mod…", "Its textures as .vtf, in a folder for tf/custom");
     syncSave();
-    const close = h("button", { textContent: "Close", title: "Back to the list (what is not saved is lost; the weapon gets back the paint it had)" });
+    const close = h("button", { textContent: "Close", title: "Back to the list (unsaved changes are lost)" });
     const compileable = d.kind === "clone";
     // seeing it on the held weapon as it changes
     const liveBox = h("input", { type: "checkbox", checked: live });
@@ -387,7 +386,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     wearSel.disabled = !live;
     wearSel.addEventListener("change", () => { wear = Number(wearSel.value); render(); });
     // the seed: where the paint's random parts land (as the game's inspect panel shows it), typed or rolled
-    const seedBox = h("input", { className: "text wpSeed", type: "text", inputMode: "numeric", value: seed ?? "", placeholder: "Seed", spellcheck: false, disabled: !live, title: "The seed: it decides where the paint's random parts land (the weapon's own when empty)" });
+    const seedBox = h("input", { className: "text wpSeed", type: "text", inputMode: "numeric", value: seed ?? "", placeholder: "Seed", spellcheck: false, disabled: !live, title: "Pattern seed (empty: the weapon's own)" });
     seedBox.onchange = () => { const digits = seedBox.value.replace(/\D/g, ""); seed = digits || undefined; render(); };
     const roll = h("button", { textContent: "Random", title: "A random seed", disabled: !live });
     roll.onclick = () => { seed = randomSeed(); render(); };
@@ -400,7 +399,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     };
     const teams = h("div", { className: "wpTeams", role: "group" }, teamBtn(0, "RED"), teamBtn(1, "BLU"));
     // inspecting: the weapon brought up to the eyes and held there (the game's inspect), to see the paint close
-    const inspectBtn = h("button", { textContent: inspecting ? "Stop inspecting" : "Inspect", className: inspecting ? "on" : "", title: "Bring the weapon up to look at it, as the game's inspect key does, and hold it there", disabled: !weapon });
+    const inspectBtn = h("button", { textContent: inspecting ? "Stop inspecting" : "Inspect", className: inspecting ? "on" : "", title: "Inspect the weapon, as in the game", disabled: !weapon });
     inspectBtn.onclick = () => { inspecting = !inspecting; host.inspect(inspecting); render(); };
     const previewRow = h("div", { className: "wpPreviewRow" },
       h("label", { className: "cmpCheck", title: weapon ? `Paint the ${weapon.name} with it as you change it (saved or not)` : "Hold a weapon it is made for" }, liveBox, " Show on the held weapon"),
@@ -427,7 +426,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
       h("div", { className: "wpTexList" }, ...rows),
       h("div", { className: "row2 wpButtons" }, close, revert, saveNewBtn, saveBtn),
       compileable ? h("div", { className: "row2 wpButtons" }, reveal, workshopBtn, modBtn) : null,
-      compileable ? null : h("div", { className: "dim hint", textContent: "An imported War Paint is used as it came; your textures are kept over its own. To export one, make a new War Paint from it." }));
+      compileable ? null : h("div", { className: "dim hint", textContent: "Imported War Paints can't be exported: make a new one from it." }));
   }
 
   /** "Preview on": the weapon the character holds (switching to it, and to a class that holds it, when another is picked). */
@@ -455,7 +454,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
     }
     const held = weaponList.find((w) => w.key === weapon?.key);
     const heldClass = held?.classes.length === 1 ? held.classes[0] : null;
-    const button = h("button", { className: "wpWeaponPick", type: "button", title: "The weapon to see the War Paint on: picking one takes it out (on a class that holds it, switching class when the character's own can't)" });
+    const button = h("button", { className: "wpWeaponPick", type: "button", title: "The weapon to preview on" });
     if (heldClass && host.classIcon(heldClass)) button.append(h("img", { src: host.classIcon(heldClass), alt: "", draggable: false }));
     button.append(h("span", { textContent: weapon?.name ?? "Choose a weapon…" }), h("span", { className: "wpCaret", textContent: "▾" }));
     button.onclick = () => openMenu(button, groups);

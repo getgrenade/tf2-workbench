@@ -46,6 +46,7 @@ fn main() {
             commands::max_health,
             commands::get_weapon_profile,
             commands::particle_system_file,
+            commands::particle_system_names,
             native_particles::native_particle_start,
             native_particles::native_particle_reset,
             native_particles::native_particle_step,
