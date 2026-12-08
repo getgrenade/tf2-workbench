@@ -2164,3 +2164,7 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .tiBrowseItem:hover { background: var(--ui-accent-soft); }
 .tiBrowseItem > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tiBrowseItem .dim { flex: none; font-size: var(--ui-fs-small); }
+/* the hat and taunt effects moved by hand: forward, left, up and a reset under each picker */
+.particleOffset { display: flex; align-items: center; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+.particleOffset label { display: flex; align-items: center; gap: 3px; font-size: var(--ui-fs-small); color: var(--dim); }
+.particleOffset input { width: 54px; }

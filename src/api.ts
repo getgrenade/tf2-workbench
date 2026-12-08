@@ -33,6 +33,8 @@ export interface Settings {
   /** Play mode shows an arrow on the floor in front of the player, which way he faces, when the view is not behind him or in his eyes. */
   playFacingArrow:boolean;
   /** Play mode plays the game's hit sound when the player hurts another character (tf_dingalingaling), and which one (tf_dingalingaling_effect). */
+  /** Play mode's attacks hurt teammates too (mp_friendlyfire 1). */
+  playFriendlyFire:boolean;
   playHitSounds:boolean;
   playHitSoundEffect:number;
   /** ... and its kill sound when he kills one (tf_dingalingaling_lasthit, tf_dingalingaling_last_effect). */
