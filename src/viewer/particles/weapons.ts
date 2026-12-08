@@ -383,9 +383,9 @@ export class WeaponEffects {
     }
     this.group.updateWorldMatrix(true,true);for(const draw of this.draws) draw.update(camera);this.projectiles?.draw(camera);
   }
-  get needsSceneDepth() {return this.draws.some(d=>d instanceof ParticleDraw && d.needsSceneDepth);}
-  get needsSceneColor() {return this.draws.some(d=>d instanceof ParticleDraw && d.needsSceneColor);}
-  setSceneDepth(texture:THREE.Texture|null,camera:THREE.Camera,width:number,height:number,color:THREE.Texture|null=null) {for(const draw of this.draws) if(draw instanceof ParticleDraw) draw.setSceneDepth(texture,camera,width,height,color);}
+  get needsSceneDepth() {return this.draws.some(d=>d.needsSceneDepth);}
+  get needsSceneColor() {return this.draws.some(d=>d.needsSceneColor);}
+  setSceneDepth(texture:THREE.Texture|null,camera:THREE.Camera,width:number,height:number,color:THREE.Texture|null=null) {for(const draw of this.draws) draw.setSceneDepth(texture,camera,width,height,color);}
   dispose() {this.disposed=true;this.projectiles?.dispose();for(const sim of this.sims) sim.dispose();for(const draw of this.draws) draw.dispose();for(const shell of this.shells) this.removeShell(shell);for(const geo of this.geometries) geo.dispose();this.group.removeFromParent();}
 }
 const _drift = new THREE.Vector3();

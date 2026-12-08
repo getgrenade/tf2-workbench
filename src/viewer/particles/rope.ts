@@ -22,7 +22,7 @@ export class ParticleRopeDraw {
   private readonly inverse = new THREE.Matrix4();
   private readonly texture: THREE.Texture;
 
-  constructor(readonly simulation: ParticleRenderSource, source: ParticleMaterial, readonly rendererIndex = 0) {
+  constructor(readonly simulation: ParticleRenderSource, readonly source: ParticleMaterial, readonly rendererIndex = 0) {
     const renderer = simulation.definition.functions.renderers[rendererIndex].attributes;
     // C_OP_RenderRope uses subdivision_count intervals per pair (zero is clamped to one).
     this.steps = Math.max(1, Math.min(33, Math.floor(number(renderer, "subdivision_count", 1))));
@@ -41,16 +41,32 @@ export class ParticleRopeDraw {
     this.texture = source.texture.clone(); this.texture.wrapT = THREE.RepeatWrapping; this.texture.needsUpdate = true;
     const material = new THREE.ShaderMaterial({
       uniforms: { map: { value: this.texture }, overbright: { value: source.overbright ?? 1 },
-        vertexColor: { value: source.vertexColor === false ? 0 : 1 }, vertexAlpha: { value: source.vertexAlpha === false ? 0 : 1 } },
+        vertexColor: { value: source.vertexColor === false ? 0 : 1 }, vertexAlpha: { value: source.vertexAlpha === false ? 0 : 1 },
+        // a Refract material (an unusual's warp: unusual_ext_v_antenna_warp_1) bends the picture behind the rope by its normal map, as a
+        // sprite's does (see render.ts)
+        isRefract: { value: source.refract ? 1 : 0 }, sceneColor: { value: null }, colorEnabled: { value: 0 }, screenSize: { value: new THREE.Vector2(1, 1) },
+        refractAmount: { value: source.refract?.amount ?? 0 }, refractTint: { value: new THREE.Vector3(...(source.refract?.tint ?? [1, 1, 1])) } },
       vertexShader: `attribute vec4 ribbonColor; varying vec4 vColor; varying vec2 vUv;
         void main() { vColor = ribbonColor; vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
       fragmentShader: `uniform sampler2D map; uniform float overbright; uniform float vertexColor; uniform float vertexAlpha;
+        uniform float isRefract; uniform sampler2D sceneColor; uniform float colorEnabled; uniform vec2 screenSize; uniform float refractAmount; uniform vec3 refractTint;
         varying vec4 vColor; varying vec2 vUv;
         void main() { vec4 pixel = texture2D(map, vUv);
+          if (isRefract > .5) {
+            if (colorEnabled < .5) discard;
+            float particleAlpha = mix(1., vColor.a, vertexAlpha);
+            vec3 normal = pixel.rgb * 2. - 1.;
+            vec2 moved = gl_FragCoord.xy / screenSize + vec2(normal.x, -normal.y) * (pixel.a * refractAmount * particleAlpha);
+            vec3 behind = texture2D(sceneColor, clamp(moved, 0., 1.)).rgb * refractTint * mix(vec3(1.), vColor.rgb, vertexColor);
+            float a = pixel.a * particleAlpha;
+            if (a < .001) discard;
+            gl_FragColor = vec4(behind * a, a);
+            return;
+          }
           gl_FragColor = vec4(pixel.rgb * overbright * mix(vec3(1.), vColor.rgb, vertexColor), pixel.a * mix(1., vColor.a, vertexAlpha));
           if (gl_FragColor.a < .001) discard; }`,
       transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide, toneMapped: false,
-      ...particleBlending(source.additive),
+      ...(source.refract ? { ...particleBlending(source.additive, true), premultipliedAlpha: true } : particleBlending(source.additive)),
       userData: { noShadow: true },
     });
     this.mesh = new THREE.Mesh(this.geometry, material); this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
@@ -106,6 +122,16 @@ export class ParticleRopeDraw {
     this.geometry.setDrawRange(0, (count - 1) * 6);
     // two vertices per point: only the points of the rope go to the card
     for (const a of [this.positions, this.colors, this.uvs]) { a.clearUpdateRanges(); a.addUpdateRange(0, count * 2 * a.itemSize); a.needsUpdate = true; }
+  }
+
+  /** The picture behind it, for a Refract material (see ParticleDraw.setSceneDepth). */
+  get needsSceneColor() { return !!this.source.refract && this.mesh.visible; }
+  get needsSceneDepth() { return this.needsSceneColor; }
+  setSceneDepth(_depth: THREE.Texture | null, _camera: THREE.Camera, width: number, height: number, color: THREE.Texture | null = null) {
+    const uniforms = (this.mesh.material as THREE.ShaderMaterial).uniforms;
+    uniforms.sceneColor.value = color;
+    uniforms.colorEnabled.value = this.source.refract && color ? 1 : 0;
+    uniforms.screenSize.value.set(width, height);
   }
 
   dispose() { this.mesh.removeFromParent(); this.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); this.texture.dispose(); }

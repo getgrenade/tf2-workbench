@@ -150,10 +150,10 @@ export class ConditionLane {
     for (const draw of this.draws) draw.update(camera);
   }
 
-  get needsSceneDepth(): boolean { return !!this.target && !this.abandoned && this.draws.some((draw) => "source" in draw && (draw as ParticleDraw).needsSceneDepth); }
-  get needsSceneColor(): boolean { return !!this.target && !this.abandoned && this.draws.some((draw) => "source" in draw && (draw as ParticleDraw).needsSceneColor); }
+  get needsSceneDepth(): boolean { return !!this.target && !this.abandoned && this.draws.some((draw) => draw.needsSceneDepth); }
+  get needsSceneColor(): boolean { return !!this.target && !this.abandoned && this.draws.some((draw) => draw.needsSceneColor); }
   setSceneDepth(texture: THREE.Texture | null, camera: THREE.Camera, width: number, height: number, color: THREE.Texture | null = null) {
-    for (const draw of this.draws) if ("setSceneDepth" in draw) (draw as ParticleDraw).setSceneDepth(texture, camera, width, height, color);
+    for (const draw of this.draws) draw.setSceneDepth(texture, camera, width, height, color);
   }
 
   dispose() {

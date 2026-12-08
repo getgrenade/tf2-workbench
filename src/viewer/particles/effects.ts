@@ -20,7 +20,6 @@ export async function buildDraws(sim: ParticleSimulation | NativeSimulation): Pr
       // This renderer changes sprite roll; it does not submit geometry in Source.
       if (renderer === "render_screen_velocity_rotate") continue;
       const material = await loadParticleMaterial(String(node.definition.attributes.material));
-      if (material.refract && renderer === "render_rope") throw new Error(`A rope cannot use the Refract material of ${node.definition.name}`);
       draws.push(renderer === "render_rope" ? new ParticleRopeDraw(node, material, rendererIndex) : new ParticleDraw(node, material, rendererIndex));
     }
   }
@@ -236,10 +235,10 @@ export class ActorEffects {
     this.group.updateWorldMatrix(true, true);
     for (const draw of this.draws) draw.update(camera);
   }
-  get needsSceneDepth(): boolean { return this.draws.some((draw) => draw instanceof ParticleDraw && draw.needsSceneDepth); }
-  get needsSceneColor(): boolean { return this.draws.some((draw) => draw instanceof ParticleDraw && draw.needsSceneColor); }
+  get needsSceneDepth(): boolean { return this.draws.some((draw) => draw.needsSceneDepth); }
+  get needsSceneColor(): boolean { return this.draws.some((draw) => draw.needsSceneColor); }
   setSceneDepth(texture: THREE.Texture | null, camera: THREE.Camera, width: number, height: number, color: THREE.Texture | null = null) {
-    for (const draw of this.draws) if (draw instanceof ParticleDraw) draw.setSceneDepth(texture, camera, width, height, color);
+    for (const draw of this.draws) draw.setSceneDepth(texture, camera, width, height, color);
   }
   dispose() {
     this.disposed = true;
