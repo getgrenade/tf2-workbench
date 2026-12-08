@@ -15,6 +15,8 @@ export const DEFAULTS: Settings = {
   playRespawnWaves:true,
   playFacingArrow:false,
   playFriendlyFire:false,
+  playHideGameUi:false,
+  playSniperBell:true,
   playHitSounds:true,
   playHitSoundEffect:0,
   playKillSounds:true,

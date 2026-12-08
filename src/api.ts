@@ -35,6 +35,10 @@ export interface Settings {
   /** Play mode plays the game's hit sound when the player hurts another character (tf_dingalingaling), and which one (tf_dingalingaling_effect). */
   /** Play mode's attacks hurt teammates too (mp_friendlyfire 1). */
   playFriendlyFire:boolean;
+  /** Play mode hides the game's own HUD drawn over the view (the crosshair, the sniper scope and its meter), as cl_drawhud 0. */
+  playHideGameUi:boolean;
+  /** The bell of a sniper rifle fully charged (tf_sniper_fullcharge_bell). */
+  playSniperBell:boolean;
   playHitSounds:boolean;
   playHitSoundEffect:number;
   /** ... and its kill sound when he kills one (tf_dingalingaling_lasthit, tf_dingalingaling_last_effect). */
@@ -182,7 +186,9 @@ export interface WeaponProfile {
   spread?: SpreadInfo;
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
   sounds?: Record<string, string>;
-  itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
+  itemId: number; weaponClass: string;
+  /** Its crosshair: a part of a sprite sheet (the weapon script's TextureData "crosshair"), in the sheet's pixels. */
+  crosshair?: { file: string; x: number; y: number; width: number; height: number } | null; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;
   reloadPlaybackRate?: number;
   /** Seconds after a shot at which the fire animation puts the next round in the clip (the Huntsman has no reload). */
