@@ -1001,6 +1001,7 @@ void main() {
   c = overlayColor(c, vUv);
   c = scopeColor(c, vUv);
   c = meterColor(c, vUv);
+  c = crosshairColor(c, vUv);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += lookDither(vUv);
@@ -4898,6 +4899,8 @@ void main() {
   private followState: FollowState | null = null;
   /** The taunt camera of the followed player in first person: the view angles of the taunt's start, its distance now and where it goes. */
   private tauntCam: { yaw: number; pitch: number; dist: number; target: number } | null = null;
+  /** The view is out behind the player for his taunt (the game's taunt camera). */
+  get inTauntCamera() { return !!this.tauntCam; }
   /**
    * A taunt starts (`on`) or ends for the player followed in first person: the camera goes out behind him (C_TFPlayer::TurnOnTauntCam), and
    * back into his eyes after (TurnOffTauntCam).

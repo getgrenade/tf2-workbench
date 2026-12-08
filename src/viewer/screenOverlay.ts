@@ -42,6 +42,12 @@ export const overlayUniforms = {
   tMeterBase: { value: null as THREE.Texture | null },
   tMeterMask: { value: null as THREE.Texture | null },
   uMeterOffset: { value: 0 },
+  // the crosshair (CHudCrosshair): on, its sheet, the part of it (u0, v0, u1, v1), its size and the view's, in pixels, and its colour
+  uXhairOn: { value: 0 },
+  tXhair: { value: null as THREE.Texture | null },
+  uXhairPart: { value: new THREE.Vector4(0, 0, 1, 1) },
+  uXhairSize: { value: new THREE.Vector2(32, 32) },
+  uXhairView: { value: new THREE.Vector2(1, 1) },
 };
 
 /**
@@ -107,6 +113,22 @@ vec3 meterColor(vec3 c, vec2 uv) {
   vec3 base = texture2D(tMeterBase, vec2(st.x, fract((st.y - 0.5) * 0.25 + 0.5 + uMeterOffset))).rgb;
   vec3 add = base * texture2D(tMeterMask, st).rgb;
   return pow(pow(max(c, 0.0), vec3(1.0 / 2.2)) + add, vec3(2.2));
+}
+uniform float uXhairOn;
+uniform sampler2D tXhair;
+uniform vec4 uXhairPart;
+uniform vec2 uXhairSize;
+uniform vec2 uXhairView;
+// The crosshair: the part of its sheet, its own size in pixels (cl_crosshair_scale 32: as made) in the middle of the view, in
+// cl_crosshair_red/green/blue 200 (sprites/crosshairs: UnlitGeneric, $translucent, $vertexcolor), over the picture as the HUD draws it.
+vec3 crosshairColor(vec3 c, vec2 uv) {
+  if (uXhairOn < 0.5) return c;
+  vec2 px = uv * uXhairView - floor(uXhairView * 0.5 + 0.5) + floor(uXhairSize * 0.5);
+  vec2 st = vec2(px.x, uXhairSize.y - px.y) / uXhairSize;
+  if (st.x < 0.0 || st.x > 1.0 || st.y < 0.0 || st.y > 1.0) return c;
+  vec4 t = texture2D(tXhair, mix(uXhairPart.xy, uXhairPart.zw, st));
+  vec3 g = pow(max(c, 0.0), vec3(1.0 / 2.2));
+  return pow(mix(g, t.rgb * (200.0 / 255.0), t.a), vec3(2.2));
 }
 vec3 overlayColor(vec3 c, vec2 uv) {
   if (uOvMode == 1) {
@@ -196,6 +218,31 @@ export function setScope(scope: { alt: boolean; charge: number; jar: boolean } |
   // (without the normal map the lens still darkens, unbent)
   u.uScopeAmount.value = u.tScopeN.value ? 0.1 : 0;
 }
+/**
+ * The crosshair of the weapon held (its script's part of its sprite sheet; null: none, hidden while zoomed or not in the player's eyes),
+ * and the view's size in pixels.
+ */
+export function setCrosshair(part: { file: string; x: number; y: number; width: number; height: number } | null, view: [number, number]) {
+  const u = overlayUniforms;
+  if (!part) { u.uXhairOn.value = 0; return; }
+  const want = JSON.stringify(part);
+  if (xhairAsked !== want) {
+    xhairAsked = want;
+    xhairReady = false;
+    void tex(part.file.replace(/\\/g, "/")).then((t) => {
+      if (xhairAsked !== want || !t) return;
+      const w = t.image.width || 1, h = t.image.height || 1;
+      u.tXhair.value = t;
+      u.uXhairPart.value.set(part.x / w, part.y / h, (part.x + part.width) / w, (part.y + part.height) / h);
+      u.uXhairSize.value.set(part.width, part.height);
+      xhairReady = true;
+    });
+  }
+  u.uXhairView.value.set(view[0], view[1]);
+  u.uXhairOn.value = xhairReady ? 1 : 0;
+}
+let xhairAsked = "";
+let xhairReady = false;
 let scopeWant = "";
 let scopeReady = false;
 let meterAsked = "";

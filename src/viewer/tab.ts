@@ -46,6 +46,7 @@ import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { SniperScope } from "./sniperScope";
+import { setCrosshair } from "./screenOverlay";
 import { behaviorPlan, loadBehavior, loadSegments, segmentPlan } from "./tauntSegments";
 import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
@@ -8224,8 +8225,13 @@ export function createViewTab(els: Els) {
       onScope: (zoomed, charge) => {
         v.setZoomFov(zoomed ? 20 : null);
         v.zoomHidesViewmodel = zoomed;
+        scoped = zoomed;
         const cls = e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
-        (sniperScope ??= new SniperScope(v.renderer.domElement)).update(zoomed && v.following?.actor === e.actor && v.following.mode === "first", charge, cls === "tf_weapon_sniperrifle_classic", e.held?.id === 230);
+        (sniperScope ??= new SniperScope(v.renderer.domElement)).update(zoomed && v.following?.actor === e.actor && v.following.mode === "first" && !settings().playHideGameUi, charge, cls === "tf_weapon_sniperrifle_classic", e.held?.id === 230);
+        // the bell as the charge is full (CTFSniperRifle::ItemPostFrame: TFPlayer.ReCharged, once until it is spent; tf_sniper_fullcharge_bell)
+        if (zoomed && charge >= 1) {
+          if (!bellRung) { bellRung = true; if (settings().playSniperBell) void playSoundEntry("TFPlayer.ReCharged"); }
+        } else bellRung = false;
       },
       zoomSensitivity: () => v.zoomSensitivity(),
       // a taunt from the player's eyes: the game's taunt camera, out behind him while it plays and back into his eyes after
@@ -8241,6 +8247,9 @@ export function createViewTab(els: Els) {
         // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
         els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
+        // the held weapon's crosshair in the middle of the view, in his eyes (none while zoomed: the scope has its own; none in the taunt camera)
+        const xhair = mode === "first" && !scoped && !v.inTauntCamera && !v.isDamaged(e.actor) && !settings().playHideGameUi && e.held ? profiles.get(e.held.id)?.crosshair ?? null : null;
+        setCrosshair(xhair, [v.renderer.domElement.clientWidth, v.renderer.domElement.clientHeight]);
         if (mode === "behind" || mode === "first" || !settings().playFacingArrow) { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
         v.setFacingMarker({ x: x + Math.sin(yaw) * reach * 0.95, z: z + Math.cos(yaw) * reach * 0.95, yaw, size: reach * 0.32 });
@@ -8369,6 +8378,9 @@ export function createViewTab(els: Els) {
   let grappleStop: (() => void) | null = null;
   /** The sniper rifle's scope over the view (see sniperScope.ts). */
   let sniperScope: SniperScope | null = null;
+  /** Zoomed in (the crosshair is the scope's then), and whether the full-charge bell has rung since the charge was last spent. */
+  let scoped = false;
+  let bellRung = false;
   /** The crit boost's hum the player hears (UpdateCritBoostEffect's Weapon_General.CritPower, to the local player only). */
   let critHum: Promise<{ stop(): void } | null> | null = null;
   function syncCritHum(on: boolean) {
@@ -8376,6 +8388,7 @@ export function createViewTab(els: Els) {
     else if (!on && critHum) { const h = critHum; critHum = null; void h.then((x) => x?.stop()); }
   }
   function stopPlay(keepView = false) {
+    setCrosshair(null, [1, 1]);
     // (how long leaving takes, step by step, and the first frames after: told in the status line when it is slow, to find the pause)
     const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
     const lap = (what: string) => { const now = performance.now(); laps.push([what, now - lastLap]); lastLap = now; };
