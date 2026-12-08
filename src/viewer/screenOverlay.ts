@@ -30,6 +30,13 @@ export const overlayUniforms = {
   uOvXf: { value: new THREE.Matrix3() },
   uOvTint: { value: new THREE.Vector3(1, 1, 1) },
   uOvAmount: { value: 0 },
+  // the sniper rifle's scope (CHudScope): on, its normal map and tint texture (the upper left quarter's), its $refractamount, and the
+  // shape of the view (width over height) that the 4:3 square of its four quarters is laid in
+  uScopeOn: { value: 0 },
+  tScopeN: { value: null as THREE.Texture | null },
+  tScopeT: { value: null as THREE.Texture | null },
+  uScopeAmount: { value: 0.1 },
+  uScopeAspect: { value: 16 / 9 },
 };
 
 /**
@@ -49,6 +56,36 @@ vec2 overlayUv(vec2 uv) {
   vec2 tc = (uOvXf * vec3(uv, 1.0)).xy;
   vec3 n = texture2D(tOvA, tc).rgb * 2.0 - 1.0;
   return uv + n.xy * uOvAmount;
+}
+uniform float uScopeOn;
+uniform sampler2D tScopeN;
+uniform sampler2D tScopeT;
+uniform float uScopeAmount;
+uniform float uScopeAspect;
+// Where in the upper left quarter's textures a point of the scope is (the other quarters are it turned over, by their $scaleamount), which
+// way it is turned (x, y: 1 or -1), and whether it is in the scope's 4:3 square at all (CHudScope::Paint: as tall as the view, black beside).
+bool scopeAt(vec2 uv, out vec2 tc, out vec2 flip) {
+  vec2 hs = uScopeAspect > 4.0 / 3.0 ? vec2(2.0 / 3.0 / uScopeAspect, 0.5) : vec2(0.5, 0.375 * uScopeAspect);
+  vec2 d = uv - 0.5;
+  flip = vec2(d.x < 0.0 ? 1.0 : -1.0, d.y > 0.0 ? 1.0 : -1.0);
+  // (u from the square's outer edge to the middle; v from its top or bottom edge to the middle: the texture's top row is its outer edge)
+  tc = 1.0 - abs(d) / hs;
+  return abs(d.x) <= hs.x && abs(d.y) <= hs.y;
+}
+vec2 scopeUv(vec2 uv) {
+  if (uScopeOn < 0.5) return uv;
+  vec2 tc, flip;
+  if (!scopeAt(uv, tc, flip)) return uv;
+  // refract_ps2x: the picture read moved by the normal map's x and y times $refractamount (in the screen's units, its y down), turned over
+  // with the quarter
+  vec3 n = texture2D(tScopeN, tc).rgb * 2.0 - 1.0;
+  return uv + vec2(n.x * flip.x, -n.y * flip.y) * uScopeAmount;
+}
+vec3 scopeColor(vec3 c, vec2 uv) {
+  if (uScopeOn < 0.5) return c;
+  vec2 tc, flip;
+  if (!scopeAt(uv, tc, flip)) return vec3(0.0);
+  return c * pow(texture2D(tScopeT, tc).rgb, vec3(2.2));
 }
 vec3 overlayColor(vec3 c, vec2 uv) {
   if (uOvMode == 1) {
@@ -101,6 +138,38 @@ function load(path: string): Promise<Loaded | null> {
   }
   return p;
 }
+
+const scopeTextures = new Map<string, Promise<THREE.Texture | null>>();
+/**
+ * The sniper rifle's scope in the present pass (null: none; `alt`: the Classic's): the picture bent by its quarters' normal map at the lens's
+ * edge and darkened by their tint texture, black outside it, as CHudScope draws HUD/scope_sniper_* (Refract, $refractamount .1).
+ */
+export function setScope(scope: { alt: boolean } | null, aspect: number) {
+  const u = overlayUniforms;
+  if (!scope) { u.uScopeOn.value = 0; return; }
+  const tex = (name: string) => {
+    let p = scopeTextures.get(name);
+    if (!p) { p = frames(name, 1).then((f) => { const t = f[0] ?? null; if (t) t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }); scopeTextures.set(name, p); }
+    return p;
+  };
+  const alt = scope.alt ? "alt_" : "";
+  const want = `${alt}`;
+  u.uScopeAspect.value = aspect;
+  if (scopeWant !== want) {
+    scopeWant = want;
+    u.uScopeOn.value = 0;
+    void Promise.all([tex(`hud/scope_normal_${alt}ul`), tex(`hud/scope_sniper_${alt}ul`)]).then(([n, t]) => {
+      if (scopeWant !== want) return;
+      u.tScopeN.value = n; u.tScopeT.value = t; scopeReady = !!t;
+    });
+    scopeReady = false;
+  }
+  u.uScopeOn.value = scopeReady ? 1 : 0;
+  // (without the normal map the lens still darkens, unbent)
+  u.uScopeAmount.value = u.tScopeN.value ? 0.1 : 0;
+}
+let scopeWant = "";
+let scopeReady = false;
 
 /** The overlay showing now, kept from frame to frame. */
 export class ScreenOverlay {
