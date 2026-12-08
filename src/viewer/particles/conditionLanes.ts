@@ -19,6 +19,8 @@ export interface LaneTarget {
   /** It is on the viewmodel now: drawn as the viewmodel is (its depth range, after it), as the game puts the local player's crit boost
    * effect in RENDER_GROUP_VIEW_MODEL_TRANSLUCENT. Else the viewmodel, drawn in front of everything, hides it. */
   viewmodel?: () => boolean;
+  /** How fast it runs (1 as made; 2 twice as fast): a taunt maker's own particles say it. */
+  timeScale?: number;
 }
 
 /**
@@ -113,7 +115,7 @@ export class ConditionLane {
       this.burstClock += Math.min(dt, 0.1);
       while (this.burstClock >= burst.every) { this.burstClock -= burst.every; this.sim.emission(1); }
     }
-    this.accumulated += Math.min(dt, 0.1);
+    this.accumulated += Math.min(dt, 0.1) * Math.max(0, this.target.timeScale ?? 1);
     while (this.accumulated >= 1 / 60) { this.sim.step(1 / 60); this.accumulated -= 1 / 60; }
     if (this.releasing && this.idle) {
       this.target = null;

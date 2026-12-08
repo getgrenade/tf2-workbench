@@ -34,3 +34,11 @@ test("the user's ranges make an intro into a loop, flairs on the attacks, and an
   assert.equal(p.outro!.moveEvents!.length, 0);
   assert.equal(segmentPlan(base as never, whole as never, {}), null);
 });
+
+import { particleFromNote } from "../src/viewer/tauntSegments.ts";
+test("a maker's note of a particle reads as one", () => {
+  assert.deepEqual(
+    particleFromNote("Note for developers - Particles used:\n\npompson_impact_sparks, Time scale at 2 and starting at frame 40 - connected to prop_bone_3"),
+    { system: "pompson_impact_sparks", frame: 40, timeScale: 2, at: "prop_bone_3", follow: true });
+  assert.equal(particleFromNote("no particles here"), null);
+});

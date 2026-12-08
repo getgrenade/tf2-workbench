@@ -2141,3 +2141,10 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .cmpTaunt .tiMap select { min-width: 0; flex: 1; }
 .tiSegs .tiSeg { display: grid; grid-template-columns: 64px 1fr auto 1fr; gap: 6px; align-items: center; margin: 3px 0; }
 .tiSegs .tiFrame { width: 100%; min-width: 0; }
+/* a taunt's own particles: the system, then its frame, speed, place and follow on a line */
+.tiParticle { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); }
+.tiParticleRow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tiParticleRow > label { font-size: 11px; }
+.tiParticleRow > .tiFrame { width: 52px; }
+.tiParticleRow > input.text:not(.tiFrame) { flex: 1; min-width: 70px; }
+.tiNote { width: 100%; box-sizing: border-box; resize: vertical; margin-top: 4px; }

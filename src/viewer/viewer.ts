@@ -1727,7 +1727,7 @@ void main() {
    * Runs the particle systems of what a character plays (see tauntFx.ts): each at the class model's attachment it names or at the origin,
    * following it or left where it started. A system it no longer has is let die out; one whose key changed (the taunt started over) starts again.
    */
-  setTauntParticles(actor: Actor, running: { id: string; key: string; system: string; attachment: string | null; follow: boolean }[]) {
+  setTauntParticles(actor: Actor, running: { id: string; key: string; system: string; attachment: string | null; follow: boolean; bone?: boolean; timeScale?: number }[]) {
     const token = (this.tauntTokens.get(actor) ?? 0) + 1;
     this.tauntTokens.set(actor, token);
     if (!running.length) { this.tauntParticles.sync(actor, []); return; }
@@ -1737,17 +1737,21 @@ void main() {
       if (this.tauntTokens.get(actor) !== token || !this.actorList.includes(actor)) return;
       const wants: LaneWant[] = [];
       for (const p of running) {
-        const attachment = p.attachment ? model.attachments.find((a) => a.name.toLowerCase() === p.attachment!.toLowerCase()) : null;
-        if (p.attachment && !attachment) continue; // this model has no such attachment: the game would not start it either
+        const named = p.attachment?.toLowerCase();
+        const attachment = named ? model.attachments.find((a) => a.name.toLowerCase() === named) : null;
+        // (a taunt maker's own particle may name a bone of the class model, prop_bone_3 say, where it has no such attachment)
+        const boneIndex = named && !attachment && p.bone ? (actor.particleModel?.bones.findIndex((b) => b.name.toLowerCase() === named) ?? -1) : -1;
+        if (p.attachment && !attachment && boneIndex < 0) continue; // this model has no such attachment: the game would not start it either
         const at = () => {
           const frame = new THREE.Matrix4();
-          const bone = attachment ? actor.particleBoneFrame(attachment.bone) : null;
+          const bone = attachment ? actor.particleBoneFrame(attachment.bone) : boneIndex >= 0 ? actor.particleBoneFrame(boneIndex) : null;
           if (attachment && bone) frame.copy(bone).multiply(attachment.local);
+          else if (bone) frame.copy(bone);
           return frame;
         };
         wants.push({ system: p.system, id: p.id, key: p.key, target: () => {
           const start = p.follow ? null : at(); // a system that does not follow stays where it started
-          return { actor, cp: () => start ? start.clone() : at(), boxes: () => [] };
+          return { actor, cp: () => start ? start.clone() : at(), boxes: () => [], ...(p.timeScale && p.timeScale !== 1 ? { timeScale: p.timeScale } : {}) };
         } });
       }
       this.tauntParticles.sync(actor, wants);
