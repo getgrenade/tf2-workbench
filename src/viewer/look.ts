@@ -12,7 +12,7 @@ export interface VignetteState { enabled: boolean; strength: number; size: numbe
 export interface AberrationState { enabled: boolean; strength: number }
 export interface GrainState { enabled: boolean; amount: number; size: number; shadows: number; colored: boolean; animated: boolean; speed: number }
 export interface GradeState { enabled: boolean; exposure: number; contrast: number; saturation: number; temperature: number; tint: number }
-export interface BloomState { enabled: boolean; intensity: number; threshold: number; radius: number }
+export interface BloomState { enabled: boolean; intensity: number; threshold: number; radius: number; hue?: number; saturation?: number }
 export interface DistortionState { enabled: boolean; amount: number }
 export interface PixelateState { enabled: boolean; size: number }
 export interface ScanlinesState { enabled: boolean; strength: number; lines: number }
@@ -111,11 +111,13 @@ export const LOOK_DEFS: Record<LookKind, LookDef> = {
   },
   bloom: {
     title: "A soft glow round the bright parts",
-    defaults: { enabled: true, intensity: 0.6, threshold: 0.8, radius: 0.5 } satisfies BloomState,
+    defaults: { enabled: true, intensity: 0.6, threshold: 0.8, radius: 0.5, hue: 0, saturation: 0 } satisfies BloomState,
     controls: [
       { key: "intensity", label: "Intensity", title: "How strong the glow is", type: "range", min: 0, max: 2, step: 0.01, digits: 2 },
       { key: "threshold", label: "Threshold", title: "How bright something must be to glow", type: "range", min: 0, max: 3, step: 0.01, digits: 2 },
       { key: "radius", label: "Radius", title: "How far the glow spreads", type: "range", min: 0, max: 1, step: 0.01, digits: 2 },
+      { key: "hue", label: "Hue", title: "Turns the glow's colours round the colour wheel, in degrees", type: "range", min: -180, max: 180, step: 1, digits: 0 },
+      { key: "saturation", label: "Saturation", title: "How strong the glow's colours are (-1 is white glow, 1 twice as strong)", type: "range", min: -1, max: 1, step: 0.01, digits: 2 },
     ],
   },
   distortion: {
@@ -270,6 +272,8 @@ export function createLookUniforms() {
     uGrade: { value: new THREE.Vector4() },
     uGradeWB: { value: new THREE.Vector3(1, 1, 1) },
     uBloomK: { value: 0 },
+    /** The glow's hue turn (radians) and saturation (-1..1). */
+    uBloomHS: { value: new THREE.Vector2(0, 0) },
     uDist: { value: 0 },
     uPixel: { value: 0 },
     uScan: { value: new THREE.Vector2() },
@@ -311,6 +315,7 @@ export function applyLookUniforms(u: LookUniforms, s: LookStates) {
     u.uGradeWB.value.set(1 + 0.3 * c.temperature + 0.1 * c.tint, 1 - 0.2 * c.tint, 1 - 0.3 * c.temperature + 0.1 * c.tint);
   } else u.uGradeOn.value = 0;
   u.uBloomK.value = s.bloom?.enabled ? s.bloom.intensity : 0;
+  u.uBloomHS.value.set(((s.bloom?.hue ?? 0) * Math.PI) / 180, s.bloom?.saturation ?? 0);
   u.uDist.value = s.distortion?.enabled ? s.distortion.amount : 0;
   u.uPixel.value = s.pixelate?.enabled ? s.pixelate.size : 0;
   if (s.scanlines?.enabled && s.scanlines.strength > 0) u.uScan.value.set(s.scanlines.strength, s.scanlines.lines); else u.uScan.value.set(0, 1);
@@ -343,6 +348,17 @@ vec2 lookLocal(vec2 uv) { return (uv - uLookFrame.xy) / uLookFrame.zw; }
 vec2 lookGlobal(vec2 uv) { return uLookFrame.xy + uv * uLookFrame.zw; }
 uniform sampler2D tBloom;
 uniform float uBloomK;
+uniform vec2 uBloomHS;
+// the glow's colour turned round the grey axis by uBloomHS.x (radians) and its saturation scaled by 1 + uBloomHS.y about its brightness
+vec3 bloomTone(vec3 b) {
+  if (uBloomHS.x != 0.0) {
+    float c = cos(uBloomHS.x), s = sin(uBloomHS.x);
+    vec3 k = vec3(0.57735);
+    b = b * c + cross(k, b) * s + k * dot(k, b) * (1.0 - c);
+  }
+  if (uBloomHS.y != 0.0) { float l = dot(b, vec3(0.2126, 0.7152, 0.0722)); b = max(vec3(0.0), mix(vec3(l), b, 1.0 + uBloomHS.y)); }
+  return max(b, vec3(0.0));
+}
 uniform float uAberr;
 uniform vec4 uVig;       // strength, where the clear middle ends, where it is fully dark, roundness
 uniform vec3 uVigColor;
@@ -475,7 +491,7 @@ vec3 lookTone(vec3 c, float cover) {
   return c;
 }
 vec3 lookColor(vec3 c, vec2 uv, float cover) {
-  if (uBloomK > 0.0) c += texture2D(tBloom, uv).rgb * uBloomK;
+  if (uBloomK > 0.0) c += bloomTone(texture2D(tBloom, uv).rgb) * uBloomK;
   uv = lookLocal(uv); // from here on the picture is the frame
   c = lookTone(c, cover);
   if (uVig.x > 0.0) {

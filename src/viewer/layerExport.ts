@@ -146,7 +146,7 @@ vec4 lookLayer(vec4 scene, vec2 su, vec2 uv) {
   vec3 u0 = aoApply(scene.rgb, su);
   vec3 aoK = u0 / max(scene.rgb, vec3(0.0001)); // (as a multiplication: what the occlusion layer shows)
   vec3 u1 = fogOver * (1.0 - ff) + u0 * (1.0 - f);
-  vec3 bloom = uBloomK > 0.0 ? clamp(texture2D(tBloom, uv).rgb * uBloomK, 0.0, 1.0) : vec3(0.0);
+  vec3 bloom = uBloomK > 0.0 ? clamp(bloomTone(texture2D(tBloom, uv).rgb) * uBloomK, 0.0, 1.0) : vec3(0.0);
   vec3 u2 = u1 + bloom;
   vec3 t0 = lookTone(scene.rgb, sceneCover), t1 = lookTone(u0, cover), t2 = lookTone(u1, cover), t3 = lookTone(u2, cover);
   vec2 p = uv - 0.5;
