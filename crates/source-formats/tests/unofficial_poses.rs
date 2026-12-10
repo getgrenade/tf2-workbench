@@ -4,6 +4,104 @@
 use source_formats::{anim::AnimSet, VpkSet};
 
 #[test]
+fn pyro_sit_is_bundled_for_the_pyro_user_animations() {
+    let extra =
+        source_formats::unofficial_poses::for_include("models/player/pyro_user_animations.mdl");
+    assert_eq!(extra.len(), 1);
+    assert!(extra[0].bytes.starts_with(b"IDST"));
+    assert_eq!(extra[0].name, Some("pyro_sit"));
+
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let vpk = VpkSet::open_folder(&tf).expect("tf");
+    let set = AnimSet::load(&vpk, "models/player/pyro.mdl").expect("pyro");
+    let sit = set
+        .sequences()
+        .into_iter()
+        .find(|s| s.name.eq_ignore_ascii_case("pyro_sit"))
+        .expect("pyro_sit");
+    assert!(set.is_unofficial(sit.index));
+}
+
+#[test]
+fn marketing_animations_are_frame_five_poses_with_weapons_and_faces() {
+    for (include, class, sequence, name, weapon) in [
+        ("models/player/scout_user_animations.mdl", "scout", "Scout_marketing_pose", "Crazy Legs", 200),
+        ("models/player/heavy_user_animations.mdl", "heavy", "Heavy_marketing_pose", "WAR! Update Pose", 202),
+    ] {
+        let extra = source_formats::unofficial_poses::for_include(include);
+        let pose = extra.iter().find(|pose| pose.name == Some(sequence)).expect(sequence);
+        assert!(pose.bytes.starts_with(b"IDST"));
+        let hold = source_formats::unofficial_poses::HOLDS.iter().find(|hold| hold.name == name).expect(name);
+        assert_eq!(hold.sequence, sequence);
+        assert_eq!(hold.frame, 5.0);
+        assert_eq!(hold.weapon, Some(weapon));
+        assert_eq!(hold.flex, Some(("happyBig", 1.0)));
+
+        if let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) {
+            let vpk = VpkSet::open_folder(&tf).expect("tf");
+            let set = AnimSet::load(&vpk, &format!("models/player/{class}.mdl")).expect(class);
+            let seq = set.sequences().into_iter().find(|s| s.name == sequence).expect(sequence);
+            assert!(set.is_unofficial(seq.index));
+            assert!(set.is_held_set(seq.index));
+            assert_eq!(seq.frames, 16);
+            assert!(set.pose_holds().iter().any(|(h, index)| h.name == name && *index == seq.index && h.frame == 5.0 && h.weapon == Some(weapon)));
+        }
+    }
+}
+
+#[test]
+fn sniper_weapon_poses_match_their_names_and_weapons() {
+    let expected = [
+        (2.0, "Sydney Sleeper pose", 230),
+        (3.0, "AWPer Hand pose", 851),
+        (4.0, "Classic pose", 1098),
+        (5.0, "Bazaar Bargan pose", 402),
+    ];
+    for (frame, name, weapon) in expected {
+        let hold = source_formats::unofficial_poses::HOLDS
+            .iter()
+            .find(|hold| hold.sequence == "Sniper poses 2 (AndyO)" && hold.frame == frame)
+            .expect(name);
+        assert_eq!(hold.name, name);
+        assert_eq!(hold.weapon, Some(weapon));
+    }
+}
+
+#[test]
+fn meet_the_heavy_is_a_full_length_last_listed_animation() {
+    let extra = source_formats::unofficial_poses::for_include("models/player/heavy_user_animations.mdl");
+    let meet = extra.iter().find(|pose| pose.name == Some("Meet the Heavy")).expect("Meet the Heavy");
+    assert!(meet.bytes.starts_with(b"IDST"));
+    assert!(meet.sort_last);
+    assert_eq!(meet.weapon, Some(202));
+
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let vpk = VpkSet::open_folder(&tf).expect("tf");
+    let set = AnimSet::load(&vpk, "models/player/heavy.mdl").expect("heavy");
+    let sequence = set.sequences().into_iter().find(|s| s.name == "Meet the Heavy").expect("Meet the Heavy");
+    assert!(set.is_unofficial(sequence.index));
+    assert!(set.unofficial_sort_last(sequence.index));
+    assert_eq!(set.unofficial_weapon(sequence.index), Some(202));
+    assert_eq!(sequence.frames, 1446);
+    assert_eq!(sequence.fps, 24.0);
+    let names = set.bone_names();
+    let pelvis = names.iter().position(|name| name == "bip_pelvis").expect("pelvis");
+    let clip = set.bake(sequence.index, &set.default_pose_params());
+    let stand = set.bake(set.find_sequence("stand_primary").expect("heavy stand"), &set.default_pose_params());
+    let start = &clip.pos[pelvis * 3..pelvis * 3 + 3];
+    let stand_start = &stand.pos[pelvis * 3..pelvis * 3 + 3];
+    let offset = start.iter().zip(stand_start).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(offset < 0.1, "Meet root {start:?} does not match Heavy stand {stand_start:?}");
+    for frame in clip.pos.chunks_exact(clip.num_bones * 3) {
+        let root = &frame[pelvis * 3..pelvis * 3 + 3];
+        assert!(root[0].abs() < 50.0 && root[1].abs() < 50.0 && (0.0..60.0).contains(&root[2]), "root left the scene center: {root:?}");
+    }
+    assert_eq!(clip.frames, 1446);
+}
+
+#[test]
 fn war_poses_are_new_sequences_and_held_poses() {
     let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
     let vpk = VpkSet::open_folder(&tf).expect("tf");
@@ -30,7 +128,7 @@ fn war_poses_are_new_sequences_and_held_poses() {
     }
     // a class without WAR poses has none of them
     let scout = AnimSet::load(&vpk, "models/player/scout.mdl").unwrap();
-    assert!(scout.pose_holds().iter().all(|h| h.0.sequence.contains("AndyO")));
+    assert!(scout.pose_holds().iter().all(|h| !h.0.sequence.starts_with("item_preview_")));
 }
 
 /// AndyO's pose sets come as new sequences besides the game's (the game's selectionMenu_StartPose and item_preview stay its own), each

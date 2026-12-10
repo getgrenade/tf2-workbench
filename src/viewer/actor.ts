@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
+import { Playback, Rig, SOURCE_TO_VIEWER, type ClipMix } from "./animator";
 import { eyeFragmentShader } from "./eyeShader";
 import { applyMeshFlexes, runFlexRules, type FlexGlobals } from "./flex";
 import { GeometryCache, buildGeometry } from "./geometryCache";
@@ -1080,6 +1080,18 @@ export class Actor {
     this.heldBodyState = state;
     if (this.cosmeticList.some((c) => c.weapon)) this.setCosmetics(this.cosmeticList);
   }
+  /**
+   * The held weapon's other body groups by name (the Grenade Launcher's `reload`: the grenade pushed into its drum), as the animation events
+   * set them (AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN); unlisted ones show their first model.
+   */
+  private heldBodygroups: Record<string, number> = {};
+  setHeldBodygroup(name: string, value: number) {
+    const key = name.toLowerCase();
+    if ((this.heldBodygroups[key] ?? 0) === value) return;
+    this.heldBodygroups[key] = value;
+    this.applyHeldHidden();
+    this.changed = true;
+  }
   setHeldHidden(hidden: boolean) {
     if (this.heldHidden === hidden) return;
     this.heldHidden = hidden;
@@ -1108,8 +1120,9 @@ export class Actor {
     for (const child of this.cosmeticGroup.children) {
       const slot = child.userData.cosmeticSlot as number | undefined;
       const spec = slot ? this.cosmeticList[slot - 1] : undefined;
-      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden;
-      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden;
+      const group = child.userData.heldGroup as { part: string; model: number } | undefined;
+      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden && (!group || (this.heldBodygroups[group.part] ?? 0) === group.model);
+      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden && !this.tauntPropsGone;
     }
   }
 
@@ -1178,7 +1191,9 @@ export class Actor {
       }
       this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build, attach });
       for (const [partIndex, bp] of data.bodyParts.entries()) {
-        const sub = (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0];
+        // (the held weapon's other body groups: each model of them built, the one its group is set to shown: see setHeldBodygroup)
+        const subs = list[index].weapon && partIndex > 0 ? bp.models.map((sub, model) => ({ sub, model })) : [{ sub: (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0], model: -1 }];
+        for (const { sub, model } of subs) {
         if (!sub) continue;
         for (const [meshIndex, m] of sub.meshes.entries()) {
           if (m.indices.length === 0) continue;
@@ -1197,15 +1212,17 @@ export class Actor {
           // (what hiding by hand keys the item's triangles by: the same item keeps them when it is rebuilt)
           mesh.userData.meshData = m;
           mesh.userData.maskKey = `${list[index].itemId ?? `#${index}`}/${partIndex}/${meshIndex}`;
+          if (model >= 0) mesh.userData.heldGroup = { part: bp.name.toLowerCase(), model };
           this.refreshHand(mesh);
           this.cosmeticGroup.add(mesh);
+        }
         }
       }
     }
     this.updateFlexes();
     this.posedTime = NaN;
     this.updateCosmetics();
-    if (this.heldHidden || this.tauntPropHidden || this.tauntWeaponHidden) this.applyHeldHidden();
+    this.applyHeldHidden();
     if (anyCondition(this.conditions)) this.applyConditions();
     this.applySheen();
     this.changed = true;
@@ -2026,6 +2043,11 @@ export class Actor {
   liveSpeed = 0;
   /** How high a class's eyes are over its feet in the game (the first-person camera's height, standing); null: not a class (its face is used). */
   viewHeight: number | null = null;
+  /**
+   * Whether a prop is a physics prop in Play mode (falls, is shot and knocked about): true always (even one its model gives no mass, or
+   * one too heavy to move), false never; undefined: by its model (its .phy's mass), as before.
+   */
+  physics: boolean | undefined = undefined;
   /** Crouched (Play mode): the first-person camera is at the crouched eye height. */
   crouched = false;
   /**
@@ -2042,6 +2064,17 @@ export class Actor {
   private propTime: number | null = null;
   /** The character made invisible by its taunt (see setTauntHidden). */
   private tauntBodyHidden = false;
+  /**
+   * He is dead (a ragdoll, or burst): his taunt props are gone, the one he held in his weapon's place and the separate one (tf_taunt_prop):
+   * C_TFRagdoll copies his wearables only, and the taunt prop entity goes with the taunt.
+   */
+  private tauntPropsGone = false;
+  setTauntPropsGone(gone: boolean) {
+    if (this.tauntPropsGone === gone) return;
+    this.tauntPropsGone = gone;
+    this.applyHeldHidden();
+    this.syncHidden();
+  }
   private syncHidden() {
     const hidden = this.reactionHidden || this.listHidden || this.firstPersonHidden;
     // (seen from its own eyes the body and what it wears are not drawn, but its weapon's effects are: the muzzle flash, the flames,
@@ -2049,7 +2082,7 @@ export class Actor {
     if (this.modelGroup) this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
     for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden && (g !== this.classGroup || this.shownRegions.size > 0);
     if (this.fpParticles) this.fpParticles.visible = !this.firstPersonHidden;
-    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver;
+    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver && !this.tauntPropsGone;
     this.changed = true;
   }
   /** Play mode's taunt: the prop shown at a time of its scene, or put away (null). */
@@ -2065,6 +2098,28 @@ export class Actor {
     this.syncHidden();
   }
   setReactionHidden(hidden: boolean) { this.reactionHidden = hidden; this.syncHidden(); }
+  /**
+   * The worn items (not the held weapon): each one's model, skin, item, its place in the worn list and the class bone its root follows,
+   * for the ones that fall off when he dies (C_TFPlayer::DropWearable).
+   */
+  wornItems(): { data: ModelData; skin: number; itemId?: number; index: number; root: number; classBone: number }[] {
+    return this.cosmeticList.flatMap((c, index) => {
+      const worn = this.cosmetics[index];
+      if (c.weapon || !worn) return [];
+      const root = c.data.bones.findIndex((b) => b.parent < 0);
+      const classBone = root >= 0 ? worn.map[root] : -1;
+      return classBone >= 0 ? [{ data: c.data, skin: c.skin, itemId: c.itemId, index, root, classBone }] : [];
+    });
+  }
+  /** Worn items no longer drawn on him (by their place in the worn list): fallen off (null: all drawn again). */
+  setDroppedItems(indices: ReadonlySet<number> | null) {
+    this.cosmeticGroup?.traverse((o) => {
+      const slot = o.userData.cosmeticSlot as number | undefined;
+      if (slot) o.visible = !indices?.has(slot - 1);
+    });
+    // (what is held keeps its own rules: put away, or a taunt prop gone with its owner)
+    this.applyHeldHidden();
+  }
   /** Hidden from the scene list (the eye of the hierarchy): not drawn, not cast as a shadow, not clickable. */
   setListHidden(hidden: boolean) { this.listHidden = hidden; this.syncHidden(); }
   get hiddenInList(): boolean { return this.listHidden; }
@@ -2537,6 +2592,8 @@ export class Actor {
    */
   /** The flinch of a hit playing over the character's animation (a delta clip, see animator's deltaClip) and how far in it is (s). */
   private flinch: { clip: ClipData; time: number } | null = null;
+  /** The playback clip baked at other blend settings, mixed into it (a moving taunt turning: see ClipMix); only while `base` is the clip shown. */
+  clipMix: (ClipMix & { base: ClipData }) | null = null;
   /** Plays a hit's flinch over whatever the character plays (the game's gesture slot, GESTURE_SLOT_FLINCH: it starts again on each hit). */
   playFlinch(delta: ClipData) { this.flinch = { clip: delta, time: 0 }; }
   private flinchOverlay() {
@@ -2581,7 +2638,7 @@ export class Actor {
     if (!this.rig || !this.modelGroup) return;
     const clip = this.playback.clip;
     if (clip) {
-      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay());
+      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay(), this.clipMix?.base === clip ? this.clipMix : null);
       this.rootMatrix(this.modelGroup.matrix, true);
     } else {
       this.rig.setBindPose();

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { configureScaleRing } from "./scaleGizmo";
+import { proportional, proportionalScale } from "./scaleLink";
 import { toolOfCode } from "../hotkeys";
 
 /**
@@ -203,6 +204,19 @@ export class GizmoSet {
         const factor = (i: number) => { const a = new THREE.Vector3().setFromMatrixColumn(turn, i); return a.x * a.x * proxy.scale.x + a.y * a.y * proxy.scale.y + a.z * a.z * proxy.scale.z; };
         pivot.scale.set(start.x * factor(0), start.y * factor(1), start.z * factor(2));
       });
+    }
+    // (scaled in proportion with the Scale fields' link on, or Shift held: the three axes by the one dragged; after the stand-in's scale is the pivot's)
+    if (scale) {
+      let start: THREE.Vector3 | null = null;
+      const listen = (type: string, handler: () => void) => (scale as unknown as { addEventListener(type: string, listener: () => void): void }).addEventListener(type, handler);
+      const target = () => (this.scaleProxy && scale.object === this.scaleProxy ? this.pivot : scale.object) ?? null;
+      listen("mouseDown", () => { start = target()?.scale.clone() ?? null; });
+      listen("objectChange", () => {
+        const t = target();
+        if (!t || !start || !proportionalScale() || scale.axis === "XYZ") return;
+        t.scale.fromArray(proportional(start.toArray() as [number, number, number], t.scale.toArray() as [number, number, number]));
+      });
+      listen("mouseUp", () => { start = null; });
     }
     if (scale && this.pivot) this.place(scale, this.scaleTarget(this.pivot));
   }

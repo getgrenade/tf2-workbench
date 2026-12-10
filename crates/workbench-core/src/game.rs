@@ -102,7 +102,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     let brass = kv::find(&item,"brass_eject_model").and_then(kv::Node::as_str).unwrap_or_else(|| kv::find(&script,"BrassModel").and_then(kv::Node::as_str).unwrap_or(""));
     let role = value(&item,"anim_slot").to_uppercase();
     let role = if role.is_empty() {value(&script,"WeaponType").to_uppercase()} else {role};
-    let hands = value(&class_data,"model_hands");
+    // (whether the item has an attribute of a class, in its attributes or its static ones)
+    let has_attribute_class = |wanted: &str| ["attributes","static_attrs"].iter().any(|section| kv::find(&item,section).and_then(kv::Node::block)
+        .is_some_and(|b| b.iter().any(|n| attributes.iter().find(|a| a.key==n.key || a.block().is_some_and(|b| value(b,"name")==n.key))
+            .and_then(kv::Node::block).is_some_and(|b| value(b,"attribute_class")==wanted))));
+    // the class's arms; with the Gunslinger, its own (CTFWeaponBase::GetViewModel: the hand model index from wrench_builds_minisentry,
+    // g_HACK_GunslingerEngineerArmsOverride)
+    let hands = if class=="engineer" && has_attribute_class("wrench_builds_minisentry") {"models/weapons/c_models/c_engineer_gunslinger.mdl".to_owned()} else {value(&class_data,"model_hands")};
     let animations = hands_anims(&hands);
     let seqs = animations.as_ref().map(|a| a.sequences()).unwrap_or_default();
     let activity = |action: &str| {
@@ -309,6 +315,14 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             if let Some(name) = vm_seq(action) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
         }
     }
+    // the Huntsman's draw as CTFCompoundBow::SendWeaponAnim sends it: the pull (ACT_VM_PULLBACK made ACT_ITEM2_VM_CHARGE), held drawn
+    // (ACT_VM_IDLE made ACT_ITEM2_VM_IDLE_2), past TF_ARROW_MAX_CHARGE_TIME the strain (ACT_ITEM2_VM_CHARGE_IDLE_3 into ACT_ITEM2_VM_IDLE_3),
+    // and the arrow let down (LowerBow's ACT_ITEM2_VM_DRYFIRE)
+    if weapon_class == "tf_weapon_compound_bow" {
+        for (key, action) in [("charge", "VM_CHARGE"), ("chargeIdle", "VM_IDLE_2"), ("chargeStrain", "VM_CHARGE_IDLE_3"), ("chargeStrainIdle", "VM_IDLE_3"), ("dryfire", "VM_DRYFIRE")] {
+            if let Some(name) = vm_seq(action) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+        }
+    }
     // the Grappling Hook's arms play their own grapple sequences (ACT_GRAPPLE_DRAW...: activities without a VM_), not its anim slot's
     if weapon_class == "tf_weapon_grapplinghook" {
         if let Some(set) = animations.as_ref() {
@@ -383,7 +397,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     let spread = serde_json::json!({"spread":num("Spread",0.)*attribute("mult_spread_scale",1.),"firstShot":attribute("mult_spread_scale_first_shot",0.),
         "buckshot":buckshot,"fixed":attribute("fixed_shot_pattern",0.)!=0.,"consecutive":attribute("mult_spread_scales_consecutive",0.)!=0.,
         "lowHealth":attribute("panic_attack_negative",1.),"recovers":wc=="tf_weapon_revolver" && attribute("set_weapon_mode",0.)==1.,"minigun":wc=="tf_weapon_minigun"});
-    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"hurt":hurt,"spread":spread,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
+    // (its crosshair: the weapon script's TextureData "crosshair", a part of a sprite sheet, as CHudCrosshair draws it)
+    // (none where its script says DrawCrosshair 0, nor for the PDAs, the Spy's watches and the decoy: their ShouldDrawCrosshair is false)
+    let no_crosshair = value(&script,"DrawCrosshair").trim()=="0" || weapon_class.starts_with("tf_weapon_pda") || weapon_class=="tf_weapon_invis" || weapon_class=="tf_weapon_decoy";
+    let crosshair = if no_crosshair {None} else {kv::find(&script,"TextureData").and_then(kv::Node::block).and_then(|b| kv::find(b,"crosshair")).and_then(kv::Node::block)}
+        .map(|b| serde_json::json!({"file":value(b,"file"),"x":value(b,"x").parse::<f64>().unwrap_or(0.),"y":value(b,"y").parse::<f64>().unwrap_or(0.),
+            "width":value(b,"width").parse::<f64>().unwrap_or(32.),"height":value(b,"height").parse::<f64>().unwrap_or(32.)}));
+    Ok(serde_json::json!({"crosshair":crosshair,"sounds":sounds,"viewmodel":viewmodel,"flipViewmodel":value(&item,"flip_viewmodel")=="1","itemId":id,"hurt":hurt,"spread":spread,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
         "reserve":(reserve as f64*attribute(if ammo_type.eq_ignore_ascii_case("TF_AMMO_SECONDARY") {"mult_maxammo_secondary"} else {"mult_maxammo_primary"},1.)).round() as i32,
         "ammoPerShot":if flame {14.*0.02*attribute("mult_flame_ammopersec",1.)} else {num("AmmoPerShot",1.).max(1.)},
         "fireDelay":if flame {0.02} else {(num("TimeFireDelay",0.5)*attribute("mult_postfiredelay",1.)).max(1./60.)},
@@ -677,7 +697,7 @@ pub fn gib_definitions(vpk:&VpkSet,path:&str)->Result<serde_json::Value,String> 
         let model=if model.starts_with("models/"){model}else{format!("models/{model}")};
         let model=if model.ends_with(".mdl"){model}else{format!("{model}.mdl")};
         let vector=|key:&str|{let mut out=[0f64;3];for (i,v) in value(key).split_whitespace().take(3).enumerate(){out[i]=v.parse().unwrap_or(0.);}out};
-        result.push(serde_json::json!({"model":model,"bone":value("placementbone"),"attachment":value("placementattachment"),"offset":vector("offset"),"velocity":vector("velocity"),"burst":value("burst").parse::<f64>().unwrap_or(1.),"fadeTime":value("fadetime").parse::<f64>().unwrap_or(15.)}));
+        result.push(serde_json::json!({"model":model,"bone":value("placementbone"),"attachment":value("placementattachment"),"offset":vector("offset"),"velocity":vector("velocity"),"burst":value("burst").parse::<f64>().unwrap_or(1.),"fadeTime":value("fadetime").parse::<f64>().unwrap_or(20.)}));
     }
     Ok(serde_json::Value::Array(result))
 }
@@ -779,6 +799,11 @@ mod viewmodel_tests {
         // with its own reload
         assert_eq!(p["viewmodel"]["sequences"]["reload"], "mangler_reload_loop", "{}", p["viewmodel"]);
         assert_eq!(p["viewmodel"]["sequences"]["reloadStart"], "mangler_reload_start");
+        // the Huntsman's arms: its pull, held drawn, its strain, its let-down (the arms' bw_ sequences)
+        let p = weapon_profile(&vpk, 56, "sniper", 0).unwrap();
+        for k in ["charge", "chargeIdle", "chargeStrain", "chargeStrainIdle", "dryfire", "fire"] { assert!(p["viewmodel"]["sequences"][k].is_string(), "{k}: {}", p["viewmodel"]); }
+        assert_eq!(p["viewmodel"]["sequences"]["charge"], "bw_charge");
+        assert_eq!(p["flipViewmodel"], true);
         // the Grappling Hook plays the arms' grapple sequences; the Rocket Launcher has its shot and its rockets' burst
         let p = weapon_profile(&vpk, 1152, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].as_str().is_some_and(|s| s.to_lowercase().contains("grapple")), "{}", p["viewmodel"]);

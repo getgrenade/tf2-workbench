@@ -128,6 +128,9 @@ pub struct Model {
     /// The LOD these meshes are (0 is the full model) and how many the model has; a request past the last one gets the last.
     pub lod: usize,
     pub lod_count: usize,
+    /// Each world LOD's switch point ($lod's distance in the QC, ModelLODHeader_t::switchPoint; the first is 0): the LOD metric past which
+    /// it is drawn (studiohwdata_t::GetLODForMetric).
+    pub lod_switch: Vec<f32>,
 }
 
 /// Loads `models/.../x.mdl` with its `.vvd` and `.dx90.vtx` from the VPKs.
@@ -157,13 +160,15 @@ pub fn load_lod(vpk: &VpkSet, mdl_path: &str, lod: usize) -> Result<Model, Model
     let vvd = vvd::parse(&vvd_bytes, 0).map_err(parse_err(&format!("{stem}.vvd")))?;
     // the LODs drawn in the world: a shadow LOD (negative switch point) comes last and is left out
     let total = vtx::lod_count(&vtx_bytes).map_err(parse_err(&vtx_path))?.max(1);
-    let lod_count = vtx::lod_switch_points(&vtx_bytes).map(|p| p.iter().take_while(|s| **s >= 0.0).count()).unwrap_or(total).clamp(1, total);
+    let switch = vtx::lod_switch_points(&vtx_bytes).ok();
+    let lod_count = switch.as_ref().map(|p| p.iter().take_while(|s| **s >= 0.0).count()).unwrap_or(total).clamp(1, total);
     let lod = lod.min(lod_count - 1);
     let vtx = vtx::parse(&vtx_bytes, lod).map_err(parse_err(&vtx_path))?;
     let resolve = |name: &str, cds: &[String]| resolve_material(vpk, name, cds);
     let mut model = build(mdl_path, &mdl, &vvd, &vtx, &resolve).map_err(parse_err(mdl_path))?;
     model.lod = lod;
     model.lod_count = lod_count;
+    model.lod_switch = switch.map(|p| p.into_iter().take(lod_count).collect()).unwrap_or_else(|| vec![0.0]);
     if lod > 0 { drop_unflexed(&mut model, &vtx); }
     Ok(model)
 }
@@ -249,6 +254,7 @@ pub fn build(
                         .and_then(|s| s.get(mesh.material as usize))
                         .map(|&t| t as usize)
                         .unwrap_or(mesh.material.max(0) as usize);
+                    let tex = family.map_or(tex, |f| swapped_by_name(&mdl.textures, mdl.skin_families.first(), f, mesh.material.max(0) as usize, tex));
                     resolve(mdl.textures.get(tex).map(String::as_str).unwrap_or(""), &mdl.cd_textures)
                 };
                 let materials: Vec<String> = if mdl.skin_families.is_empty() {
@@ -340,6 +346,7 @@ pub fn build(
             .map(|a| EyeAttachment { bone: a.bone, local: a.local }),
         lod: 0,
         lod_count: 1,
+        lod_switch: vec![0.0],
     })
 }
 
@@ -434,5 +441,31 @@ mod collapse_tests {
     fn parent_folders_are_taken_out() {
         assert_eq!(super::collapse_dots("materials/models/props_trainyard/../props_forest/train_gate002_forest.vmt"), "materials/models/props_forest/train_gate002_forest.vmt");
         assert_eq!(super::collapse_dots("materials/./models//a.vmt"), "materials/models/a.vmt");
+    }
+}
+
+/// A skin family's texture for a mesh whose own column the family leaves as it is, when another column of the first family names the same
+/// texture and the family swaps that one: a model whose `$texturegroup` named its textures as new ones (studiomdl adds a texture it cannot
+/// match to the model's, as for full-path material names under an empty `$cdmaterials`, which is how the workshop taunt props are compiled
+/// here), so the swap is on a copy no mesh uses. Otherwise the family's own.
+fn swapped_by_name(textures: &[String], first: Option<&Vec<i16>>, family: &[i16], column: usize, tex: usize) -> usize {
+    let Some(first) = first else { return tex };
+    if first.get(column).map(|&t| t as usize) != Some(tex) { return tex; }
+    let Some(name) = textures.get(tex) else { return tex };
+    first.iter().zip(family).enumerate()
+        .find(|&(k, (&a, &b))| k != column && a != b && textures.get(a as usize).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        .map_or(tex, |(_, (_, &b))| b as usize)
+}
+
+#[cfg(test)]
+mod skin_name_tests {
+    #[test]
+    fn a_texturegroup_on_copies_still_swaps_the_meshes() {
+        let t: Vec<String> = ["a", "a_1", "a_1", "a", "a_1_blue", "a_blue"].iter().map(|s| s.to_string()).collect();
+        let first = vec![0i16, 1, 2, 3, 4, 5];
+        let blue = vec![0i16, 1, 4, 5, 4, 5];
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &blue, 0, 0), 5);
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &blue, 1, 1), 4);
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &first, 0, 0), 0);
     }
 }

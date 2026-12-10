@@ -20,11 +20,25 @@ export async function buildDraws(sim: ParticleSimulation | NativeSimulation): Pr
       // This renderer changes sprite roll; it does not submit geometry in Source.
       if (renderer === "render_screen_velocity_rotate") continue;
       const material = await loadParticleMaterial(String(node.definition.attributes.material));
-      if (material.refract && renderer === "render_rope") throw new Error(`A rope cannot use the Refract material of ${node.definition.name}`);
       draws.push(renderer === "render_rope" ? new ParticleRopeDraw(node, material, rendererIndex) : new ParticleDraw(node, material, rendererIndex));
     }
   }
   return draws;
+}
+
+const handTurn = new THREE.Matrix4(), handEuler = new THREE.Euler(), handAt = new THREE.Vector3();
+/**
+ * A control point moved by hand: turned about itself by `rotation` (degrees about the character's X, Y and Z), then moved by `offset`
+ * (Source units along them).
+ */
+export function placeByHand(cp: THREE.Matrix4, offset?: [number, number, number], rotation?: [number, number, number]) {
+  if (rotation) {
+    handAt.setFromMatrixPosition(cp);
+    cp.setPosition(0, 0, 0);
+    cp.premultiply(handTurn.makeRotationFromEuler(handEuler.set(...(rotation.map(THREE.MathUtils.degToRad) as [number, number, number]))));
+    cp.setPosition(handAt);
+  }
+  if (offset) { cp.elements[12] += offset[0]; cp.elements[13] += offset[1]; cp.elements[14] += offset[2]; }
 }
 
 /** Effects stay per actor; changing selection never transfers particles to another merc. */
@@ -49,6 +63,10 @@ export class ActorEffects {
 
   /** Held: the effect does not run with the clock (a picture is being taken of it as it is), though it is still drawn. */
   hold = false;
+  /** Where the game puts the hat effect and the taunt effect (the character's space, before they are moved by hand): what their gizmo moves from. */
+  private readonly bases = { hat: new THREE.Matrix4(), taunt: new THREE.Matrix4() };
+  private readonly hasBase = { hat: false, taunt: false };
+  baseFrame(kind: "hat" | "taunt"): THREE.Matrix4 | null { return this.hasBase[kind] ? this.bases[kind] : null; }
 
   /** The systems emitted only while the character moves fast enough (CCaptureFlag::ManageTrailEffects: 20% of the carrier's top speed). */
   private readonly moving: { sim: NativeSimulation; speed: number; on: boolean }[] = [];
@@ -118,6 +136,11 @@ export class ActorEffects {
               if (lane.item === null && lane.attachment) bodyControlPoint(actor, model, lane.attachment, cp);
               else if (own) ownControlPoint(actor, lane.item, hat, hatModel, ownAttachment, rootBoneFallback, cp);
               else hatControlPoint(actor, lane.item, hat, hatModel, attachmentName, rootBoneFallback, cp);
+            }
+            // (moved and turned by hand, in the character's axes: the chosen hat effect and the taunt effect, read live as they are set)
+            if (lane.chosen) {
+              effect.bases[kind].copy(cp); effect.hasBase[kind] = true;
+              placeByHand(cp, kind === "hat" ? settings.hatOffset : settings.tauntOffset, kind === "hat" ? settings.hatRotation : settings.tauntRotation);
             }
             return effect.world ? effect.inWorld(cp) : cp;
           },
@@ -212,10 +235,10 @@ export class ActorEffects {
     this.group.updateWorldMatrix(true, true);
     for (const draw of this.draws) draw.update(camera);
   }
-  get needsSceneDepth(): boolean { return this.draws.some((draw) => draw instanceof ParticleDraw && draw.needsSceneDepth); }
-  get needsSceneColor(): boolean { return this.draws.some((draw) => draw instanceof ParticleDraw && draw.needsSceneColor); }
+  get needsSceneDepth(): boolean { return this.draws.some((draw) => draw.needsSceneDepth); }
+  get needsSceneColor(): boolean { return this.draws.some((draw) => draw.needsSceneColor); }
   setSceneDepth(texture: THREE.Texture | null, camera: THREE.Camera, width: number, height: number, color: THREE.Texture | null = null) {
-    for (const draw of this.draws) if (draw instanceof ParticleDraw) draw.setSceneDepth(texture, camera, width, height, color);
+    for (const draw of this.draws) draw.setSceneDepth(texture, camera, width, height, color);
   }
   dispose() {
     this.disposed = true;

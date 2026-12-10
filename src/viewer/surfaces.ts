@@ -6,16 +6,16 @@
 import { impactData, loadMaterial, modelSurfaceprop, soundEntries, type SoundEntry, type SurfaceInfo } from "../api";
 import { parseMaterial } from "./payload";
 import type { MapSurface } from "./mapScene";
-import { audioContext, loadVoice, soundOutput, voiceMuted } from "./voicePlayer";
+import { audioContext, loadVoice, soundOutput, voiceMuted, waveLoopStart } from "./voicePlayer";
 
-type Tables = { surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> };
+type Tables = { surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]>; groups?: Record<string, string[]> };
 let tables: Promise<Tables> | null = null;
 /** The surface and decal tables (read once). */
 export function impactTables(): Promise<Tables> {
   tables ??= impactData().catch((err) => {
     console.warn("surface properties", err);
     tables = null;
-    return { surfaces: {}, decals: {} };
+    return { surfaces: {}, decals: {}, groups: {} };
   });
   return tables;
 }
@@ -58,6 +58,11 @@ export async function impactDecalsOf(material: string): Promise<string[]> {
   return (await impactTables()).decals[material] ?? [];
 }
 
+/** A decal group of decals_subrect.txt by its name (the game's code puts "Scorch" by name): its materials. */
+export async function decalGroup(name: string): Promise<string[]> {
+  return (await impactTables()).groups?.[name.toLowerCase()] ?? [];
+}
+
 const entries = new Map<string, Promise<SoundEntry | null>>();
 /** Plays a sound script entry once at `volume` (times the entry's own), at its pitch; muted with the program's sounds. */
 export async function playSoundEntry(name: string, volume = 1) {
@@ -68,7 +73,8 @@ export async function playSoundEntry(name: string, volume = 1) {
  * Starts a sound script entry (or a .wav path) at `volume` (a number, or how loud for its sound level in dB: the script's, as the
  * sound emitter plays a script's own, SNDLVL_NORM for a bare wave); looped when asked. Its stop ends it (as the engine's StopSound).
  */
-export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop = false): Promise<{ stop(): void } | null> {
+/** `loop`: true loops it (from its wave's cue point when it has one); "cue": only a wave with a cue point loops (as the engine plays any sound). */
+export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop: boolean | "cue" = false): Promise<{ stop(): void } | null> {
   if (!name || voiceMuted() || (typeof volume === "number" && volume <= 0)) return null;
   let p = entries.get(name.toLowerCase());
   if (!p) {
@@ -89,7 +95,10 @@ export async function startSoundEntry(name: string, volume: number | ((soundleve
   const level = typeof volume === "number" ? volume : volume(e.soundlevel ?? 75);
   if (level <= 0) return null;
   gain.gain.value = level * (e.volume ?? 1);
-  source.loop = loop;
+  // (looped, from the wave's cue point when it has one, as the engine loops it: a start, then its loop)
+  const loopStart = loop ? waveLoopStart.get(buffer) : undefined;
+  source.loop = loop === true || loopStart !== undefined;
+  if (loopStart !== undefined && loopStart < buffer.duration) { source.loopStart = loopStart; source.loopEnd = buffer.duration; }
   source.connect(gain).connect(soundOutput());
   source.start();
   return { stop: () => { try { source.stop(); } catch { /* ended */ } } };
@@ -125,4 +134,12 @@ export function overrideStepSound(base: string, set: number): string {
     case 8: return "Chest.Step";
     default: return base;
   }
+}
+
+/** g_HitSounds and g_LastHitSounds (tf_hud_account.cpp), as tf_dingalingaling_effect / tf_dingalingaling_last_effect number them. */
+export const HIT_SOUND_NAMES = ["Default", "Electro", "Notes", "Percussion", "Retro", "Space", "Beepo", "Vortex", "Squasher"] as const;
+/** The sound script entry of a hit sound (or a kill sound, `kill`) by its number (the first one past the list). */
+export function hitSoundEntry(kill: boolean, effect: number): string {
+  const n = HIT_SOUND_NAMES[effect] ?? HIT_SOUND_NAMES[0];
+  return `Player.${kill ? "Kill" : "Hit"}Sound${n === "Default" ? "DefaultDing" : n}`;
 }

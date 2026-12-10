@@ -1,16 +1,21 @@
-import { hotkeyMatches } from "../hotkeys";
+import { hotkeyMatches, isPlayKey, playKeyOf, type HotkeyId } from "../hotkeys";
 import * as THREE from "three";
-import { blastPush, CONTENTS_WATER, newWorldPlayer, tickPlayer, TICK, WL_EYES, WL_FEET, WL_WAIST, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
+import { avoidTeammates, withPlayers, type OtherPlayer } from "./playerHulls";
+import { blastPush, CONTENTS_WATER, DUCK_HULL_MAX, HULL_MAX, HULL_MIN, newWorldPlayer, tickPlayer, TICK, WL_EYES, WL_FEET, WL_WAIST, type WorldCollision, type WorldPlayer, type Vec3 } from "./worldCollision";
 import { evalPoses, type PoseRequest } from "../api";
 import type { Actor } from "./actor";
 import type { AnimState } from "./animUi";
 import type { ClipData } from "./payload";
 import { sampleClip } from "./poseRig";
+import type { ClipMix } from "./animator";
 import { capturePlayMouse, type CaptureMouse } from "./playMouse";
 import type { WeaponProfile } from "../api";
 import { WeaponCycle, type WeaponEvent } from "./weaponCycle";
+import { GrapplingHook, grappleMaxSpeed, GRAPPLE, type GrappleEvent, type GrappleTargetPlace, type GrappleWorld } from "./grapple";
 import {
   CLASS_SPEED,
+  bowArmsStep,
+  type BowArms,
   blendPoses,
   cycleRate,
   encodeParam,
@@ -31,13 +36,22 @@ import {
   stepFeet,
   movementPlaybackRate,
   stepMotion,
-  PLAY_DAMAGE_ACTIONS,PLAY_SLOTS,type PlayDamageAction,
+  PLAY_SLOTS,type PlayDamageAction,
   type Locomotion,
   type PlayAction,
   type Motion,
   type PlaySlot,
   normalizeAngle,
   type RawPose,
+  newSniper,
+  sniperFire,
+  sniperStep,
+  SNIPER,
+  type SniperState,
+  tauntMoveStep,
+  tauntPoseValue,
+  tauntTurnStep,
+  tauntSpeedStep,
 } from "./playLogic";
 
 /** What happens while a lunchbox is used: the Scout's drink starts its effect, a Heavy takes a bite (the first is the bitten one), the food is thrown out. */
@@ -65,6 +79,11 @@ export interface PlayHost {
   team?: () => number;
   /** The element the mouse aims on (the 3D view). */
   surface: HTMLElement;
+  /**
+   * The Engineer's PDAs (see engyPda.ts): a number key pressed (the build and demolish menus take theirs, and 5 takes out the Destruction
+   * PDA), the attack (places a blueprint) and the alt-fire (turns it); true: taken by them, the rest of Play mode does not see it.
+   */
+  pda?: { key(digit: number): boolean; primary(): boolean; secondary(): boolean };
   /** The weapon sets ("primary", "melee" ...) the held weapon idles with, best first. */
   weaponSets: () => string[];
   /** The slots the class has a weapon for, and the one held now. */
@@ -76,6 +95,11 @@ export interface PlayHost {
   collide?: (x: number, y: number, z: number, vx: number, vz: number) => { x: number; z: number } | null;
   /** With a map: how high its floor is under a point (view units, looked for from a step above `y` down); null: the flat floor. */
   ground?: (x: number, y: number, z: number) => number | null;
+  /**
+   * The other players (their feet, view space; how tall their hull is; whether they are of the other team): an enemy's hull is solid to
+   * the player's movement, a teammate's only pushes him aside (see playerHulls.ts).
+   */
+  others?: () => { feet: { x: number; y: number; z: number }; height: number; enemy: boolean }[];
   /** With a map whose solid world is read: it and the map's axes to and from the view's; the player moves through it as the game's does. */
   world?: () => WorldBridge | null;
   /** Called every frame with where the character is on the floor (viewer units) and the way it faces. */
@@ -88,7 +112,21 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop") => void;
+  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop" | "idle" | "pullStart" | "pullEnd" | "charge" | "chargeStrain" | "dryfire") => void;
+  /** A sound script entry the weapon's code plays (not its script's sounds: the Huntsman's Weapon_CompoundBow.SinglePull). */
+  onGameSound?: (name: string) => void;
+  /**
+   * The Grappling Hook (see grapple.ts), on a map: the characters its hook can strike (view space) and where a struck one is (null: gone or
+   * down); what happens to it (its sounds); where its hook is each frame (null: none), for its model and its cable. `actionIsGrapple`: the
+   * action slot holds it (the action key, H, then fires it as the game's +use_action_slot_item does).
+   */
+  grapple?: {
+    character(start: THREE.Vector3, end: THREE.Vector3): { id: number; at: THREE.Vector3 } | null;
+    place(id: number): { centre: THREE.Vector3; feet: THREE.Vector3 } | null;
+    event(event: "deny" | "shoot" | "latchWorld" | "latchPlayer" | "removed"): void;
+    show(hook: { at: THREE.Vector3; dir: THREE.Vector3; normal: THREE.Vector3 | null; latched: boolean } | null): void;
+    actionIsGrapple?(): boolean;
+  };
   /** The flamethrower's compression blast (mouse 2): its puff at the muzzle. */
   onAirblast?: (direction: THREE.Vector3) => void;
   /** A taunt (or a lunchbox's eating, drinking) starts or ends: from the player's eyes the game puts the camera behind him meanwhile. */
@@ -108,6 +146,10 @@ export interface PlayHost {
   onShot?: (direction: THREE.Vector3, charge?:number) => void;
   /** A sound of the weapon held (by the kinds of its profile's sounds: single_shot, reload, melee_miss, special1...): once, or (with `on`) a loop on or off. */
   onWeaponSound?: (kind: string, on?: boolean) => void;
+  /** The sniper rifle zoomed in or out, and its charge (0..1): the view's zoom, the scope and its charge meter. */
+  onScope?: (zoomed: boolean, charge: number) => void;
+  /** How much the mouse turns the view zoomed in (the field of view now over the one wanted). */
+  zoomSensitivity?: () => number;
   /**
    * A footstep (CBasePlayer::UpdateStepSound): the left or right foot, its loudness before the surface's (walking or running, crouched),
    * and the ray down from the feet to what they stand on (the view's space) that says what it sounds like.
@@ -152,9 +194,12 @@ export interface PlayHost {
    * Shows a taunt clip at a time, its prop at `propTime` of the taunt's own (main) clip, or ends the taunt (null: the prop is put away,
    * play mode poses again).
    */
-  showTaunt?: (clip: ClipData | null, time: number, propTime?: number) => void;
-  /** A part of a taunt starts (its sequence) or the taunt ends (null): its sounds, particles, props and face go with it as out of Play mode. */
-  onTauntPart?: (sequence: string | null) => void;
+  showTaunt?: (clip: ClipData | null, time: number, propTime?: number, mix?: ClipMix | null) => void;
+  /**
+   * A part of a taunt starts (its sequence) or the taunt ends (null): its sounds, particles, props and face go with it as out of Play mode.
+   * `part`: which, the scene it is, and whether the taunt just began with it.
+   */
+  onTauntPart?: (sequence: string | null, part?: { kind: "main" | "remap" | "outro"; scene?: string; begins: boolean; weapon: boolean; offset?: number }) => void;
 }
 
 /** One scene of a taunt: its sequence's clip, and the loop its scene makes (seconds of the clip: at `at` it goes back to `to`). */
@@ -163,6 +208,46 @@ export interface TauntPart {
   /** The sequence its scene plays (for its sounds, particles, props and face: see onTauntPart). */
   sequence?: string;
   loop: { to: number; at: number } | null;
+  /** Its scene (the .vcd), and how long that runs (seconds: the game takes no other remapped input until then). */
+  scene?: string;
+  duration?: number;
+  /** A moving taunt's: its sequence baked at the ends of move_x and move_y (filled in once baked; see TauntBlend). */
+  blend?: TauntBlend | null;
+  /** Where in its sequence it starts (seconds): a part cut out of a longer animation (see tauntSegments.ts); its sounds and face go by it. */
+  offset?: number;
+  /** Its sequence's AE_TAUNT_ENABLE_MOVE / AE_TAUNT_DISABLE_MOVE events (seconds into it): from when the player can move, and stops. */
+  moveEvents?: { time: number; enable: boolean }[];
+}
+
+/** A button the taunt remaps (CTFTauntInfo's input remaps): the scene it plays pressed (and held), and released. */
+export interface TauntRemap {
+  button: "IN_ATTACK" | "IN_ATTACK2" | "IN_FORWARD" | string;
+  pressed: TauntPart | null;
+  released: TauntPart | null;
+}
+
+/**
+ * A moving taunt's sequence at the other settings of the pose parameters the game drives while it moves (CTFPlayerAnimState::Taunt_ComputePoseParam_
+ * MoveX/MoveY: the Bumper Car's lean into its turns): `x` at move_x -1 and 1, `y` at move_y -1 and 1, `xy` at the corners ([-1,-1], [1,-1],
+ * [-1,1], [1,1]); null where the parameter does not change the sequence.
+ */
+export interface TauntBlend {
+  x: [ClipData, ClipData] | null;
+  y: [ClipData, ClipData] | null;
+  xy: [ClipData, ClipData, ClipData, ClipData] | null;
+}
+
+/** The mix of a blend at move_x `x` and move_y `y` (the pose parameters, -1..1) into its base clip. */
+export function tauntMix(blend: TauntBlend | null | undefined, x: number, y: number): ClipMix | null {
+  if (!blend || (!blend.x && !blend.y) || (x === 0 && y === 0)) return null;
+  const xi = x < 0 ? 0 : 1, yi = y < 0 ? 0 : 1;
+  return {
+    x: blend.x?.[xi] ?? null,
+    y: blend.y?.[yi] ?? null,
+    xy: blend.xy?.[yi * 2 + xi] ?? null,
+    wx: blend.x ? Math.abs(x) : 0,
+    wy: blend.y ? Math.abs(y) : 0,
+  };
 }
 
 /** How a moving taunt moves (items_game's taunt move attributes): units / degrees per second, seconds to full speed, always forward. */
@@ -178,12 +263,27 @@ export interface TauntMove {
 export interface TauntPlan {
   main: TauntPart;
   outro: TauntPart | null;
-  attack: TauntPart | null;
+  /** The buttons that play its other scenes, in its order (the Bumper Car's honk, the Boxtrot's walk and hide). */
+  remaps: TauntRemap[];
   move: TauntMove | null;
+  /** A long taunt (press and hold: TAUNT_LONG): stopped, it goes on to `minTime` seconds at the least (EndLongTaunt). */
+  long?: boolean;
+  minTime?: number;
+  /** The loop of its prop's own scene (a tf_taunt_prop's), in seconds of the prop's sequence; absent: the prop goes with the main scene. */
+  propLoop?: { to: number; at: number } | null;
 }
 
-/** `v` moved toward `goal` by at most `step`. */
-const approach = (v: number, goal: number, step: number) => (v < goal ? Math.min(goal, v + step) : Math.max(goal, v - step));
+/** A clip sampled at a frame with a mix of its blend in (the pose ClipMix gives when shown: see Rig.poseFromClip). */
+function mixedSample(clip: ClipData, frame: number, mix: ClipMix | null): RawPose {
+  const base = sampleClip(clip, frame);
+  if (!mix) return base;
+  const at = (c: ClipData | null) => (c && c.numBones === clip.numBones ? sampleClip(c, frame) : null);
+  const blend = (a: RawPose, b: RawPose | null, w: number) => (b && w > 0 ? blendPoses(a, b, Math.min(1, w), { pos: new Float32Array(a.pos.length), quat: new Float32Array(a.quat.length) }) : a);
+  const x = at(mix.x), y = at(mix.y), xy = at(mix.xy);
+  const near = blend(base, x, mix.wx);
+  return y ? blend(near, blend(y, xy, x ? mix.wx : 0), mix.wy) : near;
+}
+
 
 /** Seconds a taunt crossfades in from the pose the player was in, and out into play mode's again (studiomdl's default sequence fade, 0.2 s: the game's sequence transition). */
 const TAUNT_FADE = 0.2;
@@ -264,10 +364,12 @@ export class PlayController {
   }
   /** Whether the fire button is held. */
   get primaryHeld(): boolean { return this.primaryDown; }
+  /** Where the player looks across (the view's yaw: forward is (sin, 0, cos)). */
+  get lookYaw(): number { return this.motion.yaw; }
   private secondaryDown = false;
-  private scoped = false;
-  /** When the scope went up, or the last scoped shot was fired (performance.now() ms): the sniper rifle's charge counts from then. */
-  private scopedAt = 0;
+  /** The sniper rifle's zoom and charge (see SniperState; seconds of performance.now()). */
+  private sniper: SniperState = newSniper();
+  private get scoped() { return this.sniper.zoomed; }
   /** The held weapon's profile (null: none, or not loaded). */
   heldProfile() { return this.weapon?.profile ?? null; }
   /**
@@ -275,11 +377,11 @@ export class PlayController {
    * shot doing at least 50; a headshot crits once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME (0.2 s). The charge starts again.
    */
   sniperShot(): { damage: number; headshots: boolean } {
-    if (!this.scoped) return { damage: 50, headshots: false };
-    const seconds = (performance.now() - this.scopedAt) / 1000;
-    this.scopedAt = performance.now();
-    return { damage: Math.min(150, 50 * seconds), headshots: seconds >= 0.2 };
+    // (not zoomed, the zoom key waits for the shot's animation: the rifle's time between shots)
+    return sniperFire(this.sniper, performance.now() / 1000, this.weapon?.profile.fireDelay ?? 1.5);
   }
+  /** The sniper rifle's zoom and its charge (0..1 of the most), for the view's zoom and the scope. */
+  get sniperScope(): { zoomed: boolean; charge: number } { return { zoomed: this.sniper.zoomed, charge: this.sniper.charge / SNIPER.damageMax }; }
   /**
    * How long the minigun has been spun up past the time it needs, or has fired, whichever is longer (CTFMinigun::GetWeaponSpread: its
    * bullets spread half as wide again at first, its own after a second). Undefined for any other weapon.
@@ -382,7 +484,7 @@ export class PlayController {
     on(window, "keydown", (ev) => this.onKey(ev, true));
     on(window, "keyup", (ev) => this.onKey(ev, false));
     on(window, "blur", () => {
-      this.keys.clear();
+      this.keys.clear(); this.held.clear();
       this.altHeld = false;
       this.middleHeld = false;
       this.host.onExit();
@@ -452,7 +554,7 @@ export class PlayController {
     this.shown.length = 0;
     for (const f of this.off.splice(0)) f();
     this.host.onInputCapture?.(false);
-    this.keys.clear();
+    this.keys.clear(); this.held.clear();
     this.altHeld = false;
     this.middleHeld = false;
     this.resetWeaponInput();
@@ -470,6 +572,7 @@ export class PlayController {
     this.tauntFade = null;
     this.tauntToken++;
     this.host.actor.setHeldBodyState(0);
+    this.grappleReset();
   }
 
   /**
@@ -502,6 +605,9 @@ export class PlayController {
     this.tauntFade = null;
     this.tauntToken++;
     this.resetWeaponInput();
+    this.grappleReset();
+    this.actionHeld = false;
+    this.slotBeforeAction = null;
     this.ammo.clear();
     this.weapon = null;
     this.host.actor.setPlacement(x, y, z, yaw);
@@ -533,27 +639,38 @@ export class PlayController {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       // (G again with the menu open: the weapon's own taunt, as in the game)
-      if (code === "KeyG") { if (down && !ev.repeat) { this.closePicker(false); void this.startTaunt(false, 0, false, true); } return; }
+      if (isPlayKey("play.taunt", code)) { if (down && !ev.repeat) { this.closePicker(false); void this.startTaunt(false, 0, false, true); } return; }
       if (!down) return;
       if (code === "Escape") this.closePicker(false);
       else if (code === "Backspace" || code === "Space" || /^(Key[A-Z]|Digit\d)$/.test(code)) this.host.tauntPicker?.type(code === "Backspace" ? "Backspace" : ev.key);
       return;
     }
-    // (the follow camera's keys stay its own, whatever they are bound to)
-    if (down && (hotkeyMatches("view.followMode", ev) || hotkeyMatches("view.stopFollow", ev))) return;
-    const mine = /^(Key[WASDQERGKLJVFZXC]|Space|Control(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[0-9]|F[1-9]|Escape)$/.test(code);
+    // (the Engineer's PDA menus and his Destruction PDA take their number keys first)
+    if (down && !ev.repeat && this.voiceMenu === null && /^Digit\d$/.test(code) && !ev.ctrlKey && !ev.altKey && !ev.metaKey && this.host.pda?.key(Number(code.slice(5)))) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      this.resetWeaponInput();
+      return;
+    }
+    // (the follow camera's keys and the play mode key stay their own, whatever they are bound to)
+    if (down && (hotkeyMatches("view.followMode", ev) || hotkeyMatches("view.stopFollow", ev) || hotkeyMatches("play.mode", ev))) return;
+    // the keys of Play mode (Settings > Hotkeys); the arrows move too, and the numbers pick from a voice menu open
+    const action = playKeyOf(code);
+    const mine = !!action || /^Arrow(Up|Down|Left|Right)$/.test(code) || (this.voiceMenu !== null && (/^Digit[0-9]$/.test(code) || code === "Escape"));
     // (Alt held does not stop the movement keys: the camera is orbited while running; a key let go is always let go)
     if (!mine || (down && ev.metaKey)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (!down) {
       this.keys.delete(code);
+      if (action) this.held.delete(action);
+      if (action === "play.action") this.useActionSlot(false);
       return;
     }
     if (ev.repeat) return;
     // the voice command menus, as the game binds them: Z, X and C open them (the same key again closes it), a number picks from the one
     // open (0 or Escape closes it); E calls for a medic (voicemenu 0 0)
-    const menuKey = ["KeyZ", "KeyX", "KeyC"].indexOf(code);
+    const menuKey = action ? ["play.voice1", "play.voice2", "play.voice3"].indexOf(action) : -1;
     if (menuKey >= 0) {
       this.voiceMenu = this.voiceMenu === menuKey ? null : menuKey;
       this.host.voiceMenu?.(this.voiceMenu);
@@ -567,39 +684,41 @@ export class PlayController {
       return;
     }
     this.keys.add(code);
-    if (code === "Space") this.jumpQueued = true;
-    else if (code === "Escape") this.host.onExit();
-    else if (code === "KeyQ") this.cycleWeapon(1);
-    else if (code === "KeyE") this.host.onVoiceCommand?.(0, 0);
-    else if (code === "KeyR") this.trigger("reload");
-    else if (code === "KeyV") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
-    else if (code === "KeyF") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
-    // F1 to F9: the class, in the game's order (Scout, Soldier, Pyro, Demoman, Heavy, Engineer, Medic, Sniper, Spy)
-    else if (/^F[1-9]$/.test(code)) this.host.switchClass?.(Number(code.slice(1)) - 1);
-    else if (/^Digit[1-4]$/.test(code)) this.selectSlot(PLAY_SLOTS[Number(code.slice(5)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
-    else if (code === "KeyK" || code === "KeyJ" || code === "KeyL") {
-      const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(3));
-      if (damage) this.damage(damage.id);
-    }
-    else if (code === "KeyG") {
+    if (action) this.held.add(action);
+    // (IN_FORWARD pressed: a taunt that remaps it plays its scene, the Boxtrot walks)
+    if ((action === "play.forward" || code === "ArrowUp") && this.taunting) this.tauntRemap("IN_FORWARD");
+    if (action === "play.jump") this.jumpQueued = true;
+    else if (action === "play.exit") this.host.onExit();
+    else if (action === "play.nextWeapon") this.cycleWeapon(1);
+    else if (action === "play.medic") this.host.onVoiceCommand?.(0, 0);
+    else if (action === "play.reload") this.trigger("reload");
+    else if (action === "play.noclip") { this.noclip = !this.noclip; this.motion.vx = this.motion.vy = this.motion.vz = 0; }
+    else if (action === "play.inspect") this.host.onViewmodel?.("inspect"); // (inspecting the weapon: the first-person hands show it)
+    else if (action === "play.action") this.useActionSlot(true);
+    // the class, in the game's order (Scout, Soldier, Pyro, Demoman, Heavy, Engineer, Medic, Sniper, Spy)
+    else if (action?.startsWith("play.class")) this.host.switchClass?.(Number(action.slice(10)) - 1);
+    else if (action?.startsWith("play.slot")) this.selectSlot(PLAY_SLOTS[Number(action.slice(9)) - 1]); // (the game's slots: 1 primary, 2 secondary, 3 melee, 4 the fourth)
+    else if (action === "play.kill") this.damage("ragdoll");
+    else if (action === "play.explode") this.damage("explode");
+    else if (action === "play.resetDamage") this.damage("resetDamage");
+    else if (action === "play.toggleDamage") this.damage("toggleDamage");
+    else if (action === "play.taunt") {
       // the taunt key, as the game's: a taunt playing stops; else the taunt menu opens (G again in it: the weapon's own taunt; with no menu
       // to open, the weapon's taunt at once)
       if (this.taunting) this.stopTaunt();
       else if (this.host.tauntPicker?.open()) {
         this.picking = true;
-        this.keys.clear();
+        this.keys.clear(); this.held.clear();
         this.resetWeaponInput();
       } else void this.startTaunt(false, 0, false, true);
     }
-    else if (code.startsWith("Digit")) {
-      const damage = PLAY_DAMAGE_ACTIONS.find((a) => a.key === code.slice(5));
-      if (damage) this.damage(damage.id);
-    }
   }
+  /** The Play mode actions whose keys are held down. */
+  private readonly held = new Set<HotkeyId>();
 
   damage(action:PlayDamageAction){
     if(!this.running)return;
-    if(action==="ragdoll" || action==="explode")this.resetWeaponInput();
+    if(action==="ragdoll" || action==="explode") { this.resetWeaponInput(); this.grappleReset(); }
     this.host.onDamage?.(action,this.aimDirection());
   }
   /** Takes out the weapon of a slot (its number key), when the character has one there. */
@@ -624,14 +743,155 @@ export class PlayController {
     }
   }
 
+  // --- the Grappling Hook (grapple.ts) ---------------------------------------------------------------------------------------------
+
+  /** The Huntsman's arms: at rest, drawn or straining (see bowArmsStep). */
+  private bowArms: BowArms = "rest";
+  private readonly grapple = new GrapplingHook();
+  /** It was the weapon out last tick (its Deploy / Holster on a change). */
+  private grappleOut = false;
+  /** Its clock (seconds of ticks run). */
+  private grappleClock = 0;
+  /** Where the hook is in the character it struck, from his feet (map units): it goes where he goes (FollowEntity). */
+  private grappleOffset: Vec3 = [0, 0, 0];
+  /** The action key held (IsUsingActionSlot), and the slot it took the hook out from. */
+  private actionHeld = false;
+  private slotBeforeAction: PlaySlot | null = null;
+
+  /** The hook is the weapon out (and the player can use it: not taunting, eating or down). */
+  private grappleHeld(): boolean {
+    return this.host.weaponProfile?.()?.weaponClass === "tf_weapon_grapplinghook" && !this.taunting && !this.meal && !this.host.isDamaged?.();
+  }
+
+  /** The action key (+use_action_slot_item): held, the hook out (from the weapon that was) and fired; let go, that weapon back. */
+  private useActionSlot(down: boolean) {
+    if (down) {
+      if (this.actionHeld || this.host.isDamaged?.() || !this.host.grapple?.actionIsGrapple?.()) return;
+      const before = this.host.heldSlot();
+      if (before !== "action") { this.selectSlot("action"); this.slotBeforeAction = before; }
+      this.actionHeld = true;
+      return;
+    }
+    if (!this.actionHeld) return;
+    this.actionHeld = false;
+    const back = this.slotBeforeAction;
+    this.slotBeforeAction = null;
+    if (back && this.host.heldSlot() === "action") this.selectSlot(back);
+  }
+
+  /** Everything of the hook let go of (Play mode ends, the player dies or respawns). */
+  private grappleReset() {
+    this.grappleEvents(this.grapple.reset());
+    this.grappleOut = false;
+    this.host.grapple?.show(null);
+  }
+
+  /** What the hook sees of the map and the scene (map space). */
+  private grappleWorld(bridge: WorldBridge | null): GrappleWorld {
+    if (!bridge) return { trace: (_a, b) => ({ fraction: 1, end: b, normal: [0, 0, 0], sky: false }) };
+    const v = (p: Vec3) => { const q = bridge.fromMap(p); return new THREE.Vector3(q.x, q.y, q.z); };
+    return {
+      trace: (a, b) => { const tr = bridge.collision.trace(a, b, [0, 0, 0], [0, 0, 0]); return { fraction: tr.fraction, end: tr.end, normal: tr.normal, sky: !!tr.sky }; },
+      character: (a, b) => { const hit = this.host.grapple?.character(v(a), v(b)); return hit ? { id: hit.id, at: bridge.toMap(hit.at) } : null; },
+      alive: (id) => !!this.host.grapple?.place(id),
+    };
+  }
+
+  /** Its target this tick for the move (map space): the hook in the world, or the character it is in (the pull's speed with it). */
+  private grappleTarget(bridge: WorldBridge): (GrappleTargetPlace & { maxSpeed: number }) | null {
+    const l = this.grapple.latched, h = this.grapple.hook;
+    if (!l || !h) return null;
+    if (l.kind === "world") return { center: h.pos, origin: h.pos, player: false, maxSpeed: grappleMaxSpeed(this.host.gameClass, false) };
+    const place = this.host.grapple?.place(l.id);
+    if (!place) return null;
+    return { center: bridge.toMap(place.centre), origin: bridge.toMap(place.feet), player: true, maxSpeed: grappleMaxSpeed(this.host.gameClass, true) };
+  }
+
+  /**
+   * GetProjectileFireSetup with the hook's offset (23.5 forward, 8 left, 3 down from the eyes): where it leaves, and the way to what the eyes
+   * look at (the world 2000 units along the view, or that far).
+   */
+  private grappleFireSetup(p: WorldPlayer, bridge: WorldBridge): { from: Vec3; dir: Vec3 } {
+    const m = this.motion, pitch = (m.pitch * Math.PI) / 180;
+    const eye: Vec3 = [p.pos[0], p.pos[1], p.pos[2] + (p.ducked ? 45 : this.host.actor.viewHeight ?? 68)];
+    const f = bridge.dirToMap({ x: Math.sin(m.yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(m.yaw) * Math.cos(pitch) });
+    const r = bridge.dirToMap({ x: -Math.cos(m.yaw), y: 0, z: Math.sin(m.yaw) });
+    const u: Vec3 = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    const [ox, oy, oz] = GRAPPLE.fireOffset;
+    const from: Vec3 = [0, 1, 2].map((k) => eye[k] + f[k] * ox + r[k] * oy + u[k] * oz) as Vec3;
+    const end = bridge.collision.trace(eye, [eye[0] + f[0] * 2000, eye[1] + f[1] * 2000, eye[2] + f[2] * 2000], [0, 0, 0], [0, 0, 0]).end;
+    const d: Vec3 = [end[0] - from[0], end[1] - from[1], end[2] - from[2]];
+    const l = Math.hypot(d[0], d[1], d[2]) || 1;
+    return { from, dir: [d[0] / l, d[1] / l, d[2] / l] };
+  }
+
+  /** A tick of the hook: Deploy / Holster as it comes out or goes away, ItemPostFrame while out, the hook's flight and think. */
+  private grappleTick(bridge: WorldBridge | null, p: WorldPlayer | null, jump: boolean, dt = TICK) {
+    this.grappleClock += dt;
+    const out = this.grappleHeld();
+    const events: GrappleEvent[] = [];
+    if (out !== this.grappleOut) { events.push(...(out ? this.grapple.deploy() : this.grapple.holster())); this.grappleOut = out; }
+    const world = this.grappleWorld(bridge);
+    if (out) {
+      const shot = bridge && p ? this.grappleFireSetup(p, bridge) : { from: [0, 0, 0] as Vec3, dir: [1, 0, 0] as Vec3 };
+      events.push(...this.grapple.postFrame(this.grappleClock, { attack: this.primaryDown || this.actionHeld, jump }, shot.from, shot.dir, world));
+    }
+    // (in a character, it goes where he goes)
+    const h = this.grapple.hook, l = h?.latched;
+    if (bridge && h && l?.kind === "player") {
+      const place = this.host.grapple?.place(l.id);
+      if (place) { const feet = bridge.toMap(place.feet); h.pos = [feet[0] + this.grappleOffset[0], feet[1] + this.grappleOffset[1], feet[2] + this.grappleOffset[2]]; }
+    }
+    events.push(...this.grapple.stepHook(this.grappleClock, dt, world, !this.host.isDamaged?.()));
+    this.grappleEvents(events, bridge);
+  }
+
+  /** What the hook did: its sounds (the host's), the body's shot, the arms' grapple animations. */
+  private grappleEvents(events: GrappleEvent[], bridge: WorldBridge | null = null) {
+    for (const e of events) {
+      if (e.type === "deny") this.host.grapple?.event("deny");
+      else if (e.type === "shoot") { this.host.grapple?.event("shoot"); this.animate("attack"); }
+      else if (e.type === "removed") this.host.grapple?.event("removed");
+      else if (e.type === "latch") {
+        if (e.latch.kind === "player" && bridge) {
+          const place = this.host.grapple?.place(e.latch.id);
+          const feet = place ? bridge.toMap(place.feet) : e.at;
+          this.grappleOffset = [e.at[0] - feet[0], e.at[1] - feet[1], e.at[2] - feet[2]];
+        }
+        this.host.grapple?.event(e.latch.kind === "player" ? "latchPlayer" : "latchWorld");
+      } else if (e.type === "anim" && e.anim !== "draw") this.host.onViewmodel?.(e.anim);
+    }
+  }
+
+  /** Where the hook is this frame (view space), for its model and cable. */
+  private showGrapple(bridge: WorldBridge | null) {
+    const h = this.grapple.hook;
+    if (!h || !bridge) { this.host.grapple?.show(null); return; }
+    const at = bridge.fromMap(h.pos), dir = bridge.dirFromMap(h.dir);
+    const n = h.latched?.kind === "world" ? bridge.dirFromMap(h.latched.normal) : null;
+    this.host.grapple?.show({
+      at: new THREE.Vector3(at.x, at.y, at.z), dir: new THREE.Vector3(dir.x, dir.y, dir.z),
+      normal: n ? new THREE.Vector3(n.x, n.y, n.z) : null, latched: !!this.grapple.latched,
+    });
+  }
+
   /** Flying through everything (V), as the game's noclip. */
   private noclip = false;
 
+  /** The sniper rifle's step (CTFSniperRifle::ItemPostFrame's zoom and charge), with the zoom shown (the view's field of view, the scope). */
+  private updateSniper(dt: number) {
+    if (this.weaponMode() !== "scope") { if (this.sniper.zoomed) this.sniper = newSniper(); this.host.onScope?.(false, 0); return; }
+    sniperStep(this.sniper, performance.now() / 1000, dt, this.secondaryDown, !grounded(this.motion), !!this.taunting);
+    this.host.onScope?.(this.sniper.zoomed, this.sniper.charge / SNIPER.damageMax);
+  }
+
   private resetWeaponInput() {
     this.meleeHits=[];
+    this.bowArms = "rest";
     this.weapon?.cancel(); this.weapon = null;
     this.host.onFiring?.(false);this.host.onHealing?.(this.aimDirection(),false);
-    this.primaryDown = this.secondaryDown = this.scoped = false;
+    this.primaryDown = this.secondaryDown = false;
+    this.sniper = newSniper();
     this.spin = "idle"; this.spinTime = 0;this.healing=false;this.vmSpin=null;
     this.barrelVelocity = this.barrelAngle = 0;
     this.host.actor.setWeaponBarrel?.(null);
@@ -662,21 +922,30 @@ export class PlayController {
     }
     // the taunt's slot: the attack plays the taunt (again: stops it)
     if (this.host.heldSlot() === "taunt") {
+      if (flags & 2) this.tauntButtons.delete("IN_ATTACK");
+      if (flags & 8) this.tauntButtons.delete("IN_ATTACK2");
+      if (flags & 4) { this.tauntButtons.add("IN_ATTACK2"); this.tauntRemap("IN_ATTACK2"); }
       if (flags & 1) {
+        this.tauntButtons.add("IN_ATTACK");
         const tg = this.taunting;
-        // (a taunt with an attack scene plays it: the Rocket Jockey cheers; else the attack stops the taunt, as playing it again would)
-        if (tg?.plan.attack && tg.kind === "main") this.playTauntPart("attack");
-        else if (tg) { if (tg.kind !== "attack") this.stopTaunt(); }
+        // (a taunt that remaps the attack plays its scene when the game takes it: the Bumper Car honks, the Rocket Jockey cheers; else the
+        // attack stops the taunt, as playing it again would)
+        if (tg?.plan.remaps.some((r) => r.button === "IN_ATTACK")) this.tauntRemap("IN_ATTACK");
+        else if (tg) this.stopTaunt();
         else void this.startTaunt(false);
       }
       return;
     }
+    // (a blueprint out: the attack places it, the alt-fire turns it)
+    if ((flags & 1) && this.host.pda?.primary()) return;
+    if ((flags & 4) && this.host.pda?.secondary()) return;
     if (flags & 1) { this.primaryDown = true; if (this.weaponMode() !== "minigun") {
       if (this.host.weaponProfile?.()) this.updateFiring(0); else this.animate("attack");
     } }
     if (flags & 2) { this.primaryDown = false; this.host.onFiring?.(false); }
     if (flags & 4) {
-      if (!this.secondaryDown && this.weaponMode() === "scope") { this.scoped = !this.scoped; this.scopedAt = performance.now(); this.fight = null; }
+      // (the sniper rifle's zoom key: taken in the frame, as CTFSniperRifle::HandleZooms takes IN_ATTACK2 held)
+      if (!this.secondaryDown && this.weaponMode() === "scope") { this.secondaryDown = true; this.updateSniper(0); this.fight = null; }
       if(!this.secondaryDown) {if(this.weapon?.profile.weaponClass==="tf_weapon_compound_bow") this.weapon.cancelCharge();this.airblast();this.host.onSecondary?.(this.aimDirection());this.dropMeal();}
       this.secondaryDown = true;
     }
@@ -734,10 +1003,9 @@ export class PlayController {
       this.ammo.set(profile.itemId,this.weapon);
     }
     if (profile.consumable) { this.updateMeal(profile, dt); return; }
-    // (the Grappling Hook shoots its hook once a press, as the game's does: its script's 1/60 s refire is the pull's, not more shots)
-    const grapple = this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook";
-    if (!this.primaryDown) this.grappleShot = false;
-    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready") && !(grapple && this.grappleShot);
+    // (the Grappling Hook is not a gun: it runs a tick at a time, see grappleTick)
+    if (profile.weaponClass === "tf_weapon_grapplinghook") { this.host.onFiring?.(false); this.host.onAmmo?.(""); return; }
+    const attack = this.primaryDown && (this.weaponMode() !== "minigun" || this.spin === "ready");
     if(profile.healing) {
       const healing=this.host.onHealing?.(this.aimDirection(),attack) ?? false;
       if(healing!==this.healing || (healing && this.motion.crouching!==this.healingCrouch)) {
@@ -749,6 +1017,13 @@ export class PlayController {
     }
     const events=this.weapon.step(dt,attack);
     for (const event of events) this.weaponEvent(event);
+    if (profile.weaponClass === "tf_weapon_compound_bow") {
+      // the Huntsman's arms as it is drawn, strained and let down (see bowArmsStep), and the pull's sound (CTFCompoundBow::PrimaryAttack)
+      const next = bowArmsStep(this.bowArms, this.weapon.chargeTime, events.some((e) => e.type === "shot"));
+      this.bowArms = next.state;
+      if (next.play) this.host.onViewmodel?.(next.play);
+      if (next.play === "charge") this.host.onGameSound?.("Weapon_CompoundBow.SinglePull");
+    } else this.bowArms = "rest";
     const firing=(profile.charge ? this.weapon.chargeTime!==null : attack) && !this.weapon.phase && (this.weapon.hasAmmo || events.some(event=>event.type==="shot"));
     this.host.onFiring?.(firing);
     if (profile.weaponClass === "tf_weapon_flamethrower") this.flameBody(dt, firing); else this.flame = null;
@@ -807,15 +1082,12 @@ export class PlayController {
     this.host.onAirblast?.(this.aimDirection());
   }
 
-  /** The Grappling Hook shot this press (it shoots again only once the button is let go). */
-  private grappleShot = false;
 
   private weaponEvent(event: WeaponEvent) {
     // (the viewmodel plays it too: the shot, each step of a reload)
     // (the minigun's arms go by its spin: see updateWeaponInput)
     if (!(event.type === "shot" && this.weaponMode() === "minigun")) this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
-      if (this.weapon?.profile.weaponClass === "tf_weapon_grapplinghook") this.grappleShot = true;
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
       // (a flamethrower's body is its own: see flameBody)
       if (this.weapon?.profile.weaponClass !== "tf_weapon_flamethrower" && (!this.weapon?.profile.continuous || !this.fight?.looping)) {
@@ -847,7 +1119,23 @@ export class PlayController {
    * the prop (it follows the taunt's own scene, looping with it), and a moving taunt's speed (units / s) and turning (degrees / s). While it
    * plays its clip is the pose (the aim and the gestures wait); a moving taunt moves the player with the movement keys, the game's way.
    */
-  private taunting: { plan: TauntPlan; kind: "main" | "attack" | "outro"; part: TauntPart; t: number; propT: number; speed: number; turn: number } | null = null;
+  /**
+   * The taunt playing: its plan, the part playing and where in it (`t`, `propT` in its main clip for the prop), its movement (`speed`, the turn
+   * speed `turn`, and the move_x / move_y blends `moveX`, `moveY` before easing: see tauntMoveStep), seconds since it began (`clock`) and the
+   * time from which the game takes its remapped input (the attack's scene) again (`remapAt`).
+   */
+  private taunting: {
+    plan: TauntPlan; kind: "main" | "remap" | "outro"; part: TauntPart; t: number; propT: number; speed: number; turn: number; moveX: number; moveY: number;
+    clock: number; remapAt: number; weapon: boolean;
+    /** The player can move (m_bAllowMoveDuringTaunt, from the parts' move events), and where in the part those were last looked at. */
+    allowMove: boolean; eventT: number;
+    /** Stopped before its least time (a long taunt): the clock time its outro plays at. */
+    stopAt: number | null;
+    /** The forward move this step (CTFGameMovement::TauntMove's m_flForwardMove), what the world's movement takes. */
+    forwardMove: number;
+  } | null = null;
+  /** The buttons held for the taunt's remapped input (IN_ATTACK, IN_ATTACK2; IN_FORWARD is the forward key). */
+  private tauntButtons = new Set<string>();
   private tauntToken = 0;
   /** The slot out before the taunt's: a taunt that is over puts its weapon back in the hand (the game's player is in his weapon again). */
   private slotBeforeTaunt: PlaySlot | null = null;
@@ -868,34 +1156,77 @@ export class PlayController {
     this.fight = this.jump = null;
     this.motion.crouching = false;
     this.motion.vx = this.motion.vz = 0;
+    // (CTFPlayer::Taunt: "Slam velocity to zero", the world's player's too)
+    if (this.worldPlayer) this.worldPlayer.p.vel = [0, 0, this.worldPlayer.p.vel[2]];
     const t = Math.min(Math.max(0, from), (clip.frames - 1) / clip.fps);
-    this.taunting = { plan, kind: "main", part: plan.main, t, propT: t, speed: 0, turn: 0 };
+    const scene = plan.main.duration ?? (clip.frames - 1) / clip.fps;
+    this.taunting = { plan, kind: "main", part: plan.main, t, propT: t, speed: 0, turn: 0, moveX: 0, moveY: 0, clock: 0, remapAt: scene - t, weapon, allowMove: false, eventT: -1e-6, stopAt: null, forwardMove: 0 };
+    // (started part way in: the move events before that have happened)
+    if (t > 0) this.tauntMoveEvents(t);
     this.host.onTauntCamera?.(true);
-    this.host.onTauntPart?.(plan.main.sequence ?? null);
+    this.host.onTauntPart?.(plan.main.sequence ?? null, { kind: "main", scene: plan.main.scene, begins: true, weapon, offset: plan.main.offset });
     const snap = continuing ? null : this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.showTauntFrame();
   }
 
   /** Goes on to another scene of the taunt playing (its attack's, its outro), from its start, blending into it. */
-  private playTauntPart(kind: "attack" | "outro") {
+  private playTauntPart(kind: "remap" | "outro", part: TauntPart | null) {
     const tg = this.taunting;
-    const part = tg?.plan[kind];
     if (!tg || !part || part.clip.frames < 2) return;
     const snap = this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     tg.kind = kind;
     tg.part = part;
     tg.t = 0;
-    this.host.onTauntPart?.(part.sequence ?? null);
+    tg.eventT = -1e-6;
+    this.host.onTauntPart?.(part.sequence ?? null, { kind, scene: part.scene, begins: false, weapon: tg.weapon, offset: part.offset });
     this.showTauntFrame();
+  }
+
+  /**
+   * CTFPlayer::PlayTauntRemapInputScene, from PlayerRunCommand: once the scene playing has run its length, the attack pressed plays the taunt's
+   * attack scene (again, if it is the one playing), and held plays it when it is not the one playing; the next is taken when that has run its
+   * own length. Not in the outro.
+   */
+  private tauntRemap(pressed: string | null) {
+    const tg = this.taunting;
+    if (!tg || !tg.plan.remaps.length || tg.kind === "outro" || tg.clock < tg.remapAt) return;
+    const held = (button: string) => (button === "IN_FORWARD" ? this.held.has("play.forward") || this.keys.has("ArrowUp") : this.tauntButtons.has(button));
+    // (the press is the game's m_afButtonPressed: taken only this step)
+    let next: TauntPart | null = null;
+    for (const r of tg.plan.remaps) {
+      if (!r.pressed) continue;
+      if (pressed === r.button) { next = r.pressed; break; }
+      if (held(r.button)) {
+        // (already in its scene: the next state waits)
+        if (tg.part === r.pressed) return;
+        next = r.pressed;
+        break;
+      }
+      if (tg.part === r.pressed && r.released) { next = r.released; break; }
+    }
+    if (!next) return;
+    this.playTauntPart("remap", next);
+    tg.remapAt = tg.clock + (next.duration ?? (next.clip.frames - 1) / next.clip.fps);
+  }
+
+  /** The part's move events passed up to `t` (seconds into it) since they were last looked at (CTFPlayer::HandleAnimEvent). */
+  private tauntMoveEvents(t: number) {
+    const tg = this.taunting;
+    if (!tg) return;
+    for (const ev of tg.part.moveEvents ?? []) if (ev.time > tg.eventT && ev.time <= t) tg.allowMove = ev.enable;
+    tg.eventT = t;
   }
 
   /** Stops the taunt the way the game does: its outro plays when it has one (then it ends), else it ends now. */
   private stopTaunt() {
     const tg = this.taunting;
     if (!tg || tg.kind === "outro") return;
-    if (tg.plan.outro) this.playTauntPart("outro");
+    // (EndLongTaunt: a long taunt lasts its least time; its outro plays then)
+    const least = tg.plan.long ? tg.plan.minTime ?? 2 : 0;
+    if (tg.clock < least) { tg.stopAt = least; return; }
+    if (tg.plan.outro) this.playTauntPart("outro", tg.plan.outro);
     else this.endTaunt(true);
   }
 
@@ -905,16 +1236,24 @@ export class PlayController {
     if (!tg) return;
     tg.t += dt;
     tg.propT += dt;
+    tg.clock += dt;
+    if (tg.stopAt !== null && tg.clock >= tg.stopAt) { tg.stopAt = null; this.stopTaunt(); if (this.taunting !== tg) return; }
+    this.tauntRemap(null);
+    if (this.taunting !== tg) return;
     const main = tg.plan.main;
-    if (main.loop && tg.propT >= main.loop.at) tg.propT -= main.loop.at - main.loop.to;
+    // (a tf_taunt_prop loops as its own scene does, else as the player's)
+    const propLoop = tg.plan.propLoop !== undefined ? tg.plan.propLoop : main.loop;
+    if (propLoop && tg.propT >= propLoop.at) tg.propT -= propLoop.at - propLoop.to;
+    this.tauntMoveEvents(tg.t);
     const loop = tg.part.loop;
-    if (loop && tg.t >= loop.at) tg.t -= loop.at - loop.to;
+    if (loop && tg.t >= loop.at) { tg.t -= loop.at - loop.to; tg.eventT = tg.t - 1e-6; }
     if (tg.t < (tg.part.clip.frames - 1) / tg.part.clip.fps) return;
-    if (tg.kind === "attack" && main.loop) {
+    if (tg.kind === "remap" && main.loop) {
       const snap = this.host.actor.snapshotPose();
       this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
-      tg.kind = "main"; tg.part = main; tg.t = tg.propT = main.loop.to;
-      this.host.onTauntPart?.(main.sequence ?? null);
+      tg.kind = "main"; tg.part = main; tg.t = main.loop.to; tg.eventT = tg.t;
+      if (tg.plan.propLoop === undefined) tg.propT = main.loop.to;
+      this.host.onTauntPart?.(main.sequence ?? null, { kind: "main", scene: main.scene, begins: false, weapon: tg.weapon, offset: main.offset });
     } else this.endTaunt(true);
   }
 
@@ -922,20 +1261,28 @@ export class PlayController {
    * A moving taunt's step (CTFGameMovement while taunting): forward (or always, `forward`) and back at its speed, the strafe keys turn the
    * player at its turn speed, each reached over its acceleration time. Its outro holds him where he is.
    */
-  private moveTaunt(dt: number, forward: number, right: number) {
+  private moveTaunt(dt: number, forward: number, right: number, direct: boolean) {
     const tg = this.taunting, mv = tg?.plan.move, m = this.motion;
-    if (!tg || !mv || tg.kind === "outro") {
-      if (tg) tg.speed = tg.turn = 0;
-      m.vx = m.vz = 0;
+    // (CanMoveDuringTaunt: not before the taunt's move event, nor after its stop; the speed goes, the view holds, the leans go back)
+    if (!tg || !mv || !tg.allowMove) {
+      if (tg) { tg.speed = tg.turn = tg.moveX = tg.moveY = tg.forwardMove = 0; }
+      if (direct) m.vx = m.vz = 0;
       return;
     }
-    const want = mv.forward ? 1 : forward;
-    tg.speed = approach(tg.speed, want * mv.speed, mv.moveAccel > 0 ? (mv.speed / mv.moveAccel) * dt : Infinity);
-    tg.turn = approach(tg.turn, -right * mv.turn, mv.turnAccel > 0 ? (mv.turn / mv.turnAccel) * dt : Infinity);
-    m.yaw += THREE.MathUtils.degToRad(tg.turn) * dt;
+    const step = tauntSpeedStep(tg.speed, mv.forward ? 1 : forward, mv.speed, mv.moveAccel, dt);
+    tg.speed = step.speed;
+    tg.forwardMove = step.forwardMove;
+    const turned = tauntTurnStep(tg.turn, right, mv.turn, mv.turnAccel, dt);
+    tg.turn = turned.turnSpeed;
+    m.yaw += THREE.MathUtils.degToRad(turned.degrees);
+    // (the lean into the move and the turn: move_x from the forward and back keys, move_y from the way the yaw went this step)
+    tg.moveX = tauntMoveStep(tg.moveX, forward, mv.moveAccel, dt);
+    tg.moveY = tauntMoveStep(tg.moveY, turned.degrees, mv.turnAccel, dt);
     m.feetYaw = m.goalFeetYaw = m.yaw;
-    m.vx = Math.sin(m.yaw) * tg.speed;
-    m.vz = Math.cos(m.yaw) * tg.speed;
+    if (!direct) return;
+    // (no map: straight along, nothing in the way)
+    m.vx = Math.sin(m.yaw) * tg.forwardMove;
+    m.vz = Math.cos(m.yaw) * tg.forwardMove;
     m.x += m.vx * dt;
     m.z += m.vz * dt;
   }
@@ -946,9 +1293,10 @@ export class PlayController {
     if (!tg) return;
     const clip = tg.part.clip;
     const fade = this.tauntFade;
-    if (!fade || fade.left <= 0) { this.host.showTaunt?.(clip, tg.t, tg.propT); return; }
-    const target = sampleClip(clip, tg.t * clip.fps);
-    if (target.pos.length !== fade.pose.pos.length) { this.tauntFade = null; this.host.showTaunt?.(clip, tg.t, tg.propT); return; }
+    const mix = tauntMix(tg.part.blend, tauntPoseValue(tg.moveX), tauntPoseValue(tg.moveY));
+    if (!fade || fade.left <= 0) { this.host.showTaunt?.(clip, tg.t, tg.propT, mix); return; }
+    const target = mixedSample(clip, tg.t * clip.fps, mix);
+    if (target.pos.length !== fade.pose.pos.length) { this.tauntFade = null; this.host.showTaunt?.(clip, tg.t, tg.propT, mix); return; }
     const a = this.host.actor;
     a.setLive(blendPoses(fade.pose, target, 1 - fade.left / TAUNT_FADE, { pos: new Float32Array(target.pos.length), quat: new Float32Array(target.quat.length) }));
     a.setPropTime(tg.propT);
@@ -962,6 +1310,15 @@ export class PlayController {
     const snap = this.host.actor.snapshotPose();
     this.tauntFade = snap ? { pose: snap, left: TAUNT_FADE } : null;
     this.taunting = null;
+    // (held in the taunt's last frame, where it stands, until play mode's first pose comes back: its pose is asked of the game's code and
+    // comes a few frames later, and meanwhile the character showed what its playback had then, its bind pose turned on its own axes
+    // after a weapon or prop change, or the panel's animation)
+    this.shown.length = 0;
+    if (snap) {
+      const a = this.host.actor;
+      this.shown.push({ t: performance.now(), x: a.offset.x, y: a.offset.y, z: a.offset.z, yaw: a.yaw, pose: snap });
+      a.setLive(snap);
+    }
     this.host.onTauntPart?.(null);
     if (!this.meal) this.host.onTauntCamera?.(false);
     this.motion.vx = this.motion.vz = 0;
@@ -1088,15 +1445,19 @@ export class PlayController {
     // (a taunt holds the player as he stands: the mouse turns the taunt camera about him instead, as the game's does)
     if (this.taunting || this.meal) { this.host.turnTauntCamera?.(x * MOUSE_DEGREES_PER_PIXEL, y * MOUSE_DEGREES_PER_PIXEL); return; }
     const m = this.motion;
-    m.yaw -= x * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);
+    // (zoomed in, the mouse turns the view by as much less as the field of view is narrower: zoom_sensitivity_ratio 1)
+    const k = this.host.zoomSensitivity?.() ?? 1;
+    m.yaw -= x * k * MOUSE_DEGREES_PER_PIXEL * (Math.PI / 180);
     // (the view looks as far up and down as the game's, cl_pitchup / cl_pitchdown 89; the body's aim follows only as far as it bends)
-    m.pitch = Math.min(Math.max(m.pitch - y * MOUSE_DEGREES_PER_PIXEL, -89), 89);
+    m.pitch = Math.min(Math.max(m.pitch - y * k * MOUSE_DEGREES_PER_PIXEL, -89), 89);
   }
 
   private frame(dt: number) {
     if(this.host.isDamaged?.())return;
     const k = this.keys;
-    const key = (...codes: string[]) => codes.some((c) => k.has(c));
+    // (an action's key held, or the arrow that does the same)
+    const ARROW: Partial<Record<HotkeyId, string>> = { "play.forward": "ArrowUp", "play.back": "ArrowDown", "play.left": "ArrowLeft", "play.right": "ArrowRight" };
+    const hold = (id: HotkeyId) => this.held.has(id) || (!!ARROW[id] && k.has(ARROW[id]!));
     const m = this.motion;
     this.updateWeaponInput(dt);
     for (const [item, left] of this.mealMeter) this.mealMeter.set(item, Math.max(0, left - dt));
@@ -1111,22 +1472,24 @@ export class PlayController {
     const aiming = this.scoped || this.spin !== "idle" || this.weapon?.chargeTime!==null && this.weapon?.chargeTime!==undefined;
     const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
     const moving = this.taunting?.plan.move;
-    if (moving) this.moveTaunt(dt, (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0));
+    // (a moving taunt on a map goes through the world as the game's movement takes it: its TauntMove's forward move, the hull and all)
+    const tauntWorld = moving && !this.noclip ? this.host.world?.() ?? null : null;
+    if (moving) this.moveTaunt(dt, (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0), (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0), !tauntWorld);
     const o = this.startPose;
     this.floorY ??= o.y;
     const keys = {
-      forward: still ? 0 : (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0),
-      right: still ? 0 : (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0),
-      crouch: !still && key("ControlLeft", "ControlRight"),
+      forward: still ? 0 : (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0),
+      right: still ? 0 : (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0),
+      crouch: !still && hold("play.crouch"),
       // (pressed, as in the game: holding Space does not jump again on landing)
       jump: !still && this.jumpQueued,
       // (IN_JUMP: Space held, as the game reads it each tick)
-      jumpHeld: !still && key("Space"),
+      jumpHeld: !still && hold("play.jump"),
     };
     const wasGround = grounded(m), airJumpsLeft = m.airJumps, airDashes = this.worldPlayer?.p.airJumps ?? 0;
     if (!moving && this.noclip) {
       // noclip (CGameMovement::FullNoClipMove): flying where the view looks, through everything, without gravity
-      const fwd = (key("KeyW", "ArrowUp") ? 1 : 0) - (key("KeyS", "ArrowDown") ? 1 : 0), side = (key("KeyD", "ArrowRight") ? 1 : 0) - (key("KeyA", "ArrowLeft") ? 1 : 0);
+      const fwd = (hold("play.forward") ? 1 : 0) - (hold("play.back") ? 1 : 0), side = (hold("play.right") ? 1 : 0) - (hold("play.left") ? 1 : 0);
       const p = (m.pitch * Math.PI) / 180, cp = Math.cos(p);
       let wx = Math.sin(m.yaw) * cp * fwd - Math.cos(m.yaw) * side, wy = Math.sin(p) * fwd, wz = Math.cos(m.yaw) * cp * fwd + Math.sin(m.yaw) * side;
       const len = Math.hypot(wx, wy, wz), speed = run * 3;
@@ -1137,9 +1500,11 @@ export class PlayController {
     }
     // on a map with its solid world: moved as the game moves the player (its hull through the world, a tick at a time); noclip flies
     // through it (let go of, the world's player starts again from where he is)
-    const bridge = !moving && !this.noclip ? this.host.world?.() ?? null : null;
-    const moved = !!bridge && this.worldStep(bridge, keys, run, dt);
-    if (!bridge) { this.worldPlayer = null; this.host.actor.liveDuck = null; }
+    const bridge = moving ? tauntWorld : !this.noclip ? this.host.world?.() ?? null : null;
+    const tauntMove = moving && this.taunting ? { forwardMove: this.taunting.forwardMove, maxSpeed: this.taunting.allowMove ? this.taunting.plan.move?.speed ?? 0 : 0 } : undefined;
+    const moved = !!bridge && this.worldStep(bridge, keys, tauntMove?.maxSpeed ?? run, dt, tauntMove);
+    if (!bridge) { this.worldPlayer = null; this.host.actor.liveDuck = null; this.grappleTick(null, null, keys.jumpHeld, dt); }
+    this.showGrapple(bridge);
     if (!moved && !moving && !this.noclip) {
       stepMotion(m, keys, dt, run, 1,
         // the Scout jumps a second time in the air
@@ -1156,7 +1521,7 @@ export class PlayController {
     if (moved ? (this.worldPlayer?.p.airJumps ?? 0) > airDashes : !wasGround && m.airJumps < airJumpsLeft) this.jumpEvent = "double";
     else if (wasGround && !grounded(m) && m.vy > 0) this.jumpEvent = "jump";
     // TF2 cancels rifle zoom when the player jumps.
-    if (this.scoped && !grounded(m)) this.scoped = false;
+    this.updateSniper(dt);
     if (!moving) stepFeet(m, isMoving(m, run), dt);
     // the height is over the floor under the feet: the start's, or a map's where the character is
     let y = this.floorY + m.h;
@@ -1273,7 +1638,7 @@ export class PlayController {
    * set from it: where the feet are (between the last two ticks, so it is smooth at any frame rate), how fast, on the ground or not,
    * ducked or not. False when it can not (the feet not placed yet).
    */
-  private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean; jumpHeld?: boolean }, run: number, dt: number): boolean {
+  private worldStep(bridge: WorldBridge, keys: { forward: number; right: number; crouch: boolean; jump: boolean; jumpHeld?: boolean }, run: number, dt: number, taunt?: { forwardMove: number; maxSpeed: number }): boolean {
     const m = this.motion, o = this.startPose;
     if (this.floorY === null) return false;
     this.lastBridge = bridge;
@@ -1286,10 +1651,20 @@ export class PlayController {
       p.vel = bridge.dirToMap({ x: m.vx, y: m.vy, z: m.vz });
       p.onGround = grounded(m);
       p.ducked = m.crouching;
+      // (stood on the ground: put back on it from a step above. Where it was left can be a hair under a displacement's or a prop's
+      // surface, which have no inside to be stuck in, and it would fall through: the game's player never starts below the floor.)
+      if (p.onGround) {
+        const maxs: Vec3 = p.ducked ? DUCK_HULL_MAX : HULL_MAX;
+        const tr = bridge.collision.trace([p.pos[0], p.pos[1], p.pos[2] + 18], [p.pos[0], p.pos[1], p.pos[2] - 18], HULL_MIN, maxs);
+        if (!tr.startSolid && tr.fraction < 1) p.pos = [...tr.end];
+      }
       w = this.worldPlayer = { key: bridge.key, p, prev: [...p.pos], acc: 0, wrote: [0, 0, 0] };
     }
     const p = w.p;
     w.acc += Math.min(dt, 0.25);
+    // the other players, in the map's axes: the enemies' hulls in the world his hull moves through, the teammates to be pushed aside by
+    const others: OtherPlayer[] = (this.host.others?.() ?? []).map((o) => ({ pos: bridge.toMap(o.feet), height: o.height, enemy: o.enemy }));
+    const world = withPlayers(bridge.collision, others);
     let jump = keys.jump;
     while (w.acc >= TICK) {
       w.acc -= TICK;
@@ -1300,18 +1675,32 @@ export class PlayController {
       const pitch = (m.pitch * Math.PI) / 180;
       const vf = bridge.dirToMap({ x: Math.sin(m.yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(m.yaw) * Math.cos(pitch) });
       const oldLevel = p.waterLevel;
-      tickPlayer(bridge.collision, p, {
-        ...keys, jump: jump || !!keys.jumpHeld,
+      // (C_TFPlayer::AvoidPlayers: a teammate he stands in adds to his moves, which stay within cl_forwardspeed / cl_sidespeed)
+      let { forward, right } = keys;
+      const avoid = taunt ? null : avoidTeammates({ pos: p.pos, height: p.ducked ? DUCK_HULL_MAX[2] : HULL_MAX[2], enemy: false }, others, p.vel, [f[0], f[1], 0], [r[0], r[1], 0]);
+      if (avoid) {
+        forward += avoid.forward / 450; right += avoid.side / 450;
+        const over = Math.max(1, Math.abs(forward), Math.abs(right));
+        forward /= over; right /= over;
+      }
+      tickPlayer(world, p, {
+        ...keys, forward, right, jump: jump || !!keys.jumpHeld,
+        // (the Grappling Hook's pull: GrapplingHookMove before the move)
+        hook: this.grappleTarget(bridge), heavy: this.host.gameClass === "heavy",
         forwardDir: [f[0], f[1], 0], rightDir: [r[0], r[1], 0],
         viewForward: vf, viewRight: [r[0], r[1], 0],
         // (the eyes: the class's, VEC_DUCK_VIEW ducked)
         eyeHeight: p.ducked ? 45 : this.host.actor.viewHeight ?? 68,
         maxSpeed: run,
         airJumps: this.host.gameClass === "scout" ? 1 : 0,
+        ...(taunt ? { forwardMove: taunt.forwardMove } : {}),
       });
+      // (after the move, the weapon's ItemPostFrame and the hook's flight: IN_JUMP held lets go of a latched hook)
+      this.grappleTick(bridge, p, jump || !!keys.jumpHeld);
       jump = false;
       this.waterEvents(bridge, p, oldLevel);
-      this.stepSound(bridge, p, run);
+      // (C_TFPlayer::UpdateStepSound: no steps while taunting)
+      if (!taunt) this.stepSound(bridge, p, run);
     }
     // (a jump pressed between ticks waits for the next one)
     this.jumpLeft = jump;
@@ -1360,7 +1749,8 @@ export class PlayController {
     const water = this.worldPlayer?.p.waterLevel ?? 0;
     if (water >= WL_FEET) { this.jumping = false; this.inAirWalk = false; }
     if (water >= WL_WAIST && !m.crouching) want = "swim";
-    else if (!m.crouching && (m.vy > 300 || this.inAirWalk)) {
+    // (hooked, an air walk too: HandleJumping's GetGrapplingHookTarget())
+    else if (!m.crouching && (m.vy > 300 || this.inAirWalk || !!this.grapple.latched)) {
       if (ground && this.inAirWalk) { this.inAirWalk = false; restart = true; this.jumpGesture("ACT_MP_JUMP_LAND"); }
       else if (!ground) { want = "airwalk"; this.inAirWalk = true; }
     } else if (this.jumping) {
@@ -1372,7 +1762,9 @@ export class PlayController {
     // the sequence is looked up again every frame: a new weapon has its own set of animations
     const bowCharging=this.weapon?.profile.weaponClass==="tf_weapon_compound_bow" && this.weapon.chargeTime!==null;
     const deployed = this.scoped || this.spin !== "idle" || bowCharging;
-    const seq = (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets());
+    // (hooked, the air walk is the hook's pull, ACT_GRAPPLE_PULL_IDLE, in s_grapplinghook_normal_acttable; the Engineer's table keeps his own)
+    const pull = want === "airwalk" && this.grapple.latched && this.host.gameClass !== "engineer" && this.host.weaponProfile?.()?.weaponClass === "tf_weapon_grapplinghook" ? this.activitySequence("ACT_GRAPPLE_PULL_IDLE") : null;
+    const seq = pull ?? (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets());
     if (seq === null) return;
     // (RestartMainSequence: the animation from its start)
     if (this.cur && this.cur.loco === want && this.cur.seq === seq) { if (restart) this.cur.cycle = 0; return; }

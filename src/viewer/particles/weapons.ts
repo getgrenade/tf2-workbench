@@ -55,6 +55,7 @@ export class WeaponEffects {
     stage(`reading the weapon model's attachments (${weapon.path})`);
     const attachments = await loadParticleModel(weapon.path);
     const effect = new WeaponEffects(actor,profile,weapon.path,attachments,floor);
+    effect.world = interactions?.world;
     try {
       for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
@@ -79,7 +80,7 @@ export class WeaponEffects {
         for(const [system,anchor] of [["loose_cannon_sparks","cannon_fuse"],["loose_cannon_buildup_smoke3","muzzle"]]) {
           if(!effect.attachment(anchor)) continue;
           const file=await particleSystemFile(system);
-          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment(anchor) ?? new THREE.Matrix4(),console.error,file,system);
+          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.fxAttachment(anchor) ?? new THREE.Matrix4(),console.error,file,system);
           if(!sim) continue;
           effect.sims.push(sim);effect.chargeSims.push(sim);sim.emission(2);
           for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -88,7 +89,7 @@ export class WeaponEffects {
       if(profile.consumable?.splash && effect.attachment("drink_spray")) {
         const system=profile.consumable.splash,file=await particleSystemFile(system).catch(()=>null);
         if(file) {
-          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment("drink_spray") ?? new THREE.Matrix4(),console.error,file,system);
+          const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.fxAttachment("drink_spray") ?? new THREE.Matrix4(),console.error,file,system);
           if(sim) {
             effect.splashSim=sim;effect.sims.push(sim);sim.emission(2);
             for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -113,7 +114,7 @@ export class WeaponEffects {
       // the flamethrower's compression blast: its puff at the muzzle, started by airblast() (none without the particle helper)
       if(profile.weaponClass==="tf_weapon_flamethrower" && effect.attachment("muzzle")) {
         const system="pyro_blast",file=await particleSystemFile(system).catch(()=>null);
-        const sim=file ? await NativeSimulation.create(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system).catch(()=>null) : null;
+        const sim=file ? await NativeSimulation.create(await loadDefinitions(file),()=>effect.fxAttachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system).catch(()=>null) : null;
         if(sim && file) {
           effect.airblastSim=sim;effect.sims.push(sim);sim.emission(2);
           for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -121,7 +122,7 @@ export class WeaponEffects {
       }
       if(profile.healing) {
         const system=profile.healing.system,file=await particleSystemFile(system);
-        const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.attachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,[],[],1,()=>[],()=>effect.healingTarget?.toArray() ?? []);
+        const sim=await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.fxAttachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,[],[],1,()=>[],()=>effect.healingTarget?.toArray() ?? []);
         if(sim) {
           effect.healingSim=sim;effect.sims.push(sim);sim.emission(2);
           for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
@@ -213,8 +214,18 @@ export class WeaponEffects {
   private fxAttachment(name: string): THREE.Matrix4 | null {
     const vm = this.viewmodel?.();
     if (vm && this.profile) {
-      const att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
-      const bone = att && vm.particleCosmeticBoneFrame(this.profile.itemId,this.modelPath,att.bone);
+      // the weapon's model on the hands (bonemerged), else the hands' model of its own (a weapon's own v_model): its attachment there.
+      // Seen from the eyes the effect is drawn there or not at all, never from the hidden body's weapon (C_BaseCombatWeapon draws the
+      // viewmodel's muzzle flash in first person, the world model's for the others).
+      let att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
+      let bone = att ? vm.particleCosmeticBoneFrame(this.profile.itemId,this.modelPath,att.bone) : null;
+      if (!bone) {
+        const own = vm.particleModel?.path;
+        const info = own ? this.vmModelAttachments(own) : null;
+        att = info?.attachments.find(a=>a.name.toLowerCase()===name);
+        bone = att ? vm.particleBoneFrame(att.bone) : null;
+        if (!bone || !att) return null;
+      }
       if (bone && att) {
         const m=TO_SOURCE.clone().multiply(vm.particleRootFrame()).multiply(bone).multiply(att.local);
         // (the viewmodel is drawn mirrored and squeezed to its field of view: the frame keeps its place, forward and up, unscaled)
@@ -225,6 +236,16 @@ export class WeaponEffects {
     }
     return this.attachment(name);
   }
+  /** The attachments of a model the hands show (read once; null until they are in). */
+  private vmModelAttachments(path: string): ParticleModelInfo | null {
+    let entry = WeaponEffects.vmAttachments.get(path);
+    if (entry === undefined) {
+      WeaponEffects.vmAttachments.set(path, (entry = null));
+      void loadParticleModel(path).then((info) => WeaponEffects.vmAttachments.set(path, info), () => {});
+    }
+    return entry;
+  }
+  private static readonly vmAttachments = new Map<string, ParticleModelInfo | null>();
   private attachment(name: string): THREE.Matrix4 | null {
     if(!this.profile) return null;
     const att = this.attachments.attachments.find(a=>a.name.toLowerCase()===name);
@@ -238,7 +259,9 @@ export class WeaponEffects {
   }
   shot(direction?:THREE.Vector3,charge=0) {
     if (this.disposed || this.frozen || !this.profile) return;
-    if (!this.profile.continuous) for (const sim of this.muzzleSims) sim.emission(1);
+    // (seen from the eyes with nowhere on the hands to flash from: no flash, rather than one from the hidden body's weapon)
+    const unseen = !!this.viewmodel?.() && !this.fxAttachment("muzzle");
+    if (!this.profile.continuous && !unseen) for (const sim of this.muzzleSims) sim.emission(1);
     const thrown=this.profile.throwable;
     // a weapon without a muzzle (the Crusader's Crossbow) fires from the eye: GetProjectileFireSetup( 23.5 forward, 8 right, 3 down )
     const origin=this.attachment("muzzle") ?? (thrown && direction ? this.throwOrigin(direction) : this.profile.projectile?.kind==="arrow" && direction ? this.eyeOrigin(direction,23.5,8,-3) : this.profile.projectile?.kind==="plate" && direction ? this.eyeOrigin(direction,0,0,-8) : null);
@@ -270,6 +293,8 @@ export class WeaponEffects {
   /** The splash of a drink: the system starts again at the can. */
   splash() { if(!this.disposed && !this.frozen) this.splashSim?.emission(1); }
   get muzzlePosition(){const matrix=this.attachment("muzzle");return matrix ? new THREE.Vector3().setFromMatrixPosition(matrix) : null;}
+  /** The muzzle as it is drawn: the viewmodel's seen from the eyes, else the world model's (the game's axes). */
+  get drawnMuzzlePosition(){const matrix=this.fxAttachment("muzzle");return matrix ? new THREE.Vector3().setFromMatrixPosition(matrix) : null;}
   setHealingTarget(target:THREE.Vector3|null) {
     const changed=!!target!==!!this.healingTarget;this.healingTarget=target;
     if(changed) this.healingSim?.emission(target ? 3 : 2);
@@ -293,6 +318,43 @@ export class WeaponEffects {
     const angular=new THREE.Vector3(random(-512,511),random(-255,255),random(-255,255)).multiplyScalar(Math.PI/180);
     this.shells.push({model:this.shellModel,group,velocity,angular,age:0,settled:false,fading:[]}); this.group.add(group);
   }
+  /**
+   * A casing's frame as C_LocalTempEntity::Frame moves it (FTENT_GRAVITY | FTENT_COLLIDEALL | FTENT_ROTATE): along its velocity, turning;
+   * through what it passes (a line, MASK_SOLID: the map's world, else the scene's floor) it stops there and bounces off, half as fast
+   * (bounceFactor 1, halved for gravity), its yaw flipped and its angles eased; landing on a floor (normal up over 0.9) falling slower than
+   * three frames of gravity it stops for good, lying flat (no pitch or roll) and turning no more. Gravity (sv_gravity 800) only when it
+   * met nothing that frame.
+   */
+  private moveShell(s:Shell,dt:number) {
+    const gravity=-dt*800;
+    const from=s.group.position.clone();
+    s.group.position.addScaledVector(s.velocity,dt);
+    s.group.rotation.x+=s.angular.z*dt;s.group.rotation.y+=s.angular.x*dt;s.group.rotation.z+=s.angular.y*dt;
+    let hit:{point:THREE.Vector3;normal:THREE.Vector3}|null=null;
+    const world=this.world?.();
+    if(world) hit=world(from,s.group.position,0);
+    else if(s.group.position.z<this.floor && from.z>=this.floor-1e-3) {
+      const t=(from.z-this.floor)/Math.max(1e-6,from.z-s.group.position.z);
+      hit={point:from.clone().lerp(s.group.position,t),normal:new THREE.Vector3(0,0,1)};
+    }
+    if(!hit) { s.velocity.z+=gravity; return; }
+    s.group.position.copy(hit.point);
+    let damp=0.5;
+    if(hit.normal.z>0.9 && s.velocity.z<=0 && s.velocity.z>=gravity*3) {
+      damp=0;
+      s.settled=true;
+      s.group.rotation.x=s.group.rotation.y=0;
+      s.velocity.set(0,0,0);
+      return;
+    }
+    const proj=s.velocity.dot(hit.normal);
+    s.velocity.addScaledVector(hit.normal,-proj*2);
+    s.group.rotation.z=-s.group.rotation.z;
+    s.velocity.multiplyScalar(damp);
+    s.group.rotation.x*=0.9;s.group.rotation.y*=0.9;s.group.rotation.z*=0.9;
+  }
+  /** The map's solid world, when one is in the scene (see ProjectileInteractions.world): what the casings land on. */
+  private world:ProjectileInteractions["world"]|undefined;
   private removeShell(shell: Shell) {shell.group.removeFromParent();for(const material of shell.fading) material.dispose();}
   private fadeShell(s:Shell) {
     if(s.age<10) return;
@@ -312,12 +374,7 @@ export class WeaponEffects {
     for(let i=this.shells.length-1;i>=0;i--) { const s=this.shells[i]; s.age+=dt;
       if(s.age>=12) {this.removeShell(s);this.shells.splice(i,1);continue;}
       this.fadeShell(s);
-      if(!s.settled) {s.group.position.addScaledVector(s.velocity,dt);s.velocity.z-=320*dt;
-        s.group.rotation.x+=s.angular.z*dt;s.group.rotation.y+=s.angular.x*dt;s.group.rotation.z+=s.angular.y*dt;
-        if(s.group.position.z<this.floor) {s.group.position.z=this.floor;
-          if(s.velocity.z>=-320*dt*3) {s.settled=true;s.group.rotation.x=s.group.rotation.y=0;} else {s.velocity.z=-s.velocity.z*.5;s.velocity.x*=.5;s.velocity.y*=.5;}
-        }
-      }
+      if(!s.settled) this.moveShell(s,dt);
     }
     // the muzzle flash on the muzzle as it moves (walking, turning): its particles are locked to it, and the helper's answer is a moment late
     for(const sim of this.muzzleSims) {
@@ -326,9 +383,9 @@ export class WeaponEffects {
     }
     this.group.updateWorldMatrix(true,true);for(const draw of this.draws) draw.update(camera);this.projectiles?.draw(camera);
   }
-  get needsSceneDepth() {return this.draws.some(d=>d instanceof ParticleDraw && d.needsSceneDepth);}
-  get needsSceneColor() {return this.draws.some(d=>d instanceof ParticleDraw && d.needsSceneColor);}
-  setSceneDepth(texture:THREE.Texture|null,camera:THREE.Camera,width:number,height:number,color:THREE.Texture|null=null) {for(const draw of this.draws) if(draw instanceof ParticleDraw) draw.setSceneDepth(texture,camera,width,height,color);}
+  get needsSceneDepth() {return this.draws.some(d=>d.needsSceneDepth);}
+  get needsSceneColor() {return this.draws.some(d=>d.needsSceneColor);}
+  setSceneDepth(texture:THREE.Texture|null,camera:THREE.Camera,width:number,height:number,color:THREE.Texture|null=null) {for(const draw of this.draws) draw.setSceneDepth(texture,camera,width,height,color);}
   dispose() {this.disposed=true;this.projectiles?.dispose();for(const sim of this.sims) sim.dispose();for(const draw of this.draws) draw.dispose();for(const shell of this.shells) this.removeShell(shell);for(const geo of this.geometries) geo.dispose();this.group.removeFromParent();}
 }
 const _drift = new THREE.Vector3();

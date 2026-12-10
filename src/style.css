@@ -32,8 +32,11 @@ body { background: var(--bg); color: var(--fg); font: var(--ui-fw-body) var(--ui
 .particleCustom:empty { display: none; }
 .particleCustomRow { display: flex; align-items: center; gap: var(--ui-2); padding: 1px 2px 1px 6px; border-radius: var(--ui-radius); background: var(--ui-raised); font-size: var(--ui-fs-small); }
 .particleCustomRow > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.particlePickers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 10px 0; }
-.particlePickers label { display: flex; flex-direction: column; gap: 6px; }
+.particlePickers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 6px 0; }
+/* each effect its own section, with a line between them (and below the last, before the panel's other settings) */
+.particlePickers > div { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--ui-line); }
+.particlePickers > div:first-child { padding-top: 4px; }
+.particlePickers > div > label { display: flex; flex-direction: column; gap: 6px; }
 .particlePickers select { width: 100%; }
 .particlePickerRow { display: flex; align-items: stretch; gap: 6px; }
 .particlePickerRow select { flex: 1; min-width: 0; }
@@ -1808,9 +1811,21 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpWeaponPick img { width: 18px; height: 18px; object-fit: contain; }
 .wpWeaponPick span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wpWeaponPick .wpCaret { flex: 0 0 auto; color: var(--dim); }
-.wpBaseFind { display: flex; gap: 4px; min-width: 0; }
+/* the search box and the order side by side, the same height, centred on one line with the row's label */
+.wpBaseFind { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .wpBaseFind input { flex: 1; min-width: 0; }
+.wpBaseFind > input, .wpBaseSort, .wpBaseSort select { height: var(--ui-h); box-sizing: border-box; margin: 0; }
+.wpBaseSort { display: flex; align-items: center; }
 .wpBaseSort select { min-width: 0; }
+/* Made from: the paint, and the one above or below it in the list */
+.wpBaseStep { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.wpBaseStep > select { flex: 1; min-width: 0; }
+.wpBaseStep > .wpStep { flex: none; width: var(--ui-h); height: var(--ui-h); padding: 0; margin: 0; font-size: 9px; line-height: 1; }
+/* a war paint's wear: the game's five stops on a slider, the stop's name beside it */
+.wearSlider { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 0; height: var(--ui-h); }
+.wearSlider input[type="range"] { flex: 1; min-width: 40px; margin: 0; }
+.wearSlider .wearName { flex: none; min-width: 7.5em; font-size: 11px; white-space: nowrap; }
+.wearSlider.off { opacity: 0.5; }
 /* the preview's controls: "Show on the held weapon", then team and wear, then seed, Random and Inspect, each line filling the width */
 .wpPreviewRow { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .wpPreviewLine { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -2071,7 +2086,10 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the 3D view's frame failed (see showFrameError in viewer.ts) */
 .viewFrameError { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); z-index: 20; max-width: min(640px, 90%); padding: 10px 12px; background: #2a1a1a; border: 1px solid #b04a4a; border-radius: 4px; color: #eee; font-size: 12px; }
 .viewFrameError pre { margin: 6px 0; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; color: #f0b0b0; user-select: text; }
-.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 0; }
+/* the Particles panel's other parts, a line between each */
+.particlesPane > .particleFind { padding-bottom: 6px; border-bottom: 1px solid var(--ui-line); }
+.particlesPane > .particleGenteel, .particlesPane > .row2 { padding: 8px 0; border-bottom: 1px solid var(--ui-line); }
 .particleGenteel[hidden] { display: none; }
 
 /* room under the browsers' search rows and the cosmetics' class / all-class / workshop row */
@@ -2080,3 +2098,102 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* Remove all takes everything off: tinted red */
 #itemsRemoveAll { background: color-mix(in srgb, var(--ui-red) 22%, transparent); border-color: color-mix(in srgb, var(--ui-red) 60%, transparent); color: var(--ui-red-text); }
 #itemsRemoveAll:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-red) 38%, transparent); border-color: var(--ui-red); }
+
+/* the Engineer's build and demolish menus in Play mode, after the game's (hudmenuengybuild.res: a dark panel, the title in TF2 Build
+   with its icon, four cards of the scheme's ProgressOffWhite with the cost in TanDarker and the number key under each) */
+.engyPda { position: absolute; left: 50%; bottom: 18%; z-index: 30; transform: translateX(-50%); width: 450px; padding: 6px 12px 12px; background: rgba(46, 43, 42, 0.92); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); pointer-events: none; font-family: "TF2 Secondary", var(--ui-font); color: rgb(235, 227, 203); }
+.engyPdaHead { position: relative; display: flex; align-items: center; gap: 6px; height: 38px; border-bottom: 2px solid rgb(255, 222, 208); margin-bottom: 6px; }
+.engyPdaTitleIcon { width: 44px; height: 44px; margin-top: -14px; object-fit: contain; }
+.engyPdaTitle { font-family: "TF2 Build", var(--ui-font-head); font-size: 26px; font-weight: 700; text-transform: uppercase; text-shadow: 1px 1px 0 #000; }
+.engyPdaHint { margin-left: auto; align-self: flex-end; font-size: 10px; color: rgb(200, 187, 161); }
+.engyPdaItems { display: flex; justify-content: center; gap: 0; }
+.engyPdaItem { width: 100px; display: flex; flex-direction: column; align-items: stretch; }
+.engyPdaName { padding-left: 6px; height: 15px; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.engyPdaCard { position: relative; margin: 0 2px 0 4px; height: 105px; background: rgb(251, 235, 202); border-radius: 6px; color: rgb(46, 43, 42); }
+.engyPdaCost { position: absolute; left: 6px; top: 3px; font-size: 12px; font-weight: 700; padding-left: 13px; }
+.engyPdaCost:not(:empty)::before { content: ""; position: absolute; left: 0; top: 3px; width: 10px; height: 10px; border-radius: 2px; background: rgb(46, 43, 42); }
+.engyPdaSub { position: absolute; right: 6px; top: 4px; font-size: 9px; }
+.engyPdaPicture { position: absolute; left: 18px; top: 19px; width: 56px; height: 56px; object-fit: contain; }
+.engyPdaState { position: absolute; left: 0; right: 0; top: 30px; text-align: center; white-space: pre-line; font-size: 12px; font-weight: 700; text-transform: uppercase; color: rgb(189, 59, 59); text-shadow: 0 0 3px rgb(251, 235, 202); }
+.engyPdaKey { position: absolute; left: 37px; bottom: 4px; width: 18px; height: 18px; border-radius: 3px; background: rgb(235, 227, 203); border: 1px solid rgb(117, 107, 94); text-align: center; line-height: 18px; font-weight: 700; font-size: 12px; color: #000; }
+.engyPdaItem[data-state="built"] .engyPdaCard, .engyPdaItem[data-state="afford"] .engyPdaCard, .engyPdaItem[data-state="unavailable"] .engyPdaCard { background: rgb(130, 120, 106); }
+.engyPdaItem[data-state="built"] .engyPdaPicture, .engyPdaItem[data-state="afford"] .engyPdaPicture, .engyPdaItem[data-state="unavailable"] .engyPdaPicture { opacity: 0.35; }
+.engyPdaMetal { position: absolute; right: 12px; bottom: -20px; font-size: 12px; color: rgb(235, 227, 203); text-shadow: 1px 1px 0 #000; }
+
+/* the compiler's Taunt side (tauntImporterUi.ts): a taunt zip from the game's importer, its classes and what it plays, and Play mode with it */
+.cmpTaunt { display: flex; flex-direction: column; gap: 8px; }
+.cmpTaunt .tiHead { display: flex; align-items: center; gap: 8px; }
+.cmpTaunt .tiDrop { flex: 1; padding: 6px 8px; border: 1px dashed var(--ui-line); border-radius: var(--ui-radius); color: var(--dim); text-align: center; font-size: var(--ui-fs-small); }
+.cmpTaunt .tiStatus { padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); white-space: pre-line; margin: 0; }
+.cmpTaunt .tiStatus.error { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
+.cmpTaunt .tiList { display: flex; flex-direction: column; gap: 4px; }
+.cmpTaunt .tiTaunt { --q: #70b04a; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 8px; text-align: left; border: 1px solid color-mix(in srgb, var(--q) 55%, transparent); border-radius: var(--ui-radius-l); background: var(--ui-raised); }
+.cmpTaunt .tiTaunt.on { border-color: var(--q); box-shadow: 0 0 0 1px var(--q); }
+.cmpTaunt .tiTaunt.warn .tiName::after { content: " ⚠"; color: var(--ui-warn); }
+.cmpTaunt .tiName { color: var(--q); font-weight: 600; }
+.cmpTaunt .tiSub { color: var(--dim); font-size: var(--ui-fs-small); }
+.cmpTaunt h4 { margin: 4px 0 0; }
+.cmpTaunt .tiClasses { display: flex; flex-wrap: wrap; gap: 4px; }
+.cmpTaunt .tiClass { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); }
+.cmpTaunt .tiClass img { width: 18px; height: 18px; }
+.cmpTaunt .tiClass.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.cmpTaunt .tiClass.bad { opacity: .6; text-decoration: line-through; }
+.cmpTaunt .tiProblems { margin: 0; padding-left: 18px; color: var(--ui-warn); }
+.cmpTaunt .tiFacts { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 8px; margin: 0; font-size: var(--ui-fs-small); }
+.cmpTaunt .tiFacts dt { color: var(--dim); }
+.cmpTaunt .tiFacts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmpTaunt .tiRun { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cmpTaunt .tiMap { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.cmpTaunt .tiMap select { min-width: 0; flex: 1; }
+.tiSegs .tiSeg { display: grid; grid-template-columns: 64px 1fr auto 1fr; gap: 6px; align-items: center; margin: 3px 0; }
+.tiSegs .tiFrame { width: 100%; min-width: 0; }
+/* a taunt's own particles: the system, then its frame, speed, place and follow on a line */
+.tiParticle { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); }
+.tiParticleRow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tiParticleRow > label { font-size: 11px; }
+.tiParticleRow > .tiFrame { width: 52px; }
+.tiParticleRow > input.text:not(.tiFrame) { flex: 1; min-width: 70px; }
+/* the Taunt importer: the taunt's backpack icon beside its name and classes; its classes in its row; the particle picker */
+.cmpTaunt .tiHeader { display: flex; align-items: center; gap: 8px; }
+.cmpTaunt .tiIcon { width: 64px; height: 64px; flex: none; object-fit: contain; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); }
+.cmpTaunt .tiHeaderText { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cmpTaunt .tiRowSub { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.cmpTaunt .tiRowClasses { display: inline-flex; gap: 2px; flex: none; }
+.cmpTaunt .tiRowClasses img { width: 16px; height: 16px; }
+.tiParticleRow > button { flex: none; }
+.tiWarn { color: var(--ui-warn); font-size: var(--ui-fs-small); }
+.tiWarn button.link { background: none; border: none; padding: 0; color: var(--ui-accent, #6cf); text-decoration: underline; cursor: pointer; font: inherit; }
+.tiBrowse { display: flex; flex-direction: column; gap: 4px; padding: 4px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.tiBrowseHead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 120px); gap: 4px; }
+.tiBrowseList { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; }
+.tiBrowseItem { display: flex; justify-content: space-between; gap: 8px; text-align: left; padding: 2px 4px; background: none; border: none; border-radius: var(--ui-radius); cursor: pointer; color: var(--ui-text); }
+.tiBrowseItem:hover { background: var(--ui-accent-soft); }
+.tiBrowseItem > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tiBrowseItem .dim { flex: none; font-size: var(--ui-fs-small); }
+/* the hat and taunt effects moved by hand: Location and Rotation fields (as a selection's), and the gizmo's switch */
+.particleOffset { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.particleOffset[hidden] { display: none; }
+.particleOffset .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* a Scale block's link: its three axes keep their proportions (kept to the legend's height, so the columns' fields line up) */
+.cameraTransforms legend { display: flex; align-items: center; height: 18px; width: 100%; white-space: nowrap; overflow: hidden; }
+.cameraTransforms legend .scaleLink { margin-left: auto; padding: 0 4px; height: 16px; min-height: 0; line-height: 14px; font-size: 10px; opacity: .55; }
+.cameraTransforms legend .scaleLink.on { opacity: 1; border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.cameraTransforms fieldset { display: flex; flex-direction: column; gap: 2px; }
+
+/* the War Paint and Taunt importers: room between the parts of a section, and a line above each part after the first */
+.cmpWarPaint { gap: 10px; }
+.cmpWarPaint .cmpSection { gap: 8px; }
+.cmpWarPaint > .cmpSection { padding: 8px 10px 10px; }
+.cmpWarPaint .cmpSection > .cmpHead:not(:first-child),
+.cmpWarPaint .cmpSection .cmpSection,
+.cmpWarPaint > .cmpSection > :not(.wpButtons) + .row2.wpButtons,
+.cmpTaunt .tiDetail > .tiFacts,
+.cmpWarPaint > .cmpSection > .wpPreviewRow,
+.cmpTaunt .tiDetail > .tiPlayRow { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--ui-line); }
+.cmpWarPaint .cmpSection .cmpSection > .cmpHead { margin-top: 0; }
+.cmpTaunt .tiDetail > .tiFold { margin: 2px 0; }
+.cmpTaunt .tiDetail > .tiHeader { padding-bottom: 2px; }
+.cmpWarPaint .wpBoxBody { gap: 8px; }
+.cmpWarPaint .wpList { gap: 6px; }
+.cmpTaunt .tiDetail > .tiPlayRow + .row2.wpButtons { margin-top: 0; padding-top: 0; border-top: 0; }
+.cmpTaunt .tiSegs .cmpRow { grid-template-columns: 72px minmax(0, 1fr) auto; }

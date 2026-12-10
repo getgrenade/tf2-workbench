@@ -9,13 +9,16 @@
 import type { AnimEvent, SoundEntry } from "../api";
 import type { Playback } from "./animator";
 import type { ItemInfo } from "./payload";
-import { stopAll, syncVoice } from "./voicePlayer";
+import { CueClock } from "./cueClock";
+import { cutOff, exclusiveChannel, fireVoice, stopAll, syncVoice } from "./voicePlayer";
 
 /** A sound of the plan: a sound script entry (its waves) from `start` seconds into the sequence. */
 export interface TauntSound {
   start: number;
   name: string;
   waves: string[];
+  /** Its entry's channel: a later sound on the same one cuts it off (see exclusiveChannel). */
+  channel?: string;
   /** Played over and over until the taunt is over (a taunt's success sound loop). */
   looping: boolean;
 }
@@ -28,6 +31,10 @@ export interface TauntParticle {
   attachment: string | null;
   /** It follows what it is at (`follow_*`), or stays where it started (`start_at_*`). */
   follow: boolean;
+  /** `attachment` names a bone of the class model rather than an attachment (a taunt maker's own particle: on prop_bone_3, say). */
+  bone?: boolean;
+  /** How fast it runs (1 as made). */
+  timeScale?: number;
 }
 
 /** A stretch of the sequence, in seconds. */
@@ -108,8 +115,9 @@ export function parseParticleEvent(options: string, start: number): TauntParticl
 export function planTauntFx(events: readonly AnimEvent[], entries: Readonly<Record<string, SoundEntry>>, taunt: ItemInfo | null, worn: readonly ItemInfo[], taunting: boolean, weaponTaunt = false): TauntFxPlan {
   const plan: TauntFxPlan = { sounds: [], particles: [], ...(taunting && taunt ? tauntHiding(events) : { propHidden: [], invisible: [] }), weaponHidden: weaponTaunt ? tauntHiding(events).propHidden : [] };
   const sound = (name: string, start: number, looping = false) => {
-    const waves = entries[name.toLowerCase()]?.waves ?? [];
-    if (waves.length) plan.sounds.push({ start, name, waves, looping });
+    const entry = entries[name.toLowerCase()];
+    const waves = entry?.waves ?? [];
+    if (waves.length) plan.sounds.push({ start, name, waves, looping, ...(entry?.channel ? { channel: entry.channel } : {}) });
   };
   for (const e of events) {
     if (e.name === "AE_CL_PLAYSOUND" && e.options) sound(e.options, e.time);
@@ -167,21 +175,37 @@ export class TauntFxDriver {
     private readonly audible: (pb: Playback) => boolean,
     private readonly particles: (running: RunningParticle[]) => void,
     private readonly hiding: (body: boolean, prop: boolean, weapon: boolean) => void = () => {},
+    /** Its sounds are fired as the game fires a sequence's sound events (Play mode's taunts: see CueClock), not kept in step with the clock. */
+    private readonly fire = false,
+    /** Where in its sequence the clip starts (seconds: a part cut out of a longer animation, see tauntSegments.ts). */
+    private readonly offset = 0,
   ) {}
+  private readonly cues = new CueClock();
+  private readonly loops: { stop(): void }[] = [];
 
   /** Whether the plan hides anything (else it needs no driver for that). */
   get hides(): boolean { return this.plan.invisible.length > 0 || this.plan.propHidden.length > 0 || this.plan.weaponHidden.length > 0; }
 
   run(pb: Playback) {
-    const { time, pass } = sequenceClock(pb);
+    const clock = sequenceClock(pb);
+    const time = clock.time + this.offset, pass = clock.pass;
     const audible = this.audible(pb);
-    this.plan.sounds.forEach((s, i) => {
-      const buffer = this.buffers[i];
-      if (!buffer) return;
-      let offset = time - s.start;
-      if (s.looping && offset >= 0) offset %= buffer.duration;
-      syncVoice(this.owner, String(i), buffer, offset, audible);
-    });
+    if (this.fire) {
+      for (const { i, offset } of this.cues.step(time, this.plan.sounds.map((s) => s.start))) {
+        const buffer = this.buffers[i], s = this.plan.sounds[i];
+        const fired = buffer && audible ? fireVoice(buffer, offset, s.looping, exclusiveChannel(s.channel) ? `${this.owner}|${s.channel}` : undefined) : null;
+        if (fired && s.looping) this.loops.push(fired);
+      }
+    } else {
+      const cut = cutOff(this.plan.sounds, time);
+      this.plan.sounds.forEach((s, i) => {
+        const buffer = this.buffers[i];
+        if (!buffer) return;
+        let offset = time - s.start;
+        if (s.looping && offset >= 0) offset %= buffer.duration;
+        syncVoice(this.owner, String(i), buffer, offset, audible && !cut[i]);
+      });
+    }
     if (this.hides) {
       const body = within(this.plan.invisible, time), prop = within(this.plan.propHidden, time), weapon = within(this.plan.weaponHidden, time);
       const hidden = `${body}|${prop}|${weapon}`;
@@ -196,6 +220,7 @@ export class TauntFxDriver {
 
   dispose() {
     stopAll(this.owner);
+    for (const l of this.loops.splice(0)) l.stop();
     if (this.lastParticles) this.particles([]);
     this.lastParticles = "";
     if (this.lastHidden) this.hiding(false, false, false);

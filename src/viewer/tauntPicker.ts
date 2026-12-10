@@ -5,6 +5,8 @@ export interface TauntChoice {
   id: number;
   name: string;
   image: string | null;
+  /** One of your imported taunts: they come first. */
+  workshop?: boolean;
 }
 
 /** The taunts played in play mode last (item ids, newest first): the picker puts them first. Remembered. */
@@ -42,7 +44,8 @@ export class TauntPicker {
     this.close();
     const recent = recentTaunts();
     const rank = (c: TauntChoice) => { const i = recent.indexOf(c.id); return i < 0 ? Infinity : i; };
-    const sorted = [...choices].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    // (your imported taunts first, then the ones played last, then by name)
+    const sorted = [...choices].sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop) || rank(a) - rank(b) || a.name.localeCompare(b.name));
     const root = document.createElement("div");
     root.className = "tauntPicker";
     const head = document.createElement("div");

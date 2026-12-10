@@ -8,6 +8,7 @@ import { SYSTEM_FONT, UI_FONTS } from "./uiFont";
 import { addSystemFonts } from "./systemFonts";
 import { templateSettings, UI_TEMPLATES } from "./uiTemplate";
 import { createHotkeysSection } from "./hotkeysUi";
+import { HIT_SOUND_NAMES, hitSoundEntry, startSoundEntry } from "./viewer/surfaces";
 import { createRigSettings } from "./rig/rigSettings";
 import { buildContentSources } from "./contentSources";
 
@@ -20,6 +21,7 @@ type BoolKey = { [K in keyof Settings]: Settings[K] extends boolean ? K : never 
 /** The sections of the tab, in the order of its list. */
 const SECTIONS = [
   { id: "general", label: "General" },
+  { id: "play", label: "Play mode" },
   { id: "content", label: "Game content" },
   { id: "interface", label: "Interface" },
   { id: "viewport", label: "Viewport" },
@@ -43,16 +45,22 @@ interface ToggleDef {
 const TOGGLES: ToggleDef[] = [
   { key: "restoreLastScene", section: "general", label: "Restore the last scene at start", description: "Opens the viewer with the characters, loadouts, camera and lights you left it with. Off: always start with a single Soldier.", needsRestart: false },
   { key: "confirmCloseScene", section: "general", label: "Ask before closing a scene", description: "The x on a scene tab asks first, so a scene is not closed by mistake. The prompt can turn this off too.", needsRestart: false },
+  { key: "customOverrides", section: "general", label: "Custom folder overrides game files", description: "Lets what is in tf/custom (addon folders such as my_custom_stuff, and .vpk files) replace the game's own models, animations, textures and materials, as the game loads them. Off: the game's files are used, and tf/custom only adds what the game lacks. What is already loaded changes once it is loaded again (a class or weapon picked again).", needsRestart: false },
   { key: "allowOverlappingCosmetics", section: "general", label: "Allow overlapping cosmetics", description: "Equipping a cosmetic replaces the ones in the same equip region, as in the game. On: keep them all and wear several hats at once.", needsRestart: false },
   { key: "pasteInPlace", section: "general", label: "Paste characters in place", description: "A pasted character lands on the one it was copied from, with the same position, rotation and scale, as pasted lights do. Off: it gets a free spot in the row instead.", needsRestart: false },
   { key: "pauseInCompiler", section: "general", label: "Pause animations in the compiler", description: "Entering the compiler pauses every character, so the item holds still while you work on it. Going back to the viewer plays again what was playing.", needsRestart: false },
   { key: "autoWeaponAnimation", section: "general", label: "Switch animation when picking a weapon", description: "Picking a weapon plays its idle pose (stand_primary, stand_secondary, ...) so the character holds it properly. Off: keep the animation that is selected.", needsRestart: false },
   { key: "autoStockWeapon", section: "general", label: "Hold a weapon for weapon animations", description: "Picking a weapon animation (stand_PRIMARY, run_MELEE_ALLCLASS, a competitive pose) with empty hands holds a weapon that plays it: the class's stock one, or one of its animation set. The next animation picked swaps it or puts it away; a weapon you pick yourself is never touched.", needsRestart: false },
   { key: "hideRobotItems", section: "general", label: "Hide robot-only items", description: "Leaves out of the Cosmetics and Weapons lists the items made for the Mann vs. Machine robots that players can't get (Scoutbot Armor, Scoutbot Hat, the gate bots' lights, the Deflector, the MvM copy of the Gloves of Running Urgently). Worn or held ones stay on.", needsRestart: false },
-  { key: "playWeaponReports", section: "general", label: "Play mode weapon reports", description: "Shows, over the view and in the status line, why a weapon does not fire and what happened to its rockets, grenades and other projectiles. For finding out what is wrong; off hides them.", needsRestart: false },
-  { key: "playHitReactions", section: "general", label: "Play mode hit reactions", description: "Explosions gib other characters; bullet hits turn them into ragdolls. Off restores affected characters. Characters reset when a new Play session starts.", needsRestart: false },
-  { key: "playFixedSpread", section: "general", label: "Play mode fixed shotgun spread", description: "Shotguns and scatterguns fire their pellets in the fixed pattern Valve's casual and competitive servers use (tf_use_fixed_weaponspreads). Off: the pellets scatter at random, as on community servers. Weapons with a fixed pattern of their own (the Panic Attack) keep it either way.", needsRestart: false },
-  { key: "playRespawnWaves", section: "general", label: "Play mode respawn times", description: "On a map, a player killed in Play mode (a pit, a saw, its own rocket) comes back on one of its team's spawn points after the death and freeze cam (6.4 seconds) and a respawn wave (10 seconds more), as in the game. Off: after the death and freeze cam alone, as with mp_disable_respawn_times.", needsRestart: false },
+  { key: "playWeaponReports", section: "play", label: "Weapon reports", description: "Shows, over the view and in the status line, why a weapon does not fire and what happened to its rockets, grenades and other projectiles. For finding out what is wrong; off hides them.", needsRestart: false },
+  { key: "playHitReactions", section: "play", label: "Hit reactions", description: "Explosions gib other characters; bullet hits turn them into ragdolls. Off restores affected characters. Characters reset when a new Play session starts.", needsRestart: false },
+  { key: "playRespawnWaves", section: "play", label: "Respawn times", description: "On a map, a player killed in Play mode (a pit, a saw, its own rocket) comes back on one of its team's spawn points after the death and freeze cam (6.4 seconds) and a respawn wave (10 seconds more), as in the game. Off: after the death and freeze cam alone, as with mp_disable_respawn_times.", needsRestart: false },
+  { key: "playFacingArrow", section: "play", label: "Facing arrow", description: "Draws an arrow on the floor in front of the player in Play mode, showing which way he faces, while the view is a still one (not behind him or in his eyes).", needsRestart: false },
+  { key: "playHideGameUi", section: "play", label: "Hide game UI", description: "Hides the game's own HUD over the view in Play mode: the crosshair, and the sniper scope and its charge meter (as cl_drawhud 0).", needsRestart: false },
+  { key: "playSniperBell", section: "play", label: "Sniper full-charge bell", description: "Rings when a sniper rifle is fully charged, as the game's tf_sniper_fullcharge_bell 1 (off by default in the game).", needsRestart: false },
+  { key: "playFriendlyFire", section: "play", label: "Friendly fire", description: "Lets your attacks hurt and kill teammates, as the game's mp_friendlyfire 1. Off: they pass through teammates and only hurt the other team.", needsRestart: false },
+  { key: "playHitSounds", section: "play", label: "Hit sounds", description: "Plays the game's hit sound (tf_dingalingaling) each time the player hurts another character, as loud and as high as the game's defaults.", needsRestart: false },
+  { key: "playKillSounds", section: "play", label: "Kill sounds", description: "Plays the game's kill sound (tf_dingalingaling_lasthit) when the player's hit kills a character, in place of the hit sound.", needsRestart: false },
   { key: "spellPaints", section: "general", label: "Halloween spell paints", description: "The paint picker also offers the Halloween spells (Die Job, Chromatic Corruption, Putrescent Pigmentation, Spectral Spectrum, Sinister Staining), whose colour moves as in the game. Scenes that already use one still show it.", needsRestart: false },
   { key: "itemTooltips", section: "interface", label: "Item tooltips", description: "Pointing at an item in the browsers shows its name in its quality's colour, level and type, paint and description, as the game's backpack does. Off: the plain hover text. With the Team Fortress 2 style, it is drawn in the game's panel.", needsRestart: false },
   { key: "matchHlmvColors", section: "interface", label: "Match hlmv.exe colours", description: "Turns off the web view's colour management so saturated colours reach the screen unconverted, as hlmv.exe draws them. Removes the orange cast on pure reds on wide-gamut displays; the interface gets a little more saturated.", needsRestart: true },
@@ -159,6 +167,19 @@ export async function createSettingsUi(root: HTMLElement) {
     el.classList.add("scrubRow");
     attachNumberDrag(input, drag, { start() {}, change: value => { input.value = String(+Math.max(min, Math.min(max, value)).toFixed(decimals)); input.dispatchEvent(new Event("change")); }, end() { input.dispatchEvent(new Event("change")); } });
     return el;
+  }
+  /** A pick of the game's hit or kill sounds (tf_hud_account.cpp's g_HitSounds, g_LastHitSounds), played when picked. */
+  function soundRow(key: "playHitSoundEffect" | "playKillSoundEffect", label: string, description: string): HTMLElement {
+    const select = document.createElement("select");
+    HIT_SOUND_NAMES.forEach((n, i) => select.add(new Option(n, String(i))));
+    const sync = () => { select.value = String(currentSettings()[key] ?? 0); };
+    select.onchange = async () => {
+      const value = Number(select.value);
+      try { await updateSetting(key, value); settings = { ...settings, [key]: value }; } catch (error) { failed(error); }
+      void startSoundEntry(hitSoundEntry(key === "playKillSoundEffect", value), () => 0.75).catch(() => {});
+    };
+    onSettingsChange(sync); sync();
+    return row(label, description, select);
   }
   const behindRows = () => [
     numberRow("behindDistance", "Distance", "How far back the third-person camera of a followed character is, in the character's heights (1.8: about as far as TF2's own third person).", .3, 8, .1, .01),
@@ -295,6 +316,7 @@ export async function createSettingsUi(root: HTMLElement) {
 
   const builders: Record<SectionId, () => HTMLElement[]> = {
     general: () => [aboutGroup(), group("", ...toggles("general"))],
+    play: () => [group("", ...toggles("play").filter((r) => !/sounds/i.test(r.textContent ?? ""))), group("Hit and kill sounds", ...toggles("play").filter((r) => /sounds/i.test(r.textContent ?? "")), soundRow("playHitSoundEffect", "Hit sound", "Which of the game's hit sounds (tf_dingalingaling_effect)."), soundRow("playKillSoundEffect", "Kill sound", "Which of the game's kill sounds (tf_dingalingaling_last_effect)."))],
     interface: () => [group("Size", scaleRow()), group("Style", templateRow(), fontRow()), createThemeSection(), group("Display", ...toggles("interface"))],
     viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 3), scrollRow()), group("Third-person camera", ...behindRows()), group("Maps", ...toggles("viewport").slice(3, 4)), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(4))],
     hotkeys: () => [createHotkeysSection()],

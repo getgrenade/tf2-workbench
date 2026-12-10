@@ -10,3 +10,8 @@ Poses that are not in the game, shipped with the program and marked unofficial i
   (his mods' `<class>_animations.mdl`) or `item_preview` (`<class>_user_animations.mdl`: the bat, rocket launcher, shotgun and casual
   poses); each frame is a pose for some weapons. Here each comes as a new sequence named after the set ("Pyro melee poses (AndyO)"),
   with a note on what its frames are for (from his read-mes). See `src/unofficial_poses.rs`.
+- `pyro_sit.mdl`: the supplied Pyro sit animation, added as an unofficial sequence named `pyro_sit`.
+- `scout_marketing_pose.mdl`, `heavy_marketing_pose.mdl`: the supplied marketing animations, listed as frame-5 poses "Crazy Legs" and
+  "WAR! Update Pose" with their Scattergun and Minigun equipped and the `happyBig` face flex set to 1.
+- `heavy_meet_the_heavy.mdl`: the supplied four-part Meet the Heavy animation combined in order as one 24-fps, 1446-frame sequence,
+  recentered on Heavy's standard root and with his Minigun equipped automatically.
