@@ -200,6 +200,10 @@ export class WarPaintCompositor {
       return rt.texture;
     };
     const plain = (t: THREE.Texture): Sample => ({ t, m: IDENTITY(), a: NO_LEVELS() });
+    // an operation named among a stage's inputs puts all of its stages there, each an input of its own: the weapons' common one (791)
+    // is the ambient occlusion, the dirt and the blood, which the multiply above it multiplies in one after another
+    const expand = (nodes: readonly StageNode[], depth = 0): StageNode[] =>
+      nodes.flatMap((c) => (c[0] === "@" && depth < 8 ? expand(this.defs.ops.get(c[1])?.nodes ?? [], depth + 1) : [c]));
     const evaluate = async (node: StageNode): Promise<Sample> => {
       if (node[0] === "@") return evaluate(this.defs.ops.get(node[1])!.nodes[0]);
       if (node[0] === "T") {
@@ -240,7 +244,7 @@ export class WarPaintCompositor {
       // combine_add / combine_lerp / combine_multiply
       const p = params(node[1]);
       const kids: Sample[] = [];
-      for (const c of node[2]) kids.push(await evaluate(c));
+      for (const c of expand(node[2])) kids.push(await evaluate(c));
       const mode = ({ add: 1, lerp: 2, multiply: 0 } as const)[node[0]];
       let t: THREE.Texture;
       if (mode === 2 || kids.length <= 4) t = pass(mode, kids.slice(0, mode === 2 ? 3 : 4));

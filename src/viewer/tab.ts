@@ -1,15 +1,16 @@
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
+import { hitSoundEntry, overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
 import { partsOf } from "./promoMask";
 import { boardPsd, picturePsd } from "./promoPsd";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { ImportedTaunt, TauntClassCheck, TauntImporterHost } from "../compiler/tauntImporterUi";
 import { createCompilerUi, type PreviewApplication } from "../compiler/compilerUi";
 import { importModel, MODEL_EXTENSIONS } from "../compiler/importModel";
 import type { ImportedModel } from "../compiler/fbx";
@@ -24,8 +25,8 @@ import { propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
-import { pyrolandMaps } from "../api";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, refreshCustomContent, mountMap } from "../api";
+import { particleSystemNames, pyrolandMaps } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
@@ -40,8 +41,14 @@ import { askConfirm } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
+import { particleSystemFile } from "../api";
+import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
+import { SniperScope } from "./sniperScope";
+import { setCrosshair } from "./screenOverlay";
+import { behaviorPlan, loadBehavior, loadSegments, segmentPlan } from "./tauntSegments";
+import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
@@ -51,6 +58,8 @@ import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
 import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
+import { GrappleVisual } from "./grappleVisual";
+import { approachAngle, BUILD_OBJECTS, BUILD_ROTATION_SPEED, ENGINEER_METAL, EngyPdaMenu, placeBlueprint, type GroundRay, type MenuItemState } from "./engyPda";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
 import { VmtEdits } from "./vmtEdits";
@@ -66,7 +75,7 @@ import { createItemsUi, TEMPORARY_ITEM, type Equipped, type ItemsEls } from "./i
 import { bakeVisDev, copyVisDev, loadVisDev, saveVisDev, type VisDevSettings } from "./visDev";
 import { unpackRgb } from "./proxies";
 import { spellPaints } from "./spellPaints";
-import { PlayController, type TauntPart, type TauntPlan } from "./play";
+import { PlayController, type PlayHost, type TauntPart, type TauntPlan } from "./play";
 import { createNavGizmo } from "./navGizmo";
 import { addGrouped, createBrowserView, createSortSelect, makeTile, setTileImage } from "./browserView";
 import { createCameraUi } from "./cameraUi";
@@ -91,7 +100,7 @@ import { createWeatherUi } from "./weatherUi";
 import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
-import { MapScene, type MapSurface } from "./mapScene";
+import { MapScene, type Holiday, type MapSurface } from "./mapScene";
 import { OBJECTIVE_ITEMS, OBJECTIVE_SLOT, flagStyles, objectiveFlag, objectiveMapOf } from "./objectiveItems";
 import { pickSpawn, respawnDelay } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
@@ -115,7 +124,7 @@ import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
 import type { JiggleParams } from "./jiggle";
 import { defaultBodyGroupsFor, type BodyGroup } from "./bodyGroups";
-import { purgeIcons } from "./itemIcons";
+import { itemIcon, purgeIcons } from "./itemIcons";
 import { reloadItemDb } from "./itemCatalog";
 import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
@@ -123,7 +132,7 @@ import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
 import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
-import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -135,6 +144,7 @@ import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
+import { applyPoseFaceFlex, clearPoseFaceFlex, type PoseFlexOverride } from "./poseFlex";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
 import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
@@ -265,6 +275,8 @@ interface Els {
   classes: HTMLElement;
   wire: HTMLInputElement;
   jiggle: HTMLInputElement;
+  worldLods: HTMLInputElement;
+  worldHoliday: HTMLSelectElement;
   fov: HTMLInputElement;
   info: HTMLElement;
   azimuth: HTMLInputElement;
@@ -452,6 +464,8 @@ interface Entity {
   held: ItemInfo | null;
   /** The weapons worn besides it (a shield, the Razorback, the Gunboats: one a slot), as picked. */
   wornWeapons: ItemInfo[];
+  /** Play mode: the arm weapon equipped in his melee slot (the Gunslinger), shown as it is while another weapon is out (not saved). */
+  equippedArm?: ItemInfo | null;
   /** The style picked for a weapon or a worn weapon (item id: its index in the item's styles): the broken Neon Annihilator, a canteen's power-up. */
   weaponStyles?: Map<number, number>;
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
@@ -473,6 +487,12 @@ interface Entity {
   showToken: number;
   /** The level of detail the character and its cosmetics are drawn at (0 is the full model). */
   lod: number;
+  /** With the World panel's LODs on: the LOD metric it was last drawn for (see Viewer.lodMetric), the LODs that gave (its class model's
+   *  and each of its items'), and the models of its items (each at its own LOD for that metric). */
+  lodMetric?: number | null;
+  lodSig?: string;
+  lodItems?: Set<string>;
+  lodBusy?: boolean;
   /** What drives the face now (the scene of the animation, a taunt's); see faceDriver.ts. */
   face?: FaceDriver | null;
   faceToken?: number;
@@ -480,6 +500,8 @@ interface Entity {
   facePending?: Promise<void>;
   /** The sliders' values from before a paused scene face was shown on them. */
   heldFlex?: Map<string, number>;
+  /** A pose's temporary face flex and whether the user changed it. */
+  poseFlex?: PoseFlexOverride;
   /** The game class the character was last shown as (the Spy's cigarette is lit when it becomes a Spy). */
   classSeen?: string;
   /** The flex sliders hold a face a random roll put there. */
@@ -495,6 +517,10 @@ interface Entity {
   tauntFxToken?: number;
   /** The sequence of the taunt Play mode is playing (its sounds, particles and face follow it, not the Animation panel's). */
   playTauntSeq?: string | null;
+  /** Which part of the taunt that is, its scene, and whether the taunt is the held one's (not a weapon's own). */
+  playTauntPart?: { kind: "main" | "remap" | "outro"; scene?: string; own: boolean; offset?: number } | null;
+  /** The sounds the held taunt's item plays in Play mode (its success sound and sound loop: see playTauntItemSounds). */
+  playTauntSounds?: { name: string; looping: boolean; channel: string; timer: number; handle: { stop(): void } | null; stopped: boolean }[];
   /** What the character played before a taunt was picked (it comes back when the taunt is put away). */
   beforeTaunt?: SavedAnimation;
   /** The held weapon is the stock stand-in of the sequence picked (see holdForSequence), not one picked by hand. */
@@ -866,6 +892,7 @@ export function createViewTab(els: Els) {
   }
   const compiler = createCompilerUi({
     warPaint: warPaintCompilerHost(),
+    taunt: tauntImporterHost(),
     root: document.getElementById("compilerPane")!,
     flyout: document.getElementById("compilerFlyout")!,
     io: {
@@ -964,6 +991,7 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    clearPoseFlex(e);
     // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
     if (e.autoWorn?.size || e.leftHeld || e.heldSwapped) {
       e.heldSwapped = false;
@@ -974,8 +1002,8 @@ export function createViewTab(els: Els) {
       if (e === selected) weapons.loadWorn(e.wornWeapons);
       await applyLoadout(e, e.applied);
     }
-    // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
-    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
+    // An unofficial pose or animation comes with its weapons.
+    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && (s.frames === 1 || s.weapon !== undefined));
     if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
     // a pose the program adds (the TF2 website pose, the main menu pose) comes with the class's weapon of its picture
     const website = specialPoses(modelPath(e)).find((p) => p.name === sequence)?.entry ?? null;
@@ -1031,10 +1059,11 @@ export function createViewTab(els: Els) {
     await applyLoadout(e, e.applied); // (the sequence picked stays: no idle is switched to)
   }
   /**
-   * Puts an unofficial pose's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
+   * Puts an unofficial pose or animation's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
    * puts away) and the ones it wears (in place of the worn weapons of their slots). A pose of none empties the hands of a stand-in.
    */
   async function holdPoseWeapons(e: Entity, pose: SequenceInfo) {
+    applyPoseFlex(e, pose);
     const db = await loadItemDb();
     const game = gameClassOf(e.cls);
     const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
@@ -1061,11 +1090,38 @@ export function createViewTab(els: Els) {
     }
     await applyLoadout(e, e.applied); // (the pose picked stays: no idle is switched to)
   }
-  const flex = createFlexUi(els.flex, (globals) => {
+  const flex = createFlexUi(els.flex, (globals, edited) => {
+    if (selected?.poseFlex && edited && (Array.isArray(edited) ? edited : [edited]).includes(selected.poseFlex.key)) selected.poseFlex.edited = true;
     selected?.actor.setFlexControllers(globals);
     selected?.face?.touch(); // paused, the sliders are the face; it is theirs now
     selected?.face?.invalidate(); // a scene face goes over the sliders
   }, (model) => { flexModel = model; syncFaceRig(); });
+
+  function currentFlex(e: Entity): Map<string, number> {
+    if (e !== selected) return new Map(e.flex);
+    return e.face?.showing() && e.heldFlex ? new Map(e.heldFlex) : flex.state();
+  }
+
+  function clearPoseFlex(e: Entity) {
+    const active = e.poseFlex;
+    if (!active) return;
+    const values = clearPoseFaceFlex(currentFlex(e), active);
+    e.poseFlex = undefined;
+    e.flex = values;
+    if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
+    e.actor.setFlexControllers(flexBase(e));
+  }
+
+  function applyPoseFlex(e: Entity, pose: SequenceInfo) {
+    if (!pose.flex) return;
+    clearFace(e);
+    const { values, override } = applyPoseFaceFlex(currentFlex(e), pose.flex[0], pose.flex[1]);
+    e.flex = values;
+    e.poseFlex = override;
+    if (override) e.rolledFlex = false;
+    if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
+    e.actor.setFlexControllers(flexBase(e));
+  }
 
   // --- the face rig of an HWM head (faceRig.ts): on-face controls in place of the sliders, switched on under the Flex tab ---
   let flexModel: ModelData | null = null;
@@ -1211,8 +1267,69 @@ export function createViewTab(els: Els) {
     if (genteelRow) genteelRow.hidden = !smokes;
     if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
   }
+  /**
+   * The hat and taunt effects moved and turned by hand (not the game's): Location (forward, left, up from where the game puts it, in the
+   * character's axes) and Rotation (degrees about them), as the effect runs; "Move in view" puts a gizmo on it to drag. Shown for an effect that is on.
+   */
+  const offsetRows = { hat: document.getElementById("unusualHatOffset"), taunt: document.getElementById("unusualTauntOffset") };
+  /** The effect whose gizmo is in the view (its character's id and which), or null. */
+  let effectGizmoOn: { id: number; kind: "hat" | "taunt" } | null = null;
+  const offsetFields = new Map<"hat" | "taunt", { fields: ReturnType<typeof createTransformFields>; move: HTMLButtonElement; reset: HTMLButtonElement }>();
+  const placeKeys = (kind: "hat" | "taunt") => (kind === "hat" ? ["hatOffset", "hatRotation"] as const : ["tauntOffset", "tauntRotation"] as const);
+  function setEffectPlace(e: Entity, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number], apply = true) {
+    const [ko, kr] = placeKeys(kind);
+    const { [ko]: _o, [kr]: _r, ...rest } = e.unusuals;
+    e.unusuals = { ...rest, ...(offset.some((n) => n !== 0) ? { [ko]: offset } : {}), ...(rotation.some((n) => n !== 0) ? { [kr]: rotation } : {}) };
+    if (apply) void applyUnusuals(e);
+    syncOffsets();
+  }
+  function syncOffsets() {
+    const e = selected;
+    if (effectGizmoOn && (!e || e.id !== effectGizmoOn.id)) { effectGizmoOn = null; viewer?.editEffectPlacement(null); }
+    for (const kind of ["hat", "taunt"] as const) {
+      const box = offsetRows[kind];
+      if (!box) continue;
+      const on = !!e && (kind === "hat" ? !!(e.unusuals.hatEffect || e.unusuals.silver) : !!(e.unusuals.tauntEffect || e.unusuals.arctic));
+      box.hidden = !on;
+      if (!on && effectGizmoOn?.kind === kind) { effectGizmoOn = null; viewer?.editEffectPlacement(null); }
+      if (!on || !e) continue;
+      let ui = offsetFields.get(kind);
+      if (!ui) {
+        const fields = createTransformFields({
+          position: (v) => { const t = selected; if (t) setEffectPlace(t, kind, v, t.unusuals[placeKeys(kind)[1]] ?? [0, 0, 0]); },
+          rotation: (v) => { const t = selected; if (t) setEffectPlace(t, kind, t.unusuals[placeKeys(kind)[0]] ?? [0, 0, 0], v); },
+        }, { positionLabel: "Location", positionTitle: "From where the game puts it (units, the character's axes: X forward, Y left, Z up)", speed: { position: 0.25 } });
+        const move = document.createElement("button");
+        move.textContent = "Move in view";
+        move.title = "Drag it with a gizmo in the view";
+        move.onclick = () => {
+          const t = selected;
+          if (!t || !viewer) return;
+          effectGizmoOn = effectGizmoOn?.kind === kind ? null : { id: t.id, kind };
+          viewer.editEffectPlacement(effectGizmoOn ? t.actor : null, kind);
+          syncOffsets();
+        };
+        const reset = document.createElement("button");
+        reset.textContent = "Reset";
+        reset.title = "Back to where the game puts it";
+        reset.onclick = () => { const t = selected; if (t) setEffectPlace(t, kind, [0, 0, 0], [0, 0, 0]); };
+        const buttons = document.createElement("div");
+        buttons.className = "row2";
+        buttons.append(move, reset);
+        box.replaceChildren(fields.el, buttons);
+        offsetFields.set(kind, (ui = { fields, move, reset }));
+      }
+      const [ko, kr] = placeKeys(kind);
+      ui.fields.set({ position: e.unusuals[ko] ?? [0, 0, 0], rotation: e.unusuals[kr] ?? [0, 0, 0], scale: null });
+      ui.reset.disabled = !e.unusuals[ko] && !e.unusuals[kr];
+      const active = effectGizmoOn?.kind === kind;
+      ui.move.classList.toggle("on", active);
+      ui.move.textContent = active ? "Done" : "Move in view";
+    }
+  }
   function syncPanePickers() {
     syncGenteel();
+    syncOffsets();
     const e = selected;
     for (const kind of ["hat", "taunt"] as const) {
       const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
@@ -1420,7 +1537,7 @@ export function createViewTab(els: Els) {
    * (the caller then bonemerges it).
    */
   async function loadProp(path: string, taunt: ItemInfo, cls: string, separate: boolean, team: number) {
-    let seqs: { name: string; index: number }[];
+    let seqs: { name: string; index: number; onClock?: boolean }[];
     let defaults: number[];
     try {
       const info = parseAnimInfo(await listSequences(path));
@@ -1439,8 +1556,10 @@ export function createViewTab(els: Els) {
     await ensureMaterials(data, team);
     const name = tauntPropSequence(separate ? taunt.tauntPropScenes[cls] : undefined, cls, seqs.map((s) => s.name));
     const seq = seqs.find((s) => s.name === name);
-    const clip = seq ? await bakeClip(path, seq.index, defaults) : null;
-    return { data, skin: team, clip };
+    // (an autoplay sequence runs on the game's clock, CalcAutoplaySequences, whatever the model is asked to play: baked at the clock's
+    // moments, or it is held at its start; the Panzer Pants' tracks)
+    const clip = seq ? (seq.onClock ? await cosmeticClockClip(path) : await bakeClip(path, seq.index, defaults)) : null;
+    return { data, skin: team, clip, onClock: !!seq?.onClock };
   }
 
   /** Loads the equipped cosmetics for a character's class and bonemerges them onto its skeleton. */
@@ -1450,9 +1569,21 @@ export function createViewTab(els: Els) {
    */
   async function tauntWeaponFor(e: Entity, slot: string, cls: string): Promise<ItemInfo | null> {
     const before = e.weaponBeforeTaunt;
+    // (a weapon taunt with the weapon held before it: that one, else the class's first: what the game has out when a taunt has no prop)
+    if (slot === "held") return before && itemUsableBy(before, cls) ? before : tauntWeaponFor(e, "primary", cls);
     if (before && itemUsableBy(before, cls) && slotForClass(before, cls) === slot) return before;
     const db = await loadItemDb();
     return db.weapons.find((w) => w.baseItem && itemUsableBy(w, cls) && slotForClass(w, cls) === slot) ?? null;
+  }
+
+  /**
+   * The weapon a taunt takes out (`taunt force weapon slot`), or for an imported taunt the one its maker picked on the compiler's Taunt side
+   * (a weapon taunt: "held", or a slot); null: none, its prop is in the hands.
+   */
+  function tauntWeaponSlotOf(item: ItemInfo): string | null {
+    const choice = item.workshop ? loadBehavior(item.name)?.weapon : undefined;
+    if (choice) return choice === "prop" ? null : choice;
+    return item.tauntWeaponSlot ?? null;
   }
 
   async function applyLoadout(e: Entity, loadout: Equipped[]) {
@@ -1495,7 +1626,8 @@ export function createViewTab(els: Els) {
     // The held weapon rides along with the cosmetics: it is bonemerged onto the class's weapon bones the same way.
     const weapon = e.held && itemUsableBy(e.held, cls) ? e.held : null;
     // a taunt that takes out a weapon of a slot (`taunt force weapon slot`: the Russian Rubdown's minigun) has it in the hands too
-    const forced = weapon?.slot === "taunt" && weapon.tauntWeaponSlot ? await tauntWeaponFor(e, weapon.tauntWeaponSlot, cls) : null;
+    const forcedSlot = weapon?.slot === "taunt" ? tauntWeaponSlotOf(weapon) : null;
+    let forced = forcedSlot ? await tauntWeaponFor(e, forcedSlot, cls) : null;
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     const held = (it: ItemInfo) => it === weapon || it === forced;
     let imported: WorkshopTaunt | null = null;
@@ -1507,6 +1639,11 @@ export function createViewTab(els: Els) {
       try {
         imported = await prepareTaunt(weapon, cls);
         if (token !== e.loadoutToken || !entities.includes(e)) return;
+        // a weapon taunt (no prop: the weapon out instead, as the game has it when a taunt has none; or its maker made it one)
+        const choice = loadBehavior(weapon.name)?.weapon;
+        if (!forced && !choice && !imported.prop) forced = await tauntWeaponFor(e, "held", cls);
+        if (token !== e.loadoutToken || !entities.includes(e)) return;
+        if (forced) imported = { ...imported, prop: null };
         if (imported.prop) {
           const info = parseAnimInfo(await listSequences(imported.animation));
           const seq = info.sequences.find((s) => s.name === imported!.sequence);
@@ -1522,7 +1659,9 @@ export function createViewTab(els: Els) {
     // (and the weapons worn besides the held one: a shield, the Razorback, worn as the cosmetics are)
     const styleOf = (w: ItemInfo) => e.weaponStyles?.get(w.id) ?? 0;
     const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: styleOf(w) }));
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons];
+    // (a weapon that is his own arm, equipped but not out: the Gunslinger's arm stays while Play mode's other weapons are held)
+    const armWeapons: Equipped[] = (e.equippedArm && e.equippedArm !== weapon && itemUsableBy(e.equippedArm, cls) ? [e.equippedArm] : []).map((w) => ({ item: w, paint: null, style: 0 }));
+    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...armWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons, ...armWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null, followBone?: string) => {
       let data = models.get(path);
@@ -1539,7 +1678,10 @@ export function createViewTab(els: Els) {
         }
       }
       // at a lower LOD every item is drawn at that LOD too (one with fewer LODs at its own last)
-      if (e.lod > 0) data = await modelAtLod(path, e.lod).catch(() => data!);
+      // (with the World panel's LODs: each at its own, by its own switch points for the character's distance)
+      (e.lodItems ??= new Set()).add(path);
+      const itemLod = lodOfModel(e, data);
+      if (itemLod > 0) data = await modelAtLod(path, itemLod).catch(() => data!);
       // a worn item's model swapped for the user's own (the Textures panel's Model row)
       const swapped = itemId !== undefined ? await swappedModel(path, e.cls, data!) : null;
       if (swapped) data = swapped;
@@ -1565,8 +1707,10 @@ export function createViewTab(els: Els) {
       if (it === weapon) e.heldSwapped = oldRevolver || guitar;
       const path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : guitar ? FRONTIER_JUSTICE_GUITAR : itemModelFor(it, cls, style);
       if (!path) {
-        // (an item with no model of its own, only one it brings: the Secret Diary's book)
+        // (an item with no model of its own, only one it brings: the Secret Diary's book; or one that is a body part of the wearer: the
+        // Gunslinger's arm, its player_bodygroups)
         for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
+        Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
         continue;
       }
       if (it.slot === OBJECTIVE_SLOT) {
@@ -1602,7 +1746,8 @@ export function createViewTab(els: Els) {
           prop = loaded;
           continue;
         }
-        await add(path, null, team, loaded?.clip ?? null, it.id);
+        // (its own looping animation runs on its own clock, as the entity's does: the Panzer Pants' tracks roll on, not with the taunt's loop)
+        await add(path, null, team, loaded?.clip ?? null, it.id, false, !!loaded?.clip?.looping || !!loaded?.onClock);
         if (list.length) list[list.length - 1].tauntProp = true;
         continue;
       }
@@ -2151,6 +2296,142 @@ export function createViewTab(els: Els) {
     return { path: target, message: `Exported ${p.file.name} as a mod: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` };
   }
   /** The compiler's War paint side (warPaintCompilerUi.ts): your own war paints. (A function: the compiler is made before this part.) */
+  /**
+   * The compiler's Taunt side (tauntImporterUi.ts): taunt zips from the game's importer mounted as the dropped item zips are, what each brings
+   * read from its scenes (as the item test plays them: workshop.rs compiles the animation, voice.rs reads the zip's VCDs), and played on a
+   * character of a class, in the Animation panel or in Play mode.
+   */
+  function tauntImporterHost(): TauntImporterHost {
+    const inspect = async (item: ItemInfo): Promise<ImportedTaunt> => {
+      const problems: string[] = [];
+      const classes: TauntClassCheck[] = [];
+      for (const cls of item.classes.length ? item.classes : Object.keys(item.tauntScenePaths ?? {})) {
+        const path = item.tauntScenePaths?.[cls] ?? null;
+        const scene = path ? await loadSceneCached(path) : null;
+        const seq = scene?.events.find((x) => x.kind === "sequence");
+        const offset = seq?.start ?? 0;
+        const loopEvent = scene?.events.find((x) => x.kind === "loop");
+        const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
+        const length = scene?.events.length ? Math.max(...scene.events.map((x) => Math.max(x.start, x.end))) : null;
+        const sounds = [...new Set((scene?.events ?? []).filter((x) => x.kind === "speak").map((x) => x.params))];
+        const label = CLASSES.find((c) => c[2] === cls)?.[0] ?? cls;
+        if (!path) problems.push(`The ${label} has no scene in its item schema (custom_taunt_scene_per_class).`);
+        else if (!scene) problems.push(`The ${label}'s scene ${path} is not in the zip.`);
+        else if (!seq) problems.push(`The ${label}'s scene plays no sequence.`);
+        if (scene && item.tauntLong && !loopEvent) problems.push(`The ${label}'s taunt is press and hold but its scene does not loop: it plays once.`);
+        // (its sounds by the scene's speak events: what neither the game's sound scripts nor the zip's have is silent in the game too)
+        const known = sounds.length ? await soundsNamed(sounds) : {};
+        const unknown = sounds.filter((n) => !known[n.toLowerCase()]?.waves.length);
+        if (unknown.length) problems.push(`The ${label}'s scene says ${unknown.length} sound${unknown.length === 1 ? "" : "s"} no sound script or animation has: ${unknown.slice(0, 4).join(", ")}${unknown.length > 4 ? "…" : ""}.`);
+        classes.push({
+          cls, scene: path, found: !!scene && !!seq, sequence: seq?.params ?? null,
+          loop: at > to && to >= 0 ? { to, at } : null, length, outro: item.tauntOutroPaths?.[cls] ?? null,
+          remaps: (item.tauntRemaps ?? []).filter((r) => r.pressed[cls]).map((r) => r.button), sounds,
+          prop: itemModelFor(item, cls),
+        });
+      }
+      return {
+        id: item.id, name: item.name, displayName: item.displayName, zip: item.zip ?? null, added: item.added ?? 0, classes, long: !!item.tauntLong, minTime: item.tauntMinTime ?? 2,
+        move: item.tauntMove ? { speed: item.tauntMove.speed, turn: item.tauntMove.turn, forward: item.tauntMove.forward } : null, problems,
+        icon: item.image ? await itemIcon(item.image).catch(() => null) : null,
+      };
+    };
+    let particleNames: Promise<[string, string][]> | null = null;
+    const workshopTaunts = async () => (await loadItemDb()).taunts.filter((t) => t.workshop);
+    /** Puts the taunt on the selected character (on a character of its class), compiled, playing in the Animation panel. */
+    const equip = async (id: number, cls: string) => {
+      const item = (await workshopTaunts()).find((t) => t.id === id);
+      if (!item) throw new Error("That taunt is no longer mounted.");
+      if (play?.active) stopPlay(true);
+      let e = selected;
+      const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
+      if (!mdl) throw new Error(`No class ${cls}`);
+      if (!e) { await pick(mdl); e = selected; }
+      if (!e) throw new Error("No character to put it on.");
+      if (gameClassOf(e.cls) !== cls) await show(e, mdl);
+      // (compiled first, so what goes wrong is said here: TF2's studiomdl compiles the zip's DMX and QCI, see workshop.rs)
+      await prepareTaunt(item, cls);
+      weapons.load(item);
+      await weaponPicked(item, true);
+      return e;
+    };
+    return {
+      pickZips: async () => {
+        const folder = await importSourceDir().catch(() => "");
+        const picked = await open({ multiple: true, directory: false, defaultPath: folder || undefined, filters: [{ name: "Taunt zip", extensions: ["zip"] }] });
+        if (!picked) return null;
+        return (Array.isArray(picked) ? picked : [picked]).map(String);
+      },
+      importZips: async (paths) => {
+        const beforeItems = new Set((await loadItemDb()).items.filter((i) => i.workshop).map((i) => i.id));
+        // (into tf/workshop/import_source, beside the cosmetics: they stay, as the importer's own zips do)
+        const copied = await Promise.all(paths.map((p) => installWorkshopZip(p)));
+        await refreshWorkshopItems(true, true);
+        // (a zip brought in again, rebuilt: its scenes and animation are read and compiled anew)
+        for (const k of [...sceneCache.keys()]) if (k.includes("workshop")) sceneCache.delete(k);
+        importedTaunts.clear();
+        const db = await loadItemDb();
+        const stems = copied.map((c) => c.path.replace(/\\/g, "/").split("/").pop()!.replace(/\.zip$/i, "").toLowerCase());
+        const taunts = db.taunts.filter((t) => t.workshop && !!t.zip && stems.includes(t.zip.toLowerCase()));
+        const cosmetics = db.items.filter((i) => i.workshop && !beforeItems.has(i.id));
+        const found = await Promise.all(taunts.map((t) => inspect(t)));
+        const replaced = copied.some((c) => c.replaced) ? " (replacing the zip of its name there)" : "";
+        const message = found.length
+          ? `${found.map((t) => `“${t.displayName}”`).join(", ")} ${copied.every((c) => c.already) ? "is already in" : "copied into"} tf/workshop/import_source${replaced}${found.some((t) => t.problems.length) ? ". See what to look at below." : "."}`
+          : cosmetics.length ? `That zip is a cosmetic (“${cosmetics[0].displayName}”), not a taunt: it is under the Workshop filter of the Cosmetics panel.`
+          : "No taunt came in: is it a zip the game's importer built for a taunt (its manifest.txt names one)?";
+        return { taunts: found, message };
+      },
+      list: async () => Promise.all((await workshopTaunts()).map((t) => inspect(t))),
+      remove: async (zip, name) => {
+        if (!(await confirm(`Delete “${name}”? Its zip, ${zip}.zip, is deleted from tf/workshop/import_source.`, { title: "Delete taunt", kind: "warning", okLabel: "Delete" }))) return false;
+        if (play?.active) stopPlay(true);
+        await deleteWorkshopZip(zip);
+        importedTaunts.clear();
+        await refreshWorkshopItems(true, true);
+        return true;
+      },
+      reveal: (zip) => void importSourceDir().then((dir) => revealFile(`${dir}\\${zip}.zip`)).catch(() => {}),
+      classIcon: (cls) => { const mdl = CLASSES.find((c) => c[2] === cls)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
+      classLabel: (cls) => CLASSES.find((c) => c[2] === cls)?.[0] ?? cls,
+      particleSystems: () => (particleNames ??= particleSystemNames().catch((err) => { particleNames = null; throw err; })),
+      maps: () => listMaps().catch(() => []),
+      currentMap: () => worldMap?.name ?? null,
+      preview: async (id, cls) => {
+        const e = await equip(id, cls);
+        // (played where it is, in the compiler: the compiler holds the characters still, but not the one a taunt is previewed on)
+        e.actor.playback.playing = true;
+        if (e === selected) els.anim.play.textContent = "Pause";
+      },
+      refresh: () => { const e = selected; if (e?.held?.slot === "taunt" && e.held.workshop) void applyLoadout(e, e.applied ?? []); },
+      // (the particles it had are put out at once: an edited or removed one must not linger, nor keep a lane busy)
+      refreshFx: () => { const e = selected; if (!e) return; viewer?.cutTauntParticles(e.actor); void refreshTauntFx(e); },
+      showClass: (cls) => {
+        const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
+        if (!mdl || play?.active || (selected && gameClassOf(selected.cls) === cls)) return;
+        void pick(mdl);
+      },
+      team: () => (selected ? selected.team : null),
+      setTeam: async (team) => { if (selected) await setTeam(selected, team); },
+      frames: async (id, cls) => {
+        // (known once compiled: its animation's sequence, as Preview and Play compile it)
+        const pending = importedTaunts.get(`${id}/${cls}`);
+        if (!pending) return null;
+        const ready = await pending.catch(() => null);
+        if (!ready) return null;
+        const seq = parseAnimInfo(await listSequences(ready.animation)).sequences.find((q) => q.name === ready.sequence);
+        return seq ? { frames: seq.frames, fps: seq.fps } : null;
+      },
+      play: async (id, cls, map) => {
+        if (map && worldMap?.name !== map) await loadWorldMap(map);
+        await equip(id, cls);
+        // into Play mode where it is (the Taunt side stays open beside it), the taunt out and played from its start, as G and a pick
+        // would play it
+        await startPlay({ tauntFromStart: true });
+      },
+    };
+  }
+
   function warPaintCompilerHost(): WarPaintCompilerHost { return {
     weapon: () => {
       const held = selected?.held;
@@ -2410,6 +2691,8 @@ export function createViewTab(els: Els) {
     const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
     return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
       key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true,
+      /** The weapon the arms hold is drawn mirrored (its item's flip_viewmodel): kept with them, applied whenever they show again. */
+      flipped: false,
       /** When the ball is back (performance.now() ms): it has one from then (CTFBat_Wood's TF_AMMO_GRENADES1). */
       ballReadyAt: 0, ballTimer: 0 };
   })();
@@ -2553,18 +2836,22 @@ export function createViewTab(els: Els) {
     v.viewmodelOn = vm.on;
     v.viewmodelFov = vm.fov;
     const e = vmEntity();
-    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; return; }
+    // (no arms shown: nothing mirrored; the arms are made again when they show, so the weapon's mirroring comes back with them)
+    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; vm.key = ""; v.viewmodelFlipped = false; v.viewmodelSwapping = false; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
-    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null]);
+    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null, e.equippedArm?.id ?? null]);
     // (the same arms and weapon: only what goes on the weapon may have changed)
-    if (key === vm.key && !force) { await vmExtras(e, held, vm.token); return; }
+    // (the same arms and weapon: only what goes on the weapon may have changed; mirrored as they were)
+    if (key === vm.key && !force) { v.viewmodelFlipped = vm.flipped; await vmExtras(e, held, vm.token); return; }
     vm.key = key;
     const token = ++vm.token;
     const profile = held ? await getWeaponProfile(held.id, cls, e.team).catch(() => null) : null;
     if (token !== vm.token) return;
     const info = profile?.viewmodel ?? null;
-    const hands = vm.arms[cls] ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
+    // (the Gunslinger equipped, out or not: every weapon on its arms, as CTFWeaponBase::GetViewModel picks the hand model by it)
+    const armHands = cls === "engineer" && e.equippedArm && info?.attached !== false ? "models/weapons/c_models/c_engineer_gunslinger.mdl" : null;
+    const hands = vm.arms[cls] ?? armHands ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
     try {
       let data = models.get(hands);
       if (!data) { data = parsePayload(await loadModel(hands)); models.set(hands, data); }
@@ -2572,7 +2859,15 @@ export function createViewTab(els: Els) {
       if (token !== vm.token) return;
       const actor = v.viewmodelActor();
       actor.setSkin(e.team);
+      // (the new arms are hidden until they hold the new weapon in its draw; mirrored or not as that weapon is, from the same moment)
+      v.viewmodelSwapping = true;
+      vm.flipped = !!profile?.flipViewmodel;
+      v.viewmodelFlipped = vm.flipped;
       v.setViewmodelModel(data, materials);
+      // (the Short Circuit out: the arms' own right hand put away, its own taking its place: CTFMechanicalArm::UpdateBodygroups sets the
+      // viewmodel's body group 1 to 1 while it is the active weapon)
+      const rightArm = data.bodyParts[1]?.name;
+      if (rightArm) actor.setBodygroups({ [rightArm.toLowerCase()]: profile?.weaponClass === "tf_weapon_mechanical_arm" ? 1 : 0 });
       // the weapon on the arms, with what goes with it (see vmExtras)
       vm.extrasKey = "";
       vm.attached = info?.attached ?? true;
@@ -2598,6 +2893,9 @@ export function createViewTab(els: Els) {
       if (!pending || !anim.selectByName(actor, vmAnim, [pending])) await viewmodelPlay("draw");
     } catch (err) {
       console.error("viewmodel", hands, err);
+    } finally {
+      // (the newest change shows its arms once done; one overtaken leaves that to the newer)
+      if (token === vm.token) v.viewmodelSwapping = false;
     }
   }
   /**
@@ -2629,7 +2927,12 @@ export function createViewTab(els: Els) {
       const weaponPath = held && vm.attached ? held.vmModel ?? itemModelFor(held, cls, 0) : null;
       if (held && weaponPath) {
         const skin = itemSkinFor(held, e.team, 0) ?? e.team;
-        list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
+        // (its bones the arms do not have are posed by its own first sequence, as the game's bone merge poses them from the weapon's
+        // sequence: the AWPer Hand's bolt, which its idle puts elsewhere than its bind pose does; as on the character, see cosmeticIdleClip)
+        const handsBones = new Set((v.viewmodelActor().particleModel?.bones ?? []).map((b) => b.name.toLowerCase()));
+        const weaponData = await load(weaponPath, skin);
+        const own = handsBones.size && weaponData.bones.some((b) => !handsBones.has(b.name.toLowerCase())) ? await weaponIdleClip(weaponPath) : null;
+        list.push({ data: weaponData, paint: null, skin, clip: own, idle: !!own, itemId: held.id, weapon: true });
         for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
         if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
         if (ballInfo && ballShown) { const ballSkin = e.team === 1 ? 1 : 0; list.push({ data: await load(ballInfo.model, ballSkin), paint: null, skin: ballSkin, clip: null, itemId: held.id }); }
@@ -2677,7 +2980,7 @@ export function createViewTab(els: Els) {
    * The sounds a viewmodel sequence's animation events play as it does (C_BaseAnimating::FireEvent on the viewmodel: AE_CL_PLAYSOUND, a
    * sound script entry; AE_WPN_PLAYWPNSOUND, one of the weapon's script sounds): the reload's clicks and clatter heard in first person.
    */
-  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token): Promise<number> {
+  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token, hands: Actor | null = null): Promise<number> {
     if (!path || seq < 0) return 0;
     const key = `${path}|${seq}`;
     let lookup = eventCache.get(key);
@@ -2689,6 +2992,13 @@ export function createViewTab(els: Els) {
     for (const ev of own.events) {
       const name = ev.options.trim();
       if (!name) continue;
+      // (AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN: CEconEntity passes it on to the weapon's model on the hands, which sets that body group:
+      // the grenade the Demoman pushes into the drum)
+      if (ev.name === "AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN" && hands) {
+        const [group, value] = name.split(/\s+/);
+        vmSoundTimers.push(window.setTimeout(() => { if (live()) hands.setHeldBodygroup(group, Number(value) || 0); }, Math.max(0, ev.time) * 1000));
+        continue;
+      }
       const fire = ev.name === "AE_CL_PLAYSOUND" ? () => void playSoundEntry(name)
         : ev.name === "AE_WPN_PLAYWPNSOUND" && kinds[name.toUpperCase()] ? () => void weaponSounds?.play(kinds[name.toUpperCase()])
         : null;
@@ -2733,23 +3043,26 @@ export function createViewTab(els: Els) {
     const play = (name: string | undefined, loop: boolean) => {
       const q = seqOf(name);
       if (!q) return null;
+      // (the new sequence starts from its first frame when its clip is in: the clip playing until then is not sent back to its own
+      // first frame meanwhile, which showed a frame of the idle between two shots)
       anim.select(a, vmAnim, q.index);
       a.playback.loopAll = loop;
-      a.playback.time = 0;
       a.playback.playing = true;
       return q;
     };
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
+    // (CTFWeaponBase::AbortReload: anything but the reload's own sequences puts its reload body group away, the grenade not yet in)
+    if (action !== "reload" && action !== "reloadStart" && action !== "reloadEnd") a.setHeldBodygroup("reload", 0);
     // the minigun's spin (CTFMinigun): spinning and firing loop until the next is played; the wind-up holds its last frame until then
     if (action === "spinLoop" || action === "fireLoop") {
       const name = action === "fireLoop" ? seqs.fire : seqs.fire2;
-      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token);
+      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token, undefined, a);
       return;
     }
     if (action === "spinUp") {
       const q = play(seqs.spinUp, false);
-      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token); }
+      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a); }
       return;
     }
     // (inspectHold: brought up to look at, and held there, its inspect idle looping, until something else is played)
@@ -2758,13 +3071,22 @@ export function createViewTab(els: Els) {
     // (after a throw the ball is gone: the bat's own idle)
     if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
-    void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
-    const next = inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
+    void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a).then((n) => reloadFallback(action, n));
+    // (a shell-by-shell reload, a scattergun's: each shell's reload holds its last frame until the next shell's or the reload's end comes,
+    // as the weapon sends ACT_VM_RELOAD per shell and ACT_RELOAD_FINISH at the end; going back to the idle between two shells flickered)
+    if (action === "reload" && seqs.reloadStart && seqs.reloadEnd) return;
+    // (the Grappling Hook's starts run into their loops: ACT_GRAPPLE_FIRE_START into FIRE_IDLE, PULL_START into PULL_IDLE, held until the
+    // weapon sends another, as its SendWeaponAnim does once the start's timer is up)
+    // (the Huntsman's pull runs into its drawn loop, ACT_ITEM2_VM_IDLE_2, and its strain into its own, ACT_ITEM2_VM_IDLE_3: WeaponIdle
+    // sends ACT_VM_IDLE as each ends, which CTFCompoundBow::SendWeaponAnim makes these while it is drawn)
+    const grappleLoop = action === "fire" && seqs.fireIdle ? seqs.fireIdle : action === "pullStart" && seqs.pullIdle ? seqs.pullIdle
+      : action === "charge" && seqs.chargeIdle ? seqs.chargeIdle : action === "chargeStrain" && seqs.chargeStrainIdle ? seqs.chargeStrainIdle : undefined;
+    const next = grappleLoop ?? (inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle);
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
       if (action === "inspectHold" && next) { play(next, true); return; }
       if (action === "inspect" && next) { play(next, true); vm.timer = window.setTimeout(() => void viewmodelPlay("inspectEnd"), 2500); }
-      else play(next ?? seqs.idle, next === seqs.idle);
+      else play(next ?? seqs.idle, next === seqs.idle || next === grappleLoop);
     }, (Math.max(1, q.frames - 1) / Math.max(1, q.fps)) * 1000);
   }
 
@@ -2823,6 +3145,20 @@ export function createViewTab(els: Els) {
 
   /** The first frame of a worn item's own first sequence, for the item's bones that the class does not have (null when it has none). */
   const idleClips = new Map<string, Promise<ClipData | null>>();
+  /** A model's first sequence at its start (cached): what poses the bones of a weapon on the viewmodel's arms that the arms do not have. */
+  async function weaponIdleClip(path: string): Promise<ClipData | null> {
+    const key = `vm|${path}`;
+    let clip = idleClips.get(key);
+    if (!clip) {
+      clip = (async () => {
+        const info = parseAnimInfo(await listSequences(path));
+        if (!info.sequences.length) return null;
+        return await bakeClip(path, info.sequences[0].index, info.poseParams.map((p) => p.default));
+      })().catch(() => null);
+      idleClips.set(key, clip);
+    }
+    return clip;
+  }
   async function cosmeticIdleClip(path: string, cls: string): Promise<ClipData | null> {
     const classBones = new Set((models.get(classPath(cls))?.bones ?? []).map((b) => b.name.toLowerCase()));
     if (classBones.size === 0) return null;
@@ -2880,7 +3216,7 @@ export function createViewTab(els: Els) {
     anim.applyHeld(e.actor, e.anim, names, { r_arm: 0, r_hand_grip: 0, ...weapon.poseParams });
   }
   /** What picking a weapon in the Weapons panel does (the held one changed by hand): also what the compiler's "Preview on" does. */
-  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => void = () => {};
+  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => Promise<void> | void = () => {};
   const weapons = createWeaponsUi(els.weapons, {
     gameClass: () => gameClassOf(selected?.cls ?? ""),
     inspect: (weapon) => void inspectItem(weapon, true),
@@ -2941,6 +3277,7 @@ export function createViewTab(els: Els) {
         // the taunt was put away (not swapped for a weapon, which plays its own idle): the animation from before it comes back
         if (wasTaunt && !weapon && before) void loaded.then(() => restoreAnimation(e, before));
       }
+      return loaded;
     }),
   });
   /** The characters a cosmetic pick goes to: the selected ones (never a building: it wears nothing). */
@@ -3502,6 +3839,8 @@ export function createViewTab(els: Els) {
         purgeIcons(loaded.image);
       }
       const db = await reloadItemDb();
+      // (the compiler's Taunt list shows what is in the folder now)
+      window.dispatchEvent(new CustomEvent(WORKSHOP_RELOADED_EVENT));
       const fresh = new Map([...db.items, ...db.taunts].filter((i) => i.workshop).map((i) => [i.id, i]));
       // every character's loadout: workshop items are swapped for their reloaded definitions, and dropped when their zip is gone
       const remap = (list: Equipped[]) => list.filter((x) => !x.item.workshop || fresh.has(x.item.id)).map((x) => (x.item.workshop ? { ...x, item: fresh.get(x.item.id)! } : x));
@@ -3640,17 +3979,22 @@ export function createViewTab(els: Els) {
       })();
     });
   }
-  // coming back to the window (from the game, say, after recompiling an item): reload when the zips changed
-  window.addEventListener("focus", () => {
-    if (document.getElementById("view")?.hidden) return;
-    void workshopStampCommand().then(
+  // a zip added to, changed in or taken from tf/workshop/import_source (the game's importer writing one, a file copied in): reloaded
+  // as it happens, without leaving the app; looked at every couple of seconds while the window shows, and when coming back to it
+  let stampCheck: Promise<void> | null = null;
+  const checkWorkshop = () => {
+    if (stampCheck || refreshRun || document.hidden || play?.active) return;
+    stampCheck = workshopStampCommand().then(
       (stamp) => {
         if (workshopStamp === null) workshopStamp = stamp;
         else if (stamp !== workshopStamp) void refreshWorkshopItems(true);
       },
       () => {},
-    );
-  });
+    ).finally(() => { stampCheck = null; });
+  };
+  window.addEventListener("focus", checkWorkshop);
+  document.addEventListener("visibilitychange", checkWorkshop);
+  window.setInterval(checkWorkshop, 2000);
   void workshopStampCommand().then((s) => (workshopStamp ??= s), () => {});
 
   /** Creates the 3D view (once) with the current light, shadow and field of view settings. */
@@ -3958,7 +4302,6 @@ export function createViewTab(els: Els) {
     if ((v.following?.mode === "behind" || v.following?.mode === "first") && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
     v.setNavButtons();
     v.setHitReactions(pendingDamage ?? s.playHitReactions);
-    v.fixedWeaponSpreads = s.playFixedSpread;
   }
   onSettingsChange(() => {
     if (viewer) applyViewSettings(viewer);
@@ -3976,6 +4319,16 @@ export function createViewTab(els: Els) {
   function ensureViewer(): Viewer {
     if (!viewer) {
       viewer = new Viewer(els.wrap, () => [models, materials]);
+      // (the hat or taunt effect dragged with its gizmo: its place kept, the panel's fields following)
+      viewer.onEffectPlaced = (actor, kind, offset, rotation) => { const t = entities.find((x) => x.actor === actor); if (t) setEffectPlace(t, kind, offset, rotation, false); };
+      // (only the other team is hurt, as mp_friendlyfire 0 has it; Play mode's Friendly fire setting lets teammates be hurt too)
+      viewer.canHurt = (attacker, victim) => {
+        if (settings().playFriendlyFire) return true;
+        const a = entities.find((x) => x.actor === attacker), b = entities.find((x) => x.actor === victim);
+        return !a || !b || a.team !== b.team;
+      };
+      // (the hats and the like that fall off a player who dies)
+      void loadItemDb().then((db) => { if (viewer) viewer.droppingItems = new Set(db.items.filter((i) => i.drops).map((i) => i.id)); }).catch(() => {});
       viewer.setSelectionOutline(document.getElementById("hudOutline")?.classList.contains("on") ?? true);
       // a prop dragged out of the browser, or an entry of the Add menu, dropped on the view is put where it is dropped; while it is
       // dragged over the view a see-through ghost of it shows where that is
@@ -4766,15 +5119,26 @@ export function createViewTab(els: Els) {
   }
 
   /** Draws the class of a character at its LOD (the cosmetics follow through applyLoadout). */
+  /** studiohwdata_t::GetLODForMetric: the last LOD whose switch point the metric has reached. */
+  const lodForMetric = (sw: number[] | undefined, metric: number) => {
+    if (!sw || sw.length < 2) return 0;
+    for (let i = 0; i < sw.length - 1; i++) if (sw[i + 1] > metric) return i;
+    return sw.length - 1;
+  };
+  /** The LOD a model of a character is drawn at: by its own switch points for the character's distance (the World panel's LODs), else the one picked. */
+  const lodOfModel = (e: Entity, base: ModelData | null | undefined) =>
+    els.worldLods.checked && e.lodMetric != null ? lodForMetric(base?.lodSwitch, e.lodMetric) : e.lod;
+  const classLodOf = (e: Entity) => lodOfModel(e, models.get(modelPath(e)));
+
   async function applyClassLod(e: Entity) {
     const path = modelPath(e);
-    const lod = e.lod;
+    const lod = classLodOf(e);
     if (lod <= 0) { e.actor.setClassLod(null); if (e === selected) renderLod(); return; }
     try {
       const data = await modelAtLod(path, lod);
       await ensureClassMaterials(e, data);
       await ensureGroupMaterials(e, { ...e.bodyItems, ...Object.fromEntries(e.bodyManual) });
-      if (e.lod === lod && entities.includes(e)) e.actor.setClassLod(data);
+      if (classLodOf(e) === lod && entities.includes(e)) e.actor.setClassLod(data);
     } catch (err) {
       console.error("Could not read the LOD of", path, err);
     }
@@ -5524,7 +5888,15 @@ export function createViewTab(els: Els) {
     const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
     map?.setPyroland(pyro);
     if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
+    applyHoliday();
     syncMapRow();
+  }
+  /** The World panel's holiday, on the map's kits (and ropes): Pyrovision's look comes with the Pyroland setting, on any map. */
+  function applyHoliday() {
+    const s = mapSettings;
+    worldMap?.setHoliday(els.worldHoliday.value as Holiday, !!worldMap && s.pyroland);
+    // (and the gibs: Pyrovision's silly ones, the birthday's party ones, as the local player sees them)
+    viewer?.setGibVision(!!worldMap && s.pyroland, els.worldHoliday.value === "birthday");
   }
   /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
   function viewSpawn(n: number) {
@@ -6676,6 +7048,8 @@ export function createViewTab(els: Els) {
 
   function removeEntity(e: Entity) {
     if (!entities.includes(e)) return;
+    // (the character being played: Play mode ends first, its controller let go of before its actor leaves the view)
+    if (play && e.actor === playActor) stopPlay();
     clearTauntFx(e);
     clearFace(e);
     const i = entities.indexOf(e);
@@ -6902,16 +7276,20 @@ export function createViewTab(els: Els) {
   const actionBar = document.getElementById("viewActions") as HTMLElement;
   const playHint = document.getElementById("viewPlayHint") as HTMLElement;
   let damageLabel:HTMLSpanElement|null=null;
+  /** The keys shown on the play bar that are hotkeys: their bindings, kept up to date (see syncHud). */
+  const hotkeyTags: { kbd: HTMLElement; ids: HotkeyId[] }[] = [];
   function addDamageAction(a:typeof PLAY_DAMAGE_ACTIONS[number]){
     const b=document.createElement("button"),label=document.createElement("span");b.innerHTML=`<kbd>${a.key}</kbd>`;label.textContent=a.label;b.appendChild(label);
-    b.title=`${a.label} (${a.key})`;b.onclick=()=>{play?.damage(a.id);b.blur();};actionBar.appendChild(b);
+    hotkeyTags.push({kbd:b.querySelector("kbd")!,ids:[a.hotkey]});
+    b.title=a.label;b.onclick=()=>{play?.damage(a.id);b.blur();};actionBar.appendChild(b);
     if(a.id==="toggleDamage")damageLabel=label;
   }
   PLAY_DAMAGE_ACTIONS.slice(0,2).forEach(addDamageAction);
   for (const a of PLAY_ACTIONS) {
     const b = document.createElement("button");
     b.innerHTML = `<kbd>${a.key}</kbd>${a.label}`;
-    b.title = `${a.label} (${a.key})`;
+    if (a.hotkey) hotkeyTags.push({ kbd: b.querySelector("kbd")!, ids: [a.hotkey] });
+    b.title = a.label;
     b.onclick = () => {
       play?.trigger(a.id);
       b.blur(); // so Space (jump) does not press the button again
@@ -6920,7 +7298,6 @@ export function createViewTab(els: Els) {
   }
 
   PLAY_DAMAGE_ACTIONS.slice(2).forEach(addDamageAction);
-  const hotkeyTags: { kbd: HTMLElement; id: HotkeyId }[] = [];
   // (and the keys with no button: the weapons, the voice menus, inspect, taunt, noclip, the view, the class)
   for (const k of PLAY_KEYS) {
     const tag = document.createElement("span");
@@ -6928,7 +7305,7 @@ export function createViewTab(els: Els) {
     const kbd = document.createElement("kbd");
     kbd.textContent = k.key;
     // (a rebindable hotkey shows its binding: see syncHud)
-    if (k.hotkey) hotkeyTags.push({ kbd, id: k.hotkey });
+    if (k.hotkeys) hotkeyTags.push({ kbd, ids: k.hotkeys });
     tag.appendChild(kbd);
     tag.append(k.label);
     actionBar.appendChild(tag);
@@ -6993,12 +7370,37 @@ export function createViewTab(els: Els) {
    * Asks for the play data of a character's weapons (its class's stock ones, the one it holds) and has play mode's own shaders compiled
    * while nothing else is going on, so play mode starts at once: it waits for the data.
    */
+  const preloaded = new Set<string>();
+  async function preloadWeapon(w: ItemInfo, cls: string, team: number, profile: WeaponProfile) {
+    const key = `${w.id}|${cls}|${team}`;
+    if (preloaded.has(key)) return;
+    preloaded.add(key);
+    const quiet = <T,>(p: Promise<T>) => p.catch(() => undefined);
+    const path = itemModelFor(w, cls, 0);
+    const jobs: Promise<unknown>[] = [];
+    if (path) jobs.push(quiet((async () => {
+      let data = models.get(path);
+      if (!data) { data = parsePayload(await loadModel(path)); models.set(path, data); }
+      await ensureMaterials(data, team < data.skinCount ? team : 0);
+    })()));
+    if (profile.sounds) jobs.push(quiet(new WeaponSounds(profile.sounds).load()));
+    for (const shell of [profile.brass, profile.projectile?.model]) if (shell) jobs.push(quiet(loadWeaponShell(shell)));
+    for (const system of [profile.muzzle, profile.tracer, profile.projectile?.trail, profile.projectile?.impact, profile.projectile?.impactAir]) {
+      if (system) jobs.push(quiet(particleSystemFile(system).then((file) => loadDefinitions(file))));
+    }
+    // the hands it is held in first person
+    const hands = profile.viewmodel?.hands;
+    if (hands) jobs.push(quiet((async () => { if (!models.get(hands)) models.set(hands, parsePayload(await loadModel(hands))); await ensureMaterials(models.get(hands)!, team); })()));
+    await Promise.all(jobs);
+  }
   function warmPlay(e: Entity) {
     const run = () => void loadItemDb().then((db) => {
       if (isBuildingCls(e.cls) || !entities.includes(e)) return;
       const cls = gameClassOf(e.cls);
       const weapons = [...playDefaults(db, cls).values(), ...(e.held && e.held.slot !== "taunt" ? [e.held] : [])];
-      for (const w of weapons) weaponProfileOf(w.id, cls, e.team).catch(() => {});
+      // each weapon read ahead, so taking it out in Play mode loads nothing: its script, its model and materials, its sounds, its shell and
+      // projectile models, the particle systems its effects start
+      for (const w of weapons) void weaponProfileOf(w.id, cls, e.team).then((profile) => preloadWeapon(w, cls, e.team, profile)).catch(() => {});
       viewer?.warmPlayShaders();
     }).catch(() => {});
     if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 3000 }); else setTimeout(run, 500);
@@ -7067,7 +7469,7 @@ export function createViewTab(els: Els) {
     }
     return r.duration;
   }
-  async function startPlay() {
+  async function startPlay(opts: { tauntFromStart?: boolean } = {}) {
     const v = viewer;
     v?.setConditionsPaused(false);
     const e = selected;
@@ -7088,7 +7490,7 @@ export function createViewTab(els: Els) {
     // the taunt the character has on stays: it is one more slot to scroll to (clicking in it plays the taunt, G from any)
     // (let: the taunt picker, G held, puts another on)
     let taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
-    let tauntWeapon = taunt?.tauntWeaponSlot ? await tauntWeaponFor(e, taunt.tauntWeaponSlot, cls) : null;
+    let tauntWeapon = taunt && tauntWeaponSlotOf(taunt) ? await tauntWeaponFor(e, tauntWeaponSlotOf(taunt)!, cls) : null;
     if (selected !== e || play?.active) return;
     const available: PlaySlot[] = [...PLAY_SLOTS.filter((s) => defaults.has(s)), ...(taunt ? ["taunt" as const] : [])];
     playPicks.clear();
@@ -7101,6 +7503,8 @@ export function createViewTab(els: Els) {
       try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
     }));
     if (selected!==e || play?.active) return;
+    // (every weapon it can take out read ahead: see preloadWeapon)
+    for (const w of [...defaults.values(),...playPicks.values()]) { const p=profiles.get(w.id); if (p) void preloadWeapon(w, cls, e.team, p); }
     let weaponReady=false, weaponGeneration=0;
     // (how far the held weapon got in being made ready to fire: told in the status line when it is fired before it is)
     let weaponStage="not started", notReadyShown=0;
@@ -7185,6 +7589,15 @@ export function createViewTab(els: Els) {
       painNext.set(actor,now+1000);
       void hurtLine(other).then(d=>painNext.set(actor,performance.now()+d*1000));
     };
+    // the player's hits and kills on others: the game's hit sound (tf_dingalingaling) and kill sound (tf_dingalingaling_lasthit), on by
+    // default here; each on the player, at tf_dingaling_volume 0.75 and pitch 100 (CHudAccountPanel::FireGameEvent's player_hurt): a kill
+    // plays the kill sound alone, when that is on, else the hit sound
+    v.onDamageDealt=(actor,_amount,killed)=>{
+      if(actor===e.actor || !play?.active) return;
+      const s=settings();
+      const name=killed && s.playKillSounds ? hitSoundEntry(true,s.playKillSoundEffect) : s.playHitSounds ? hitSoundEntry(false,s.playHitSoundEffect) : null;
+      if(name) void startSoundEntry(name,()=>0.75);
+    };
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{
       if(actor===e.actor) { scheduleRespawn(e); return; }
@@ -7194,10 +7607,15 @@ export function createViewTab(els: Els) {
       void deathSoundsOf(gameClassOf(other.cls)).then(s=>{ if(s) void startSoundEntry(s[how],(lvl)=>soundGain(lvl,v.camera.position.distanceTo(at))); });
     };
     let floor=e.actor.offset.y;
-    const takeWeapon = (slot: PlaySlot) => {
-      const w = playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
+    const takeWeapon = (slot: PlaySlot, item?: ItemInfo) => {
+      const w = item ?? playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
-      playPicks.set(slot, w);
+      // (the Engineer's PDAs follow what is in his hands: see engyPda below)
+      engy?.switched(w);
+      if (!item) playPicks.set(slot, w);
+      // (the Gunslinger equipped in his melee slot is his arm, whatever is out)
+      const melee = playPicks.get("melee") ?? defaults.get("melee");
+      e.equippedArm = melee && isArmWeapon(melee) ? melee : null;
       const generation=++weaponGeneration; weaponReady=false; weaponStage="putting on the loadout"; v.retireWeaponEffects(e.actor);
       // its sounds (the one put away is silenced)
       weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
@@ -7232,6 +7650,262 @@ export function createViewTab(els: Els) {
         weaponReady=true; weaponStage=`failed: ${String(error)}`; els.info.textContent=`Weapon effects: ${String(error)}`; console.error(error);
       });
     };
+    // the Engineer's PDAs (engyPda.ts): the Construction PDA's build menu (1-4 pick, 0 cancels), its blueprint in the toolbox's place (the
+    // attack places it, the alt-fire turns it; then the wrench, as CTFWeaponBuilder::SwitchOwnersWeaponToLast), the building put up over
+    // its build time, his line for it (TLK_BUILDING_OBJECT, objtype); 5 takes out the Destruction PDA, whose menu blows one up
+    const makeEngyPda = () => {
+      const stock = (slot: string) => db.weapons.filter((w) => itemUsableBy(w, cls) && w.baseItem && slotForClass(w, cls) === slot).sort((a, b) => a.id - b.id)[0];
+      const buildPda = stock("pda"), destroyPda = stock("pda2"), toolbox = stock("building");
+      for (const w of [destroyPda, toolbox]) if (w && !profiles.has(w.id)) void weaponProfileOf(w.id, cls, e.team).then((p) => { profiles.set(w.id, p); }).catch(() => undefined);
+      const pictures = new Map<string, Promise<string | null>>();
+      const menu = new EngyPdaMenu(els.wrap, (tex) => {
+        let p = pictures.get(tex);
+        if (!p) {
+          p = loadTextureFrames(tex, 1).then((buf) => {
+            const t = parseTextureFrames(buf)[0];
+            if (!t) return null;
+            const c = document.createElement("canvas");
+            c.width = t.width; c.height = t.height;
+            c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.rgba), t.width, t.height), 0, 0);
+            return c.toDataURL();
+          }).catch(() => null);
+          pictures.set(tex, p);
+        }
+        return p;
+      });
+      let metal = ENGINEER_METAL;
+      /** His buildings, by the menu's place (sentry, dispenser, entrance, exit). */
+      const built: (Entity | null)[] = [null, null, null, null];
+      /** The blueprint out: which, its entity (once read), its turn (steps of 90 asked, degrees now), where it would go. */
+      let placing: { index: number; blueprint: Entity | null; steps: number; turn: number; at: { x: number; y: number; z: number; valid: boolean } | null; shownValid: boolean | null; sequences: { idle?: string; reject?: string } } | null = null;
+      /** The slot he had out before a PDA (lastinv: 0 goes back to it). */
+      let before: PlaySlot | null = null;
+      const timers = new Set<number>();
+      let frame = 0;
+      const held = () => e.held;
+      const isBuildPda = (w: ItemInfo | null | undefined) => !!w && !!buildPda && w.id === buildPda.id;
+      const isDestroyPda = (w: ItemInfo | null | undefined) => !!w && !!destroyPda && w.id === destroyPda.id;
+      const alive = (x: Entity | null) => !!x && entities.includes(x);
+      const states = (kind: "build" | "demolish") => BUILD_OBJECTS.map((o, i): MenuItemState => {
+        const has = alive(built[i]);
+        if (kind === "demolish") return has ? "active" : "unavailable";
+        return has ? "built" : metal < o.cost ? "afford" : "active";
+      });
+      const refresh = () => {
+        const w = held();
+        const kind = placing || !play?.active ? null : isBuildPda(w) ? "build" : isDestroyPda(w) ? "demolish" : null;
+        menu.show(kind, kind ? states(kind) : [], metal);
+      };
+      const deny = () => void startSoundEntry("Player.DenyWeaponSelection", 1);
+      const lastinv = () => {
+        const back = before && before !== "pda" && available.includes(before) ? before : available.find((s) => s !== "pda") ?? null;
+        if (back) takeWeapon(back);
+      };
+      const dropBlueprint = () => {
+        if (placing?.blueprint) removeEntity(placing.blueprint);
+        placing = null;
+      };
+      const ground: GroundRay = (x, z, fromY, length) => {
+        if (v.worldRaycast && v.mapShown) {
+          const hit = v.worldRaycast(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0), length);
+          return hit ? { y: hit.point.y, up: hit.normal.y } : null;
+        }
+        return fromY >= floor && fromY - length <= floor ? { y: floor, up: 1 } : null;
+      };
+      const ceiling = (x: number, y: number, z: number, height: number) => !!(v.worldRaycast && v.mapShown && v.worldRaycast(new THREE.Vector3(x, y, z), new THREE.Vector3(0, 1, 0), height));
+      /** The blueprint follows where he looks, every frame it is out. */
+      const tick = () => {
+        frame = 0;
+        if (!placing || !play?.active) return;
+        frame = requestAnimationFrame(tick);
+        const p = placing, obj = BUILD_OBJECTS[p.index];
+        p.turn = approachAngle(90 * p.steps, p.turn, BUILD_ROTATION_SPEED / 60);
+        const yaw = play.lookYaw;
+        const at = placeBlueprint(obj, e.actor.offset, yaw, ground, ceiling);
+        // (not on another building of his)
+        if (at.valid && built.some((b) => alive(b) && Math.hypot(b!.actor.offset.x - at.x, b!.actor.offset.z - at.z) < 40)) at.valid = false;
+        p.at = at;
+        const bp = p.blueprint;
+        if (!bp) return;
+        bp.actor.setPlacement(at.x, at.y, at.z, yaw + THREE.MathUtils.degToRad(p.turn));
+        // (the blueprint's own sequences: placing where it may, rejecting where not; the sentry shows its range where it may)
+        if (p.shownValid !== at.valid) {
+          p.shownValid = at.valid;
+          const name = at.valid ? p.sequences.idle : p.sequences.reject;
+          if (name) anim.selectByName(bp.actor, bp.anim, [name]);
+          if (obj.kind === "sentry") { bp.bodyManual.set("sentry1_range", at.valid ? 1 : 0); void applyBodygroups(bp); }
+        }
+      };
+      const sequenceByActivity = async (path: string, activity: string) => {
+        const info = parseAnimInfo(await listSequences(path));
+        return info.sequences.find((s) => s.activity?.toUpperCase() === activity)?.name;
+      };
+      const startPlacing = async (index: number) => {
+        const obj = BUILD_OBJECTS[index];
+        if (!toolbox) return;
+        placing = { index, blueprint: null, steps: 0, turn: 0, at: null, shownValid: null, sequences: {} };
+        const p = placing;
+        refresh();
+        takeWeapon("pda", toolbox);
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(tick);
+        const cls = obj.blueprint.replace(/^models\//, "").replace(/\.mdl$/, "");
+        const [idle, reject] = await Promise.all([sequenceByActivity(obj.blueprint, "ACT_OBJ_PLACING"), sequenceByActivity(obj.blueprint, "ACT_OBJ_IDLE")]).catch(() => [undefined, undefined]);
+        if (placing !== p) return;
+        p.sequences = { idle, reject };
+        const bp = newEntity(v.addActor(), cls, e.team);
+        entities.push(bp);
+        p.blueprint = bp;
+        renderEntities();
+        await show(bp, cls, { seqName: idle });
+        if (placing !== p) { removeEntity(bp); return; }
+        p.shownValid = null;
+      };
+      const place = async () => {
+        const p = placing;
+        if (!p?.at) return;
+        const obj = BUILD_OBJECTS[p.index], at = p.at, yaw = play!.lookYaw + THREE.MathUtils.degToRad(p.turn);
+        if (!at.valid || metal < obj.cost || alive(built[p.index])) { deny(); return; }
+        metal -= obj.cost;
+        dropBlueprint();
+        // his line for it (CBaseObject::StartPlacement → SpeakConceptIfAllowed MP_CONCEPT_BUILDING_OBJECT, "objtype:...")
+        void speak("TLK_BUILDING_OBJECT", [["objtype", obj.objtype]]).then((d) => { speech.sceneUntil = Math.max(speech.sceneUntil, performance.now() + d * 1000); });
+        // then the wrench in his hands (the builder switches him to it)
+        if (available.includes("melee")) takeWeapon("melee"); else lastinv();
+        // the building, going up: its building model, its construction sequence (ACT_OBJ_ASSEMBLING) at half rate (SetPlaybackRate(0.5))
+        const cls = buildingCls(obj.kind, 1, "building", obj.mode);
+        const b = newEntity(v.addActor(), cls, e.team);
+        entities.push(b);
+        built[p.index] = b;
+        b.actor.setPlacement(at.x, at.y, at.z, yaw);
+        renderEntities();
+        const assemble = await sequenceByActivity(classPath(cls), "ACT_OBJ_ASSEMBLING").catch(() => undefined);
+        await show(b, cls, { seqName: assemble, playback: () => ({ time: 0, speed: 0.5, loopAll: false, playing: true }) });
+        if (!alive(b)) return;
+        b.actor.setPlacement(at.x, at.y, at.z, yaw);
+        v.charactersChanged();
+        // finished after its build time (BuildTime): its finished model, and the sound it makes going active (UpgradeSound)
+        const timer = window.setTimeout(() => {
+          timers.delete(timer);
+          if (!alive(b) || buildingOf(b.cls)?.stage !== "building") return;
+          setBuilding(b, 1, "finished");
+          const where = b.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+          void startSoundEntry(obj.builtSound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        }, obj.buildTime * 1000);
+        timers.add(timer);
+        refresh();
+      };
+      /** Blows up one of his buildings (the destroy command: DetonateObject, its ExplodeSound; he says nothing of it). */
+      const demolish = (index: number) => {
+        const b = built[index];
+        if (!alive(b)) { deny(); return false; }
+        const where = b!.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+        void startSoundEntry(BUILD_OBJECTS[index].explodeSound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        removeEntity(b!);
+        built[index] = null;
+        return true;
+      };
+      return {
+        /** What he has in his hands changed: the blueprint goes when the toolbox does, the menus show for the PDAs. */
+        switched(w: ItemInfo) {
+          const from = held();
+          if (!isBuildPda(from) && !isDestroyPda(from) && !(toolbox && from?.id === toolbox.id)) before = heldSlotOf(e) === "taunt" ? null : heldSlotOf(e);
+          if (placing && !(toolbox && w.id === toolbox.id)) dropBlueprint();
+          queueMicrotask(refresh);
+        },
+        host: {
+          key: (digit: number) => {
+            const w = held();
+            // (4 with the blueprint or the Destruction PDA out: the Construction PDA again, as the game's slot4)
+            if (digit === 4 && buildPda && (placing || isDestroyPda(w))) { takeWeapon("pda", buildPda); return true; }
+            if (placing) return false;
+            if (isBuildPda(w)) {
+              if (digit === 0) { lastinv(); return true; }
+              if (digit >= 5) return true; // (the menu eats 5 to 9)
+              const i = digit - 1, s = states("build")[i];
+              if (s !== "active") { deny(); return true; }
+              void startPlacing(i);
+              return true;
+            }
+            if (isDestroyPda(w)) {
+              if (digit === 0) { lastinv(); return true; }
+              if (digit >= 5) return true;
+              if (demolish(digit - 1)) lastinv();
+              refresh();
+              return true;
+            }
+            // (5: the Destruction PDA, as the game's slot5)
+            if (digit === 5 && destroyPda) { takeWeapon("pda", destroyPda); return true; }
+            return false;
+          },
+          primary: () => {
+            if (placing) { void place(); return true; }
+            const w = held();
+            return isBuildPda(w) || isDestroyPda(w);
+          },
+          secondary: () => {
+            if (!placing) return false;
+            placing.steps += 1;
+            return true;
+          },
+        },
+        stop() {
+          cancelAnimationFrame(frame);
+          for (const t of timers) clearTimeout(t);
+          timers.clear();
+          // (buildings going up when Play mode stops are put up at once; the blueprint goes)
+          for (const b of built) if (alive(b) && buildingOf(b!.cls)?.stage === "building") setBuilding(b!, 1, "finished");
+          dropBlueprint();
+          menu.dispose();
+        },
+      };
+    };
+    const engy = cls === "engineer" ? makeEngyPda() : null;
+    engyStop = engy ? () => engy.stop() : null;
+    // the Grappling Hook (see grapple.ts, play.ts): what its hook strikes and pulls toward, its sounds (CTFGrapplingHook, its projectile, the
+    // client's reel loop while latched), its hook and cable (grappleVisual.ts)
+    const isGrapple = (w: ItemInfo | undefined) => !!w && profiles.get(w.id)?.weaponClass === "tf_weapon_grapplinghook";
+    const makeGrapple = () => {
+      const visual = new GrappleVisual();
+      v.scene.add(visual.group);
+      const prepare = () => {
+        const map = worldMap;
+        void visual.prepare(e.team, loadWeaponShell, v.mats, async (name) => {
+          const pic = map ? await map.materialPicture(name) : null;
+          return pic ? { texture: pic.texture, height: pic.height } : null;
+        });
+      };
+      if ([...defaults.values(), ...playPicks.values()].some(isGrapple)) prepare();
+      let reel: Promise<{ stop(): void } | null> | null = null, flesh: Promise<{ stop(): void } | null> | null = null;
+      const stopLoop = (loop: Promise<{ stop(): void } | null> | null) => void loop?.then((h) => h?.stop());
+      const host: NonNullable<PlayHost["grapple"]> = {
+        // (an arrow passes through its own team: the hook strikes the other team's characters, not buildings)
+        character: (start, end) => {
+          const hit = v.characterAlong(e.actor, start, end, (a) => { const t = entities.find((x) => x.actor === a); return !t || isBuildingCls(t.cls) || t.team === e.team; });
+          const t = hit ? entities.find((x) => x.actor === hit.actor) : undefined;
+          return hit && t ? { id: t.id, at: hit.point } : null;
+        },
+        place: (id) => { const t = entities.find((x) => x.id === id); return t && !v.isDamaged(t.actor) ? v.characterPlace(t.actor) : null; },
+        event: (what) => {
+          if (what === "deny") void playSoundEntry("Player.DenyWeaponSelection", 1);
+          else if (what === "shoot") { prepare(); void playSoundEntry("WeaponGrapplingHook.Shoot", 1); }
+          else if (what === "latchWorld" || what === "latchPlayer") {
+            void playSoundEntry(what === "latchPlayer" ? "WeaponGrapplingHook.ImpactFlesh" : "WeaponGrapplingHook.ImpactDefault", 1);
+            if (what === "latchPlayer") { stopLoop(flesh); flesh = startSoundEntry("WeaponGrapplingHook.ImpactFleshLoop", 1, true); }
+            // (UpdateHookSound: the reel while latched)
+            stopLoop(reel); reel = startSoundEntry("WeaponGrapplingHook.ReelStart", 1, true);
+          } else if (what === "removed") {
+            stopLoop(flesh); flesh = null;
+            if (reel) { stopLoop(reel); reel = null; void playSoundEntry("WeaponGrapplingHook.ReelStop", 1); }
+          }
+        },
+        show: (hook) => visual.show(hook, hook ? v.weaponMuzzle(e.actor) : null),
+        actionIsGrapple: () => isGrapple(playPicks.get("action") ?? defaults.get("action")),
+      };
+      return { host, stop: () => { stopLoop(reel); stopLoop(flesh); reel = flesh = null; visual.dispose(); } };
+    };
+    const grapple = makeGrapple();
+    grappleStop = grapple.stop;
     // starting again from a pose left in mid-air: the floor is where the jump began, not where the character hangs
     const air = leftAirborne.get(e.actor);
     if (air && Math.abs(e.actor.offset.y - air.y) < 1e-3) e.actor.setPlacement(e.actor.offset.x, air.ground, e.actor.offset.z, e.actor.yaw);
@@ -7251,24 +7925,81 @@ export function createViewTab(els: Els) {
     const tauntPart = async (scenePath: string | undefined, fallback?: string, baked?: ClipData | null): Promise<TauntPart | null> => {
       const scene = scenePath ? await loadSceneCached(scenePath) : null;
       const event = scene?.events.find((x) => x.kind === "sequence");
-      const loopEvent = scene?.events.find((x) => x.kind === "loop");
       const names = [event?.params, fallback].filter((n): n is string => !!n).map((n) => n.toLowerCase());
       const seq = e.anim.info?.sequences.find((s) => names.includes(s.name.toLowerCase()));
       if (!seq || !e.anim.modelPath) return null;
       const clip = baked ?? (await bakeClip(e.anim.modelPath, seq.index, e.anim.encoded.slice(), e.anim.targetPath));
-      const offset = event?.start ?? 0;
-      const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
-      return { clip, sequence: seq.name, loop: at > to && to >= 0 ? { to, at } : null };
+      // (how long the scene runs: its last event's end)
+      const duration = scene?.events.length ? Math.max(...scene.events.map((x) => Math.max(x.start, x.end))) : undefined;
+      // (the sequence's own events that let the player move during the taunt and stop him: CTFPlayer::HandleAnimEvent)
+      const own = await sequenceEvents(e.anim.modelPath, seq.index).catch(() => null);
+      const moveEvents = (own?.events ?? []).filter((x) => x.name === "AE_TAUNT_ENABLE_MOVE" || x.name === "AE_TAUNT_DISABLE_MOVE").map((x) => ({ time: x.time, enable: x.name === "AE_TAUNT_ENABLE_MOVE" }));
+      const part: TauntPart = { clip, sequence: seq.name, loop: sceneLoop(scene), scene: scene ? scenePath : undefined, duration, moveEvents };
+      if ((taunt?.tauntMove || (taunt && loadBehavior(taunt.name)?.move)) && scenePath) void bakeTauntBlend(part, seq.index);
+      return part;
     };
+    /**
+     * A moving taunt's part at the ends of move_x and move_y (TauntBlend), baked in the background (the taunt starts without it, then leans
+     * once it is in): the axes that change the sequence, and their corners when both do.
+     */
+    const bakeTauntBlend = async (part: TauntPart, seq: number) => {
+      const params = e.anim.info?.poseParams ?? [], path = e.anim.modelPath;
+      const ix = params.findIndex((p) => p.name === "move_x"), iy = params.findIndex((p) => p.name === "move_y");
+      if (!path || (ix < 0 && iy < 0)) return;
+      const enc = (i: number, v: number) => (params[i].end - params[i].start ? (v - params[i].start) / (params[i].end - params[i].start) : 0.5);
+      const bake = (x: number, y: number) => {
+        const p = e.anim.encoded.slice();
+        if (ix >= 0) p[ix] = enc(ix, x);
+        if (iy >= 0) p[iy] = enc(iy, y);
+        return bakeClip(path, seq, p, e.anim.targetPath).catch(() => null);
+      };
+      const base = await bake(0, 0);
+      const differs = (c: ClipData | null) => !!c && !!base && c.quat.length === base.quat.length && c.quat.some((q, i) => Math.abs(q - base.quat[i]) > 1e-3);
+      const axis = async (i: number, at: (v: number) => [number, number]): Promise<[ClipData, ClipData] | null> => {
+        if (i < 0) return null;
+        const [lo, hi] = await Promise.all([bake(...at(-1)), bake(...at(1))]);
+        return lo && hi && (differs(lo) || differs(hi)) ? [lo, hi] : null;
+      };
+      const [x, y] = await Promise.all([axis(ix, (v) => [v, 0]), axis(iy, (v) => [0, v])]);
+      let xy: [ClipData, ClipData, ClipData, ClipData] | null = null;
+      if (x && y) {
+        const c = await Promise.all([bake(-1, -1), bake(1, -1), bake(-1, 1), bake(1, 1)]);
+        if (c.every((k): k is ClipData => !!k)) xy = c as [ClipData, ClipData, ClipData, ClipData];
+      }
+      part.blend = x || y ? { x, y, xy } : null;
+    };
+    /** The loop a scene makes, in seconds of the sequence it plays (at `at` it goes back to `to`). */
+    function sceneLoop(scene: SceneData | null): { to: number; at: number } | null {
+      const offset = scene?.events.find((x) => x.kind === "sequence")?.start ?? 0;
+      const loopEvent = scene?.events.find((x) => x.kind === "loop");
+      const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
+      return at > to && to >= 0 ? { to, at } : null;
+    }
     let tauntPlan: Promise<TauntPlan | null> | null = null;
     const makeTauntPlan = async (): Promise<TauntPlan | null> => {
       if (!taunt) return null;
       const main = await tauntPart(taunt.tauntScenePaths?.[cls], tauntName, tauntBaked);
       if (!main) return null;
       tauntBaked = main.clip;
-      const [outro, attack] = await Promise.all([tauntPart(taunt.tauntOutroPaths?.[cls]), tauntPart(taunt.tauntAttackPaths?.[cls])]);
-      return { main, outro, attack, move: taunt.tauntMove ?? null };
+      const propScenePath = taunt.tauntPropScenePaths?.[cls];
+      const [outro, propScene, remaps] = await Promise.all([
+        tauntPart(taunt.tauntOutroPaths?.[cls]),
+        propScenePath ? loadSceneCached(propScenePath) : null,
+        Promise.all((taunt.tauntRemaps ?? []).map(async (r) => ({ button: r.button, pressed: await tauntPart(r.pressed[cls]), released: await tauntPart(r.released[cls]) }))),
+      ]);
+      // (a tf_taunt_prop plays its own scene, with its own loop: the Engineer's chair loops a stretch of its own)
+      const plan: TauntPlan = { main, outro, remaps: remaps.filter((r) => r.pressed), move: taunt.tauntMove ?? null, long: !!taunt.tauntLong, minTime: taunt.tauntMinTime ?? 2, ...(propScene ? { propLoop: sceneLoop(propScene) } : {}) };
+      // (its maker's frame ranges over its one animation, set in the compiler's Taunt side: its intro, loop, flairs and outro)
+      // (and how it behaves, as its maker set it there over its schema's: press and hold, moving)
+      return behaviorPlan(segmentPlan(plan, main, loadSegments(taunt.name, cls)) ?? plan, loadBehavior(taunt.name));
     };
+    /** The other players standing (not buildings, nor the dead), their feet in the view and of which team: see playerHulls.ts. */
+    const otherPlayers = () => entities
+      .filter((x) => x !== e && !isBuildingCls(x.cls) && !x.hidden && !x.actor.hiddenInList && !v.isDamaged(x.actor))
+      .map((x) => {
+        const feet = new THREE.Vector3().setFromMatrixPosition(x.actor.particleRootFrame());
+        return { feet: { x: feet.x, y: feet.y, z: feet.z }, height: 82, enemy: x.team !== e.team };
+      });
     play = new PlayController({
       actor: e.actor,
       anim: e.anim,
@@ -7276,8 +8007,19 @@ export function createViewTab(els: Els) {
       team: () => e.team,
       collide: (x, y, z, vx, vz) => {
         const at = v.collidePlayer(new THREE.Vector3(x, y, z), new THREE.Vector3(vx, 0, vz));
-        return at ? { x: at.x, z: at.z } : null;
+        // (no map: an enemy's hull still stops him, put back out of it the shorter way; a teammate's he walks through)
+        const p = at ?? new THREE.Vector3(x, y, z);
+        let moved = !!at;
+        for (const o of otherPlayers()) {
+          if (!o.enemy) continue;
+          const dx = p.x - o.feet.x, dz = p.z - o.feet.z;
+          if (Math.abs(dx) >= 48 || Math.abs(dz) >= 48 || p.y >= o.feet.y + o.height || o.feet.y >= p.y + 82) continue;
+          if (48 - Math.abs(dx) < 48 - Math.abs(dz)) p.x = o.feet.x + Math.sign(dx || 1) * 48; else p.z = o.feet.z + Math.sign(dz || 1) * 48;
+          moved = true;
+        }
+        return moved ? { x: p.x, z: p.z } : null;
       },
+      others: () => otherPlayers(),
       ground: (x, y, z) => v.groundAt(x, y, z),
       world: worldForPlay,
       setHeldHidden: (hidden) => e.actor.setHeldHidden(hidden),
@@ -7303,16 +8045,17 @@ export function createViewTab(els: Els) {
         const slot = heldSlotOf(e);
         const name = of(w.id) ?? of(slot && slot !== "taunt" ? defaults.get(slot)?.id : undefined);
         const main = name ? await tauntPart(undefined, name) : null;
-        return main ? { main, outro: null, attack: null, move: null } : null;
+        return main ? { main, outro: null, remaps: [], move: null } : null;
       },
       orbitCamera: (dx, dy) => v.orbitFollowed(dx, dy),
       panCamera: (dx, dy) => v.panFollowed(dx, dy),
       // G held: the class's taunts to pick from; the one picked goes on in the taunt's slot (in the hands, when the taunt is out) and plays
       tauntPicker: {
         open: () => {
-          const taunts = db.taunts.filter((w) => itemUsableBy(w, cls));
+          // (your imported taunts first, as in the Weapons panel's Taunt list)
+          const taunts = db.taunts.filter((w) => itemUsableBy(w, cls)).sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop));
           if (!taunts.length) return false;
-          tauntPicker.open(taunts.map((w) => ({ id: w.id, name: w.displayName, image: itemImageFor(w) })), taunt?.id ?? null);
+          tauntPicker.open(taunts.map((w) => ({ id: w.id, name: w.displayName, image: itemImageFor(w), workshop: !!w.workshop })), taunt?.id ?? null);
           return true;
         },
         move: (dx, dy) => tauntPicker.move(dx, dy),
@@ -7324,7 +8067,7 @@ export function createViewTab(els: Els) {
           if (!item || !play?.active) return false;
           rememberTaunt(item.id);
           if (item.id === taunt?.id) return true;
-          const weapon = item.tauntWeaponSlot ? await tauntWeaponFor(e, item.tauntWeaponSlot, cls) : null;
+          const weapon = tauntWeaponSlotOf(item) ? await tauntWeaponFor(e, tauntWeaponSlotOf(item)!, cls) : null;
           if (!play?.active) return false;
           taunt = item;
           tauntWeapon = weapon;
@@ -7338,13 +8081,19 @@ export function createViewTab(els: Els) {
           return true;
         },
       },
-      onTauntPart: (sequence) => {
+      onTauntPart: (sequence, part) => {
         e.playTauntSeq = sequence;
+        e.playTauntPart = sequence && part ? { kind: part.kind, scene: part.scene, own: !part.weapon, offset: part.offset ?? 0 } : null;
+        if (part?.begins) playTauntItemSounds(e, part.weapon ? null : taunt);
+        // (over: its sound loop stops; with no outro to take its channel over, everything it started does, rather than loop on unheard of)
+        else if (!sequence) stopTauntItemSounds(e, !taunt?.tauntOutroPaths?.[cls]);
+        else if (part?.kind === "outro") void tauntOutroSounds(e, sequence);
         void refreshTauntFx(e);
         void refreshFace(e);
       },
-      showTaunt: (clip, time, propTime) => {
+      showTaunt: (clip, time, propTime, mix) => {
         const a = e.actor;
+        a.clipMix = clip && mix ? { ...mix, base: clip } : null;
         if (!clip) { a.setPropTime(null); return; }
         a.playback.clip = clip;
         a.playback.playing = false;
@@ -7354,7 +8103,10 @@ export function createViewTab(els: Els) {
       },
       slots: () => available,
       heldSlot: () => heldSlotOf(e),
-      switchSlot: takeWeapon,
+      switchSlot: (slot) => takeWeapon(slot),
+      ...(engy ? { pda: engy.host } : {}),
+      grapple: grapple.host,
+      onGameSound: (name) => void playSoundEntry(name, 1),
       onViewmodel: (action) => {
         if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
         else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }
@@ -7422,7 +8174,10 @@ export function createViewTab(els: Els) {
           const cls=e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
           if(!/^tf_weapon_(pistol|handgun_scout|flaregun|particle_cannon|raygun|drg_pomson|flaregun_revenge)/.test(cls)) return;
         }
-        if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
+        // (a crit's shot or swing sounds its BURST instead: CTFWeaponBaseGun::PlayWeaponShootSound, CTFWeaponBaseMelee::PlaySwingSound; a
+        // crit boost makes every attack one)
+        const crit=e.actor.conditions.crit && (kind==="single_shot" || kind==="melee_miss") && !!weaponSounds?.has("burst");
+        if(on===undefined) void weaponSounds?.play(crit ? "burst" : kind); else void weaponSounds?.loop(kind,on);
       },
       onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined,{minigunSpin:play?.minigunSpin()}); speakWeaponFire(); },
       voiceMenu: (menu) => { void showVoiceMenu(menu); },
@@ -7460,11 +8215,24 @@ export function createViewTab(els: Els) {
           if(profile.weaponClass==="tf_weapon_flamethrower") {
             // the flamethrower: its burst as the flame starts, the flame's loop while it burns (the pilot light quiet meanwhile, as the
             // game's weapon channel has one at a time), its wind down as it stops and the pilot light again
-            if(firing) weaponSounds?.startFlame(); else weaponSounds?.stopFlame();
+            if(firing) weaponSounds?.startFlame(e.actor.conditions.crit); else weaponSounds?.stopFlame();
           } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
         }
       },
       onAirblast: () => v.airblastWeapon(e.actor),
+      // the sniper rifle's zoom (CTFWeaponBaseGun::ZoomIn: the player's FOV to 20 over 0.1 s, the viewmodel put away) and, from his eyes, the
+      // scope and its charge meter (CHudScope, CHudScopeCharge: the Classic's own scope, the Sydney Sleeper's own numbers)
+      onScope: (zoomed, charge) => {
+        v.setZoomFov(zoomed ? 20 : null);
+        v.zoomHidesViewmodel = zoomed;
+        const cls = e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
+        (sniperScope ??= new SniperScope(v.renderer.domElement)).update(zoomed && v.following?.actor === e.actor && v.following.mode === "first" && !settings().playHideGameUi, charge, cls === "tf_weapon_sniperrifle_classic", e.held?.id === 230);
+        // the bell as the charge is full (CTFSniperRifle::ItemPostFrame: TFPlayer.ReCharged, once until it is spent; tf_sniper_fullcharge_bell)
+        if (zoomed && charge >= 1) {
+          if (!bellRung) { bellRung = true; if (settings().playSniperBell) void playSoundEntry("TFPlayer.ReCharged"); }
+        } else bellRung = false;
+      },
+      zoomSensitivity: () => v.zoomSensitivity(),
       // a taunt from the player's eyes: the game's taunt camera, out behind him while it plays and back into his eyes after
       onTauntCamera: (on) => { if (v.following?.actor === e.actor) v.setTauntCamera(on); },
       turnTauntCamera: (yaw, pitch) => v.turnTauntCamera(yaw, pitch),
@@ -7473,10 +8241,15 @@ export function createViewTab(els: Els) {
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
       onFrame: (x, z, yaw) => {
+        // (CTFPlayerShared::UpdateCritBoostEffect: crit boosted with a weapon out, and not cloaked, the player hears the hum)
+        syncCritHum(e.actor.conditions.crit && !!e.held && !e.actor.conditions.cloak);
         // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
         els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
-        if (mode === "behind" || mode === "first") { v.setFacingMarker(null); return; }
+        // the held weapon's crosshair in the middle of the view, in his eyes, zoomed in too (CHudTFCrosshair: not while taunting)
+        const xhair = mode === "first" && !v.inTauntCamera && !v.isDamaged(e.actor) && !settings().playHideGameUi && e.held ? profiles.get(e.held.id)?.crosshair ?? null : null;
+        setCrosshair(xhair, [v.renderer.domElement.clientWidth, v.renderer.domElement.clientHeight]);
+        if (mode === "behind" || mode === "first" || !settings().playFacingArrow) { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
         v.setFacingMarker({ x: x + Math.sin(yaw) * reach * 0.95, z: z + Math.cos(yaw) * reach * 0.95, yaw, size: reach * 0.32 });
       },
@@ -7498,7 +8271,8 @@ export function createViewTab(els: Els) {
     else if (e.held) takeWeapon(held!);
     play.start();
     syncFollowChip();
-    if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
+    if (opts.tauntFromStart && heldSlotOf(e) === "taunt") void play.startTaunt(false);
+    else if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
     else if (heldSlotOf(e) === "taunt") void play.startTaunt(false); // (its slot is the taunt playing)
     void v.startProps(); // the props with collision fall, are shoved and push back until play mode ends
     syncHud();
@@ -7597,36 +8371,68 @@ export function createViewTab(els: Els) {
   /** How the player was followed last in Play mode (first person, behind, or not), for the next time. */
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
+  /** Puts away the Engineer's PDAs of the Play mode that runs (see startPlay). */
+  let engyStop: (() => void) | null = null;
+  /** Takes away the Grappling Hook's hook, cable and sounds of the Play mode that runs. */
+  let grappleStop: (() => void) | null = null;
+  /** The sniper rifle's scope over the view (see sniperScope.ts). */
+  let sniperScope: SniperScope | null = null;
+  /** Whether the full-charge bell has rung since the charge was last spent. */
+  let bellRung = false;
+  /** The crit boost's hum the player hears (UpdateCritBoostEffect's Weapon_General.CritPower, to the local player only). */
+  let critHum: Promise<{ stop(): void } | null> | null = null;
+  function syncCritHum(on: boolean) {
+    if (on && !critHum) critHum = startSoundEntry("Weapon_General.CritPower", 1, "cue");
+    else if (!on && critHum) { const h = critHum; critHum = null; void h.then((x) => x?.stop()); }
+  }
   function stopPlay(keepView = false) {
+    setCrosshair(null, [1, 1]);
+    // (how long leaving takes, step by step, and the first frames after: told in the status line when it is slow, to find the pause)
+    const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
+    const lap = (what: string) => { const now = performance.now(); laps.push([what, now - lastLap]); lastLap = now; };
     cancelRespawn();
+    engyStop?.();
+    engyStop = null;
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
+    lap("voice menu and weapon sounds");
     const p = play;
     const e = entities.find((x) => x.actor === playActor) ?? null;
     if (!p) return;
     play = null;
     playActor = null;
-    // the camera behind or in the eyes of the player is Play mode's: the view lets go of it (where it is), and its own field of view comes back
+    // the view stays as it is: in the player's eyes it stays in them; the camera behind him (Play mode's own) lets go of him where it is.
+    // (It used to go back to the view before Play mode, which jumped the camera somewhere else on leaving.)
     const followed = viewer?.following;
-    if (followed && followed.mode !== "static" && !keepView) viewer?.stopFollowing();
-    // the view as it was before Play mode (followed as it was then, or where it stood)
-    const back = keepView ? null : playReturn;
+    if (followed && followed.mode === "behind" && !keepView) viewer?.stopFollowing();
     playReturn = null;
-    if (back && viewer) {
-      // (in its eyes again when it was; otherwise the view exactly where it was, as near or as far: framing it again would zoom in)
-      if (back.follow?.mode === "first" && entities.some((x) => x.actor === back.follow!.actor)) viewer.focusActor(back.follow.actor, "first");
-      else viewer.glideBack(back.view);
-    }
     syncFollowChip();
     viewer?.stopProps();
+    lap("view and props");
     viewer?.setFacingMarker(null);viewer?.freezeHitReactions();viewer?.setConditionsPaused(true);
     const pose = e?.actor.snapshotPose() ?? null;
+    lap("pose");
     if(e) viewer?.freezeWeaponEffects(e.actor);
+    lap("weapon effects");
     p.stop();
+    // (after the controller let go of its hook: its sounds, model and cable go)
+    grappleStop?.();
+    grappleStop = null;
+    syncCritHum(false);
+    sniperScope?.update(false, 0);
+    viewer?.setZoomFov(null);
+    if (viewer) viewer.zoomHidesViewmodel = false;
+    lap("play controls");
     // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
-    if (e?.playTauntSeq) { e.playTauntSeq = null; void refreshTauntFx(e); void refreshFace(e); }
+    if (e) { e.actor.clipMix = null; stopTauntItemSounds(e, true); }
+    if (e?.playTauntSeq) { e.playTauntSeq = null; e.playTauntPart = null; void refreshTauntFx(e); void refreshFace(e); }
+    lap("taunt");
     e?.actor.clearPropTime();
+    lap("prop time");
+    // (Play mode's equipped Gunslinger: outside it, the arm goes with the weapon held)
+    if (e?.equippedArm) { e.equippedArm = null; void applyLoadout(e, e.applied); }
+    lap("Gunslinger");
     ammoLabel.textContent="";
     if (e && viewer) {
       const a = e.actor;
@@ -7641,8 +8447,39 @@ export function createViewTab(els: Els) {
         playWeaponAnimation(e, e.held);
       }
     }
+    lap("placing the character");
     syncHud();
+    lap("the HUD");
     renderEntities();
+    lap("the scene list and panels");
+    reportSlowStop(t0, laps);
+  }
+  /** When Esc was last pressed in Play mode (performance.now()): how long it took for leaving to begin. */
+  let playEscAt = 0;
+  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && play?.active) playEscAt = performance.now(); }, true);
+  /**
+   * Says what took long in leaving Play mode, when it all took over half a second: the wait from Esc to leaving, each step of leaving,
+   * and the frames over the next 3 seconds (their longest gap, and when), on screen and in the console.
+   */
+  function reportSlowStop(t0: number, laps: [string, number][]) {
+    const fromEsc = playEscAt && t0 - playEscAt < 10000 ? t0 - playEscAt : 0;
+    playEscAt = 0;
+    const end = performance.now();
+    let last = end, longest = 0, longestAt = 0;
+    const watch = (now: number) => {
+      const gap = now - last;
+      if (gap > longest) { longest = gap; longestAt = now - end; }
+      last = now;
+      if (now - end < 3000) { requestAnimationFrame(watch); return; }
+      const total = fromEsc + (end - t0) + Math.max(0, longest - 33);
+      if (total < 500) return;
+      const parts = [...(fromEsc >= 50 ? [["from Esc to leaving", fromEsc] as [string, number]] : []), ...laps.filter(([, ms]) => ms >= 50)];
+      const text = `Leaving Play mode was slow: ${parts.map(([w, ms]) => `${w} ${Math.round(ms)} ms`).join(", ") || "its steps were quick"}; the longest frame after it ${Math.round(longest)} ms, ${Math.round(longestAt)} ms in`;
+      console.warn(text);
+      els.info.textContent = text;
+      playNotice(text);
+    };
+    requestAnimationFrame(watch);
   }
 
   // The buttons in the corner of the 3D view: play / pause and pose mode on / off for the selected character.
@@ -7705,11 +8542,18 @@ export function createViewTab(els: Els) {
     hudPose.disabled = !actor || gaming || (!posing && !actor.hasModel);
     hudGame.innerHTML = ICON_GAME;
     hudGame.classList.toggle("on", gaming);
-    hudGame.title = gaming
-      ? "Leave play mode (Esc)"
-      : `Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, ${displayBinding(binding("view.followMode"))} follow camera static / behind / first person, ${displayBinding(binding("view.stopFollow"))} stops following, 1-4, mouse wheel or Q switch weapons, K kill, J explode, L reset damage, 9 damage on/off, G taunts, F inspects, V noclip, F1-F9 change class, E calls for a medic, Z / X / C open the voice menus`;
+    const modeKey = binding("play.mode") ? ` (${displayBinding(binding("play.mode"))})` : "";
+    hudGame.title = gaming ? `Leave play mode${modeKey}` : `Play mode${modeKey}`;
     hudGame.disabled = !actor || posing || !actor.playback.clip;
-    for (const t of hotkeyTags) { const text = displayBinding(binding(t.id)); if (t.kbd.textContent !== text) t.kbd.textContent = text; }
+    for (const t of hotkeyTags) {
+      // (a run of keys next to each other, as 1 2 3 4 or F1 … F9: the first and the last)
+      const names = t.ids.map((id) => displayBinding(binding(id)));
+      const text = names.length > 4 ? `${names[0]}–${names[names.length - 1]}` : names.join(" ");
+      if (t.kbd.textContent !== text) t.kbd.textContent = text;
+    }
+    const exitKbd = playHint.querySelector("kbd");
+    const exitText = displayBinding(binding("play.exit"));
+    if (exitKbd && exitKbd.textContent !== exitText) exitKbd.textContent = exitText;
   }
   hudFly.onclick = () => {
     if (!viewer || play?.active) return;
@@ -7787,6 +8631,15 @@ export function createViewTab(els: Els) {
     if (!hotkeyMatches("view.stopFollow", ev) || ev.repeat || !play?.active || !viewer?.following) return;
     viewer.stopFollowing();
     ev.preventDefault();
+  });
+  // P: play mode on and off (as the play mode button)
+  window.addEventListener("keydown", ev => {
+    const target = ev.target as HTMLElement | null;
+    if (!hotkeyMatches("play.mode", ev) || ev.repeat || target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    if (document.getElementById("view")?.hidden || !viewer) return;
+    if (!play?.active && hudGame.disabled) return;
+    ev.preventDefault();
+    hudGame.click();
   });
   // Z: fly mode (the flight itself takes the key to leave it)
   window.addEventListener("keydown", ev => {
@@ -8352,6 +9205,7 @@ export function createViewTab(els: Els) {
 
   function setRolledFlexes(e: Entity, values: Map<string, number>) {
     e.flex = values;
+    e.poseFlex = undefined;
     e.heldFlex = undefined;
     e.rolledFlex = values.size > 0;
     if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -8542,7 +9396,7 @@ export function createViewTab(els: Els) {
     const seqName = e.playTauntSeq ?? e.anim.seqName;
     if (!sceneFaces || isBuildingCls(e.cls) || !seqName || (!e.playTauntSeq && e.anim.seq < 0)) { clearFace(e); return; }
     const plays = (s: SceneData | null) => !!s?.events.some((ev) => ev.kind === "sequence" && ev.params.toLowerCase() === seqName.toLowerCase());
-    const own = e.held?.slot === "taunt" ? e.held.tauntScenePaths?.[game] : undefined;
+    const own = e.playTauntPart?.scene ?? (e.held?.slot === "taunt" ? e.held.tauntScenePaths?.[game] : undefined);
     let scene = own ? await loadSceneCached(own) : null;
     if (!plays(scene)) scene = await loadSceneCached(`scenes/player/${game}/low/${seqName}.vcd`);
     if (!plays(scene)) {
@@ -8566,7 +9420,7 @@ export function createViewTab(els: Els) {
       Promise.all(speaks.map(async (s) => {
         const wave = waveFor(e, s.sound);
         const [buffer, lip] = await Promise.all([loadVoice(wave), lipOf(wave)]);
-        return { start: s.start, wave, buffer, lip } satisfies FaceLine;
+        return { start: s.start, wave, buffer, lip, channel: s.sound.channel || undefined } satisfies FaceLine;
       })),
     ]);
     if (token !== e.faceToken) return;
@@ -8578,15 +9432,70 @@ export function createViewTab(els: Els) {
       classes,
       controllers: controllersOf(e),
       base: () => flexBase(e),
-      clock: (pb) => (pb.clip ? pb.frame() / pb.clip.fps : 0) + at,
+      // (a part cut out of a longer animation: its clip starts that far into the sequence, see tauntSegments.ts)
+      clock: (pb) => (pb.clip ? pb.frame() / pb.clip.fps : 0) + at + (e.playTauntSeq ? e.playTauntPart?.offset ?? 0 : 0),
       audible: (pb) => (pb.playing || !!e.playTauntSeq) && !!pb.clip && e === selected && !e.hidden,
       running: (pb) => pb.playing || !!e.playTauntSeq,
       show: (values) => showFace(e, values),
+      // (Play mode's taunt says its lines as the game's scene does: once each, not again when it loops)
+      fire: !!e.playTauntSeq,
     });
     e.face = driver;
     e.faceSounds = speaks.map((s) => s.sound);
     e.actor.faceDriver = (pb) => driver.run(pb);
     if (e === selected) renderFaceUi();
+  }
+
+  /**
+   * The taunt item's own sounds as the game plays them when the taunt begins (CTFPlayer::Taunt): its "taunt success sound", emitted once that
+   * many seconds in (a wave with a cue point loops on from it, as the engine loops it: the Bumper Car's engine), and its "taunt success sound
+   * loop", until the outro or the end (StopTauntSoundLoop). The sounds of the taunt played before go.
+   */
+  function playTauntItemSounds(e: Entity, taunt: ItemInfo | null) {
+    stopTauntItemSounds(e, true);
+    if (!taunt?.tauntSounds?.length) return;
+    const list = (e.playTauntSounds = taunt.tauntSounds.map((s) => ({ name: s.name, looping: !!s.looping, channel: "", timer: 0, handle: null as { stop(): void } | null, stopped: false })));
+    void soundsNamed(list.map((x) => x.name)).then((entries) => { for (const x of list) x.channel = entries[x.name.toLowerCase()]?.channel ?? ""; });
+    for (const [i, x] of list.entries()) {
+      x.timer = window.setTimeout(() => {
+        if (x.stopped) return;
+        void startSoundEntry(x.name, 1, "cue").then((h) => { if (x.stopped) h?.stop(); else x.handle = h; });
+      }, Math.max(0, taunt.tauntSounds[i].offset) * 1000);
+    }
+  }
+
+  /** Stops the taunt item's sounds: its sound loops (the taunt ended: StopTauntSoundLoop), or `all` of them (Play mode ends, another taunt starts). */
+  function stopTauntItemSounds(e: Entity, all: boolean) {
+    for (const x of e.playTauntSounds ?? []) {
+      if (!all && !x.looping) continue;
+      x.stopped = true;
+      clearTimeout(x.timer);
+      x.handle?.stop();
+    }
+    if (all) e.playTauntSounds = [];
+  }
+
+  /**
+   * The taunt's outro begins (CTFPlayer::PlayTauntOutroScene): its sound loop stops, and a sound its sequence plays on the channel of the success
+   * sound takes that channel over when it plays (the engine plays one sound per entity channel, CHAN_STATIC and CHAN_AUTO aside): the Bumper
+   * Car's quit cuts its engine.
+   */
+  async function tauntOutroSounds(e: Entity, sequence: string) {
+    stopTauntItemSounds(e, false);
+    const seq = e.anim.info?.sequences.find((s) => s.name.toLowerCase() === sequence.toLowerCase());
+    if (!seq || !e.anim.modelPath) return;
+    const own = await sequenceEvents(e.anim.modelPath, seq.index).catch(() => null);
+    const plays = (own?.events ?? []).filter((ev) => ev.name === "AE_CL_PLAYSOUND" && !!ev.options);
+    // (the sound scripts' channels: the sequence's own list of its sounds has their waves only)
+    const entries = await soundsNamed(plays.map((ev) => ev.options));
+    for (const ev of plays) {
+      const channel = entries[ev.options.toLowerCase()]?.channel ?? "";
+      if (!channel || channel === "CHAN_STATIC" || channel === "CHAN_AUTO") continue;
+      for (const x of e.playTauntSounds ?? []) {
+        if (x.looping || x.stopped || x.channel !== channel) continue;
+        window.setTimeout(() => { x.stopped = true; clearTimeout(x.timer); x.handle?.stop(); }, ev.time * 1000);
+      }
+    }
   }
 
   function clearTauntFx(e: Entity) {
@@ -8623,7 +9532,8 @@ export function createViewTab(els: Els) {
     const path = e.anim.modelPath, seq = playSeq ? playSeq.index : e.anim.seq, seqName = (playSeq ? playSeq.name : e.anim.seqName).toLowerCase();
     // (the held taunt's sequence, as its scene names it: the Yeti Smash's yeti_taunt plays taunt_yeti)
     const heldName = e.held?.slot === "taunt" ? tauntSequence(e.held.tauntScenes[gameClassOf(e.cls)] ?? "", gameClassOf(e.cls), anim.sequenceNames(e.anim), itemModelFor(e.held, gameClassOf(e.cls)) ?? undefined)?.toLowerCase() : undefined;
-    const heldTaunt = !!heldName && heldName === seqName;
+    // (in Play mode, any part of the held taunt: its attack's and outro's scenes play other sequences)
+    const heldTaunt = (!!heldName && heldName === seqName) || (!!playSeq && !!e.playTauntPart?.own && e.held?.slot === "taunt");
     // a taunt: the held taunt's sequence, or one picked from the list (the class models name theirs taunt...)
     e.actor.setTaunting(seq >= 0 && (heldTaunt || seqName.startsWith("taunt") || seqName.startsWith("layer_taunt")));
     if (!viewer || isBuildingCls(e.cls) || !path || seq < 0) return;
@@ -8633,7 +9543,9 @@ export function createViewTab(els: Els) {
     const own = await lookup;
     if (token !== e.tauntFxToken) return;
     const held = e.held?.slot === "taunt" ? e.held : null;
-    const taunt = held && heldTaunt ? held : null;
+    // (Play mode plays the taunt item's own sounds from when the taunt begins, not on its sequence's clock: see playTauntItemSounds; its
+    // attack's sound goes with its main scene)
+    const taunt = held && heldTaunt ? (playSeq ? { ...held, tauntSounds: [], ...(e.playTauntPart?.kind === "main" ? {} : { tauntAttack: undefined }) } : held) : null;
     const taunting = !!taunt || seqName.startsWith("taunt");
     const worn = e.applied.map((x) => x.item).filter((it) => it.slot !== "taunt" && (it.tauntSounds?.length ?? 0) > 0);
     const entries = { ...(own?.sounds ?? {}), ...(taunting ? await soundsNamed(tauntSoundNames(taunt, worn)) : {}) };
@@ -8641,6 +9553,13 @@ export function createViewTab(els: Els) {
     // a class taunt played with its weapon puts it away where the taunt does (the guitar smashed)
     const weaponTaunt = !taunt && !!e.held && tauntWeaponIds(gameClassOf(e.cls), seqName).includes(e.held.id);
     const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting, weaponTaunt);
+    // (an imported taunt's own particles, as its maker set them on the compiler's Taunt side: from frames of its animation)
+    if (taunt?.workshop) {
+      const fps = e.anim.info?.sequences.find((q) => q.index === seq)?.fps || 30;
+      for (const p of loadBehavior(taunt.name)?.particles ?? []) {
+        if (p.system.trim()) plan.particles.push({ start: p.frame / fps, system: p.system.trim(), attachment: p.at.trim() || null, follow: p.follow, bone: true, timeScale: p.timeScale });
+      }
+    }
     if (!plan.sounds.length && !plan.particles.length && !plan.invisible.length && !plan.propHidden.length && !plan.weaponHidden.length) return;
     viewer.warmTauntParticles(plan.particles.map((p) => p.system));
     const buffers = await Promise.all(plan.sounds.map((s) => loadVoice(waveFor(e, s))));
@@ -8649,7 +9568,10 @@ export function createViewTab(els: Els) {
     const driver = new TauntFxDriver(`tauntfx${e.id}`, plan, buffers,
       (pb) => (pb.playing || !!e.playTauntSeq) && !!pb.clip && e === selected && !e.hidden,
       (running) => v.setTauntParticles(e.actor, e.hidden ? [] : running),
-      (body, prop, weapon) => e.actor.setTauntHidden(body, prop, weapon));
+      (body, prop, weapon) => e.actor.setTauntHidden(body, prop, weapon),
+      // (Play mode's taunt fires its sequence's sounds as the game does: once each, not again when its scene loops back)
+      !!playSeq,
+      playSeq ? e.playTauntPart?.offset ?? 0 : 0);
     e.tauntFx = driver;
     e.actor.fxDriver = (pb) => driver.run(pb);
   }
@@ -8699,6 +9621,7 @@ export function createViewTab(els: Els) {
     if (!e?.face) return;
     const values = new Map(e.face.face(e.face.setup.clock(e.actor.playback)));
     e.flex = values;
+    e.poseFlex = undefined;
     e.heldFlex = undefined;
     e.face.release();
     flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -8786,7 +9709,7 @@ export function createViewTab(els: Els) {
       Promise.all(speaks.map(async (s) => {
         const wave = waveFor(e, s.sound);
         const [buffer, lip] = await Promise.all([loadVoice(wave), lipOf(wave)]);
-        return { start: s.start, wave, buffer, lip } satisfies FaceLine;
+        return { start: s.start, wave, buffer, lip, channel: ("channel" in s.sound ? s.sound.channel : undefined) || "CHAN_VOICE" } satisfies FaceLine;
       })),
     ]);
     if (selected !== e || token !== voicePick) return 0;
@@ -8847,6 +9770,7 @@ export function createViewTab(els: Els) {
         if (!e?.face) return;
         const values = new Map(e.face.face(voiceTime()));
         e.flex = values;
+        e.poseFlex = undefined;
         e.heldFlex = undefined;
         e.face.release();
         if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -9459,6 +10383,7 @@ export function createViewTab(els: Els) {
       }
       // the face it makes (the sliders hold it: a scene face of the animation is gone with the animation)
       e.flex = new Map(Object.entries(spec.flex ?? {}));
+      e.poseFlex = undefined;
       e.heldFlex = undefined;
       e.rolledFlex = false;
       if (e === selected) flex.restore(e.flex, models.get(modelPath(e)) ?? null);
@@ -11060,11 +11985,26 @@ export function createViewTab(els: Els) {
     const mapProp = pickedMapProp !== null && under.includes(pickedMapProp) ? pickedMapProp : (under[0] ?? null);
     if (mapProp !== null) pickMapProp(mapProp);
     const mapPropModel = mapProp !== null ? worldMap?.propPlacement(mapProp)?.model : undefined;
+    // a prop of the scene under the pointer (one put in, or one of the map's made movable): whether Play mode moves it
+    const hitActor = viewer?.actorAt(x, y) ?? null;
+    const sceneProp = hitActor ? entities.find((p) => p.actor === hitActor && isPropEntity(p)) ?? null : null;
+    const propName = (model: string) => model.replace(/^models\//, "").replace(/\.mdl$/, "");
     openMenu({ x, y }, [
       animationMenu(ents),
-      ...(mapProp !== null && mapPropModel
-        ? [{ label: "Make this prop movable", icon: "move" as const, hint: mapPropModel.replace(/^models\//, "").replace(/\.mdl$/, ""), separator: true, run: () => void moveMapProp(mapProp) }]
-        : []),
+      ...(sceneProp
+        ? [{
+            label: sceneProp.actor.physics ? "Stop being a physics prop" : "Make physics prop",
+            icon: "move" as const,
+            hint: sceneProp.actor.physics ? "stands still in Play mode" : "falls and is knocked about in Play mode",
+            separator: true,
+            run: () => setPropPhysics(sceneProp, !sceneProp.actor.physics),
+          }]
+        : mapProp !== null && mapPropModel
+          ? [
+              { label: "Make this prop movable", icon: "move" as const, hint: propName(mapPropModel), separator: true, run: () => void moveMapProp(mapProp) },
+              { label: "Make physics prop", icon: "move" as const, hint: propName(mapPropModel), run: () => void moveMapProp(mapProp).then((p) => { if (p) setPropPhysics(p, true); }) },
+            ]
+          : []),
       {
         label: ents.length > 1 ? `Random face for ${ents.length} characters` : "Random face",
         icon: "shuffle",
@@ -11085,6 +12025,7 @@ export function createViewTab(els: Els) {
             hint: pickHint,
             disabled: ents.length !== 1,
             children: ents.length === 1 ? mapList((name) => void previewEntityInGame(ents[0], mapLabel(name).replace(/\.bsp$/i, "")), true) : undefined,
+            deepSearch: true,
           },
           // (the preview's binds and camera settings are the game's own, kept in its config: given back, and its files deleted)
           { label: "Clean up TF2", icon: "trash2", hint: "binds back, files deleted", separator: true, run: () => void cleanUpPreview() },
@@ -11388,6 +12329,8 @@ export function createViewTab(els: Els) {
       ...(worldBackdrop ? { backdrop: worldBackdrop } : {}),
       wireframe: els.wire.checked,
       jiggle: els.jiggle.checked,
+      lods: els.worldLods.checked,
+      ...(els.worldHoliday.value !== "none" ? { holiday: els.worldHoliday.value as Holiday } : {}),
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
       // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
@@ -11415,6 +12358,7 @@ export function createViewTab(els: Els) {
         ...(e.name ? { name: e.name } : {}),
         ...(e.group ? { group: e.group } : {}),
         ...(e.hidden ? { hidden: true } : {}),
+        ...(e.actor.physics !== undefined ? { physics: e.actor.physics } : {}),
         placement: { x: e.actor.offset.x, y: e.actor.offset.y, z: e.actor.offset.z, yaw: e.actor.yaw, ...(e.actor.pitch !== 0 ? { pitch: e.actor.pitch } : {}), ...(e.actor.roll !== 0 ? { roll: e.actor.roll } : {}), scale: e.actor.scale.toArray() as [number, number, number], placed: v.isPlaced(e.actor) },
         loadout: e.items.loadout.map((l) => ({ item: l.item.id, paint: l.paint?.id ?? null, style: l.style, ...(l.hidden ? { hidden: true } : {}), ...(l.skin !== undefined ? { skin: l.skin } : {}), ...(l.pose ? { pose: l.pose } : {}) })),
         activeItem: e.items.activeId,
@@ -11498,6 +12442,7 @@ export function createViewTab(els: Els) {
       e.name = s.name;
       e.group = s.group;
       e.hidden = s.hidden === true;
+      e.actor.physics = s.physics;
       e.unusuals = parseUnusualSettings(s.unusuals);
       e.actor.setInspectOnly(s.inspectOnly === true);
       e.actor.setHandMaskState(s.bodyTris);
@@ -11532,6 +12477,7 @@ export function createViewTab(els: Els) {
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
       if (s.building) e.fx = { ...s.building };
       e.flex = new Map(Object.entries(s.flex));
+      e.poseFlex = undefined;
       const cls = gameClassOf(e.cls);
       e.applied = loadout.filter((x) => itemUsableBy(x.item, cls));
       if (s.placement.placed) v.placeActor(e.actor, s.placement.x, s.placement.y, s.placement.z, s.placement.yaw);
@@ -11594,6 +12540,9 @@ export function createViewTab(els: Els) {
     v.setWireframe(scene.wireframe);
     syncWireButton();
     els.jiggle.checked = scene.jiggle;
+    if (els.worldLods.checked !== !!scene.lods) { els.worldLods.checked = !!scene.lods; els.worldLods.onchange?.(new Event("change")); }
+    els.worldHoliday.value = scene.holiday ?? "none";
+    applyHoliday();
     v.setJiggle(scene.jiggle);
 
     for (const s of scene.entities) entities.push(buildEntity(s, byId, paints));
@@ -11824,6 +12773,9 @@ export function createViewTab(els: Els) {
       input.oninput?.(new Event("input"));
     }
     els.jiggle.checked = els.jiggle.defaultChecked;
+    if (els.worldLods.checked) { els.worldLods.checked = false; els.worldLods.onchange?.(new Event("change")); }
+    els.worldHoliday.value = "none";
+    applyHoliday();
     els.jiggle.onchange?.(new Event("change"));
     els.wire.checked = false;
     viewer?.setWireframe(false);
@@ -12732,7 +13684,28 @@ export function createViewTab(els: Els) {
     worldSounds = sounds;
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
-    v.worldRaycast = (o, d, max) => map.raycast(o, d, max);
+    v.worldRaycast = (o, d, max, shot) => map.raycast(o, d, max, false, shot);
+    v.mapPhysicsProps = () => map.physicsBodies();
+    // GetColorForSurface: the surface's reflectivity, by the light where it was struck (its ambient cube's side facing out of the surface,
+    // gamma-corrected), for the debris a bullet knocks off it
+    const impactLight = new Map<string, Promise<MapLightAt | null>>();
+    v.surfaceColor = async (point, normal, surface) => {
+      const refl = surface?.material ? map.reflectivity(surface.material) : null;
+      if (!refl) return null;
+      const at = point.clone().applyMatrix4(SOURCE_TO_VIEWER), out = at.clone().add(normal.clone().transformDirection(SOURCE_TO_VIEWER));
+      const p = map.toMap(at), n = map.toMap(out).sub(p).normalize();
+      // (the light asked once per 16 units: a minigun's bullets land in the same few places)
+      const q = [p.x + n.x * 2, p.y + n.y * 2, p.z + n.z * 2].map((v) => Math.round(v / 16) * 16) as [number, number, number];
+      const key = q.join(",");
+      let asked = impactLight.get(key);
+      if (!asked) { asked = mapLightAt(map.name, [q]).then((r) => r?.[0] ?? null); impactLight.set(key, asked); if (impactLight.size > 512) impactLight.delete(impactLight.keys().next().value!); }
+      const light = await asked;
+      if (!light) return null;
+      const c = light.cube, w = [n.x * n.x, n.y * n.y, n.z * n.z];
+      const side = (axis: number) => c[axis * 2 + ((axis === 0 ? n.x : axis === 1 ? n.y : n.z) >= 0 ? 0 : 1)];
+      const diffuse = [0, 1, 2].map((ch) => w[0] * side(0)[ch] + w[1] * side(1)[ch] + w[2] * side(2)[ch]);
+      return [0, 1, 2].map((ch) => Math.min(1, Math.pow(Math.max(0, diffuse[ch]), 1 / 2.2) * refl[ch])) as [number, number, number];
+    };
     v.doorOffset = (i) => map.doorOffset(i);
     // (a door's sounds: SNDLVL_NORM, 75 dB, as loud as the camera's distance from the door makes it when it starts)
     map.onDoorSound = (name, at, loop) => {
@@ -12749,7 +13722,8 @@ export function createViewTab(els: Els) {
       if (worldMap !== map || isPromoTab(activeTab)) { eyeUnderwater(null); return; }
       const t = performance.now();
       // the doors: open while a character is in a trigger that opens them
-      map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.map((e) => e.actor.offset));
+      // (the players: the characters, not the buildings and props; each its team, as the doors' trigger filters ask)
+      map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.filter((e) => !isBuildingCls(e.cls) && !e.hidden).map((e) => ({ id: e.id, feet: e.actor.offset, team: e.team === 1 ? 3 as const : 2 as const })));
       doorsAt = t;
       // the pits and saws: the player in one is hurt, and killed
       playHazards(map, t);
@@ -12815,9 +13789,10 @@ export function createViewTab(els: Els) {
         mapStatus = text ? text.replace(`${name}: `, "").replace(/^Reading .*/, "reading") : "";
         syncMapRow();
       }));
+      // (a newer map's load has the status now: this one, superseded, leaves it alone)
+      if (worldMap !== map) return;
       mapStatus = "";
       syncMapRow();
-      if (worldMap !== map) return;
       applyMapSettings();
       mapPanel.refresh();
       for (const n of moved) map.setPropHidden(n, true);
@@ -12844,7 +13819,7 @@ export function createViewTab(els: Els) {
           const w = worldForPlay();
           if (!w) return null;
           const tr = w.collision.trace(w.toMap(start), w.toMap(end), [-radius, -radius, -radius], [radius, radius, radius]);
-          if (tr.startSolid) return { point: start.clone(), normal: end.clone().sub(start).normalize().negate() };
+          if (tr.startSolid) return { point: start.clone(), normal: end.clone().sub(start).normalize().negate(), startSolid: true };
           if (tr.fraction >= 1) return null;
           const p = w.fromMap(tr.end), n = w.dirFromMap(tr.normal);
           return { point: new THREE.Vector3(p.x, p.y, p.z), normal: new THREE.Vector3(n.x, n.y, n.z) };
@@ -12890,7 +13865,7 @@ export function createViewTab(els: Els) {
     eyeUnderwater(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
-    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; }
+    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; viewer.surfaceColor = null; viewer.mapPhysicsProps = null; }
     if (propsKind === "map") propsKind = "character";
     syncMapRow();
     if (skyBeforeMap) {
@@ -12919,7 +13894,7 @@ export function createViewTab(els: Els) {
         void loadWorldMap(name, moved);
       } });
     }
-    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
+    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children, deepSearch: true };
   }
   /**
    * The maps as menu entries, by game mode (the part of the name before the first "_"), the scene's checked: the game's own, then the
@@ -13028,7 +14003,7 @@ export function createViewTab(els: Els) {
           ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           ...(["saxton", "santaHale", "hellHale", "krampus"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           // the creatures of the maps
-          ...(["davyJones", "toastmaster", "botler", "botlerMedkit", "salmann", "seal", "sealSmall", "chicken"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          ...(["davyJones", "toastmaster", "botler", "botlerMedkit", "salmann", "seal", "sealSmall", "chicken", "deerPyro", "pumpkinBuster"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           // Half-Life 2's characters, from the HL2 content that comes with TF2
           {
             label: "HL2",
@@ -13218,11 +14193,19 @@ export function createViewTab(els: Els) {
     if (Math.abs(dy) > 0.01) viewer.placeActorAt(e.actor, e.actor.offset.x, e.actor.offset.y + dy, e.actor.offset.z);
   }
 
-  /** Swaps a prop of the map for a prop of the scene in its place (same model, skin, turn and size), which can be moved. */
-  async function moveMapProp(n: number) {
+  /** Makes a prop of the scene a physics prop in Play mode, or not one (one step to undo). */
+  function setPropPhysics(e: Entity, on: boolean) {
+    const before = e.actor.physics;
+    const set = (value: boolean | undefined) => { e.actor.physics = value; if (play?.active) void viewer?.startProps(); };
+    set(on);
+    editHistory.push({ label: on ? "Make physics prop" : "Stop physics prop", undo: () => set(before), redo: () => set(on) });
+  }
+
+  /** Swaps a prop of the map for a prop of the scene in its place (same model, skin, turn and size), which can be moved; returns it. */
+  async function moveMapProp(n: number): Promise<Entity | null> {
     const map = worldMap;
     const info = map?.propPlacement(n);
-    if (!map || !info) return;
+    if (!map || !info) return null;
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
@@ -13254,6 +14237,7 @@ export function createViewTab(els: Els) {
     });
     await show(e, e.cls);
     place();
+    return e;
   }
 
   async function addBuilding(kind: BuildingKind, at?: { clientX: number; clientY: number }) {
@@ -13961,6 +14945,30 @@ export function createViewTab(els: Els) {
     els.fov.oninput?.(new Event("input"));
   };
   els.jiggle.onchange = () => viewer?.setJiggle(els.jiggle.checked);
+  // LODs: every character, cosmetic, weapon and prop at the LOD the engine picks for it (CModelRender::ComputeLOD), each by its own
+  // model's switch points; looked at a few times a second, a character redrawn when one of its models crosses one
+  const relod = async (e: Entity) => {
+    if (e.lodBusy) return;
+    e.lodBusy = true;
+    try { await applyClassLod(e); await applyLoadout(e, e.applied); } finally { e.lodBusy = false; }
+  };
+  els.worldHoliday.onchange = () => applyHoliday();
+  els.worldLods.onchange = () => {
+    for (const e of entities) { e.lodSig = ""; e.lodMetric = null; if (!els.worldLods.checked) void relod(e); }
+  };
+  window.setInterval(() => {
+    const v = viewer;
+    if (!v || !els.worldLods.checked || document.getElementById("view")?.hidden) return;
+    for (const e of entities) {
+      if (e.lodBusy) continue;
+      const metric = v.lodMetric(e.actor.offset);
+      const sig = [lodForMetric(models.get(modelPath(e))?.lodSwitch, metric), ...[...(e.lodItems ?? [])].map((p) => lodForMetric(models.get(p)?.lodSwitch, metric))].join(",");
+      if (sig === e.lodSig) continue;
+      e.lodSig = sig;
+      e.lodMetric = metric;
+      void relod(e);
+    }
+  }, 200);
   els.wire.onchange = () => {
     viewer?.setWireframe(els.wire.checked);
     syncWireButton();

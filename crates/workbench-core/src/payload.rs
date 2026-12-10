@@ -185,6 +185,7 @@ struct ModelJson<'a> {
     skin_count: usize,
     lod: usize,
     lod_count: usize,
+    lod_switch: &'a [f32],
     eye_attachment: Option<EyeAttachmentJson>,
 }
 
@@ -286,6 +287,7 @@ pub fn encode(model: &Model) -> Vec<u8> {
         skin_count: model.skin_count,
         lod: model.lod,
         lod_count: model.lod_count,
+        lod_switch: &model.lod_switch,
         eye_attachment: model.eye_attachment.as_ref().map(|a| EyeAttachmentJson { bone: a.bone, local: a.local }),
     })
     .expect("model json");
@@ -384,7 +386,10 @@ struct SeqJson {
     /// Not the game's: an unofficial pose shipped with the program (see `source_formats::unofficial_poses`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unofficial: bool,
-    /// What an unofficial pose comes with: the weapon held (an item id) and the items worn with it.
+    /// Listed after the other sequences in its tab.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sort_last: bool,
+    /// What an unofficial sequence or pose comes with: the weapon held (an item id) and the items worn with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     weapon: Option<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -398,6 +403,9 @@ struct SeqJson {
     /// What an unofficial pose holds in the other hand (the Engineer's toolbox), an item id.
     #[serde(skip_serializing_if = "Option::is_none")]
     left: Option<u32>,
+    /// A face flex to set when this pose is selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flex: Option<(&'static str, f32)>,
 }
 
 #[derive(Serialize)]
@@ -429,11 +437,11 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden || set.is_held_set(s.index), activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), fade: { let f = set.fade_times(s.index); [f.0, f.1] }, snap: set.fade_times(s.index).2, unofficial: set.is_unofficial(s.index), weapon: None, worn: Vec::new(), note: set.unofficial_note(s.index), ball: false, left: None } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden || set.is_held_set(s.index), activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), fade: { let f = set.fade_times(s.index); [f.0, f.1] }, snap: set.fade_times(s.index).2, unofficial: set.is_unofficial(s.index), sort_last: set.unofficial_sort_last(s.index), weapon: set.unofficial_weapon(s.index), worn: Vec::new(), note: set.unofficial_note(s.index), ball: false, left: None, flex: None } })
             // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
             .chain(set.pose_holds().into_iter().enumerate().map(|(k, (hold, seq))| {
                 let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
-                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, fade: [0.2, 0.2], snap: false, unofficial: true, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball, left: hold.left }
+                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, fade: [0.2, 0.2], snap: false, unofficial: true, sort_last: false, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball, left: hold.left, flex: hold.flex }
             }))
             .collect(),
         pose_params: set
@@ -552,6 +560,8 @@ struct ItemJson<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     halloween: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    drops: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pyroland: bool,
     quality: &'a str,
     /// The localized item type and description (what the search looks in besides the name).
@@ -580,6 +590,13 @@ struct ItemJson<'a> {
     taunt_attack_paths: &'a std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     taunt_move: Option<TauntMoveJson>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    taunt_prop_scene_paths: &'a std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    taunt_remaps: Vec<TauntRemapJson<'a>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    taunt_long: bool,
+    taunt_min_time: f32,
     /// The sounds the item plays while its wearer taunts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     taunt_sounds: Vec<ItemSoundJson<'a>>,
@@ -592,6 +609,8 @@ struct ItemJson<'a> {
     /// A workshop item: when its zip was last written (seconds since 1970).
     #[serde(skip_serializing_if = "is_zero")]
     added: u64,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    zip: &'a str,
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -606,6 +625,15 @@ struct TauntMoveJson {
     move_accel: f32,
     turn_accel: f32,
     forward: bool,
+}
+
+/// A button a taunt remaps: the scenes it plays pressed and released, per class.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TauntRemapJson<'a> {
+    button: &'a str,
+    pressed: &'a std::collections::BTreeMap<String, String>,
+    released: &'a std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -674,6 +702,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         jingle: i.jingle,
         medal: i.is_medal(),
         halloween: i.halloween,
+        drops: i.drops,
         pyroland: i.pyroland,
         quality: &i.quality,
         type_name: &i.type_name,
@@ -687,12 +716,17 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         taunt_weapon_slot: &i.taunt_weapon_slot,
         taunt_outro_paths: &i.taunt_outro_paths,
         taunt_attack_paths: &i.taunt_attack_paths,
+        taunt_prop_scene_paths: &i.taunt_prop_scene_paths,
+        taunt_long: i.taunt_long,
+        taunt_remaps: i.taunt_remaps.iter().map(|r| TauntRemapJson { button: &r.button, pressed: &r.pressed, released: &r.released }).collect(),
+        taunt_min_time: i.taunt_min_time,
         taunt_move: i.taunt_move.map(|m| TauntMoveJson { speed: m.speed, turn: m.turn, move_accel: m.move_accel, turn_accel: m.turn_accel, forward: m.forward }),
         taunt_sounds: i.taunt_sounds.iter().map(|t| ItemSoundJson { name: &t.name, offset: t.offset, looping: t.looping }).collect(),
         taunt_activity: &i.taunt_activity,
         build_activity: &i.build_activity,
         workshop: i.workshop,
         added: i.added,
+        zip: &i.zip,
         styles: i
             .styles
             .iter()

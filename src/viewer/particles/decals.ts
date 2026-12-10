@@ -104,7 +104,6 @@ export class BloodDecals implements DecalSink {
   private variants: DecalRect[] = [];
   private texture: THREE.DataTexture | null = null;
   private readonly meshes: THREE.Mesh[] = [];
-  private next = 0;
   private pending: { position: THREE.Vector3; normal: THREE.Vector3 }[] = [];
   private disposed = false;
   /** Resolves when the atlas is loaded (decals asked for before that appear then). */
@@ -155,6 +154,15 @@ export class BloodDecals implements DecalSink {
   }
 
   get count() { return this.meshes.length; }
+  /** The decals, oldest first. */
+  private readonly age: THREE.Mesh[] = [];
+  /** Takes away the oldest decal (a limit shared with other layers: see the viewer's bullet holes). */
+  dropOldest() {
+    const mesh = this.age.shift();
+    if (!mesh) return;
+    mesh.removeFromParent();
+    this.meshes.splice(this.meshes.indexOf(mesh), 1);
+  }
 
   add(position: THREE.Vector3, normal = new THREE.Vector3(0, 0, 1)) {
     if (this.disposed) return;
@@ -168,8 +176,10 @@ export class BloodDecals implements DecalSink {
       mesh.renderOrder = -1; // under the shadow and the particles
       this.meshes.push(mesh);
       this.group.add(mesh);
+      this.age.push(mesh);
     } else {
-      mesh = this.meshes[this.next++ % this.max]; // the oldest
+      mesh = this.age.shift()!; // the oldest
+      this.age.push(mesh);
       mesh.material = this.materials[index];
     }
     const n = normal.clone().normalize();
@@ -184,6 +194,7 @@ export class BloodDecals implements DecalSink {
     this.pending = [];
     for (const mesh of this.meshes) mesh.removeFromParent();
     this.meshes.length = 0;
+    this.age.length = 0;
     for (const material of this.materials) material.dispose();
     this.materials = [];
     this.geometry.dispose();

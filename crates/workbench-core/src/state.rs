@@ -43,6 +43,15 @@ impl AppState {
         self.weapon_profiles.lock().unwrap().clear();
     }
 
+    /// Forgets all that was read from the game's files (they now read otherwise: tf/custom put over them or taken off).
+    pub fn forget_everything_read(&self) {
+        self.forget_read_files();
+        *self.items.lock().unwrap() = None;
+        *self.particles.lock().unwrap() = None;
+        *self.voice.lock().unwrap() = None;
+        self.forget_schema();
+    }
+
     /// Forgets the models and materials that were read (a folder of loose files was mounted or built into: what it has may be newer).
     pub fn forget_read_files(&self) {
         self.models.lock().unwrap().clear();
@@ -68,6 +77,8 @@ impl AppState {
         self.materials.lock().unwrap().retain(|k, _| !is_workshop(k));
         self.anims.lock().unwrap().retain(|k, _| !is_workshop(k));
         *self.items.lock().unwrap() = None;
+        // (the scenes and sound scripts the zips bring: a taunt's)
+        *self.voice.lock().unwrap() = None;
         self.forget_schema();
         Ok(())
     }

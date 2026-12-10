@@ -27,6 +27,15 @@ export interface UnusualSettings {
     file?: string;
     /** Emitted only while the character moves at this speed or more (units / s): a carried flag's papers (ManageTrailEffects). */
     moving?: number }[];
+  /**
+   * Where the hat effect and the taunt effect are moved from where the game puts them, in the character's axes (Source units: forward,
+   * left, up), set by hand in the Particles panel. Not the game's: none when unset.
+   */
+  hatOffset?: [number, number, number];
+  tauntOffset?: [number, number, number];
+  /** ... and turned about where they are (degrees about the character's X, Y and Z). */
+  hatRotation?: [number, number, number];
+  tauntRotation?: [number, number, number];
   /** The Genteel Smoke (`drg_pipe_smoke`, effect 28) of the pipes, cigars and cigarettes worn is put out. */
   noGenteel?: boolean;
 }
@@ -38,7 +47,16 @@ export function parseUnusualSettings(value: unknown): UnusualSettings {
   return { silver: v?.silver === true, arctic: v?.arctic === true, hatItem: Number.isInteger(v?.hatItem) ? v!.hatItem! : null,
     ...(Number.isInteger(v?.hatEffect) && v!.hatEffect! > 0 ? { hatEffect: v!.hatEffect } : {}),
     ...(Number.isInteger(v?.tauntEffect) && v!.tauntEffect! > 0 ? { tauntEffect: v!.tauntEffect } : {}),
-    ...(v?.noGenteel === true ? { noGenteel: true } : {}) };
+    ...(v?.noGenteel === true ? { noGenteel: true } : {}),
+    ...(offsetOf(v?.hatOffset) ? { hatOffset: offsetOf(v?.hatOffset)! } : {}),
+    ...(offsetOf(v?.tauntOffset) ? { tauntOffset: offsetOf(v?.tauntOffset)! } : {}),
+    ...(offsetOf(v?.hatRotation) ? { hatRotation: offsetOf(v?.hatRotation)! } : {}),
+    ...(offsetOf(v?.tauntRotation) ? { tauntRotation: offsetOf(v?.tauntRotation)! } : {}) };
+}
+/** A kept offset ([forward, left, up]), or null when it is not one or moves nothing. */
+export function offsetOf(v: unknown): [number, number, number] | null {
+  if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+  return v.some((n) => n !== 0) ? [v[0], v[1], v[2]] : null;
 }
 let catalog: Promise<UnusualEffectInfo[]> | null = null;
 let customZips: CustomEffectInfo[] = [];
@@ -184,6 +202,24 @@ export interface ParticleModelInfo {
   hitboxes: { bone: number; min: THREE.Vector3; max: THREE.Vector3; group?: number }[];
   /** The model's keyvalues ask for a blood decal where it touches the world (`world_interactions { onworldimpact bloodsplat }`). */
   bloodSplat?: boolean;
+  /**
+   * The particle systems its keyvalues start on it (`particles { effect { name blood_trail_red_01_goop attachment_type follow_attachment
+   * attachment_point bloodpoint } }`, which C_BaseAnimating starts with the model): a gib's trail of blood.
+   */
+  effects?: { name: string; attachment: string | null; follow: boolean }[];
+}
+
+/** The `effect` blocks of a model's keyvalues `particles` section (see ParticleModelInfo.effects). */
+export function modelEffects(text: string): { name: string; attachment: string | null; follow: boolean }[] {
+  const out: { name: string; attachment: string | null; follow: boolean }[] = [];
+  const section = /particles\s*\{([\s\S]*?\}\s*)\}/i.exec(text)?.[1] ?? "";
+  for (const m of section.matchAll(/"?effect"?\s*\{([^}]*)\}/gi)) {
+    const kv = Object.fromEntries([...m[1].matchAll(/"([^"]*)"\s*"([^"]*)"/g)].map((x) => [x[1].toLowerCase(), x[2]]));
+    if (!kv.name) continue;
+    const type = (kv.attachment_type ?? "").toLowerCase();
+    out.push({ name: kv.name, attachment: type.includes("attachment") ? kv.attachment_point || null : null, follow: !type.startsWith("start_at") });
+  }
+  return out;
 }
 /** Whether the bytes contain an ASCII word (the keyvalues of an MDL are plain text inside the file). */
 export function containsAscii(bytes: Uint8Array, word: string): boolean {
@@ -213,7 +249,14 @@ export function parseParticleModel(buffer: ArrayBuffer): ParticleModelInfo {
     const set = i32(176), num = count(i32(set + 4)), start = set + i32(set + 8);
     for (let i = 0; i < num; i++) { const at = start + i * 68; hitboxes.push({ bone: i32(at), group: i32(at + 4), min: vec(at + 8), max: vec(at + 20) }); }
   }
-  return { attachments, hitboxes, bloodSplat: containsAscii(bytes, "bloodsplat") };
+  // (the keyvalues are plain text in the file: read from where "mdlkeyvalue" begins)
+  let effects: ParticleModelInfo["effects"];
+  if (containsAscii(bytes, "particles")) {
+    const text = new TextDecoder("latin1").decode(bytes);
+    const at = text.indexOf("mdlkeyvalue");
+    if (at >= 0) effects = modelEffects(text.slice(at, at + 8192));
+  }
+  return { attachments, hitboxes, bloodSplat: containsAscii(bytes, "bloodsplat"), ...(effects?.length ? { effects } : {}) };
 }
 const models = new Map<string, Promise<ParticleModelInfo>>();
 export function loadParticleModel(path: string) {

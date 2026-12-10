@@ -43,27 +43,27 @@ const MOVING_FRACTION = 0.08;
 /** The things a player can do on top of moving (the game's gestures): attacking, reloading and the voice-command arm gestures. */
 export type PlayAction = "attack" | "reload";
 /** The keys of Play mode the action bar lists without a button of their own. */
-/** `hotkey`: the key is the app's rebindable hotkey (its binding is shown). */
-export const PLAY_KEYS: { label: string; key: string; hotkey?: HotkeyId }[] = [
-  { label: "Weapons", key: "1–4" },
+/** `hotkeys`: the keys are the app's rebindable hotkeys (Settings > Hotkeys: their bindings are shown); `key`: what is shown otherwise. */
+export const PLAY_KEYS: { label: string; key: string; hotkeys?: HotkeyId[] }[] = [
+  { label: "Weapons", key: "1–4", hotkeys: ["play.slot1", "play.slot2", "play.slot3", "play.slot4"] },
   { label: "Airblast / alt", key: "RMB" },
-  { label: "Voice menus", key: "Z X C" },
-  { label: "Inspect", key: "F" },
-  { label: "Taunts (G G: weapon's)", key: "G" },
-  { label: "Noclip", key: "V" },
-  { label: "View", key: "T", hotkey: "view.followMode" },
-  { label: "Class", key: "F1–F9" },
+  { label: "Voice menus", key: "Z X C", hotkeys: ["play.voice1", "play.voice2", "play.voice3"] },
+  { label: "Inspect", key: "F", hotkeys: ["play.inspect"] },
+  { label: "Taunts", key: "G", hotkeys: ["play.taunt"] },
+  { label: "Noclip", key: "V", hotkeys: ["play.noclip"] },
+  { label: "View", key: "T", hotkeys: ["view.followMode"] },
+  { label: "Class", key: "F1–F9", hotkeys: ["play.class1", "play.class2", "play.class3", "play.class4", "play.class5", "play.class6", "play.class7", "play.class8", "play.class9"] },
 ];
 
-export const PLAY_ACTIONS: { id: PlayAction; label: string; key: string }[] = [
+export const PLAY_ACTIONS: { id: PlayAction; label: string; key: string; hotkey?: HotkeyId }[] = [
   { id: "attack", label: "Attack", key: "LMB" },
-  { id: "reload", label: "Reload", key: "R" },
+  { id: "reload", label: "Reload", key: "R", hotkey: "play.reload" },
 ];
 
 export type PlayDamageAction="ragdoll"|"explode"|"resetDamage"|"toggleDamage";
-export const PLAY_DAMAGE_ACTIONS:{id:PlayDamageAction;label:string;key:string}[]=[
-  {id:"ragdoll",label:"Kill",key:"K"},{id:"explode",label:"Explode",key:"J"},
-  {id:"resetDamage",label:"Reset",key:"L"},{id:"toggleDamage",label:"Damage",key:"9"},
+export const PLAY_DAMAGE_ACTIONS:{id:PlayDamageAction;label:string;key:string;hotkey:HotkeyId}[]=[
+  {id:"ragdoll",label:"Kill",key:"K",hotkey:"play.kill"},{id:"explode",label:"Explode",key:"J",hotkey:"play.explode"},
+  {id:"resetDamage",label:"Reset",key:"L",hotkey:"play.resetDamage"},{id:"toggleDamage",label:"Damage",key:"9",hotkey:"play.toggleDamage"},
 ];
 
 export const PLAY_SLOTS = ["primary", "secondary", "melee", "pda", "action"] as const;
@@ -465,3 +465,123 @@ export function findReplacedAttack(activities: ReadonlyMap<string, number[]>, na
   return null;
 }
 const nameOf = (names: ReadonlyMap<string, number>, index: number): string => { for (const [n, i] of names) if (i === index) return n; return ""; };
+
+/** TF_ARROW_MAX_CHARGE_TIME: past this long drawn, the Huntsman's arms strain (ACT_ITEM2_VM_CHARGE_IDLE_3, then ACT_ITEM2_VM_IDLE_3). */
+export const BOW_STRAIN_SECONDS = 5;
+export type BowArms = "rest" | "drawn" | "strained";
+/**
+ * The Huntsman's first-person arms as CTFCompoundBow sends them, a frame at a time from how long the bow has been drawn (null: not drawn)
+ * and whether an arrow was just let go: the pull when it starts being drawn, the strain past 5 s, the let-down (ACT_ITEM2_VM_DRYFIRE)
+ * when it stops without a shot (the shot plays the fire). The arms' sequence to start, if any.
+ */
+export function bowArmsStep(state: BowArms, drawn: number | null, fired: boolean): { state: BowArms; play: "charge" | "chargeStrain" | "dryfire" | null } {
+  if (drawn === null) return { state: "rest", play: state !== "rest" && !fired ? "dryfire" : null };
+  if (state === "rest") return { state: "drawn", play: "charge" };
+  if (state === "drawn" && drawn >= BOW_STRAIN_SECONDS) return { state: "strained", play: "chargeStrain" };
+  return { state, play: null };
+}
+
+/** mathlib's SimpleSpline: an ease-in, ease-out curve over 0..1. */
+export const simpleSpline = (v: number) => 3 * v * v - 2 * v * v * v;
+
+/**
+ * A moving taunt's turn for a step (C_TFPlayer::CreateMove while taunting): the turn speed (degrees per second, unsigned) builds up over the
+ * taunt's turn acceleration time while a strafe key is held and falls off while none is, and the view turns, eased by SimpleSpline, only
+ * while one is held (left: positive yaw). Returns the new turn speed and the degrees turned.
+ */
+export function tauntTurnStep(turnSpeed: number, right: number, maxTurn: number, accelTime: number, dt: number): { turnSpeed: number; degrees: number } {
+  const sign = right !== 0 ? 1 : -1;
+  const speed = accelTime > 0 ? Math.min(Math.max(turnSpeed + sign * (dt / accelTime) * maxTurn, 0), maxTurn) : maxTurn;
+  const smooth = maxTurn > 0 ? simpleSpline(speed / maxTurn) * maxTurn : 0;
+  return { turnSpeed: speed, degrees: right < 0 ? smooth * dt : right > 0 ? -smooth * dt : 0 };
+}
+
+/**
+ * CTFPlayerAnimState::Taunt_ComputePoseParam_MoveX / _MoveY: a moving taunt's blend toward -1..1 for a step. `dir`: the way it is pushed
+ * (move_x: forward minus back keys; move_y: the sign of the yaw turned this step), 0 when it is not, when it eases back to 0. It changes by
+ * dt / `accelTime` a step (the taunt's move or turn acceleration time); with none, by 1 (unsigned, as the game's code has it). The pose
+ * parameter set is `tauntPoseValue` of it.
+ */
+export function tauntMoveStep(value: number, dir: number, accelTime: number, dt: number): number {
+  // (mathlib's Sign: 0 is positive)
+  const step = accelTime > 0 ? (dir < 0 ? -1 : 1) * (dt / accelTime) : 1;
+  if (dir !== 0) return Math.min(Math.max(value + step, -1), 1);
+  if (value < 0) return Math.min(Math.max(value + Math.abs(step), -1), 0);
+  if (value > 0) return Math.min(Math.max(value - Math.abs(step), 0), 1);
+  return 0;
+}
+
+/** The pose parameter a taunt's move blend sets: Sign(v) * SimpleSpline(|v|). */
+export const tauntPoseValue = (v: number) => (v < 0 ? -1 : 1) * simpleSpline(Math.abs(v));
+
+/**
+ * CTFGameMovement::TauntMove for a step: the taunt's speed builds up over its acceleration time while moving (`dir`: the forward and back
+ * keys, 1 when it is forced forward) and falls off while not, and the forward move given to the movement is `dir` times that speed eased by
+ * SimpleSpline. With no acceleration time, full speed at once.
+ */
+export function tauntSpeedStep(speed: number, dir: number, maxSpeed: number, accelTime: number, dt: number): { speed: number; forwardMove: number } {
+  const next = accelTime > 0 ? Math.min(Math.max(speed + (dir !== 0 ? 1 : -1) * (dt / accelTime) * maxSpeed, 0), maxSpeed) : maxSpeed;
+  const smooth = maxSpeed > 0 ? simpleSpline(next / maxSpeed) * maxSpeed : 0;
+  return { speed: next, forwardMove: Math.max(-1, Math.min(1, dir)) * smooth };
+}
+
+/** CTFSniperRifle's constants: the charge a second zoomed and its loss a second when not, the least and most a shot does, the zoom's time. */
+export const SNIPER = { chargePerSec: 50, unchargePerSec: 75, damageMin: 50, damageMax: 150, zoomTime: 0.3, noCritAfterZoom: 0.2, unzoomDelay: 0.5, rezoomDelay: 0.9, zoomFov: 20 } as const;
+
+/**
+ * A sniper rifle's zoom and charge (CTFSniperRifle, seconds on one clock): zoomed (TF_COND_ZOOMED and TF_COND_AIMING), the damage charged,
+ * when the zoom key and the shot are taken next (m_flNextSecondaryAttack, m_flNextPrimaryAttack), the unzoom and rezoom after a shot, and
+ * when it last zoomed in (the player's FOV time, which a headshot's crit waits on).
+ */
+export interface SniperState { zoomed: boolean; charge: number; nextSecondary: number; nextPrimary: number; unzoomAt: number; rezoomAt: number; rezoomAfterShot: boolean; zoomedAt: number }
+export const newSniper = (): SniperState => ({ zoomed: false, charge: 0, nextSecondary: 0, nextPrimary: 0, unzoomAt: -1, rezoomAt: -1, rezoomAfterShot: false, zoomedAt: -Infinity });
+
+function sniperZoomIn(s: SniperState, t: number) { s.zoomed = true; s.zoomedAt = t; }
+/** ZoomOut: the aim, the timers, the rezoom and the charge go. */
+function sniperZoomOut(s: SniperState) { s.zoomed = false; s.unzoomAt = -1; s.rezoomAt = -1; s.rezoomAfterShot = false; s.charge = 0; }
+
+/**
+ * CTFSniperRifle::ItemPostFrame for a step at time `t`: HandleZooms (the unzoom and rezoom after a shot; the zoom key held toggles the zoom
+ * each time it is taken, not in the air), then the charge (jumping unzooms and loses it; zoomed, once the zoom key's wait is over and not
+ * between a shot and its unzoom, it builds; else it drains). `taunting`: HandleZooms takes the zoom down and holds the timers.
+ */
+export function sniperStep(s: SniperState, t: number, dt: number, zoomHeld: boolean, jumping: boolean, taunting = false) {
+  if (taunting) { if (s.zoomed) sniperZoomOut(s); s.unzoomAt = s.rezoomAt = -1; s.rezoomAfterShot = false; }
+  if (s.unzoomAt > 0 && t > s.unzoomAt) {
+    const again = s.rezoomAfterShot;
+    sniperZoomOut(s);
+    // (ZoomOutIn: cl_autorezoom, on by default, zooms back in)
+    if (again) s.rezoomAt = t + SNIPER.rezoomDelay;
+  }
+  if (s.rezoomAt > 0 && t > s.rezoomAt) { sniperZoomIn(s, t); s.rezoomAt = -1; }
+  if (zoomHeld && s.nextSecondary <= t) {
+    if (s.rezoomAt > 0 || s.unzoomAt > 0) {
+      // (rezooming: cancelled, and not sooner than it would have been)
+      s.nextSecondary = s.rezoomAt + SNIPER.zoomTime;
+      s.rezoomAt = -1;
+    } else if (!(jumping && !s.zoomed)) {
+      if (s.zoomed) sniperZoomOut(s); else sniperZoomIn(s, t);
+      s.nextPrimary = Math.max(s.nextPrimary, t + 0.1);
+      s.nextSecondary = t + SNIPER.zoomTime;
+    }
+  }
+  if (jumping) {
+    if (s.zoomed) sniperZoomOut(s);
+    s.charge = 0; s.rezoomAfterShot = false; s.rezoomAt = -1;
+  } else if (s.nextSecondary <= t) {
+    if (s.zoomed && !s.rezoomAfterShot) s.charge = Math.min(s.charge + dt * SNIPER.chargePerSec, SNIPER.damageMax);
+    else s.charge = Math.max(0, s.charge - dt * SNIPER.unchargePerSec);
+  }
+}
+
+/**
+ * The shot (CTFSniperRifle::Fire, GetProjectileDamage, CanFireCriticalShot): its damage (the charge, at least 50), whether a headshot crits
+ * (zoomed in for 0.2 s at least), then zoomed it unzooms in half a second and comes back in after (more ammo), or, not zoomed, the zoom key
+ * waits for the shot's animation (`shotSeconds`).
+ */
+export function sniperFire(s: SniperState, t: number, shotSeconds: number, ammoLeft = true): { damage: number; headshots: boolean } {
+  const out = { damage: Math.max(s.charge, SNIPER.damageMin), headshots: s.zoomed && t - s.zoomedAt >= SNIPER.noCritAfterZoom };
+  if (s.zoomed) { s.unzoomAt = t + SNIPER.unzoomDelay; s.rezoomAfterShot = ammoLeft; }
+  else s.nextSecondary = t + shotSeconds;
+  return out;
+}

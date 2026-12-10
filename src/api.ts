@@ -26,12 +26,26 @@ export interface Settings {
   /** Leaving a camera's view puts the viewport back where it was before entering it. */
   restoreViewportOnCameraExit: boolean;
   playHitReactions:boolean;
-  /** Play mode: buckshot pellets in the fixed pattern of Valve's matches (tf_use_fixed_weaponspreads), not at random. */
-  playFixedSpread:boolean;
   /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
   playWeaponReports:boolean;
   /** A player killed in Play mode waits for its team's respawn wave too, as in the game (off: the death and freeze cam alone). */
   playRespawnWaves:boolean;
+  /** Play mode shows an arrow on the floor in front of the player, which way he faces, when the view is not behind him or in his eyes. */
+  playFacingArrow:boolean;
+  /** Play mode plays the game's hit sound when the player hurts another character (tf_dingalingaling), and which one (tf_dingalingaling_effect). */
+  /** Play mode's attacks hurt teammates too (mp_friendlyfire 1). */
+  playFriendlyFire:boolean;
+  /** tf/custom's addons (its folders and .vpks) replace the game's own models, animations and textures, as in the game. */
+  customOverrides:boolean;
+  /** Play mode hides the game's own HUD drawn over the view (the crosshair, the sniper scope and its meter), as cl_drawhud 0. */
+  playHideGameUi:boolean;
+  /** The bell of a sniper rifle fully charged (tf_sniper_fullcharge_bell). */
+  playSniperBell:boolean;
+  playHitSounds:boolean;
+  playHitSoundEffect:number;
+  /** ... and its kill sound when he kills one (tf_dingalingaling_lasthit, tf_dingalingaling_last_effect). */
+  playKillSounds:boolean;
+  playKillSoundEffect:number;
   /** Mouse-wheel zoom multiplier, 0.1–10; 1 retains the original strength. */
   scrollStrength: number;
   /** The camera behind a followed character: distance (character heights), vertical offset (units), horizontal field of view (degrees). */
@@ -140,7 +154,11 @@ export interface ProjectileProfile {
 export interface ViewmodelInfo {
   hands: string;
   attached: boolean;
-  sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd" | "spinUp" | "spinDown", string>>;
+  /**
+   * (The Grappling Hook's: its fire and pull starts with their loops, fireIdle and pullIdle, and the pull's end: ACT_GRAPPLE_*. The
+   * Huntsman's: its pull into its drawn loop, charge and chargeIdle, its strain into its loop, chargeStrain and chargeStrainIdle, and dryfire.)
+   */
+  sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd" | "spinUp" | "spinDown" | "fireIdle" | "pullStart" | "pullIdle" | "pullEnd" | "charge" | "chargeIdle" | "chargeStrain" | "chargeStrainIdle" | "dryfire", string>>;
   /** The Sandman's and the Wrap Assassin's ball: its model on the arms while it has one, the sequences with it in hand, how long a new one takes (s). */
   ball?: { model: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "throw" | "grab", string>>; recharge: number } | null;
 }
@@ -164,11 +182,15 @@ export interface SpreadInfo {
 
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
+  /** The item's flip_viewmodel: its first-person model drawn mirrored (the Huntsman: the bow in the left hand). */
+  flipViewmodel?: boolean;
   hurt?: HurtInfo;
   spread?: SpreadInfo;
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
   sounds?: Record<string, string>;
-  itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
+  itemId: number; weaponClass: string;
+  /** Its crosshair: a part of a sprite sheet (the weapon script's TextureData "crosshair"), in the sheet's pixels. */
+  crosshair?: { file: string; x: number; y: number; width: number; height: number } | null; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;
   reloadPlaybackRate?: number;
   /** Seconds after a shot at which the fire animation puts the next round in the clip (the Huntsman has no reload). */
@@ -196,6 +218,8 @@ export const maxHealth = (className: string, items: number[]) => invoke<number>(
 export const getWeaponProfile = (itemId: number, className: string, team: number) =>
   invoke<WeaponProfile>("get_weapon_profile", { itemId, class: className, team });
 export const particleSystemFile = (system: string) => invoke<string>("particle_system_file", { system });
+/** Every particle system of the game's particles/*.pcf, with its file, by name. */
+export const particleSystemNames = () => invoke<[string, string][]>("particle_system_names");
 export const stopNativeParticles = (handle: number) => invoke<void>("native_particle_stop", { handle });
 
 /** Sequence list and pose parameters (JSON bytes); decode with `parseAnimInfo`. */
@@ -246,7 +270,7 @@ export const sequenceEvents = (path: string, sequence: number) =>
 /** Sound script entries by name, keyed by the lower case name. */
 export const soundEntries = (names: string[]) => invoke<Record<string, SoundEntry>>("sound_entries", { names });
 /** A surface property's game material (a letter: C concrete, M metal, W wood...) and its step and bullet impact sounds. */
-export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string }
+export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string; impactHard?: string; impactSoft?: string; hardness?: number; hardThreshold?: number; hardVelocity?: number }
 /** Every surface property (lower case) and each game material's impact decal materials. */
 export const impactData = () => invoke<{ surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> }>("impact_data");
 /** A model's surface property (its QC's $surfaceprop; "" none). */
@@ -404,6 +428,10 @@ export const refreshWorkshop = () => invoke<void>("refresh_workshop");
 
 /** Takes dropped item zips to mount in place (read-only, this session only): the next workshop refresh shows them under the Workshop filter. */
 export const mountItemZips = (paths: string[]) => invoke<void>("mount_item_zips", { paths });
+/** Copies an item zip into tf/workshop/import_source (beside the importer's own): where it went, whether one of its name was replaced. */
+export const installWorkshopZip = (path: string) => invoke<{ path: string; replaced: boolean; already: boolean }>("install_workshop_zip", { path });
+/** Deletes a workshop item's zip (its file name, no .zip) from tf/workshop/import_source. */
+export const deleteWorkshopZip = (name: string) => invoke<void>("delete_workshop_zip", { name });
 /** The maps in the game's maps folder (names without .bsp). */
 export const listMaps = () => invoke<string[]>("list_maps");
 /** A map's geometry, lightmap, props and spawn points (binary; see mapScene.ts). */

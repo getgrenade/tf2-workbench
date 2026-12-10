@@ -1,5 +1,7 @@
 import * as THREE from "three";
-import {playerGibs,modelPhysics,type ModelPhysics,type GibDefinition} from "../api";
+import {playerGibs,modelPhysics,modelSurfaceprop,type ModelPhysics,type GibDefinition} from "../api";
+import {impactTables,startSoundEntry} from "./surfaces";
+import {soundGain} from "./mapSounds";
 import type {Actor} from "./actor";
 import {SOURCE_TO_VIEWER,Rig} from "./animator";
 import {buildGeometry} from "./geometryCache";
@@ -84,10 +86,19 @@ export class SkeletonRagdoll {
   }
 }
 
-interface Piece {group:THREE.Group;simulation:ArticulatedRagdoll|null;skeleton:THREE.Skeleton|null}
+/**
+ * A gib: a C_PhysPropClientside of the break model. It fades (StartFadeOut) after its break block's "fadetime" (20 s when the block names none,
+ * breakmodel_t's default), over FADEOUT_TIME, then is gone.
+ */
+interface Piece {group:THREE.Group;simulation:ArticulatedRagdoll|null;skeleton:THREE.Skeleton|null;age:number;fadeTime:number;faded?:boolean}
+/** C_PhysPropClientside's FADEOUT_TIME: how long a gib takes to fade once its time is up. */
+const GIB_FADEOUT_TIME=1;
+/** g_pszBDayGibs (tf_player_shared.cpp): the four confetti pieces, then the silly gibs Pyrovision shows. */
+const BDAY_GIBS=["models/effects/bday_gib01.mdl","models/effects/bday_gib02.mdl","models/effects/bday_gib03.mdl","models/effects/bday_gib04.mdl",
+  ...["balloon","burger","boot","bolt","can","clock","fish","gear1","gear2","gear3","gear4","gear5","hubcap","licenseplate","spring1","spring2","teeth","tire"].map(n=>`models/player/gibs/gibs_${n}.mdl`)];
 /** Everything about one gib model that does not depend on the victim: loaded once and shared by every character that bursts into it. */
-interface GibAsset {model:ModelData;materials:Map<string,MaterialData|null>;metadata:ParticleModelInfo;physics:ModelPhysics;rig:Rig;meshes:{mesh:ModelData["bodyParts"][number]["models"][number]["meshes"][number];geo:THREE.BufferGeometry}[]}
-interface Reaction {actor:Actor;clip:Actor["playback"]["clip"];time:number;playing:boolean;hidden:boolean;rootInverse:THREE.Matrix4;ragdoll?:SkeletonRagdoll|ArticulatedRagdoll;pieces:Piece[];savedPose:ReturnType<Actor["snapshotCustomPose"]>;floor:number}
+interface GibAsset {model:ModelData;materials:Map<string,MaterialData|null>;metadata:ParticleModelInfo;physics:ModelPhysics;rig:Rig;surfaceprop:string;meshes:{mesh:ModelData["bodyParts"][number]["models"][number]["meshes"][number];geo:THREE.BufferGeometry}[]}
+interface Reaction {dropped?:boolean;actor:Actor;clip:Actor["playback"]["clip"];time:number;playing:boolean;hidden:boolean;rootInverse:THREE.Matrix4;ragdoll?:SkeletonRagdoll|ArticulatedRagdoll;pieces:Piece[];savedPose:ReturnType<Actor["snapshotCustomPose"]>;floor:number}
 export class HitReactions {
   enabled=true;
   frozen=false;
@@ -113,11 +124,11 @@ export class HitReactions {
     let pending=this.gibAssets.get(path);
     if(!pending){
       pending=(async()=>{
-        const [{model,materials},metadata,physics]=await Promise.all([load(path),loadParticleModel(path),this.getPhysics(path)]);
+        const [{model,materials},metadata,physics,surfaceprop]=await Promise.all([load(path),loadParticleModel(path),this.getPhysics(path),modelSurfaceprop(path).catch(()=>"")]);
         const meshes:GibAsset["meshes"]=[];
         for(const part of model.bodyParts)for(const mesh of part.models[0]?.meshes ?? []){const geo=buildGeometry(mesh,false).geo;this.gibGeometries.push(geo);meshes.push({mesh,geo});}
         if(this.disposed)for(const m of meshes)m.geo.dispose();
-        return {model,materials,metadata,physics,rig:new Rig(model.bones),meshes};
+        return {model,materials,metadata,physics,rig:new Rig(model.bones),surfaceprop:surfaceprop||"default",meshes};
       })();
       this.gibAssets.set(path,pending);
       pending.catch(()=>this.gibAssets.delete(path));
@@ -125,11 +136,111 @@ export class HitReactions {
     return pending;
   }
   private gibDefinitions(path:string){let pending=this.definitions.get(path);if(!pending){pending=playerGibs(path);this.definitions.set(path,pending);pending.catch(()=>this.definitions.delete(path));}return pending;}
+  /**
+   * What the local player sees gibs as: Pyrovision (the Pyroland setting) and the birthday (the World panel's holiday). Pyrovision turns
+   * every gib into a silly one (C_TFPlayer::CheckAndUpdateGibType); the birthday makes three in four a party gib (InitPlayerGibs).
+   */
+  vision={pyro:false,birthday:false};
+  /** Each character's silly gibs and birthday gibs, picked once (InitPlayerGibs picks them when the player is set up). */
+  private gibPicks=new WeakMap<Actor,{silly:number[];birthday:(number|null)[]}>();
+  /** The gibs a character bursts into as the local player sees them: its model's, or their Pyrovision and birthday stand-ins. */
+  private visibleGibs(actor:Actor,definitions:GibDefinition[]):GibDefinition[]{
+    if(!this.vision.pyro && !this.vision.birthday)return definitions;
+    let picks=this.gibPicks.get(actor);
+    if(!picks || picks.silly.length!==definitions.length){
+      // (RandomInt(4, 21): the silly ones, not the four confetti pieces; on the birthday RandomFloat(0,1) < 0.75 any of the 22)
+      picks={silly:definitions.map(()=>4+Math.floor(Math.random()*(BDAY_GIBS.length-4))),birthday:definitions.map(()=>Math.random()<0.75?Math.floor(Math.random()*BDAY_GIBS.length):null)};
+      this.gibPicks.set(actor,picks);
+    }
+    const p=picks;
+    return definitions.map((d,i)=>this.vision.pyro?{...d,model:BDAY_GIBS[p.silly[i]]}:p.birthday[i]!==null?{...d,model:BDAY_GIBS[p.birthday[i]!]}:d);
+  }
+  /** Whether an item falls off its wearer when he dies (`drop_type` "drop"). */
+  dropsItem:((itemId:number)=>boolean)|null=null;
+  /** The loader of models (as the gibs' and the dropped items' are read). */
+  private loader:ShellLoader|null=null;
+  /**
+   * His worn items that fall off when he dies, gibbed or not (C_TFRagdoll::CreateWearableGibs, C_TFPlayer::DropWearable): each a physics
+   * object of its own from where it was on him, thrown as the gibs are (the burst's velocity turned a random way, its speed kept, 2.5 % more
+   * or less; the burst's spin), fading after 15 s. They come off him (the ragdoll goes on without them).
+   */
+  private async dropWearables(actor:Actor,entry:Reaction,root:THREE.Matrix4,direction:THREE.Vector3,spin:THREE.Vector3,floor:number){
+    const load=this.loader;if(!load || !this.dropsItem)return;
+    const worn=actor.wornItems().filter(w=>w.itemId!==undefined && this.dropsItem!(w.itemId) && !!w.data.path);if(!worn.length)return;
+    const frames0=worn.map(w=>root.clone().multiply(actor.particleBoneFrame(w.classBone)!));
+    const assets=await Promise.all(worn.map(w=>this.gibAsset(w.data.path!,load).catch(()=>null)));
+    if(this.entries.get(actor)!==entry)return;
+    const dropped=new Set<number>();
+    worn.forEach((w,n)=>{
+      const asset=assets[n];if(!asset || !asset.model.bones.length)return;
+      const {model,physics,rig,meshes,materials}=asset;
+      // (where its root is on him, its model's bind pose carried there)
+      const matrix=frames0[n].clone().multiply(rig.bindWorld[w.root].clone().invert());
+      const breakVelocity=gibVelocity(direction).normalize().multiplyScalar(400);
+      const velocity=breakVelocity.multiplyScalar(1+(Math.random()*0.05-0.025));
+      const angular=spin.clone().applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(matrix)));
+      const frames=rig.bindWorld.map(m=>matrix.clone().multiply(m));
+      const simulation=this.inWorld(new ArticulatedRagdoll(model,frames,physics,velocity,this.worldOf?.()?floor-4096:floor,angular));
+      simulation.onImpact=(point,speed)=>{if(this.enabled && !this.frozen)this.impactSound(asset.surfaceprop,point,speed);};
+      const group=new THREE.Group();
+      const renderBones=model.bones.map(()=>{const b=new THREE.Bone();b.matrixAutoUpdate=false;b.matrixWorldAutoUpdate=false;return b;});
+      const skeleton=new THREE.Skeleton(renderBones,rig.poseToBone);
+      frames.forEach((m,i)=>renderBones[i].matrixWorld.copy(m));skeleton.update();
+      for(const {mesh,geo} of meshes){
+        const material=this.materials.material(materials.get(mesh.materials[w.skin] ?? mesh.material) ?? null);
+        const object=new THREE.SkinnedMesh(geo,material);object.bindMode=THREE.DetachedBindMode;object.bind(skeleton,new THREE.Matrix4());
+        object.frustumCulled=false;group.add(object);
+      }
+      const wrapper=new THREE.Group();wrapper.matrixAutoUpdate=false;wrapper.matrix.copy(SOURCE_TO_VIEWER);wrapper.add(group);this.scene.add(wrapper);group.userData.wrapper=wrapper;
+      entry.pieces.push({group,simulation,skeleton,age:0,fadeTime:15});
+      dropped.add(w.index);
+    });
+    if(dropped.size){actor.setDroppedItems(dropped);entry.dropped=true;}
+  }
+  /**
+   * The particle systems a burst's gibs carry, as their models' keyvalues start them on them (C_BaseAnimating: a class gib's
+   * blood_trail_red_01_goop at its bloodpoint): each with where it is now (view space), null once the gib is gone.
+   */
+  onGibEffects:((owner:object,effects:{system:string;follow:boolean;frame:()=>THREE.Matrix4|null}[])=>void)|null=null;
+  /** A gib burst on the birthday or in Pyrovision: its confetti and (the birthday's) its song (C_TFRagdoll::CreateTFGibs). */
+  onPartyGib:((actor:Actor,birthday:boolean)=>void)|null=null;
+  /**
+   * The impact sounds of one frame (vphysics_sound.h AddImpactSound / PlayImpactSounds): one a surface property, its volume the sum of
+   * that frame's impacts of it (at most 1), from where the loudest struck, at the fastest speed.
+   */
+  private impactSounds=new Map<string,{point:THREE.Vector3;volume:number;loudest:number;speed:number}>();
+  /**
+   * A gib striking the map (CCollisionEvent::PostCollision: only after 0.1 s since its last strike and faster than 70 in/s), heard on
+   * CHAN_STATIC: as loud as (speed / 320)² up to full, its surface's impact sound (ObjectSound).
+   */
+  private impactSound(surfaceprop:string,point:THREE.Vector3,speed:number){
+    if(speed<=70)return;
+    const volume=Math.min(1,speed*speed/(320*320));
+    const merged=this.impactSounds.get(surfaceprop) ?? (this.impactSounds.size>4?this.impactSounds.values().next().value:undefined);
+    if(merged){if(volume>merged.loudest){merged.loudest=volume;merged.point.copy(point);}merged.volume+=volume;merged.speed=Math.max(merged.speed,speed);return;}
+    this.impactSounds.set(surfaceprop,{point:point.clone(),volume,loudest:volume,speed});
+  }
+  private playImpactSounds(){
+    if(!this.impactSounds.size)return;
+    const sounds=[...this.impactSounds];this.impactSounds.clear();
+    void impactTables().then(t=>{
+      // (the surface struck: the map's, which the gib's collision does not tell; the default surface's: as hard as concrete)
+      const hit=t.surfaces.default;
+      for(const [prop,s] of sounds){
+        const surface=t.surfaces[prop] ?? t.surfaces.default;if(!surface?.impactHard)continue;
+        // hard, unless what it struck is softer than its threshold or it was slower than its hard speed (flesh: 500 in/s)
+        const soft=!!surface.impactSoft && ((hit?.hardness ?? 1)<(surface.hardThreshold ?? 0.5) || ((surface.hardVelocity ?? 0)>0 && (surface.hardVelocity ?? 0)>s.speed));
+        const at=s.point.clone().applyMatrix4(SOURCE_TO_VIEWER),volume=Math.min(1,s.volume);
+        const ear=this.camera?.position;
+        void startSoundEntry(soft?surface.impactSoft!:surface.impactHard,(level)=>volume*(ear?soundGain(level,ear.distanceTo(at)):1));
+      }
+    });
+  }
   /** Loads the gibs of a character's model ahead of the first explosion, so that its pieces appear in the frame it bursts. */
   private preloadGibs(path:string,load:ShellLoader){
-    void this.gibDefinitions(path).then(definitions=>Promise.all(definitions.map(d=>this.gibAsset(d.model,load)))).catch(error=>console.error("Gib assets unavailable",error));
+    void this.gibDefinitions(path).then(definitions=>Promise.all([...definitions,...(this.vision.pyro || this.vision.birthday ? BDAY_GIBS.map(model=>({...definitions[0],model})) : [])].map(d=>this.gibAsset(d.model,load)))).catch(error=>console.error("Gib assets unavailable",error));
   }
-  async prepare(load?:ShellLoader){if(this.enabled && !this.bloodPrepared){this.bloodPrepared=true;void prepareBlood().catch(e=>{this.bloodPrepared=false;console.error("Blood assets unavailable",e);});}await Promise.all(this.actors().map(async actor=>{const path=actor.particleModel?.path;if(!path)return;if(load&&this.enabled){this.preloadGibs(path,load);this.decals();}
+  async prepare(load?:ShellLoader){if(load)this.loader=load;if(this.enabled && !this.bloodPrepared){this.bloodPrepared=true;void prepareBlood().catch(e=>{this.bloodPrepared=false;console.error("Blood assets unavailable",e);});}await Promise.all(this.actors().map(async actor=>{const path=actor.particleModel?.path;if(!path)return;if(load&&this.enabled){this.preloadGibs(path,load);this.decals();}
     await Promise.all([!this.collisionModels.has(path)?loadParticleModel(path).then(m=>this.collisionModels.set(path,m)).catch(e=>console.error("Character hitboxes unavailable",e)):null,
       !this.physics.has(path)?this.getPhysics(path).catch(e=>console.error("Character physics unavailable",e)):null]);
   }));}
@@ -143,7 +254,7 @@ export class HitReactions {
   setEnabled(enabled:boolean){this.enabled=enabled;if(!enabled)this.reset();}
   freeze(){this.frozen=true;this.bloodSink?.freeze();}
   reset(){for(const actor of [...this.entries.keys()])this.remove(actor);this.bloodSink?.dispose();this.bloodSink=null;this.decalSink?.dispose();this.decalSink=null;this.stuck?.dispose();this.stuck=null;this.frozen=false;}
-  remove(actor:Actor){const e=this.entries.get(actor);if(!e)return;this.entries.delete(actor);this.stuck?.clearActor(actor);actor.setReactionHidden(false);actor.endLive();actor.setClip(e.clip);actor.playback.time=e.time;actor.playback.playing=e.playing;actor.poseBones();for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}}
+  remove(actor:Actor){const e=this.entries.get(actor);if(!e)return;this.entries.delete(actor);this.stuck?.clearActor(actor);actor.setReactionHidden(false);actor.setTauntPropsGone?.(false);actor.endLive();actor.setClip(e.clip);actor.playback.time=e.time;actor.playback.playing=e.playing;actor.poseBones();if(e.dropped)actor.setDroppedItems(null);for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}}
   /** The floor under a character where it stands (Source z), for its ragdoll and gibs to land on; null: the floor the caller gave. */
   groundOf:((actor:Actor)=>number|null)|null=null;
   /**
@@ -157,7 +268,8 @@ export class HitReactions {
     const root=TO_SOURCE.clone().multiply(actor.particleRootFrame());
     floor=this.groundOf?.(actor) ?? floor;
     const entry:Reaction={actor,clip:actor.playback.clip,time:actor.playback.time,playing:actor.playback.playing,hidden:false,rootInverse:root.clone().invert(),pieces:[],savedPose:actor.snapshotCustomPose(),floor};
-    this.entries.set(actor,entry);actor.playback.playing=false;return {entry,root};
+    // (his taunt props are gone as he goes down: the ragdoll has his wearables only, and the taunt ends with him)
+    this.entries.set(actor,entry);actor.playback.playing=false;actor.setTauntPropsGone?.(true);return {entry,root};
   }
   /**
    * Where a segment first meets a character (its posed hitboxes, or its bounds when its model has none), widened by `hull`: the distance,
@@ -193,11 +305,14 @@ export class HitReactions {
   }
   private readonly traceResult={distance:0,bone:-1,box:-1};
   /** The first character along a segment. */
-  trace(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,hull=0){
+  /** Whether an attack of one character goes through another (a teammate's, with friendly fire off: CTraceFilterIgnoreTeammates). */
+  passes:(owner:Actor,actor:Actor)=>boolean=()=>false;
+  /** `teammates`: a melee swing, which strikes teammates too (no damage: CTFGameRules::FPlayerCanTakeDamage). */
+  trace(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,hull=0,skip?:(actor:Actor)=>boolean,teammates=false){
     let nearest=start.distanceTo(end)+1e-6,found:Actor|null=null,foundBone=-1,foundBox=-1;
     const result=this.traceResult;
     for(const actor of this.actors()){
-      if(actor===owner || this.has(actor))continue;
+      if(actor===owner || this.has(actor) || skip?.(actor) || (!teammates && this.passes(owner,actor)))continue;
       if(this.hitActor(actor,start,end,hull,nearest,result)){nearest=result.distance;found=actor;foundBone=result.bone;foundBox=result.box;traceBest.copy(traceHit);}
     }
     return found ? {point:traceBest.clone(),actor:found,bone:foundBone,box:foundBox} : null;
@@ -210,7 +325,7 @@ export class HitReactions {
     out.length=0;
     const length=start.distanceTo(end)+1e-6,result=this.traceResult,distances:number[]=[];
     for(const actor of this.actors()){
-      if(actor===owner || this.has(actor))continue;
+      if(actor===owner || this.has(actor) || this.passes(owner,actor))continue;
       if(this.hitActor(actor,start,end,hull,length,result)){
         let at=out.length;while(at>0 && distances[at-1]>result.distance)at--;
         out.splice(at,0,actor);distances.splice(at,0,result.distance);
@@ -306,6 +421,8 @@ export class HitReactions {
     if(physics?.solids.length){const ragdoll=this.inWorld(new ArticulatedRagdoll(actor.particleModel,frames,physics,velocity,this.worldOf?.()?floor-4096:floor));ragdoll.push(bone>=0?bone:0,push);entry.ragdoll=ragdoll;}
     // (no physics: the whole body takes the push, as a character of about 100 kg)
     else entry.ragdoll=new SkeletonRagdoll(frames,bones.map(b=>b.parent),push.divideScalar(100).add(velocity),floor,bones.map(b=>b.name));
+    // (his droppable items fall off him as he ragdolls too: C_TFRagdoll::CreateWearableGibs, after the ragdoll, with a spin of its own)
+    void this.dropWearables(actor,entry,root,direction,new THREE.Vector3(Math.random()*120,Math.random()*120,0).multiplyScalar(Math.PI/180),floor);
   }
   /** A hit that does not kill: the blood where it struck (the game's blood impact, TraceBleed). */
   bleed(point:THREE.Vector3,direction:THREE.Vector3){if(this.enabled && !this.frozen)this.blood(point.clone(),direction);}
@@ -328,6 +445,29 @@ export class HitReactions {
   private dropPieces(e:Reaction){
     for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}
     e.pieces=[];
+  }
+  /** The pieces' fade (C_PhysPropClientside::ClientThink): each goes see-through over GIB_FADEOUT_TIME once its fade time is up, then is gone. */
+  private fadeGibs(e:Reaction,dt:number){
+    if(!e.pieces.length)return;
+    let gone=false;
+    for(const p of e.pieces){
+      p.age+=dt;
+      if(p.age<p.fadeTime)continue;
+      const alpha=1-(p.age-p.fadeTime)/GIB_FADEOUT_TIME;
+      if(alpha<=0){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();this.fadedMaterials(p,null);gone=true;continue;}
+      this.fadedMaterials(p,alpha);
+    }
+    if(gone)e.pieces=e.pieces.filter(p=>p.age<p.fadeTime+GIB_FADEOUT_TIME);
+  }
+  /** A fading piece draws with materials of its own (the shared ones stay opaque), at `alpha`; null lets them go. */
+  private fadedMaterials(p:Piece,alpha:number|null){
+    p.group.traverse(o=>{
+      const mesh=o as THREE.Mesh;if(!mesh.isMesh)return;
+      if(alpha===null){if(p.faded){const m=mesh.material as THREE.Material;m.dispose();}return;}
+      if(!p.faded){const own=(mesh.material as THREE.Material).clone();own.transparent=true;own.depthWrite=false;mesh.material=own;}
+      (mesh.material as THREE.Material).opacity=alpha;
+    });
+    if(alpha!==null)p.faded=true;
   }
   /** Removes the pieces of the oldest gibbed characters (the character stays gone) while there are more than MAX_GIB_PIECES. */
   private trimGibs(){
@@ -361,17 +501,22 @@ export class HitReactions {
     void this.gib(actor,direction,floor,load,blood).catch(error=>console.error("Could not load player gibs",error));
   }
   private async gib(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader,blood=true){
+    this.loader=load;
     const path=actor.particleModel?.path;if(!path)return;
     this.onDown?.(actor,"explosion");
     const {entry,root}=this.begin(actor,floor);floor=entry.floor;
     if(blood)this.blood(this.blastHull(actor).getCenter(new THREE.Vector3()),direction);
     const model=actor.particleModel!,boneFrames=model.bones.map((_,i)=>root.clone().multiply(actor.particleBoneFrame(i)!));
     try {
-      const definitions=await this.gibDefinitions(path);if(!definitions.length)throw Error(`No break models in ${path}`);
+      const definitions=this.visibleGibs(actor,await this.gibDefinitions(path));if(!definitions.length)throw Error(`No break models in ${path}`);
+      if(this.vision.pyro || this.vision.birthday)this.onPartyGib?.(actor,this.vision.birthday);
       // every piece loads at once (and is usually cached already), so the whole burst appears in one frame
       const assets=await Promise.all(definitions.map(d=>this.gibAsset(d.model,load)));
       if(this.entries.get(actor)!==entry)return;
       const pieces:Piece[]=[];entry.pieces=pieces;
+      // one spin for the whole burst (CreatePlayerGibs: RandomFloat(0,120) about x and y, none about z, in degrees a second), which each
+      // piece takes about its own axes (IPhysicsObject::AddVelocity's angular velocity is in the object's space)
+      const spin=new THREE.Vector3(Math.random()*120,Math.random()*120,0).multiplyScalar(Math.PI/180);
       definitions.forEach((definition,n)=>{
         const {model:gib,metadata,physics,rig,meshes,materials}=assets[n],group=new THREE.Group();
         let matrix=root.clone();
@@ -380,11 +525,18 @@ export class HitReactions {
         else {const attachment=metadata.attachments.find(a=>a.name.toLowerCase()==="placementorigin");const origin=attachment ? new THREE.Vector3().setFromMatrixPosition(rig.bindWorld[attachment.bone].clone().multiply(attachment.local)) : new THREE.Vector3();matrix.multiply(new THREE.Matrix4().makeTranslation(...new THREE.Vector3().fromArray(definition.offset).sub(origin).toArray()));}
 
         const velocity=new THREE.Vector3().fromArray(definition.velocity);if(!velocity.lengthSq())velocity.copy(gibVelocity(direction));else velocity.transformDirection(root).multiplyScalar(new THREE.Vector3().fromArray(definition.velocity).length());
+        // (BreakModelCreateSingle: the velocity off by up to 2.5 %, then the piece's burst away from the origin)
+        velocity.multiplyScalar(1+(Math.random()*0.05-0.025));
         const burst=new THREE.Vector3().setFromMatrixPosition(matrix).sub(new THREE.Vector3().setFromMatrixPosition(root));velocity.addScaledVector(burst.normalize(),definition.burst);
-        const angular=new THREE.Vector3(Math.random()*120,Math.random()*120,0).multiplyScalar(Math.PI/180);
+        const angular=spin.clone().applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(matrix)));
         const frames=rig.bindWorld.map(m=>matrix.clone().multiply(m));
         const simulation=gib.bones.length?this.inWorld(new ArticulatedRagdoll(gib,frames,physics,velocity,this.worldOf?.()?floor-4096:floor,angular)):null;
-        if(simulation && metadata.bloodSplat)simulation.onImpact=point=>{if(this.enabled && !this.frozen)this.decals().add(point,new THREE.Vector3(0,0,1));};
+        const surfaceprop=assets[n].surfaceprop;
+        if(simulation)simulation.onImpact=(point,speed)=>{
+          if(!this.enabled || this.frozen)return;
+          if(metadata.bloodSplat)this.decals().add(point,new THREE.Vector3(0,0,1));
+          this.impactSound(surfaceprop,point,speed);
+        };
         const renderBones=gib.bones.map(()=>{const b=new THREE.Bone();b.matrixAutoUpdate=false;b.matrixWorldAutoUpdate=false;return b;});
         const skeleton=renderBones.length?new THREE.Skeleton(renderBones,rig.poseToBone):null;
         frames.forEach((m,i)=>renderBones[i].matrixWorld.copy(m));skeleton?.update();
@@ -395,9 +547,26 @@ export class HitReactions {
           object.frustumCulled=false;group.add(object);
         }
         if(!simulation)matrix.decompose(group.position,group.quaternion,group.scale);
-        pieces.push({group,simulation,skeleton});
+        pieces.push({group,simulation,skeleton,age:0,fadeTime:definition.fadeTime>0?definition.fadeTime:Infinity});
       });
       entry.hidden=true;actor.setReactionHidden(true);this.stuck?.clearActor(actor);
+      // (each gib's own particles: its trail of blood)
+      const effects:{system:string;follow:boolean;frame:()=>THREE.Matrix4|null}[]=[];
+      pieces.forEach((p,n)=>{
+        const metadata=assets[n].metadata;
+        for(const effect of metadata.effects ?? []){
+          const attachment=effect.attachment?metadata.attachments.find(a=>a.name.toLowerCase()===effect.attachment!.toLowerCase()):null;
+          if(effect.attachment && !attachment)continue;
+          effects.push({system:effect.name,follow:effect.follow,frame:()=>{
+            if(!p.group.parent || !p.skeleton || (p.faded && p.age>=p.fadeTime+GIB_FADEOUT_TIME))return null;
+            const bone=p.skeleton.bones[attachment?.bone ?? 0];if(!bone)return null;
+            const m=SOURCE_TO_VIEWER.clone().multiply(bone.matrixWorld);
+            return attachment?m.multiply(attachment.local):m;
+          }});
+        }
+      });
+      if(effects.length)this.onGibEffects?.(entry,effects);
+      void this.dropWearables(actor,entry,root,direction,spin,floor);
       for(const piece of pieces){const wrapper=new THREE.Group();wrapper.matrixAutoUpdate=false;wrapper.matrix.copy(SOURCE_TO_VIEWER);wrapper.add(piece.group);this.scene.add(wrapper);piece.group.userData.wrapper=wrapper;}
       this.trimGibs();
     }catch(error){if(this.entries.get(actor)===entry){this.remove(actor);const down=this.onDown;this.onDown=null;this.ragdoll(actor,direction,floor);this.onDown=down;}throw error;}
@@ -415,6 +584,8 @@ export class HitReactions {
       for(const p of e.pieces)if(p.simulation && p.skeleton && p.simulation.step(dt,passes)!==false){
         p.simulation.worlds().forEach((m,i)=>p.skeleton!.bones[i].matrixWorld.copy(m));p.skeleton.update();
       }
+      this.fadeGibs(e,dt);
     }
+    this.playImpactSounds();
   }
 }

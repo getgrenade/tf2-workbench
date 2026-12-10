@@ -14,6 +14,14 @@ pub struct Surface {
     pub step_left: String,
     pub step_right: String,
     pub bullet_impact: String,
+    /** The sounds of a physics object of it striking something (`impacthard`, `impactsoft`). */
+    pub impact_hard: String,
+    pub impact_soft: String,
+    /** How hard it sounds to what strikes it (`audiohardnessfactor`), and what it takes to strike it hard: a surface at least that hard
+    (`impactHardThreshold`) and, when given, at least that speed (`audioHardMinVelocity`): vphysics_sound.h's PlayImpactSounds. */
+    pub hardness: f32,
+    pub hard_threshold: f32,
+    pub hard_velocity: f32,
 }
 
 /// The surface properties of the files in the manifest's order (a later one's entry replaces an earlier's), each resolved through its
@@ -40,7 +48,12 @@ pub fn parse_surfaces(texts: &[&str]) -> BTreeMap<String, Surface> {
             let f = resolve(name, &raw, 0);
             let get = |k: &str| f.get(k).cloned().unwrap_or_default();
             let game_material = f.get("gamematerial").and_then(|v| v.chars().next()).unwrap_or('C');
-            (name.clone(), Surface { game_material, step_left: get("stepleft"), step_right: get("stepright"), bullet_impact: get("bulletimpact") })
+            let num = |k: &str, d: f32| f.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d);
+            (name.clone(), Surface {
+                game_material, step_left: get("stepleft"), step_right: get("stepright"), bullet_impact: get("bulletimpact"),
+                impact_hard: get("impacthard"), impact_soft: get("impactsoft"),
+                hardness: num("audiohardnessfactor", 1.0), hard_threshold: num("impacthardthreshold", 0.5), hard_velocity: num("audiohardminvelocity", 0.0),
+            })
         })
         .collect()
 }
@@ -67,6 +80,16 @@ pub fn impact_decals(text: &str) -> BTreeMap<char, Vec<String>> {
             let group = groups.get(&n.as_str()?.to_ascii_lowercase())?;
             (!group.is_empty()).then(|| (letter, group.clone()))
         })
+        .collect()
+}
+
+/// The decal groups of decals_subrect.txt by name (lower case): what the game's code puts by name, UTIL_DecalTrace's "Scorch" say.
+pub fn decal_groups(text: &str) -> BTreeMap<String, Vec<String>> {
+    let Ok(nodes) = kv::parse(text) else { return BTreeMap::new() };
+    nodes.iter()
+        .filter(|n| !n.key.eq_ignore_ascii_case("TranslationData"))
+        .filter_map(|n| n.block().map(|b| (n.key.to_ascii_lowercase(), b.iter().map(|m| m.key.replace('\\', "/").to_ascii_lowercase()).collect::<Vec<_>>())))
+        .filter(|(_, v)| !v.is_empty())
         .collect()
 }
 
@@ -99,5 +122,15 @@ mod tests {
         assert_eq!(d[&'C'], vec!["decals/concrete/shot1_subrect", "decals/concrete/shot2_subrect"]);
         assert_eq!(d[&'V'], d[&'M']);
         assert!(!d.contains_key(&'-'));
+    }
+
+    #[test]
+    fn decal_groups_by_name() {
+        let g = decal_groups(
+            r#""TranslationData" { "C" "Impact.Concrete" }
+               "Scorch" { "decals/scorch1_subrect" "1" "decals/scorch2_subrect" "1" }"#,
+        );
+        assert_eq!(g["scorch"], vec!["decals/scorch1_subrect", "decals/scorch2_subrect"]);
+        assert!(!g.contains_key("translationdata"));
     }
 }

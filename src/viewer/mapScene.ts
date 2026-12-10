@@ -3,6 +3,11 @@ import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
 import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
+import { RopeLights } from "./ropeLights";
+import { kitModel, type Holiday } from "./holiday";
+import { floodAreas, portalOutline } from "./areas";
+import { MapIO, type IoDoorDef, type IoOutput, type IoRelayDef, type IoTriggerDef } from "./mapIO";
+export type { Holiday } from "./holiday";
 import type { MapParticleJson } from "./particles/mapParticles";
 import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -66,7 +71,7 @@ type V3 = [number, number, number];
 
 interface MapJson {
   name: string;
-  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; texSize?: [number, number] | null; /** Offset in the blob of its runs of indices by visibility group (start, count, group: u32 each). */ visRuns?: number | null; visRunCount?: number }[];
+  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; /** The area portal window whose picture it is (an index into windows). */ window?: number | null; texSize?: [number, number] | null; /** Offset in the blob of its runs of indices by visibility group (start, count, group: u32 each). */ visRuns?: number | null; visRunCount?: number }[];
   props: MapProp[];
   spawns: MapSpawn[];
   lightmap: { width: number; height: number; pages: number; offset: number; range: number; average: number };
@@ -84,8 +89,11 @@ interface MapJson {
   fogControllers?: { name: string; fog: MapFog | null }[];
   fogStart?: number | null;
   /** Its sliding doors (func_door: direction and distance in map units, speed in units a second) and the triggers that open them. */
-  doors?: { name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean }[];
-  triggers?: { min: V3; max: V3; open: string[]; close: string[] }[];
+  doors?: ({ name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean } & Partial<Omit<IoDoorDef, "name" | "dir" | "distance" | "speed" | "startOpen" | "closedAt">>)[];
+  /** Its logic_relays and what logic_auto fires as it starts (see mapIO.ts). */
+  relays?: IoRelayDef[];
+  autos?: IoOutput[];
+  triggers?: ({ min: V3; max: V3; open: string[]; close: string[] } & Partial<Omit<IoTriggerDef, "min" | "max">>)[];
   /** Its trigger_hurts that hurt players (see triggerHurt.ts). */
   hurts?: HurtJson[];
   /** Its water brushes (see MapLight::water_brushes): the planes a point in each is behind, and whether it is slime. */
@@ -97,12 +105,18 @@ interface MapJson {
   sprites?: MapSpriteJson[];
   /** Its ropes (move_rope / keyframe_rope: see mapRopes.ts). */
   ropes?: MapRopeJson[];
+  /** Whether its ropes may carry holiday lights (tf_gamerules' ropes_holiday_lights_allowed). */
+  ropeLights?: boolean;
   /** Its particle systems that play from the start (info_particle_system: see particles/mapParticles.ts). */
   particles?: MapParticleJson[];
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
   /** Its PVS (see MapVis in bsp.rs): offsets into the blob of the tree's planes (4 f32 each) and nodes (3 i32), the leaves' clusters (i32), the rows. */
-  vis?: { groups: number; groupStarts: number; groupClusters: number; planes: number; planeCount: number; nodes: number; nodeCount: number; head: number; leaves: number; leafCount: number; clusters: number; row: number; pvs: number } | null;
+  vis?: { groups: number; groupStarts: number; groupClusters: number; planes: number; planeCount: number; nodes: number; nodeCount: number; head: number; leaves: number; leafCount: number; clusters: number; row: number; pvs: number; /** Each leaf's area (u32 in the blob). */ leafAreas?: number; /** Each area's portals: [portal key, the area beyond, its outline's first point, its point count]. */ areas?: [number, number, number, number][][]; /** The portals' outlines (f32 x, y, z in the blob). */ portalVerts?: number; portalVertCount?: number } | null;
+  /** Its area portals' entities (see AreaPortalJson). */
+  areaPortals?: AreaPortalJson[];
+  /** Its area portal windows (see MapWindowJson). */
+  windows?: MapWindowJson[];
 }
 
 /**
@@ -115,6 +129,8 @@ export interface MapFog { color: V3; start: number; end: number; max: number; ra
 interface MaterialJson {
   shader: string;
   params: Record<string, string>;
+  /** Its base texture's reflectivity (linear; the VTF header's), when it has one. */
+  reflectivity?: [number, number, number] | null;
   /** RGBA at `offset` (half floats with `hdr`: an HDR cubemap's faces); or DXT blocks (`format`), a level each in `levels` (the
    *  largest first, down to 1 x 1). */
   textures: { slot: string; width: number; height: number; offset: number; hdr?: boolean; format?: "dxt1" | "dxt3" | "dxt5"; levels?: { offset: number; size: number }[] }[];
@@ -138,7 +154,8 @@ function split(buf: ArrayBuffer) {
 /** What a solid triangle of the map is: a face's material (its $surfaceprop), or a prop's model (its QC's $surfaceprop). */
 export interface MapSurface { material?: string; model?: string; /** a door (its own triangles: metal), and which (see doorOffset) */ door?: boolean; doorIndex?: number }
 
-export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null }
+export interface MapProp { index: number | null; model: string; origin: V3; angles: V3; skin: number; scale: number; ambient: V3[]; sunlit: boolean; key: { dir: V3; color: V3 } | null; animation?: string | null; sky?: boolean ; door?: number | null; name?: string | null; tint?: V3 | null; /** A prop_physics: it falls and is knocked about in Play mode. */ physics?: boolean; /** Its solidity (m_Solid / the entity's solid): 0 nothing meets it, not a player, a shot or the camera; 2 its box; 6 its collision model. */ solid?: number; /** Where it fades out (Source units from the view: whole nearer than the first, gone past the second), when it does. */ fade?: [number, number] | null; /** A static prop's visibility clusters (those of the leaves it is in). */ clusters?: number[] | null; /** The map's cubemap nearest it (an index into its cubemaps): what its "cubemap of the level" is. */ cubemap?: number | null; /** A health or ammo kit with the game's own model (medkit_small, ammopack_large...): its model goes by the holiday; none for a kit the map gives a model of its own. */ kit?: string | null; /** (one of a kit's models, the one drawn when it is the kit's; the map's prop it stands for) */ kitOf?: number }
+
 
 /** A prop material's key carries the cubemap its env_cubemap reflects: `p:<material>#c<index>`. */
 const CUBE_SUFFIX = /#c(\d+)$/;
@@ -612,8 +629,22 @@ const fragmentShader = /* glsl */ `
 /** A door's sounds (CBaseDoor: noise1 / noise2, startclosesound / closesound, loopmovesound). */
 export interface DoorSoundsJson { moving: string; arrived: string; movingClosed?: string | null; arrivedClosed?: string | null; loop: boolean }
 /** A sliding door of the map (see MapScene.updateDoors): its triangles (map units, where it is closed) move with its group. */
+/**
+ * An area portal's entity: its key, the door it opens and closes with, whether it starts open, whether the map's outputs open or close it
+ * (what they do is not known here: it is taken as open) and whether it is a window (taken as open).
+ */
+/**
+ * An area portal window: its portal's key, the box of its picture (map units), the distances its picture fades in between (from `limit`
+ * to opaque: C_FuncAreaPortalWindow::GetDistanceBlend); past fadeDist + 10 its portal shuts (CFuncAreaPortalWindow::IsWindowOpen).
+ */
+interface MapWindowJson { key: number; mins: V3; maxs: V3; fadeStart: number; fadeDist: number; limit: number }
+
+interface AreaPortalJson { key: number; door: string | null; startOpen: boolean; toggled: boolean; window: boolean }
+
 interface MapDoor {
-  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null; cycle: boolean; closedAt: number; idle: boolean;
+  name: string; dir: THREE.Vector3; distance: number; speed: number; pos: number; open: boolean; startOpen: boolean; group: THREE.Group; tris: Float32Array; sounds: DoorSoundsJson | null; center: THREE.Vector3; moving: boolean; movingSound: { stop(): void } | null;
+  /** Counts the door's sounds started: a moving sound that comes after a newer start or arrival is stopped, not kept. */
+  soundToken: number; cycle: boolean; closedAt: number; idle: boolean;
   anims: { on: string; target: string; sequence: string }[];
 }
 
@@ -995,18 +1026,20 @@ export class MapScene {
    * The world's faces as the game draws them (R_DrawWorldLists after Map_VisSetup): those in a leaf whose cluster the eye's cluster sees,
    * each material's still in one draw. Done again only when the eye goes into another cluster: the index buffers are written then.
    */
-  private updateWorldVis(cluster: number) {
+  private updateWorldVis(cluster: number, areasChanged = false) {
     const v = this.vis;
     if (!v || !this.visMeshes.length) return;
     if (!this.worldVis) cluster = -1;
-    if (cluster === this.worldCluster) return;
+    if (cluster === this.worldCluster && !areasChanged) return;
     this.worldCluster = cluster;
     const seen = this.groupSeen, starts = v.groupStarts, clusters = v.groupClusters!;
+    // (and in an area reached through the open portals)
+    const ok = this.areaVis?.clusterOk;
     if (cluster >= 0) {
       const row = cluster * v.row;
       for (let g = 0; g < seen.length; g++) {
         let s = 0;
-        for (let k = starts[g]; k < starts[g + 1]; k++) { const c = clusters[k]; if (v.pvs[row + (c >> 3)] & (1 << (c & 7))) { s = 1; break; } }
+        for (let k = starts[g]; k < starts[g + 1]; k++) { const c = clusters[k]; if (v.pvs[row + (c >> 3)] & (1 << (c & 7)) && (!ok || ok[c])) { s = 1; break; } }
         seen[g] = s;
       }
     }
@@ -1033,6 +1066,12 @@ export class MapScene {
 
   /** The cluster a point (map units) is in (CM_PointLeafnum, then its leaf's cluster): -1 in a solid leaf or out of the map. */
   private clusterAt(p: THREE.Vector3): number {
+    const leaf = this.leafAt(p);
+    return leaf >= 0 ? this.vis!.leaves[leaf] ?? -1 : -1;
+  }
+
+  /** The leaf a point (map units) is in (CM_PointLeafnum; -1: no tree). */
+  private leafAt(p: THREE.Vector3): number {
     const v = this.vis;
     if (!v) return -1;
     let node = v.head;
@@ -1040,7 +1079,83 @@ export class MapScene {
       const plane = v.nodes[node * 3], o = plane * 4;
       node = p.x * v.planes[o] + p.y * v.planes[o + 1] + p.z * v.planes[o + 2] - v.planes[o + 3] >= 0 ? v.nodes[node * 3 + 1] : v.nodes[node * 3 + 2];
     }
-    return node < 0 ? v.leaves[-1 - node] ?? -1 : -1;
+    return node < 0 ? -1 - node : -1;
+  }
+
+  /**
+   * The map's areas and their portals (vbsp's func_areaportal), and which the eye reaches: the game draws only the leaves of the areas
+   * reached from the eye's through portals that are open (the client's area bits, CM_FloodAreaConnections; a closed door's portal shuts
+   * what is behind it). `clusterOk`: whether a cluster is in an area reached (its leaves' areas, any of them).
+   */
+  private readonly areaMatrix = new THREE.Matrix4();
+  /** The area portal windows (their boxes), and the meshes of their pictures. */
+  private windows: (MapWindowJson & { box: THREE.Box3 })[] = [];
+  private readonly windowMeshes: { mesh: THREE.Mesh; window: number }[] = [];
+  private readonly ownMaterials: THREE.Material[] = [];
+  /** How much nearer a narrow view brings things (GetFOVDistanceAdjustFactor), as of the last frame. */
+  private fovFactor = 1;
+
+  /** The windows' pictures: each as opaque as the eye's distance to it makes it (none of it nearer than its fade start, past its limit). */
+  private updateWindows(eye: THREE.Vector3) {
+    for (const { mesh, window } of this.windowMeshes) {
+      const w = this.windows[window];
+      if (!w) continue;
+      const d = w.box.distanceToPoint(eye) * this.fovFactor;
+      const t = w.fadeDist > w.fadeStart ? Math.min(1, Math.max(0, (d - w.fadeStart) / (w.fadeDist - w.fadeStart))) : d >= w.fadeDist ? 1 : 0;
+      const alpha = w.limit + (1 - w.limit) * t;
+      const u = (mesh.material as THREE.ShaderMaterial).uniforms?.uAlpha;
+      if (u) u.value = alpha;
+      mesh.visible = alpha > 0.001;
+    }
+  }
+
+  private areaVis: { leafAreas: Uint32Array; clusterAreas: number[][]; areas: [number, number, number, number][][]; portalVerts: Float32Array; portals: AreaPortalJson[]; reached: Uint8Array; clusterOk: Uint8Array; sig: string } | null = null;
+
+  /**
+   * Whether an area portal is open: as its door is (open, or moving: it opens as the door starts to and shuts once it is closed); without
+   * one, as it starts unless the map's outputs work it (then, not knowing, open); a window, and a portal with no entity, open.
+   */
+  private portalOpen(key: number): boolean {
+    const ents = this.areaVis!.portals.filter((p) => p.key === key);
+    if (!ents.length) return true;
+    return ents.some((p) => {
+      // (a window: open while the eye is within its fade distance, and 10 more)
+      if (p.window) {
+        const w = this.windows.find((x) => x.key === key);
+        const eye = this.shared.uSrcEye.value as THREE.Vector3;
+        return !w || w.box.distanceToPoint(eye) * this.fovFactor <= w.fadeDist + 10;
+      }
+      if (p.door) {
+        const doors = this.doors.filter((d) => nameMatches(d.name.toLowerCase(), p.door!));
+        if (doors.length) return doors.some((d) => this.io?.isOpen(this.doors.indexOf(d)) ?? (d.open || d.moving));
+      }
+      return p.toggled || p.startOpen;
+    });
+  }
+
+  /**
+   * Floods the areas from the eye's leaf through the open portals (none: from no area, all of them, as from outside the map), and marks
+   * the clusters in them; returns whether that changed.
+   */
+  private updateAreas(eye: THREE.Vector3, camera: THREE.Camera): boolean {
+    const a = this.areaVis;
+    if (!a) return false;
+    const leaf = this.worldVis || this.propVis ? this.leafAt(eye) : -1;
+    const start = leaf >= 0 ? a.leafAreas[leaf] : 0;
+    const open = new Map<number, boolean>();
+    const isOpen = (key: number) => { let o = open.get(key); if (o === undefined) { o = this.portalOpen(key); open.set(key, o); } return o; };
+    const reached = a.reached;
+    // (the map's units to the screen: through the portals only as far as each shows on it)
+    camera.updateMatrixWorld();
+    const m = this.areaMatrix.multiplyMatrices((camera as THREE.PerspectiveCamera).projectionMatrix, camera.matrixWorldInverse).multiply(this.world.matrixWorld).elements;
+    const verts = a.portalVerts;
+    floodAreas(start, a.areas, isOpen, reached, verts.length ? (first, count, within) => portalOutline(verts, first, count, m, within) : null);
+    let sig = `${start}`;
+    if (start > 0) for (let i = 0; i < reached.length; i++) sig += reached[i] ? "1" : "0";
+    if (sig === a.sig) return false;
+    a.sig = sig;
+    a.clusterAreas.forEach((list, c) => { a.clusterOk[c] = start <= 0 || !list.length || list.some((x) => reached[x]) ? 1 : 0; });
+    return true;
   }
 
   /**
@@ -1055,9 +1170,13 @@ export class MapScene {
     // (the game's FOV is across a 4:3 picture)
     const fov = view.isPerspectiveCamera ? 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(view.fov) / 2) * 4 / 3) : Math.PI / 2;
     const k = Math.min(1, fov / (Math.PI / 2)), k2 = k * k;
+    this.fovFactor = k;
+    this.updateWindows(eye);
     // the clusters seen from the eye's (Map_VisSetup: from a solid leaf, or outside the map, all of it)
     const here = this.propVis || this.worldVis ? this.clusterAt(eye) : -1;
-    this.updateWorldVis(here);
+    const areasChanged = this.updateAreas(eye, camera);
+    this.updateWorldVis(here, areasChanged);
+    const areaOk = here >= 0 ? this.areaVis?.clusterOk : undefined;
     const cluster = this.propVis ? here : -1;
     const v = this.vis, row = cluster >= 0 && v ? cluster * v.row : -1;
     for (const f of this.fading) {
@@ -1066,7 +1185,7 @@ export class MapScene {
         let a = 1;
         if (row >= 0 && it.clusters) {
           let seen = false;
-          for (const c of it.clusters) if (v!.pvs[row + (c >> 3)] & (1 << (c & 7))) { seen = true; break; }
+          for (const c of it.clusters) if (v!.pvs[row + (c >> 3)] & (1 << (c & 7)) && (!areaOk || areaOk[c])) { seen = true; break; }
           if (!seen) a = 0;
         }
         if (a > 0 && this.propFade && it.max2 !== Infinity) {
@@ -1081,6 +1200,10 @@ export class MapScene {
       f.inst.visible = any || f.items.length < f.inst.count;
     }
   }
+
+  private readonly reflectivities = new Map<string, [number, number, number]>();
+  /** A brush material's reflectivity (its base texture's average colour, linear), once it is loaded; null: not known. */
+  reflectivity(material: string): [number, number, number] | null { return this.reflectivities.get(material.toLowerCase()) ?? null; }
 
   /** A point of the view in the map's own units and axes (z up). */
   toMap(p: THREE.Vector3): THREE.Vector3 {
@@ -1161,6 +1284,8 @@ export class MapScene {
     }
     const eye = this.shared.uSrcEye.value as THREE.Vector3;
     this.effects.tick(t, dt, eye, this.skyScale ? this.skyEye.copy(eye).divideScalar(this.skyScale).add(this.skyOrigin) : null);
+    // (the ropes' lights: Pyrovision's fluff before Christmas's bulbs, as CRopeManager::IsHolidayLightMode picks)
+    this.ropeLights?.update(this.kitPyroland ? 1 : this.holiday === "christmas" ? 0 : null, eye, t);
     for (const a of this.animated) {
       const clip = a.playback.clip ?? a.clip;
       const before = a.playback.frame() / Math.max(1, clip.fps);
@@ -1217,6 +1342,17 @@ export class MapScene {
         groupStarts: new Uint32Array(buf.slice(blob + v.groupStarts, blob + v.groupStarts + (v.groups + 1) * 4)) };
       this.vis.groupClusters = new Uint32Array(buf.slice(blob + v.groupClusters, blob + v.groupClusters + this.vis.groupStarts[v.groups] * 4));
       this.groupSeen = new Uint8Array(v.groups);
+      // the areas: each leaf's, each cluster's (those of its leaves), their portals and the entities that open and close them
+      if (v.leafAreas != null && v.areas?.length) {
+        const leafAreas = new Uint32Array(buf.slice(blob + v.leafAreas, blob + v.leafAreas + v.leafCount * 4));
+        const clusterAreas: number[][] = Array.from({ length: v.clusters }, () => []);
+        for (let l = 0; l < v.leafCount; l++) {
+          const c = this.vis.leaves[l], a = leafAreas[l];
+          if (c >= 0 && c < v.clusters && a > 0 && !clusterAreas[c].includes(a)) clusterAreas[c].push(a);
+        }
+        const portalVerts = v.portalVerts != null && v.portalVertCount ? new Float32Array(buf.slice(blob + v.portalVerts, blob + v.portalVerts + v.portalVertCount * 12)) : new Float32Array(0);
+        this.areaVis = { leafAreas, clusterAreas, areas: v.areas, portalVerts, portals: json.areaPortals ?? [], reached: new Uint8Array(v.areas.length), clusterOk: new Uint8Array(v.clusters).fill(1), sig: "" };
+      }
     }
     this.fog = json.fog ?? null;
     this.mapFogs.fog = this.fog;
@@ -1250,7 +1386,7 @@ export class MapScene {
       // (from where it stands: a door's closed place; a func_movelinear's start position, between its ends)
       const closedAt = d.closedAt ?? 0;
       const pos = d.startOpen ? closedAt + d.distance : 0;
-      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null, cycle: !!d.cycle, closedAt, idle: !!d.idle };
+      const door: MapDoor = { name: d.name, dir: new THREE.Vector3(...d.dir), distance: d.distance, speed: d.speed, pos, open: d.startOpen, startOpen: d.startOpen, group, tris: new Float32Array(0), anims: d.anims ?? [], sounds: d.sounds ?? null, center: new THREE.Vector3(...(d.center ?? [0, 0, 0])), moving: false, movingSound: null, soundToken: 0, cycle: !!d.cycle, closedAt, idle: !!d.idle };
       // (one that goes back and forth sets off from where it starts at once)
       if (door.cycle) door.open = !d.startOpen;
       group.matrix.makeTranslation(door.dir.x * pos, door.dir.y * pos, door.dir.z * pos);
@@ -1259,7 +1395,26 @@ export class MapScene {
     this.effects.setSpins(json.spins ?? []);
     this.hurts = new TriggerHurts(json.hurts ?? []);
     this.water = json.water ?? [];
-    this.triggers = (json.triggers ?? []).map((t) => ({ min: new THREE.Vector3(...t.min), max: new THREE.Vector3(...t.max), open: t.open, close: t.close, inside: false }));
+    // the doors' inputs and outputs, as the game runs them (see mapIO.ts): its func_doors and func_movelinears, its triggers and relays
+    const doorDefs: IoDoorDef[] = (json.doors ?? []).map((d) => ({
+      name: d.name, linear: !!d.linear, dir: d.dir, distance: d.distance, speed: d.speed, closedAt: d.closedAt ?? 0, startOpen: d.startOpen,
+      wait: d.wait ?? 0, toggle: !!d.toggle, locked: !!d.locked, touch: !!d.touch, forceClosed: !!d.forceClosed, obsoleteOpen: !!d.obsoleteOpen,
+      openedElsewhere: !!d.openedElsewhere, min: d.min ?? [0, 0, 0], max: d.max ?? [0, 0, 0], outputs: d.outputs ?? [],
+    }));
+    const triggerDefs: IoTriggerDef[] = (json.triggers ?? []).filter((t) => t.outputs).map((t) => ({ name: t.name ?? "", min: t.min, max: t.max, brushes: t.brushes ?? [], outputs: t.outputs ?? [], teams: t.teams ?? [true, true], disabled: !!t.disabled, wait: t.wait ?? 0.2 }));
+    // (the props an output animates: their sequences made ready, see loadAnimated)
+    for (const o of [...doorDefs.flatMap((d) => d.outputs), ...triggerDefs.flatMap((t) => t.outputs), ...(json.relays ?? []).flatMap((r) => r.outputs), ...(json.autos ?? [])]) {
+      if (o.input === "setanimation" && o.param) this.scriptedAnims.push({ target: o.target, sequence: o.param });
+    }
+    this.io = new MapIO(doorDefs, triggerDefs, json.relays ?? [], json.autos ?? [], {
+      sound: (io, what, closing) => { const d = this.doors[this.io!.doors.indexOf(io)]; if (d) this.doorSound(d, what, closing); },
+      animate: (target, sequence) => this.animateProp(target, sequence),
+      // (the map started again: no door is moving, its sound with it)
+      reset: () => { for (const d of this.doors) { d.soundToken++; d.movingSound?.stop(); d.movingSound = null; d.moving = false; } },
+    });
+    // (the Map panel's Doors as it was set while the map was read: held from the first frame)
+    this.io.setHold(this.doorMode);
+    this.syncDoors();
     for (const m of json.meshes) {
       // the sky's faces are not drawn: the scene's sky (the World settings', made the map's) shows through them
       if (m.material === SKY_MATERIAL) continue;
@@ -1311,6 +1466,12 @@ export class MapScene {
         door.tris = concatFloats(door.tris, triangles(geo));
         continue;
       }
+      // (a window's picture: not solid, drawn fading with distance, see updateWindows)
+      if (m.window != null && json.windows?.[m.window]) {
+        this.windowMeshes.push({ mesh, window: m.window });
+        this.world.add(mesh);
+        continue;
+      }
       if (!m.material.startsWith(OVERLAY_PREFIX)) this.colliders.push({ geo, matrices: null, key: `w:${m.material}`, surface: { material: m.material } });
       this.world.add(mesh);
     }
@@ -1325,11 +1486,33 @@ export class MapScene {
       progress(`${this.name}: textures ${++done}/${keys.length}`);
     }, () => this.disposed);
     this.buildColliders();
+    this.windows = (json.windows ?? []).map((w) => ({ ...w, box: new THREE.Box3(new THREE.Vector3(...w.mins), new THREE.Vector3(...w.maxs)) }));
+    // (each picture its own material, now that it is filled: it fades on its own; the scene's uniforms stay shared)
+    for (const wm of this.windowMeshes) {
+      const shared = wm.mesh.material as THREE.ShaderMaterial;
+      const own = shared.clone();
+      for (const k of Object.keys(this.shared)) own.uniforms[k] = (this.shared as Record<string, THREE.IUniform>)[k];
+      own.transparent = true;
+      own.depthWrite = false;
+      wm.mesh.material = own;
+      this.ownMaterials.push(own);
+    }
     this.cubemaps = json.cubemaps ?? [];
     this.particles = json.particles ?? [];
     await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
+    this.ropeLightsAllowed = json.ropeLights !== false;
     await this.loadRopes(json.ropes ?? []).catch((err) => console.warn("map ropes", err));
-    await this.loadProps(json.props, progress);
+    // (each kit with the game's own model comes with its other models too, hidden: the holiday shows the one that is its, at once)
+    const props = [...json.props];
+    json.props.forEach((p, n) => {
+      if (!p.kit) return;
+      const models = new Set((["none", "birthday", "halloween"] as Holiday[]).flatMap((h) => [kitModel(p.kit!, h, false), kitModel(p.kit!, h, true)]));
+      models.delete(p.model);
+      for (const model of models) props.push({ ...p, model, kitOf: n, name: null });
+      p.kitOf = n;
+    });
+    await this.loadProps(props, progress);
+    this.applyKits();
     progress("");
   }
 
@@ -1380,20 +1563,38 @@ export class MapScene {
       return p;
     };
     let at = 0;
+    const lit: { points: [number, number, number][]; perNode: number }[] = [];
     for (let i = 0; i < ropes.length; i++) {
       const r = ropes[i], nodes = hung[i];
       const light = nodes.map((_, k) => lightOf(at + k));
       at += nodes.length;
       const material = await picture(r.material);
       if (this.disposed) return;
-      const mesh = ropeMesh(r, ropePoints(nodes, r), light, material, this.shared.uExposure);
+      const points = ropePoints(nodes, r);
+      const mesh = ropeMesh(r, points, light, material, this.shared.uExposure);
       this.world.add(mesh);
+      lit.push({ points, perNode: nodes.length > 1 ? Math.round((points.length - 1) / (nodes.length - 1)) - 1 : 0 });
+    }
+    // (their holiday lights, made now, drawn when the holiday or Pyrovision has them: see tick)
+    if (this.ropeLightsAllowed) {
+      this.ropeLights = new RopeLights(lit, this.skyScale ? this.skyOrigin : null, this.shared.uExposure);
+      this.world.add(this.ropeLights.mesh);
+      const [bulb, fluff] = await Promise.all(["materials/effects/christmas_bulb", "materials/effects/mtp_fluff"].map((m) => this.spritePicture(m).catch(() => null)));
+      if (this.disposed) return;
+      this.ropeLights.setPictures(bulb, fluff);
     }
   }
+  /** The lights on the ropes (none: no ropes, or the map allows none: tf_gamerules' ropes_holiday_lights_allowed 0). */
+  private ropeLights: RopeLights | null = null;
+  private ropeLightsAllowed = true;
 
   /** A sprite's picture (its material's base texture, in sRGB) and size. */
+  /** A material's base texture as the map's sprites and ropes take it (a material name under materials/): a grappling hook's cable. */
+  materialPicture(name: string) { return this.spritePicture(name); }
+
   private async spritePicture(name: string): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {
-    const buf = await loadMapMaterial(name, TEXTURE_SIZE);
+    // (a material's name under materials/, as loadMapMaterial reads it: without that folder or the extension)
+    const buf = await loadMapMaterial(name.replace(/\\/g, "/").replace(/^\/?materials\//i, "").replace(/\.vmt$/i, ""), TEXTURE_SIZE);
     if (this.disposed) return null;
     const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
     const t = json.textures.find((x) => x.slot === "base");
@@ -1540,6 +1741,7 @@ export class MapScene {
     }
     if (this.disposed) return;
     const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
+    if (json.reflectivity) this.reflectivities.set(name.toLowerCase(), json.reflectivity);
     const p = json.params;
     const flag = (k: string) => Number(p[k] ?? 0) !== 0;
     const u = m.uniforms;
@@ -1657,8 +1859,12 @@ export class MapScene {
     // the modulation colour: $color times $color2 (ComputeModulationColor, ApplyColor2Factor); the vertex lit shaders (a model's, and
     // UnlitGeneric's on a brush too) take it as gamma and make it linear (SetModulationPixelShaderDynamicState_LinearColorSpace: what is
     // over 1 kept), the lightmapped ones as it is
-    const c1 = vmtColor(p["$color"], [1, 1, 1]), c2 = vmtColor(p["$color2"], [1, 1, 1]);
-    const vertexLit = key[0] === "p" || key[0] === "s" || shader === "vertexlitgeneric" || shader === "unlitgeneric";
+    // (on a model, a prop's, $color is the entity's render colour: studiorender's ColorModulate sets it to that before each draw, so what
+    // the material file says of it is never seen: the red $color of koth_king's rollupdoor001b is not drawn. A prop's rendercolor is its tint.)
+    // (a prop's material: "p", or "s" with its light baked into its vertices, as most static props are)
+    const model = key[0] === "p" || key[0] === "s";
+    const c1 = model ? [1, 1, 1] : vmtColor(p["$color"], [1, 1, 1]), c2 = vmtColor(p["$color2"], [1, 1, 1]);
+    const vertexLit = model || shader === "vertexlitgeneric" || shader === "unlitgeneric";
     (u.uColor.value as THREE.Color).setRGB(...([0, 1, 2].map((i) => { const c = c1[i] * c2[i]; return vertexLit && c <= 1 ? Math.pow(c, 2.2) : c; }) as [number, number, number]));
     u.uUnlit.value = shader === "unlitgeneric" || shader === "sprite" || shader === "unlittwotexture";
     if (shader === "water") {
@@ -1684,7 +1890,11 @@ export class MapScene {
       m.depthWrite = false;
     }
     if (flag("$alphatest")) u.uAlphaTest.value = Number(p["$alphatestreference"] ?? 0.5) || 0.5;
-    if (flag("$translucent") || flag("$additive")) {
+    // (CBaseVSShader::EvaluateBlendRequirements: the base texture's alpha blends only when the material is not alpha tested; with $alphatest,
+    // $translucent or not, it is cut out and drawn opaque, writing depth, as props_moonbase/radar_outpost02's. Additive still adds.)
+    const alphaTested = flag("$alphatest");
+    const blendsAlpha = flag("$translucent") && (!alphaTested || flag("$vertexalpha") || Number(p["$alpha"] ?? 1) < 1);
+    if (blendsAlpha || flag("$additive")) {
       m.transparent = true;
       m.depthWrite = false;
       if (flag("$additive")) m.blending = THREE.AdditiveBlending;
@@ -1907,7 +2117,9 @@ export class MapScene {
             this.propParts.set(placed[0], [...(this.propParts.get(placed[0]) ?? []), { inst, i: 0, collider: null }]);
             continue;
           }
-          const collider = sky ? null : { geo, matrices: placed.map((n) => MapScene.propMatrix(props[n])), key, surface: { model: path } };
+          // (not the kits: triggers, which shots and players go through, FSOLID_TRIGGER; nor the props the map made not solid, SOLID_NONE,
+          // as 2fort's window frames over their openings: the game's traces pass them, so they are left out where all are)
+          const collider = sky || !placed.some((n) => MapScene.meetsTraces(props[n])) ? null : { geo, matrices: placed.map((n) => (MapScene.meetsTraces(props[n]) ? MapScene.propMatrix(props[n]) : new THREE.Matrix4().makeScale(0, 0, 0))), key, surface: { model: path } };
           if (collider) this.colliders.push(collider);
           placed.forEach((n, i) => this.propParts.set(n, [...(this.propParts.get(n) ?? []), { inst, i, collider }]));
         }
@@ -1933,7 +2145,7 @@ export class MapScene {
     for (const n of list) {
       const name = this.props[n].name;
       if (!name) continue;
-      for (const d of this.doors) for (const a of d.anims) if (nameMatches(name, a.target)) {
+      for (const a of [...this.doors.flatMap((d) => d.anims), ...this.scriptedAnims]) if (nameMatches(name, a.target)) {
         if (!scriptedSeqs.has(n)) scriptedSeqs.set(n, new Set());
         scriptedSeqs.get(n)!.add(a.sequence.toLowerCase());
       }
@@ -2081,7 +2293,7 @@ export class MapScene {
         break;
       }
       const n = placed[hit.instanceId ?? 0];
-      if (n === undefined || this.hiddenProps.has(n) || out.includes(n)) continue;
+      if (n === undefined || this.hiddenProps.has(n) || this.kitsOff.has(n) || out.includes(n)) continue;
       if (m?.transparent) { if (!seeThrough.includes(n)) seeThrough.push(n); }
       else out.push(n);
     }
@@ -2106,11 +2318,110 @@ export class MapScene {
     return (this.propParts.get(n) ?? []).map((part) => (part.inst ? { obj: part.inst, i: part.i } : { obj: part.mesh!, i: 0 }));
   }
 
-  /** Hides a prop of the map (or shows it again): a movable copy of it takes its place. */
-  setPropHidden(n: number, hidden: boolean) {
-    if (hidden === this.hiddenProps.has(n) || !this.props[n]) return;
-    if (hidden) this.hiddenProps.add(n);
-    else this.hiddenProps.delete(n);
+  /**
+   * The map's physics props as bodies of Play mode's prop world (see PropSim): each its model's box (its meshes' bounds, in its own space,
+   * sized), where it stands in the view, its model following the body. They are taken out of the map's solid triangles meanwhile (what
+   * shots and the camera meet), and all put back by `restore`.
+   */
+  physicsBodies(): import("../props/propSim").OtherBody[] {
+    const out: import("../props/propSim").OtherBody[] = [];
+    const inverse = this.group.matrix.clone().invert();
+    const taken: number[] = [];
+    for (const [n, parts] of this.propParts) {
+      const p = this.props[n];
+      if (!p?.physics || p.sky || this.hiddenProps.has(n) || !parts.length) continue;
+      const box = new THREE.Box3();
+      for (const part of parts) {
+        const geo = ((part.inst ?? part.mesh) as THREE.Mesh | undefined)?.geometry;
+        if (!geo) continue;
+        geo.computeBoundingBox();
+        if (geo.boundingBox) box.union(geo.boundingBox);
+      }
+      if (box.isEmpty()) continue;
+      const world = this.group.matrix.clone().multiply(MapScene.propMatrix(p));
+      const position = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+      world.decompose(position, q, s);
+      const local = box.getCenter(new THREE.Vector3());
+      const center = local.clone().applyMatrix4(world);
+      const half = box.getSize(new THREE.Vector3()).multiply(s).multiplyScalar(0.5);
+      const place = (m: THREE.Matrix4) => {
+        for (const part of parts) {
+          if (part.inst) { part.inst.setMatrixAt(part.i, m); part.inst.instanceMatrix.needsUpdate = true; part.inst.computeBoundingSphere(); }
+          else if (part.mesh) { part.mesh.matrix.copy(m); part.mesh.matrixWorldNeedsUpdate = true; }
+        }
+      };
+      taken.push(n);
+      out.push({
+        center, quaternion: q, half, model: p.model,
+        move: (c, rot) => place(inverse.clone().multiply(new THREE.Matrix4().compose(c, rot, s).multiply(new THREE.Matrix4().makeTranslation(-local.x, -local.y, -local.z)))),
+        restore: () => { place(MapScene.propMatrix(p)); this.solidAgain(n); },
+      });
+    }
+    this.setPropsSolid(taken, false);
+    return out;
+  }
+  /** The physics props to be put back into the map's solid triangles, all at once (see solidAgain). */
+  private readonly solidPending = new Set<number>();
+  /**
+   * Puts a physics prop back into the map's solid triangles once Play mode lets it go. Every prop is let go of in the same moment, and
+   * each putting back rebuilt the colliders of the whole map: with a map's many physics props that held the window for seconds on leaving
+   * Play mode. They are gathered and put back together, with one rebuild.
+   */
+  private solidAgain(n: number) {
+    if (!this.solidPending.size) queueMicrotask(() => {
+      const ns = [...this.solidPending];
+      this.solidPending.clear();
+      if (!this.disposed) this.setPropsSolid(ns, true);
+    });
+    this.solidPending.add(n);
+  }
+  /** Takes props out of the map's solid triangles (or puts them back). */
+  private setPropsSolid(ns: number[], solid: boolean) {
+    if (!ns.length) return;
+    for (const n of ns) for (const part of this.propParts.get(n) ?? []) {
+      if (part.collider?.matrices) part.collider.matrices[part.i] = solid ? this.colliderMatrix(n) : new THREE.Matrix4().makeScale(0, 0, 0);
+    }
+    this.buildColliders();
+  }
+
+  /** The holiday the kits are dressed for, and whether Pyrovision shows them (see kitModel). */
+  private holiday: Holiday = "none";
+  private kitPyroland = false;
+  /** The models of the kits not drawn (not the kit's for the holiday). */
+  private readonly kitsOff = new Set<number>();
+  setHoliday(holiday: Holiday, pyroland: boolean) {
+    if (holiday === this.holiday && pyroland === this.kitPyroland) return;
+    this.holiday = holiday;
+    this.kitPyroland = pyroland;
+    this.applyKits();
+  }
+
+  /** Shows each kit's model for the holiday, hides its others. */
+  private applyKits() {
+    this.props.forEach((p, n) => {
+      if (p.kitOf == null) return;
+      const kit = this.props[p.kitOf];
+      const off = p.model !== kitModel(kit.kit ?? "", this.holiday, this.kitPyroland);
+      if (off === this.kitsOff.has(n)) return;
+      if (off) this.kitsOff.add(n);
+      else this.kitsOff.delete(n);
+      this.placeProp(n);
+    });
+  }
+
+  /** Whether shots, the camera and the like meet a prop: not a kit (a trigger), not made SOLID_NONE by the map. */
+  static meetsTraces(p: MapProp): boolean {
+    return p.kitOf == null && p.solid !== 0;
+  }
+  /** A prop's place among the solid triangles: where it stands, or nowhere when traces pass through it. */
+  private colliderMatrix(n: number): THREE.Matrix4 {
+    const p = this.props[n];
+    return p && MapScene.meetsTraces(p) && !this.kitsOff.has(n) ? MapScene.propMatrix(p) : new THREE.Matrix4().makeScale(0, 0, 0);
+  }
+
+  /** Puts a prop's meshes where it stands, or out of sight when it is hidden or a kit's model not drawn. */
+  private placeProp(n: number) {
+    const hidden = this.hiddenProps.has(n) || this.kitsOff.has(n);
     const m = hidden ? new THREE.Matrix4().makeScale(0, 0, 0) : MapScene.propMatrix(this.props[n]);
     for (const part of this.propParts.get(n) ?? []) {
       if (part.mesh) part.mesh.visible = !hidden;
@@ -2118,7 +2429,22 @@ export class MapScene {
       part.inst.setMatrixAt(part.i, m);
       part.inst.instanceMatrix.needsUpdate = true;
       part.inst.computeBoundingSphere();
-      if (part.collider?.matrices) part.collider.matrices[part.i] = m.clone();
+    }
+  }
+
+  /** Hides a prop of the map (or shows it again): a movable copy of it takes its place. */
+  setPropHidden(n: number, hidden: boolean) {
+    if (hidden === this.hiddenProps.has(n) || !this.props[n]) return;
+    if (hidden) this.hiddenProps.add(n);
+    else this.hiddenProps.delete(n);
+    const m = hidden || this.kitsOff.has(n) ? new THREE.Matrix4().makeScale(0, 0, 0) : MapScene.propMatrix(this.props[n]);
+    for (const part of this.propParts.get(n) ?? []) {
+      if (part.mesh) part.mesh.visible = !hidden;
+      if (!part.inst) continue;
+      part.inst.setMatrixAt(part.i, m);
+      part.inst.instanceMatrix.needsUpdate = true;
+      part.inst.computeBoundingSphere();
+      if (part.collider?.matrices) part.collider.matrices[part.i] = hidden ? m.clone() : this.colliderMatrix(n);
     }
     this.buildColliders();
   }
@@ -2133,6 +2459,9 @@ export class MapScene {
   private readonly colliders: { geo: THREE.BufferGeometry; matrices: THREE.Matrix4[] | null; key: string; surface?: MapSurface }[] = [];
   /** What each solid triangle is (its collider's surface: a face's material, a prop's model): what a hit on it sounds and looks like. */
   private triSurface: (MapSurface | undefined)[] = [];
+  /** The see-through triangles (glass: not water), which only a shot meets (see raycast), and what each is. */
+  private glassTris = new Float32Array(0);
+  private glassSurface: (MapSurface | undefined)[] = [];
   /** The solid triangles, 9 floats each (map units), and per grid cell (CELL units square, in x and y) the triangles over it. */
   private tris = new Float32Array(0);
   /** Each triangle's lowest and highest z (a ray passing above or below it in a cell skips it). */
@@ -2149,10 +2478,14 @@ export class MapScene {
   private buildColliders() {
     const out: number[] = [];
     const surfaces: (MapSurface | undefined)[] = [];
+    const glass: number[] = [];
+    this.glassSurface = [];
     const v = new THREE.Vector3();
     for (const c of this.colliders) {
       const m = this.materials.get(c.key);
-      if (m && (m.transparent || m.userData.renderOrder === 1)) continue;
+      // (see-through glass is no floor or wall to the eye, but it stops a bullet: CONTENTS_WINDOW is in MASK_SHOT; water stops neither)
+      if (m && m.userData.renderOrder === 1) continue;
+      const seeThrough = !!m?.transparent;
       const pos = c.geo.getAttribute("position") as THREE.BufferAttribute;
       const index = c.geo.getIndex();
       if (!index) continue;
@@ -2161,11 +2494,12 @@ export class MapScene {
         for (let i = 0; i < index.count; i++) {
           v.fromBufferAttribute(pos, index.getX(i));
           if (mat) v.applyMatrix4(mat);
-          out.push(v.x, v.y, v.z);
-          if (i % 3 === 0) surfaces.push(c.surface);
+          (seeThrough ? glass : out).push(v.x, v.y, v.z);
+          if (i % 3 === 0) (seeThrough ? this.glassSurface : surfaces).push(c.surface);
         }
       }
     }
+    this.glassTris = new Float32Array(glass);
     this.triSurface = surfaces;
     this.tris = new Float32Array(out);
     const count = this.tris.length / 9;
@@ -2196,7 +2530,7 @@ export class MapScene {
    * The first solid surface along a ray of the view (from `origin`, toward `dir`, up to `max`): where it is met (view units), its normal
    * and how far; null when nothing is met (or the map is hidden).
    */
-  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5, any = false): { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null {
+  raycast(origin: THREE.Vector3, dir: THREE.Vector3, max = 1e5, any = false, shot = false): { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null {
     if (!this.group.visible || !this.tris.length) return null;
     const o = origin.clone().applyMatrix4(this.inverse);
     const d = dir.clone().transformDirection(this.inverse).normalize();
@@ -2253,6 +2587,26 @@ export class MapScene {
     }
     // the doors, where they are now (a few triangles each: all of them)
     let hitTris = tris, hitDoor = -1;
+    // a shot: the glass too (all of its few triangles)
+    if (shot) {
+      const gt = this.glassTris;
+      for (let k = 0; k < gt.length; k += 9) {
+        const e1x = gt[k + 3] - gt[k], e1y = gt[k + 4] - gt[k + 1], e1z = gt[k + 5] - gt[k + 2];
+        const e2x = gt[k + 6] - gt[k], e2y = gt[k + 7] - gt[k + 1], e2z = gt[k + 8] - gt[k + 2];
+        const px = d.y * e2z - d.z * e2y, py = d.z * e2x - d.x * e2z, pz = d.x * e2y - d.y * e2x;
+        const det = e1x * px + e1y * py + e1z * pz;
+        if (Math.abs(det) < 1e-9) continue;
+        const inv = 1 / det;
+        const sx = o.x - gt[k], sy = o.y - gt[k + 1], sz = o.z - gt[k + 2];
+        const u = (sx * px + sy * py + sz * pz) * inv;
+        if (u < 0 || u > 1) continue;
+        const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+        const w = (d.x * qx + d.y * qy + d.z * qz) * inv;
+        if (w < 0 || u + w > 1) continue;
+        const dist = (e2x * qx + e2y * qy + e2z * qz) * inv;
+        if (dist > 1e-4 && dist < best) { best = dist; bestTri = k / 9; hitTris = gt; }
+      }
+    }
     for (const [doorIndex, door] of this.doors.entries()) {
       const dt = door.tris;
       if (!dt.length) continue;
@@ -2282,7 +2636,7 @@ export class MapScene {
     if (n.dot(d) > 0) n.negate();
     const point = o.addScaledVector(d, best).applyMatrix4(this.group.matrix);
     // (what it is: the map's own triangles know; a door's are of metal, the usual stuff of the game's doors)
-    const surface = hitTris === tris ? this.triSurface[bestTri] : { material: "", model: "", door: true, doorIndex: hitDoor } as MapSurface;
+    const surface = hitTris === tris ? this.triSurface[bestTri] : hitTris === this.glassTris ? this.glassSurface[bestTri] : { material: "", model: "", door: true, doorIndex: hitDoor } as MapSurface;
     return { point, normal: n.transformDirection(this.group.matrix), distance: best, surface };
   }
 
@@ -2292,23 +2646,35 @@ export class MapScene {
   /** The props a door's opening or closing animates (a gate whose door is an invisible brush): their playback and sequences. */
   private readonly scripted: { name: string; playback: Playback; clips: Map<string, ClipData> }[] = [];
 
-  /** A door starts opening or closing: the animations it starts on props (its OnOpen/OnClose outputs). */
-  private setDoor(d: MapDoor, open: boolean) {
-    if (d.open === open && !d.idle) return;
-    d.idle = false;
-    d.open = open;
-    // (turned back on its way: its moving sound again, the other way's)
-    if (d.moving) this.doorSound(d, "start");
-    for (const a of d.anims) {
-      if (a.on !== (open ? "open" : "close")) continue;
-      for (const s of this.scripted) {
-        const clip = s.clips.get(a.sequence.toLowerCase());
-        if (!clip || !nameMatches(s.name, a.target)) continue;
-        s.playback.clip = clip;
-        s.playback.time = 0;
-        s.playback.playing = true;
-      }
+  /** The doors' inputs and outputs, run as the game's (null until the map is read). */
+  private io: MapIO | null = null;
+  /** The props the map's outputs animate (SetAnimation: their name, or a pattern, and the sequence). */
+  private readonly scriptedAnims: { target: string; sequence: string }[] = [];
+
+  /** A prop's SetAnimation (the map's outputs): its sequence from its start. */
+  private animateProp(target: string, sequence: string) {
+    for (const s of this.scripted) {
+      const clip = s.clips.get(sequence.toLowerCase());
+      if (!clip || !nameMatches(s.name, target)) continue;
+      s.playback.clip = clip;
+      s.playback.time = 0;
+      s.playback.playing = true;
     }
+  }
+
+  /** Puts each door where the doors' state has it. */
+  private syncDoors() {
+    const io = this.io;
+    if (!io) return;
+    this.doors.forEach((d, i) => {
+      const s = io.doors[i];
+      if (!s) return;
+      d.open = s.state === "top" || s.state === "up";
+      if (d.pos === s.pos) return;
+      d.pos = s.pos;
+      d.group.matrix.makeTranslation(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos);
+      d.group.updateMatrixWorld(true);
+    });
   }
   /**
    * Plays a door's sounds (the program's: a sound, how loud for where it is in the view, looped; returns its stop), null for none.
@@ -2318,19 +2684,19 @@ export class MapScene {
    * A door starts moving or arrives (CBaseDoor::StartMovingSound / DoorHitTop / DoorHitBottom): its moving sound (noise1, or
    * startclosesound as it closes when given) until it arrives, then its arrived one (noise2, or closesound as it closes when given).
    */
-  private doorSound(d: MapDoor, what: "start" | "arrive") {
+  private doorSound(d: MapDoor, what: "start" | "arrive", closing = !d.open) {
     d.moving = what === "start";
+    const token = ++d.soundToken;
     d.movingSound?.stop();
     d.movingSound = null;
     const s = d.sounds;
     if (!s || !this.onDoorSound) return;
     const at = d.center.clone().add(d.dir.clone().multiplyScalar(d.pos)).applyMatrix4(this.group.matrix);
     // (opening is "going up": its moving sound noise1, its arrival at the top noise2; closing's the closed ones when given)
-    const closing = !d.open;
     if (what === "start") {
       const name = closing && s.movingClosed ? s.movingClosed : s.moving;
       void this.onDoorSound(name, at, s.loop).then((h) => {
-        if (d.moving && !d.movingSound) d.movingSound = h;
+        if (token === d.soundToken && d.moving) d.movingSound = h;
         else h?.stop();
       });
     } else {
@@ -2342,13 +2708,9 @@ export class MapScene {
   /** The doors: opened by the triggers characters stand in (as the game), or held open or closed. */
   private doorMode: "auto" | "open" | "closed" = "auto";
   setDoorMode(mode: "auto" | "open" | "closed") {
-    if (mode === this.doorMode) return;
     this.doorMode = mode;
-    // (back to the triggers: each is asked again, the doors closed until one is stood in)
-    if (mode === "auto") {
-      for (const t of this.triggers) t.inside = false;
-      for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, d.startOpen);
-    }
+    // (a map still being read takes it when its doors are made; back to the triggers, the map starts again, its doors where they spawn)
+    if (this.io?.setHold(mode)) this.syncDoors();
   }
   /** Where a spawn point of the map is in the view, and the turn a character standing on it has (as the game faces it). */
   spawnPlacement(n: number): { position: THREE.Vector3; yaw: number } | null {
@@ -2359,7 +2721,6 @@ export class MapScene {
     world.decompose(position, q, s);
     return { position, yaw: new THREE.Euler().setFromQuaternion(q, "YXZ").y };
   }
-  private triggers: { min: THREE.Vector3; max: THREE.Vector3; open: string[]; close: string[]; inside: boolean }[] = [];
   private hurts = new TriggerHurts([]);
   /** Its water brushes, for what a player swims in (WorldCollision.setWater). */
   water: { planes: number[][]; slime: boolean }[] = [];
@@ -2424,34 +2785,17 @@ export class MapScene {
     return this.doors.map((d) => ({ tris: d.tris, offset: () => [d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos] as [number, number, number] }));
   }
 
-  updateDoors(dt: number, points: THREE.Vector3[]): boolean {
-    if (!this.doors.length) return false;
-    const local = points.map((p) => p.clone().applyMatrix4(this.inverse));
-    if (this.doorMode !== "auto") for (const d of this.doors) if (!d.cycle && !d.idle) this.setDoor(d, this.doorMode === "open");
-    else for (const t of this.triggers) {
-      // (a character's middle, not its feet: the trigger's box may start just above the floor)
-      const inside = local.some((p) => p.x >= t.min.x && p.x <= t.max.x && p.y >= t.min.y && p.y <= t.max.y && p.z + 36 >= t.min.z && p.z + 36 <= t.max.z);
-      if (inside === t.inside) continue;
-      t.inside = inside;
-      for (const name of inside ? t.open : t.close) for (const d of this.doors) if (!d.cycle && nameMatches(d.name, name)) this.setDoor(d, inside);
-    }
-    let moved = false;
-    for (const d of this.doors) {
-      if (d.idle) continue;
-      const target = d.open ? d.closedAt + d.distance : d.closedAt;
-      if (d.pos === target) continue;
-      const step = d.speed * dt;
-      if (!d.moving) this.doorSound(d, "start");
-      d.pos = d.pos < target ? Math.min(target, d.pos + step) : Math.max(target, d.pos - step);
-      if (d.pos === target) {
-        this.doorSound(d, "arrive");
-        // (a func_movelinear whose OnFullyOpen closes it and OnFullyClosed opens it: back the other way)
-        if (d.cycle) d.open = !d.open;
-      }
-      d.group.matrix.makeTranslation(d.dir.x * d.pos, d.dir.y * d.pos, d.dir.z * d.pos);
-      d.group.updateMatrixWorld(true);
-      moved = true;
-    }
+  /**
+   * Runs the map's doors on by `dt` seconds with `players` in it (feet in the view, team 2 RED or 3 BLU, ducked): its triggers, its
+   * outputs and inputs, its doors moving (see mapIO.ts). Returns whether a door moved.
+   */
+  updateDoors(dt: number, players: { id: number; feet: THREE.Vector3; team: 2 | 3; ducked?: boolean }[]): boolean {
+    if (!this.io || !this.doors.length) return false;
+    const moved = this.io.step(dt, players.map((p) => {
+      const f = p.feet.clone().applyMatrix4(this.inverse);
+      return { id: p.id, feet: [f.x, f.y, f.z] as [number, number, number], team: p.team, ducked: p.ducked };
+    }));
+    this.syncDoors();
     return moved;
   }
 
@@ -2461,6 +2805,8 @@ export class MapScene {
     this.effects.dispose();
     this.group.removeFromParent();
     this.skybox.removeFromParent();
+    this.ropeLights?.dispose();
+    for (const m of this.ownMaterials) m.dispose();
     for (const g of this.geometries) g.dispose();
     for (const t of this.textures) t.dispose();
     for (const m of this.materials.values()) m.dispose();

@@ -42,7 +42,8 @@ enum Tok {
     Str(String),
     Open,
     Close,
-    /// `[$WIN32]`-style platform conditional following a value.
+    /// `[$WIN32]`-style platform conditional following a value, or between a key and its block (`"rndwave" [$WIN32] { ... }`, as
+    /// scripts/game_sounds.txt's TV.Tune has it).
     Cond(String),
 }
 
@@ -134,6 +135,14 @@ fn parse_block(toks: &[Tok], pos: &mut usize, nested: bool) -> Result<Vec<Node>>
             Tok::Str(k) => k.clone(),
             other => return fail(format!("unexpected token {other:?} where a key was expected")),
         };
+        // (a conditional before the value: the engine's KeyValues reads it there too)
+        let before = match toks.get(*pos) {
+            Some(Tok::Cond(c)) => {
+                *pos += 1;
+                Some(cond_active(c))
+            }
+            _ => None,
+        };
         let value = match toks.get(*pos) {
             Some(Tok::Open) => {
                 *pos += 1;
@@ -151,7 +160,7 @@ fn parse_block(toks: &[Tok], pos: &mut usize, nested: bool) -> Result<Vec<Node>>
                 cond_active(c)
             }
             _ => true,
-        };
+        } && before.unwrap_or(true);
         if keep {
             out.push(Node { key, value });
         }
@@ -162,4 +171,18 @@ pub fn parse(text: &str) -> Result<Vec<Node>> {
     let toks = tokenize(text)?;
     let mut pos = 0;
     parse_block(&toks, &mut pos, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_conditional_between_a_key_and_its_block() {
+        let n = parse(r#""TV.Tune" { "rndwave" [$WIN32] { "wave" "a.mp3" } "rndwave" [$X360] { "wave" "a.wav" } "volume" "1" }"#).unwrap();
+        let body = n[0].block().unwrap();
+        assert_eq!(body.len(), 2);
+        assert_eq!(body[0].block().unwrap()[0].as_str(), Some("a.mp3"));
+        assert_eq!(body[1].as_str(), Some("1"));
+    }
 }

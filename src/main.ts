@@ -267,8 +267,8 @@ app.innerHTML = `
       <div id="particlesPane" class="particlesPane" hidden>
         <div id="unusualBar" class="particleFind"><input id="unusualSearch" class="text" placeholder="Filter unusual effects by name or ID…" aria-label="Filter unusual effects" /></div>
         <div class="particlePickers">
-          <div><label for="unusualHatPane">Hat effect</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div></div>
-          <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div></div>
+          <div><label for="unusualHatPane">Hat effect</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
+          <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
         </div>
         <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
         <div class="row2"><button id="unusualLoadZip" title="Adds an effect from a .zip (a folder tree with particles/*.pcf and the materials it uses). It is kept by the app and shows up in both pickers under Custom effects.">Load custom effect (.zip)…</button></div>
@@ -315,7 +315,8 @@ app.innerHTML = `
           <div id="worldBackdrop" class="worldBackdrop" title="What is behind the scene: a colour, a gradient or a picture (a skybox covers it)"></div>
           <label class="slider" title="How far apart the characters stand">Spacing <output></output><input type="range" id="entSpacing" min="30" max="200" step="1" value="37" /></label>
           <label class="slider" title="Horizontal field of view in degrees, as a camera's own setting">Field of view <output></output><input type="range" id="fov" min="10" max="100" step="1" value="30" /></label>
-          <div class="checks"><label title="The hair, scarves and other loose parts of the characters swing with their movement"><input type="checkbox" id="jiggle" checked /> Jiggle bones</label></div>
+          <div class="checks"><label title="The hair, scarves and other loose parts of the characters swing with their movement"><input type="checkbox" id="jiggle" checked /> Jiggle bones</label><label title="Each model drawn at the level of detail the game draws it at for its size on screen: the characters, their cosmetics and weapons, and props each switch at their own QC's $lod distances as the camera moves away"><input type="checkbox" id="worldLods" /> LODs</label></div>
+          <label class="colorRow" title="The holiday the game is celebrating: on a map, its health and ammo kits take the game's models for it (the birthday's, Halloween's medkits; Pyrovision shows the birthday's too), and at Christmas and in Pyrovision its ropes carry lights. A map's own custom kits stay as they are">Holiday <select id="worldHoliday"><option value="none">None</option><option value="birthday">TF2 Birthday</option><option value="halloween">Halloween</option><option value="christmas">Christmas</option></select></label>
         </section>
         <section class="lightCol" hidden>
           <h3>Light <button id="lightReset" title="Reset light">Reset</button></h3>
@@ -376,6 +377,8 @@ const viewTab = createViewTab({
   classes: $("cls"),
   wire: $<HTMLInputElement>("wire"),
   jiggle: $<HTMLInputElement>("jiggle"),
+  worldLods: $<HTMLInputElement>("worldLods"),
+  worldHoliday: $<HTMLSelectElement>("worldHoliday"),
   fov: $<HTMLInputElement>("fov"),
   info: $("info"),
   azimuth: $<HTMLInputElement>("azimuth"),

@@ -4,16 +4,21 @@ import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
-import { impactDecalsOf, playSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
+import { decalGroup, impactDecalsOf, playSoundEntry, startSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
+import { soundGain } from "./mapSounds";
 import {HitReactions} from "./hitReactions";
 import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { bulletDirections } from "./spread";
+import { ImpactDebris } from "./particles/impactDebris";
+/** The engine's r_decals: how many decals the world keeps (the oldest go first). */
+const R_DECALS = 2048;
 import { SOURCE_TO_VIEWER } from "./animator";
 
 const VIEWER_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import * as THREE from "three";
 import { rectsOverlap, type BoxHits, type BoxRect } from "./boxSelect";
 import { keyboardScaleFactor } from "./scaleGizmo";
+import { scaleLinked } from "./scaleLink";
 import { PlacementHistory, type PlacementSnapshot } from "./placementHistory";
 import { editHistory } from "./editHistory";
 import { CameraRig } from "./cameraRig";
@@ -117,7 +122,7 @@ import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, grainSeed,
 import { DofPass, MotionAccumulator, subframeOffsets } from "./lookPasses";
 import { FloorReflection } from "./floorReflection";
 import { DEFAULT_RIM_LIGHT, MAX_RIM_LIGHTS, parseRimLight, type RimLightState } from "./rimLight";
-import { ActorEffects, cosmeticHitboxes, nativeHitboxes } from "./particles/effects";
+import { ActorEffects, cosmeticHitboxes, nativeHitboxes, placeByHand } from "./particles/effects";
 import { ConditionParticles, type LaneWant } from "./particles/conditionLanes";
 import { loadParticleModel } from "./particles/assets";
 import { CONDITION_SECONDS, conditionParticles, type ConditionKey, type Conditions } from "./conditions";
@@ -255,6 +260,30 @@ export class Viewer {
   /** The particle systems of what the characters play (a taunt's events, the Shred Alert's lightning), on lanes of their own (see setTauntParticles). */
   private readonly tauntParticles = new ConditionParticles();
   private readonly tauntTokens = new Map<Actor, number>();
+  /** The particles gibs carry (their trails of blood), on lanes of their own: enough for a few bursts' worth of pieces. */
+  private readonly gibParticles = new ConditionParticles(undefined, undefined, 24);
+  /** Each burst's gib particles: a stand-in for a character (lanes go to one) put in the scene, and where each one is now. */
+  private readonly gibEffects = new Map<object, { owner: Actor; effects: { system: string; follow: boolean; frame: () => THREE.Matrix4 | null }[]; alive: number }>();
+  private gibEffectsOf(key: object, effects: { system: string; follow: boolean; frame: () => THREE.Matrix4 | null }[]) {
+    // (the lanes want a character to put their group on: this one puts it in the scene, where the frames are)
+    const scene = this.scene;
+    const owner = { attachParticles(group: THREE.Group) { if (group.parent !== scene) scene.add(group); group.matrixAutoUpdate = false; group.matrix.identity(); group.matrixWorldNeedsUpdate = true; } } as unknown as Actor;
+    this.gibEffects.set(key, { owner, effects, alive: -1 });
+  }
+  /** The gib particles to where their gibs are; a gone gib's let go (its trail fades out). */
+  private stepGibEffects() {
+    for (const [key, g] of this.gibEffects) {
+      const live = g.effects.map((e, i) => ({ e, i })).filter(({ e }) => !!e.frame());
+      if (live.length !== g.alive) {
+        g.alive = live.length;
+        this.gibParticles.sync(g.owner, live.map(({ e, i }) => ({ system: e.system, id: `${e.system}:${i}`, key: "0", target: () => {
+          const start = e.follow ? null : e.frame();
+          return { actor: g.owner, cp: () => (start ?? e.frame() ?? new THREE.Matrix4()).clone(), boxes: () => [] };
+        } })));
+      }
+      if (!live.length) this.gibEffects.delete(key);
+    }
+  }
   /** Characters that are buildings: their particles are the building's (setBuildingFx), not those of player conditions. */
   private readonly buildingActors = new Set<Actor>();
   private readonly buildingTokens = new Map<Actor, number>();
@@ -296,21 +325,40 @@ export class Viewer {
    * Damage to a character (CTFPlayer::OnTakeDamage): its health goes down; at 0 it dies (Event_Killed): burst by a blast that leaves it at
    * -10 or less (CTFPlayer::ShouldGib), else ragdolled under the hit's force on the bone it struck. Ubercharged: nothing.
    */
-  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean;group?:number;burn?:boolean;throughUber?:boolean;velocity?:THREE.Vector3}):boolean{
+  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean;group?:number;burn?:boolean;throughUber?:boolean;velocity?:THREE.Vector3;attacker?:Actor}):boolean{
     // (a trigger_hurt kills through an ÜberCharge: CTFPlayer::OnTakeDamage's bAllowDamage, TF_DMG_CUSTOM_TRIGGER_HURT)
     if(!this.hitReactionsEnabled || (victim.conditions.uber && !hit.throughUber) || amount<=0)return false;
+    // (a teammate's attack does nothing with friendly fire off: CTFGameRules::FPlayerCanTakeDamage; his own blast hurts him)
+    if(hit.attacker && hit.attacker!==victim && this.canHurt && !this.canHurt(hit.attacker,victim))return false;
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
+    this.onDamageDealt?.(victim,amount,left<=0);
     if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
     if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
     else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1,hit.velocity);
     return true;
   }
+  /** Whether one character's attacks hurt another (enemies, or anyone with friendly fire on). */
+  canHurt:(attacker:Actor,victim:Actor)=>boolean=()=>true;
+  /** Damage done to a character (its amount; whether it killed him): the hit and kill sounds of whoever did it. */
+  onDamageDealt:(victim:Actor,amount:number,killed:boolean)=>void=()=>{};
   /** A character is hurt and lives (its pain). */
   onCharacterHurt:(actor:Actor,amount:number,hit:{group?:number;burn?:boolean})=>void=()=>{};
   /** Where a character's middle is (WorldSpaceCenter, Source space): what the game measures a hit's distance from. */
   private centreOf(actor:Actor){return this.reactionSystem().blastHull(actor).getCenter(new THREE.Vector3());}
+  /** The muzzle of the weapon a character holds, as it is drawn (the viewmodel's from his eyes), in the view; null: none. */
+  weaponMuzzle(actor:Actor){const p=this.weaponEffects.get(actor)?.effect?.drawnMuzzlePosition;return p ? p.clone().applyMatrix4(SOURCE_TO_VIEWER) : null;}
+  /** A character's middle and feet in the view (its hull's centre, WorldSpaceCenter; its origin): what a Grappling Hook pulls toward. */
+  characterPlace(actor:Actor){
+    const hull=this.reactionSystem().blastHull(actor);
+    return {centre:hull.getCenter(new THREE.Vector3()).applyMatrix4(SOURCE_TO_VIEWER),feet:new THREE.Vector3((hull.min.x+hull.max.x)/2,(hull.min.y+hull.max.y)/2,hull.min.z).applyMatrix4(SOURCE_TO_VIEWER)};
+  }
+  /** The first character other than `owner` (and those `skip` passes over) along a segment of the view, and where it is struck (view space): a Grappling Hook's hook. */
+  characterAlong(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,skip?:(actor:Actor)=>boolean):{actor:Actor;point:THREE.Vector3}|null{
+    const hit=this.reactionSystem().trace(owner,start.clone().applyMatrix4(VIEWER_TO_SOURCE),end.clone().applyMatrix4(VIEWER_TO_SOURCE),0,skip);
+    return hit ? {actor:hit.actor,point:hit.point.clone().applyMatrix4(SOURCE_TO_VIEWER)} : null;
+  }
   freezeHitReactions(){this.reactions?.freeze();}
   /** What bullets, blasts and flames treat as a character: not the props (they have a physics of their own). */
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}
@@ -318,18 +366,36 @@ export class Viewer {
    * A player's water effect, as C_TFPlayer::OnDataChanged starts it (PATTACH_ABSORIGIN_FOLLOW, control point 1 at his middle): the splash and
    * bubbles of "water_playerdive" going under, the drips of "water_playeremerge" coming up. Spread over his hitboxes; let die out after a while.
    */
-  async waterEffect(actor: Actor, system: string) {
+  async waterEffect(actor: Actor, system: string, at?: { height: number; seconds: number }) {
     const path = actor.particleModel?.path;
     const model = path ? await loadParticleModel(path).catch(() => null) : null;
     if (!model || !this.actorList.includes(actor)) return;
-    const middle = Math.max(1, actor.bindHeight) / 2;
+    const middle = at?.height ?? Math.max(1, actor.bindHeight) / 2;
     this.waterParticles.sync(actor, [{ system, key: `${system}:${++this.waterShots}`, target: () => ({ actor, cp: () => new THREE.Matrix4(), boxes: () => nativeHitboxes(actor, model), target: () => [0, 0, middle] }) }]);
-    this.waterTimers.set(actor, system === "water_playeremerge" ? 4 : 2);
+    this.waterTimers.set(actor, at?.seconds ?? (system === "water_playeremerge" ? 4 : 2));
   }
+  /**
+   * How the local player sees gibs (HitReactions.vision): in Pyrovision every gib is a silly one, on the birthday most are party gibs;
+   * either way a burst throws confetti ("bday_confetti" 32 units over the feet), and on the birthday plays its song (C_TFRagdoll::CreateTFGibs).
+   */
+  setGibVision(pyro: boolean, birthday: boolean) {
+    this.gibVision = { pyro, birthday };
+    if (this.reactions) this.reactions.vision = { pyro, birthday };
+  }
+  private gibVision = { pyro: false, birthday: false };
+  /** The items that fall off their wearer when he dies (`drop_type` "drop"), by id. */
+  droppingItems: ReadonlySet<number> = new Set();
   private readonly waterParticles = new ConditionParticles();
   private readonly waterTimers = new Map<Actor, number>();
   private waterShots = 0;
-  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
+  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.passes=(owner,actor)=>!this.canHurt(owner,actor);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
+    this.reactions.vision={...this.gibVision};
+    this.reactions.onGibEffects=(key,effects)=>this.gibEffectsOf(key,effects);
+    this.reactions.dropsItem=(id)=>this.droppingItems.has(id);
+    this.reactions.onPartyGib=(a,birthday)=>{
+      void this.waterEffect(a,"bday_confetti",{height:32,seconds:5});
+      if(birthday){const at=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());void startSoundEntry("Game.HappyBirthday",(level)=>soundGain(level,this.camera.position.distanceTo(at)));}
+    };
     // (a body falls to the map's floor under it, not the scene's: one standing below it was thrown up out of the ground)
     this.reactions.worldOf=()=>this.projectileWorld();
     this.reactions.groundOf=(a)=>{const feet=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());const y=this.groundAt(feet.x,feet.y+44,feet.z);return y===null?null:Math.min(y,feet.y+1);};}return this.reactions;}
@@ -906,7 +972,7 @@ ${OVERLAY_GLSL}
 varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
-  vec3 c = lookScene(tScene, overlayUv(vUv)).rgb;
+  vec3 c = lookScene(tScene, scopeUv(overlayUv(vUv))).rgb;
   c = aoApply(c, su);
   vec3 fogOver;
   float fogA = fogLayers(su, fogOver) * (1.0 - fogFree(su));
@@ -933,6 +999,9 @@ void main() {
     c = mix(c, uOutlineColor, clamp(n * (1.0 - m) * uSelOutline, 0.0, 1.0));
   }
   c = overlayColor(c, vUv);
+  c = scopeColor(c, vUv);
+  c = meterColor(c, vUv);
+  c = crosshairColor(c, vUv);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += lookDither(vUv);
@@ -998,11 +1067,16 @@ void main() {
       }
       if (!moved && this.reactions?.animating) moved = true;
       for (const entry of this.unusualEffects.values()) entry.effect?.step(dt, this.camera);
+      this.placeEffectGizmo();
       if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
       if (this.doorDecals.length) this.moveDoorDecals();
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
+      this.stepGibEffects();
+      this.gibParticles.step(dt, this.camera);
       this.waterParticles.step(dt, this.camera);
+      if (!this.impactDebris.group.parent) this.scene.add(this.impactDebris.group);
+      this.impactDebris.step(dt, this.camera);
       for (const [actor, left] of [...this.waterTimers]) {
         if (left - dt > 0) { this.waterTimers.set(actor, left - dt); continue; }
         this.waterTimers.delete(actor);
@@ -1056,6 +1130,9 @@ void main() {
       if (this.floorGrid.visible) this.floorGrid.update(this.center.x, this.center.z, floorY, this.radius);
       this.facingMarker.position.y = floorY + 0.14;
       this.ground.update(world ? { ...this.groundState, enabled: false } : this.groundState, this.center.x, this.center.z, floorY, Math.max(1, this.actorList.reduce((h, a) => Math.max(h, a.bindHeight), 0)));
+      // (the rain lands on the map's roofs and floors, where one is shown)
+      const rainGround = this.world?.visible && this.worldRaycast ? this.rainGround : null;
+      if (this.precipitation.ground !== rainGround) { this.precipitation.ground = rainGround; this.precipitation.resetGround(); }
       this.precipitation.update(this.camera, dt, floorY);
       // (seen from his eyes, the player's own body casts its shadow, not the viewmodel's arms: see shadowPass)
       this.shadowView(() => this.updateShadows(floorY, moved));
@@ -1197,6 +1274,7 @@ void main() {
     for (const entry of this.unusualEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const lane of this.conditionParticles.all) effects.push(lane);
     for (const lane of this.tauntParticles.all) effects.push(lane);
+    for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
@@ -1369,6 +1447,8 @@ void main() {
   viewmodelOn = false;
   /** The viewmodel's field of view (Source's viewmodel_fov: horizontal degrees at 4:3). */
   viewmodelFov = 54;
+  /** The viewmodel drawn mirrored across the view (the held item's flip_viewmodel, C_BaseCombatWeapon::m_bFlipViewModel). */
+  viewmodelFlipped = false;
   /** The viewmodel's own character (not one of the scene's: it is in no list), made at first use. */
   viewmodelActor(): Actor {
     if (!this.vmActor) {
@@ -1416,6 +1496,11 @@ void main() {
   }
   /** Whether the viewmodel shows now (in first person, with the hands on). */
   viewmodelShown = false;
+  /**
+   * The viewmodel is being changed to another weapon's (its arms in, their sequences and the weapon not yet): not drawn meanwhile, so the
+   * new arms are not seen for a moment in the old weapon's pose, or the other way round from a mirrored weapon (the Huntsman's).
+   */
+  viewmodelSwapping = false;
   /** The viewmodel came into the view or left it (the animation panel goes over to it, or back). */
   onViewmodelShown: (shown: boolean) => void = () => {};
   /** Carries the viewmodel with the camera (at its eye, turned as it looks) and moves its animation on. */
@@ -1423,6 +1508,9 @@ void main() {
   private inViewmodelDepth(mesh: THREE.Object3D) {
     if (mesh.userData.vmDepth) return;
     mesh.userData.vmDepth = true;
+    // (and after everything else, as the game draws the viewmodel after the world: a see-through part of it, a Jarate jar, is not drawn
+    // under the map's see-through overlays, which come after the other see-through things)
+    mesh.renderOrder = 1000;
     const gl = this.renderer.getContext(), viewer = this;
     // (along with the hooks it has: the map's light on it sets one too, and either may come first)
     const before = mesh.onBeforeRender, after = mesh.onAfterRender;
@@ -1448,11 +1536,13 @@ void main() {
   }
   private updateViewmodel(dt: number) {
     this.updateScreenOverlay(dt);
+    // (the zoom easing in or out: the lens each frame until it is there)
+    if (this.zoomMoving) { this.applyFov(); this.zoomMoving = (performance.now() - this.zoom.at) / 1000 < this.zoom.rate; if (!this.zoomMoving) this.applyFov(); }
     const a = this.vmActor;
-    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam;
+    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam && !this.zoomHidesViewmodel;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
-    a.setFirstPersonHidden(!shown);
+    a.setFirstPersonHidden(!shown || this.viewmodelSwapping);
     if (!shown) return;
     // the player's conditions on his first-person arms and weapon too (the Ubercharge material, Jarate's yellow, the crit glow, the fire,
     // the cloak), as the viewmodel's materials take them from the player in the game
@@ -1466,9 +1556,11 @@ void main() {
     // the bob of walking (CTFWeaponBase::CalcViewmodelBob / AddViewmodelBob)
     const bob = this.viewmodelBob(dt, this.firstPersonActor!.liveSpeed);
     // (the model's forward is the view's -z, its left the view's -x: half a turn about the vertical)
-    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k, k, -1));
+    // (a weapon whose item has flip_viewmodel, the Huntsman, is drawn mirrored across the view: C_BaseViewModel::ShouldFlipViewModel)
+    const flip = this.viewmodelFlipped ? -1 : 1;
+    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k * flip, k, -1));
     // (its jiggle bones swing in the world, the Holy Mackerel's fish with the player's running and turning: the same place, unsqueezed)
-    (a.jiggleWorld ??= new THREE.Matrix4()).copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-1, 1, -1));
+    (a.jiggleWorld ??= new THREE.Matrix4()).copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-flip, 1, -1));
     a.step(dt);
     a.poseBones();
     const pb = a.playback;
@@ -1577,7 +1669,8 @@ void main() {
   private soak(owner: Actor, position: THREE.Vector3, radius: number, key: ConditionKey) {
     const reactions = this.reactionSystem();
     for (const target of this.characters()) {
-      if (target === owner || reactions.has(target) || target.conditions.uber) continue;
+      // (a teammate is only put out, not drenched: JarExplode's InSameTeam)
+      if (target === owner || reactions.has(target) || target.conditions.uber || !this.canHurt(owner, target)) continue;
       if (reactions.blastHull(target).distanceToPoint(position) <= radius) this.addTimedCondition(target, key);
     }
   }
@@ -1675,7 +1768,7 @@ void main() {
    * Runs the particle systems of what a character plays (see tauntFx.ts): each at the class model's attachment it names or at the origin,
    * following it or left where it started. A system it no longer has is let die out; one whose key changed (the taunt started over) starts again.
    */
-  setTauntParticles(actor: Actor, running: { id: string; key: string; system: string; attachment: string | null; follow: boolean }[]) {
+  setTauntParticles(actor: Actor, running: { id: string; key: string; system: string; attachment: string | null; follow: boolean; bone?: boolean; timeScale?: number }[]) {
     const token = (this.tauntTokens.get(actor) ?? 0) + 1;
     this.tauntTokens.set(actor, token);
     if (!running.length) { this.tauntParticles.sync(actor, []); return; }
@@ -1685,21 +1778,31 @@ void main() {
       if (this.tauntTokens.get(actor) !== token || !this.actorList.includes(actor)) return;
       const wants: LaneWant[] = [];
       for (const p of running) {
-        const attachment = p.attachment ? model.attachments.find((a) => a.name.toLowerCase() === p.attachment!.toLowerCase()) : null;
-        if (p.attachment && !attachment) continue; // this model has no such attachment: the game would not start it either
+        const named = p.attachment?.toLowerCase();
+        const attachment = named ? model.attachments.find((a) => a.name.toLowerCase() === named) : null;
+        // (a taunt maker's own particle may name a bone of the class model, prop_bone_3 say, where it has no such attachment)
+        const boneIndex = named && !attachment && p.bone ? (actor.particleModel?.bones.findIndex((b) => b.name.toLowerCase() === named) ?? -1) : -1;
+        if (p.attachment && !attachment && boneIndex < 0) continue; // this model has no such attachment: the game would not start it either
         const at = () => {
           const frame = new THREE.Matrix4();
-          const bone = attachment ? actor.particleBoneFrame(attachment.bone) : null;
+          const bone = attachment ? actor.particleBoneFrame(attachment.bone) : boneIndex >= 0 ? actor.particleBoneFrame(boneIndex) : null;
           if (attachment && bone) frame.copy(bone).multiply(attachment.local);
+          else if (bone) frame.copy(bone);
           return frame;
         };
         wants.push({ system: p.system, id: p.id, key: p.key, target: () => {
           const start = p.follow ? null : at(); // a system that does not follow stays where it started
-          return { actor, cp: () => start ? start.clone() : at(), boxes: () => [] };
+          return { actor, cp: () => start ? start.clone() : at(), boxes: () => [], ...(p.timeScale && p.timeScale !== 1 ? { timeScale: p.timeScale } : {}) };
         } });
       }
       this.tauntParticles.sync(actor, wants);
     }).catch((error) => console.error("Taunt effects unavailable", error));
+  }
+
+  /** Puts out a character's taunt particles at once, what is in the air too (its own particles were changed in the Taunt importer). */
+  cutTauntParticles(actor: Actor) {
+    this.tauntTokens.set(actor, (this.tauntTokens.get(actor) ?? 0) + 1);
+    this.tauntParticles.sync(actor, [], true);
   }
 
   /** Builds lanes for a system ahead of the moment a taunt starts it (starting a helper takes longer than a frame). */
@@ -1738,6 +1841,7 @@ void main() {
           actor,
           cp: () => { const x = vmWeapon(); return (x ? x.v.particleCosmeticRootFrame(x.w.itemId, x.w.path) : actor.particleCosmeticRootFrame(held.itemId, held.path)) ?? new THREE.Matrix4(); },
           boxes: () => (vmWeapon() && vmBoxes ? vmBoxes() : boxes()),
+          viewmodel: () => !!vm(),
         }) });
       }
     }
@@ -1752,13 +1856,15 @@ void main() {
   async setUnusuals(actor: Actor, settings: UnusualSettings, restart = false, seed = 0): Promise<void> {
     if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { this.clearUnusuals(actor); return; }
     // (the model each item with an effect of its own wears too: a style is another model, and its effect is made again on it)
-    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), settings]);
+    // (the offsets set by hand move the running effects: they are read live, not made again)
+    const { hatOffset, tauntOffset, hatRotation, tauntRotation, ...made } = settings;
+    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), made]);
     const previous = this.unusualEffects.get(actor);
-    if (previous?.key === key && !restart) return previous.pending;
+    if (previous?.key === key && !restart) { Object.assign(previous.settings, { hatOffset, tauntOffset, hatRotation, tauntRotation }); return previous.pending; }
     this.clearUnusuals(actor);
     const entry = { key, settings: { ...settings }, effect: null as ActorEffects | null, pending: Promise.resolve() };
     this.unusualEffects.set(actor, entry);
-    entry.pending = ActorEffects.create(actor, { ...settings }, (error) => {
+    entry.pending = ActorEffects.create(actor, entry.settings, (error) => {
       if (this.unusualEffects.get(actor) === entry) this.onUnusualError(actor, error);
     }, () => this.floorLevel(), seed).then((effect) => {
       if (this.unusualEffects.get(actor) !== entry) effect.dispose();
@@ -1793,6 +1899,74 @@ void main() {
   private floorLevel(): number {
     const floor = this.actorList.reduce((y, a) => Math.min(y, a.floorY), Infinity);
     return Number.isFinite(floor) ? floor : 0;
+  }
+
+  /** The hat or taunt effect of a character being placed by hand with a gizmo (move and turn), and the gizmo's pivot. */
+  private effectEdit: { actor: Actor; kind: "hat" | "taunt" } | null = null;
+  private readonly effectPivot = new THREE.Object3D();
+  private effectGizmos: GizmoSet | null = null;
+  /** The effect was moved or turned with its gizmo: its offset and turn as they now are (for the panel and the scene to keep). */
+  onEffectPlaced: (actor: Actor, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number]) => void = () => {};
+  /** Puts the move and rotate gizmo on a character's hat or taunt effect (null: takes it away). */
+  editEffectPlacement(actor: Actor | null, kind: "hat" | "taunt" = "hat") {
+    this.effectEdit = actor ? { actor, kind } : null;
+    if (actor && !this.effectGizmos) {
+      if (!this.effectPivot.parent) this.scene.add(this.effectPivot);
+      const set = this.effectGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.effectPivot, space: { move: "world", rotate: "local" } });
+      set.on("dragging-changed", (_role, _control, e) => { this.controls.enabled = !e.value; });
+      set.on("objectChange", (role) => this.effectGizmoMoved(role));
+      set.exclusiveDrag(() => this.showEffectGizmo());
+    }
+    this.showEffectGizmo();
+  }
+  private showEffectGizmo() {
+    const on = !!this.effectEdit && !!this.effectBase();
+    this.effectGizmos?.show("move", on, this.effectPivot);
+    this.effectGizmos?.show("rotate", on, this.effectPivot);
+  }
+  /** Where the game puts the effect being placed, in the view (its control point before it is moved by hand), and its entry. */
+  private effectBase() {
+    const edit = this.effectEdit;
+    const entry = edit ? this.unusualEffects.get(edit.actor) : undefined;
+    const base = entry?.effect?.baseFrame(edit!.kind);
+    return edit && entry && base ? { edit, entry, base, root: edit.actor.particleRootFrame() } : null;
+  }
+  private placeEffectGizmo() {
+    if (!this.effectEdit) return;
+    const b = this.effectBase();
+    const shown = !!this.effectGizmos?.controls.move?.enabled;
+    if (!!b !== shown) this.showEffectGizmo();
+    if (!b || this.effectGizmos?.dragging) return;
+    const s = b.entry.settings, hat = b.edit.kind === "hat";
+    const cp = b.base.clone();
+    placeByHand(cp, hat ? s.hatOffset : s.tauntOffset, hat ? s.hatRotation : s.tauntRotation);
+    const world = b.root.clone().multiply(cp);
+    const scale = new THREE.Vector3();
+    world.decompose(this.effectPivot.position, this.effectPivot.quaternion, scale);
+    this.effectPivot.scale.set(1, 1, 1);
+    this.effectPivot.updateMatrixWorld(true);
+  }
+  private effectGizmoMoved(role: string) {
+    const b = this.effectBase();
+    if (!b) return;
+    const s = b.entry.settings, hat = b.edit.kind === "hat";
+    const offset = [...((hat ? s.hatOffset : s.tauntOffset) ?? [0, 0, 0])] as [number, number, number];
+    let rotation = [...((hat ? s.hatRotation : s.tauntRotation) ?? [0, 0, 0])] as [number, number, number];
+    const toCharacter = b.root.clone().invert();
+    if (role === "move") {
+      // (where the pivot is, in the character's space, less where the game puts it)
+      const at = this.effectPivot.position.clone().applyMatrix4(toCharacter), from = new THREE.Vector3().setFromMatrixPosition(b.base);
+      offset[0] = +(at.x - from.x).toFixed(2); offset[1] = +(at.y - from.y).toFixed(2); offset[2] = +(at.z - from.z).toFixed(2);
+    } else {
+      // (the turn in the character's axes that takes the game's orientation to the pivot's: R = root⁻¹ · pivot · base⁻¹)
+      const rootQ = new THREE.Quaternion(), baseQ = new THREE.Quaternion(), v = new THREE.Vector3();
+      b.root.decompose(v, rootQ, new THREE.Vector3()); b.base.decompose(v, baseQ, new THREE.Vector3());
+      const turn = rootQ.invert().multiply(this.effectPivot.quaternion).multiply(baseQ.invert());
+      const e = new THREE.Euler().setFromQuaternion(turn, "XYZ");
+      rotation = [e.x, e.y, e.z].map((r) => +THREE.MathUtils.radToDeg(r).toFixed(2)) as [number, number, number];
+    }
+    if (hat) { s.hatOffset = offset; s.hatRotation = rotation; } else { s.tauntOffset = offset; s.tauntRotation = rotation; }
+    this.onEffectPlaced(b.edit.actor, b.edit.kind, offset, rotation);
   }
 
   unusualUsesNativeSilver(actor: Actor) { return this.unusualEffects.get(actor)?.effect?.nativeSilver ?? false; }
@@ -1848,7 +2022,7 @@ void main() {
         if(hit && hurt?.kind==="blast")this.directHits.set(actor,{victim:hit.actor,at:performance.now()});
         else if(hit && hurt && hurt.kind!=="none" && profile.projectile?.kind!=="jar" && this.hitReactionsEnabled){
           const dir=end.clone().sub(start).normalize(),from=this.centreOf(actor).distanceTo(this.centreOf(hit.actor));
-          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt),{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,group:this.reactionSystem().hitGroup(hit.actor,hit.box)});
+          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt),{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,group:this.reactionSystem().hitGroup(hit.actor,hit.box),attacker:actor});
         }
         return hit?.point ?? null;
       },
@@ -1859,10 +2033,11 @@ void main() {
         const charge=this.lastCharge.get(actor) ?? 0,base=hurt.kind==="arrow"?(hurt.damage/50)*(50+70*Math.min(1,charge)):hurt.damage;
         const head=this.reactionSystem().hitGroup(hit.actor,hit.box)===1 && hurt.kind==="arrow";
         const dir=direction.clone().normalize();
-        return this.hurtActor(hit.actor,head?base*3:base,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,blood:false,group:this.reactionSystem().hitGroup(hit.actor,hit.box)});
+        return this.hurtActor(hit.actor,head?base*3:base,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,blood:false,group:this.reactionSystem().hitGroup(hit.actor,hit.box),attacker:actor});
       }),
       explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.blast(actor,position,radius,profile,floor,loadShell);},
       world:()=>this.projectileWorld(),
+      scorch:(point,normal)=>this.scorch(point,normal),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     },stage);
     if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else {entry.effect=effect;this.bindViewmodel(actor,effect);stage("ready");}
@@ -1878,6 +2053,8 @@ void main() {
   }
   // --- the physics of the props in play mode ---
   private propSim: import("../props/propSim").PropSim | null = null;
+  /** The map's physics props as bodies (set by the map): see startProps. */
+  mapPhysicsProps: (() => import("../props/propSim").OtherBody[]) | null = null;
   private propSimToken = 0;
   /** Starts the physics of the props (those with collision); they are put back by `stopProps`. */
   async startProps() {
@@ -1885,7 +2062,15 @@ void main() {
     const token = ++this.propSimToken;
     const { PropSim } = await import("../props/propSim");
     const floor = this.actorList.reduce((y, a) => Math.min(y, a.floorY), Infinity);
-    const sim = await PropSim.start(this.actorList, Number.isFinite(floor) ? floor : 0);
+    // the map's physics props (prop_physics: the bottles on a shelf) fall and are shot about too, standing on the map's own floors
+    const others = this.world?.visible ? this.mapPhysicsProps?.() ?? [] : [];
+    const ground = this.world?.visible && this.worldRaycast ? (p: THREE.Vector3) => this.worldRaycast!(p, new THREE.Vector3(0, -1, 0), 4096)?.point.y ?? null : null;
+    const sim = await PropSim.start(this.actorList, Number.isFinite(floor) ? floor : 0, others, ground);
+    if (this.world?.visible && this.worldRaycast) sim.world.sweep = (from, to) => {
+      const way = to.clone().sub(from), len = way.length();
+      const hit = len > 1e-6 ? this.worldRaycast!(from, way.divideScalar(len), len) : null;
+      return hit ? { point: hit.point, normal: hit.normal } : null;
+    };
     if (token !== this.propSimToken) return;
     this.propSim = sim.size ? sim : null;
   }
@@ -1996,17 +2181,20 @@ void main() {
             else struck.set(hit.actor,{amount,force,point:hit.point,bone:hit.bone,group,direction:way});
           }
         }
-        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds);
+        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds,way);
         if(traced)effect.tracer(way,hit?.point ?? wall?.point ?? null,reach);
       }
-      for(const [victim,s] of struck)this.hurtActor(victim,s.amount,{kind:"generic",direction:s.direction,point:s.point,force:s.force,bone:s.bone,floor:this.floorLevel(),group:s.group});
+      for(const [victim,s] of struck)this.hurtActor(victim,s.amount,{kind:"generic",direction:s.direction,point:s.point,force:s.force,bone:s.bone,floor:this.floorLevel(),group:s.group,attacker:actor});
     }
   }
   /** Each character's last shot with a gun (for its spread: CTFWeaponBaseGun's m_flLastFireTime and m_iConsecutiveShots). */
   private readonly lastShots=new Map<Actor,{item:number;at:number;consecutive:number}>();
   private tracerCount=0;
-  /** tf_use_fixed_weaponspreads: every buckshot weapon's pellets in the fixed pattern (as Valve's casual and competitive matches have it). */
-  fixedWeaponSpreads=false;
+  /**
+   * tf_use_fixed_weaponspreads: off, as the game has it offline, on community servers and in Casual (only competitive matches and
+   * Mannpower turn it on): a shotgun's pellets scatter at random; a weapon with a fixed pattern of its own (the Panic Attack) keeps it.
+   */
+  private readonly fixedWeaponSpreads=false;
   /**
    * What a flamethrower sets alight: the flame manager traces a box of tf_flamethrower_boxsize (12) along the stream out to
    * tf_flamethrower_maxdamagedist (350). Burning lasts the initial afterburn (3 s) after the last touch; a Pyro shows it for a
@@ -2027,7 +2215,7 @@ void main() {
     reactions.blastCorpses(position,radius,damage);
     reactions.blastVictims(owner,position,radius).forEach(({actor,direction,distance,centre},i)=>{
       const amount=blastDamage(damage,actor===enemy?0:Math.min(distance,radius),radius,from.distanceTo(centre),hurt ?? {distanceMod:true,noClose:false,variance:"rocket",sniper:false});
-      this.hurtActor(actor,amount,{kind:"blast",direction,point:centre,force:direction.clone().multiplyScalar(blastForce(amount)),floor,load,blood:i<HitReactions.BLOOD_PER_EXPLOSION});
+      this.hurtActor(actor,amount,{kind:"blast",direction,point:centre,force:direction.clone().multiplyScalar(blastForce(amount)),floor,load,blood:i<HitReactions.BLOOD_PER_EXPLOSION,attacker:owner});
     });
   }
   private readonly flameVictims:Actor[]=[];
@@ -2039,7 +2227,7 @@ void main() {
       if(actor.conditions.uber)continue;
       this.addTimedCondition(actor,"burning",/pyro/i.test(actor.particleModel?.path ?? "") ? 0.25 : 3);
       // (and the flame's own damage, each flame its share of the weapon's damage a second; it does not bleed)
-      if(damage>0)this.hurtActor(actor,damage,{kind:"generic",direction,force:direction.clone().normalize().multiplyScalar(200),floor:this.floorLevel(),blood:false});
+      if(damage>0)this.hurtActor(actor,damage,{kind:"generic",direction,force:direction.clone().normalize().multiplyScalar(200),floor:this.floorLevel(),blood:false,attacker:owner});
     }
   }
   /** A melee weapon's swing at its hit time: what it struck ("flesh" a character, "world" a prop; null nothing), for the sound of it. */
@@ -2053,16 +2241,17 @@ void main() {
     // the map in the way first (CTFWeaponBaseMelee::DoSwingTrace: a line, then the swing's hull: here a line and four at its edges)
     const wall=this.meleeWall(start,direction,range,hull);
     const end=start.clone().addScaledVector(direction,wall ? wall.distance : range),reactions=this.reactionSystem();
-    const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,hull) : null;
+    const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end,0,undefined,true) ?? reactions.trace(actor,start,end,hull,undefined,true) : null;
     const prop=this.hitReactionsEnabled || this.propSim ? this.propHit(start,end) : null;
     if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
     // a body lying there: the blow moves it
     const corpse=this.hitReactionsEnabled ? reactions.traceCorpse(start,end,hull) : null;
     if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point))){reactions.shoveCorpse(corpse.actor,corpse.bone,direction,corpse.point);return "flesh";}
     // (a swing's damage is the weapon's, whatever the distance: DMG_CLUB has no distance modifier; its push tf_meleeattackforcescale's)
-    if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel(),group:reactions.hitGroup(hit.actor,hit.box)});return "flesh";}
+    if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel(),group:reactions.hitGroup(hit.actor,hit.box),attacker:actor});return "flesh";}
     // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound
-    if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
+    // (its debris as a bullet's: the same "Impact" effect, PerformCustomEffects; no ricochet, which is DMG_BULLET's alone)
+    if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,undefined,direction.clone().normalize(),true);
     return wall ? "world" : null;
   }
   /** Where a melee swing (Source space) meets the map: the nearest of a line and four along the edges of its hull; null with no map. */
@@ -2082,7 +2271,8 @@ void main() {
   private worldHit(start:THREE.Vector3,direction:THREE.Vector3,range:number):{point:THREE.Vector3;normal:THREE.Vector3;distance:number;surface?:MapSurface}|null {
     if(!this.world?.visible || !this.worldRaycast) return null;
     const toSource=SOURCE_TO_VIEWER.clone().invert();
-    const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range);
+    // (a shot: glass stops it too)
+    const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range,true);
     return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance,surface:r.surface} : null;
   }
   /** With no map shown: where a line (Source space) meets the floor the characters stand on, as a hit on the map. */
@@ -2113,22 +2303,41 @@ void main() {
   }
   /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
   private readonly bulletHoles=new Map<string,BloodDecals>();
+  /** What a raindrop falling at (x, z) of the view lands on: the map's first surface below `fromY`. */
+  private readonly rainGround=(x:number,z:number,fromY:number)=>this.worldRaycast?.(new THREE.Vector3(x,fromY,z),new THREE.Vector3(0,-1,0),8192)?.point.y ?? null;
+  /** Which layer each bullet hole went to, oldest first (for the shared limit). */
+  private holeOrder:BloodDecals[]=[];
+  /** What bullets knock off the map (see ImpactDebris). */
+  private readonly impactDebris=new ImpactDebris();
+  /**
+   * The colour of a surface where a bullet struck it (Source space), as GetColorForSurface takes it: its texture's reflectivity in the
+   * light there (gamma-space, 0-1); null: not known. Set by the map.
+   */
+  surfaceColor:((point:THREE.Vector3,normal:THREE.Vector3,surface:MapSurface|undefined)=>Promise<[number,number,number]|null>)|null=null;
   /**
    * A bullet's impact on the map (UTIL_ImpactTrace): the decal of what it struck (its surface's game material: Impact.Concrete, .Wood,
    * .Metal...; none on what the game leaves none) and its bullet impact sound, quieter the farther it is.
    */
-  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[]) {
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[],way?:THREE.Vector3,club=false) {
     const world=this.world;
     // (the floor with no map: concrete, as the steps on it)
     void (surface==="floor" ? surfaceNamed("concrete") : surfaceOf(surface)).then(async(info)=>{
       if(this.world!==world) return;
-      // (the bullets of one shot sound as one: ImpactSoundGroup leaves out an impact sound the same as one within 300 units of it)
+      // what it knocks off the surface (PerformCustomEffects: flecks and dust, sparks on metal), in the surface's colour
+      if(way){
+        const tint=surface==="floor" || !this.surfaceColor ? null : await this.surfaceColor(point,normal,surface).catch(()=>null);
+        if(this.world===world) this.impactDebris.impact(point,normal,way,info.material,tint ?? [0.5,0.5,0.5]);
+      }
+      // (TF's ImpactCallback: no impact sound farther than 1024 units from the view; the bullets of one shot sound as one: ImpactSoundGroup
+      // leaves out an impact sound the same as one within 300 units of it; a ricochet three times in ten)
+      const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
+      const near=eye.distanceToSquared(point)<1024*1024;
       const heard=grouped?.some(g=>g.name.toLowerCase()===info.bulletImpact.toLowerCase() && g.at.distanceToSquared(point)<300*300);
-      if(!heard){
+      if(near && !heard){
         grouped?.push({name:info.bulletImpact,at:point.clone()});
-        const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
         void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
       }
+      if(near && way && !club && Math.random()<0.3) void playSoundEntry("Bounce.Shrapnel",1);
       const materials=await impactDecalsOf(info.material);
       if(!materials.length || this.world!==world) return;
       // (on a door: a layer of its own that moves with it, the hole kept where it is on the door)
@@ -2136,7 +2345,7 @@ void main() {
       const key=door>=0 ? `${info.material}|door${door}` : info.material;
       let layer=this.bulletHoles.get(key);
       if(!layer) {
-        layer=new BloodDecals(()=>loadDecalAssets(materials));
+        layer=new BloodDecals(()=>loadDecalAssets(materials),Math.random,R_DECALS);
         layer.group.name=`Bullet holes (${key})`;
         this.scene.add(layer.group);
         this.bulletHoles.set(key,layer);
@@ -2144,6 +2353,27 @@ void main() {
       }
       const at=door>=0 ? point.clone().sub(this.doorOffsetSource(door)) : point;
       layer.add(at,normal);
+      // (the engine keeps r_decals of them, 2048, whatever they are of: past that the oldest goes, with no time limit)
+      this.holeOrder.push(layer);
+      if(this.holeOrder.length>R_DECALS) this.holeOrder.shift()!.dropOldest();
+    });
+  }
+  /** A scorch mark (the game's "Scorch" decals) where a blast was, on the surface at `point` (Source space) facing `normal`. */
+  private scorch(point:THREE.Vector3,normal:THREE.Vector3) {
+    const world=this.world;
+    void decalGroup("Scorch").then((materials)=>{
+      if(!materials.length || this.world!==world) return;
+      let layer=this.bulletHoles.get("#scorch");
+      if(!layer) {
+        layer=new BloodDecals(()=>loadDecalAssets(materials),Math.random,R_DECALS);
+        layer.group.name="Scorch marks";
+        this.scene.add(layer.group);
+        this.bulletHoles.set("#scorch",layer);
+      }
+      layer.add(point,normal);
+      // (one of the engine's r_decals, with the bullet holes)
+      this.holeOrder.push(layer);
+      if(this.holeOrder.length>R_DECALS) this.holeOrder.shift()!.dropOldest();
     });
   }
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
@@ -2184,7 +2414,8 @@ void main() {
    * The map's solid world, set by the tab once it is read (view space): where a box swept along a segment first meets it, and the normal
    * there. Until then the map's drawn surfaces are used.
    */
-  worldTrace: ((start: THREE.Vector3, end: THREE.Vector3, radius: number) => { point: THREE.Vector3; normal: THREE.Vector3 } | null) | null = null;
+  /** `startSolid`: the box was in the map where it started (the point is its start). */
+  worldTrace: ((start: THREE.Vector3, end: THREE.Vector3, radius: number) => { point: THREE.Vector3; normal: THREE.Vector3; startSolid?: boolean } | null) | null = null;
   /** The world for what flies, in its axes (Source's, x forward and z up): null with no map in the scene. */
   private projectileWorld() {
     if(!this.world?.visible || (!this.worldTrace && !this.worldRaycast)) return null;
@@ -2192,14 +2423,14 @@ void main() {
     const a=new THREE.Vector3(),b=new THREE.Vector3(),dir=new THREE.Vector3();
     return (start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{
       a.copy(start).applyMatrix4(toView);b.copy(end).applyMatrix4(toView);
-      let hit:{point:THREE.Vector3;normal:THREE.Vector3}|null=null;
+      let hit:{point:THREE.Vector3;normal:THREE.Vector3;startSolid?:boolean}|null=null;
       if(this.worldTrace) hit=this.worldTrace(a,b,radius);
       else {
         const len=dir.subVectors(b,a).length();if(len<1e-6)return null;
         const r=this.worldRaycast!(a,dir.divideScalar(len),len);
         if(r) hit={point:r.point,normal:r.normal};
       }
-      return hit ? {point:hit.point.clone().applyMatrix4(toSource),normal:hit.normal.clone().transformDirection(toSource)} : null;
+      return hit ? {point:hit.point.clone().applyMatrix4(toSource),normal:hit.normal.clone().transformDirection(toSource),startSolid:hit.startSolid} : null;
     };
   }
   private sourceFromView: THREE.Matrix4 | null = null;
@@ -2311,7 +2542,7 @@ void main() {
   /** The other selected characters, lights and cameras that the gizmo moves, turns and scales with the character it is on; the gizmo sits at their average. */
   /** True while the pointer is over a gizmo handle (of a character, a light, a camera or the pose rig): a press there belongs to the gizmo. */
   get gizmoHot(): boolean {
-    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
+    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || !!this.effectGizmos?.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
   }
 
   /** True while a mouse transform (Shift + W / E / R) of a character, a light or a camera is in progress: the next click confirms it. */
@@ -2750,7 +2981,7 @@ void main() {
         this.entityPivot.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),angle).multiply(g.q0);
       } else {
         const factor=keyboardScaleFactor(this.entityPointer.x-m.pointer.x,this.entityPointer.y-m.pointer.y);
-        const scale=g.s0.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key) scale[key]*=factor;
+        const scale=g.s0.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key||scaleLinked()) scale[key]*=factor;
         this.entityPivot.scale.copy(scale);
       }
       this.entityPivot.updateMatrixWorld(true);
@@ -2770,7 +3001,7 @@ void main() {
       a.setPlacement(m.position.x,m.position.y,m.position.z,m.yaw+angle);
     } else {
       const factor=keyboardScaleFactor(this.entityPointer.x-m.pointer.x,this.entityPointer.y-m.pointer.y);
-      const scale=m.scale.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key) scale[key]*=factor;
+      const scale=m.scale.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key||scaleLinked()) scale[key]*=factor;
       a.setScale(scale);
     }
     this.placed.add(a);this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);this.frame(false);
@@ -2835,6 +3066,19 @@ void main() {
       this.frame(true);
     }
     if (actor === this.selectedActor) this.selectionTouched = true;
+  }
+
+  /**
+   * The LOD metric of a model at `point` (the view's space), as the engine works it out to pick its LOD (CModelRender::ComputeLOD):
+   * 100 over the width on screen, in pixels, of a sphere half a unit across there (ComputePixelWidthOfSphere(origin, 0.5) and
+   * studiohwdata_t::LODMetric): larger the farther away, the narrower the field of view the smaller.
+   */
+  lodMetric(point: THREE.Vector3): number {
+    const cam = this.camera as THREE.PerspectiveCamera;
+    const height = this.renderer.domElement.height || 1;
+    const distance = Math.max(1e-3, cam.position.distanceTo(point));
+    const pixels = (2 * 0.5 * height) / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * distance);
+    return pixels > 0 ? 100 / pixels : 0;
   }
 
   /** Turns jiggle bone physics on or off (off: jiggle bones sit on their animated goal). */
@@ -2924,7 +3168,7 @@ void main() {
 
   /** Everything drawn over the scene that is not part of it (gizmos, markers, camera and light symbols): left out of captures and of the shadow and lighting passes. */
   private get editorObjects(): THREE.Object3D[] {
-    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
+    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...(this.effectGizmos?.objects ?? []), ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
   }
 
   private buildGizmo() {
@@ -3151,6 +3395,10 @@ void main() {
   private pickTarget: THREE.WebGLRenderTarget | null = null;
 
   /** The character under a client position (and the cosmetic item of the mesh hit, if it is one), or null. */
+  /** The character or prop drawn under a point of the screen (null: none). */
+  actorAt(clientX: number, clientY: number): Actor | null {
+    return this.pickAt(clientX, clientY)?.actor ?? null;
+  }
   private pickAt(clientX: number, clientY: number): { actor: Actor; item: number | null } | null {
     if (this.actorList.length === 0) return null;
     const el = this.renderer.domElement;
@@ -4205,9 +4453,13 @@ void main() {
   /** The grid was on when a map came in (it comes back when the map goes). */
   private gridHiddenForWorld = false;
   /** What a ray meets in the map (see MapScene.raycast); null: no map. */
-  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
+  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number, shot?: boolean) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
+    this.impactDebris.clear();
+    this.precipitation?.resetGround();
+    this.precipitation?.clearSplashes();
+    this.holeOrder=[];
     for (const layer of this.bulletHoles.values()) layer.dispose();
     this.bulletHoles.clear();
     this.doorDecals.length = 0;
@@ -4427,6 +4679,11 @@ void main() {
       this.backdropTimer = window.setTimeout(() => { this.rebuildBackdropTexture(); this.applyBackground(); }, 120);
     }
     this.camera.aspect = w / h;
+    this.applyFov();
+  }
+
+  /** The camera's lens from the field of view in use (see resize). */
+  private applyFov() {
     // hlmv specifies a horizontal FOV; three wants vertical.
     // (from a character's eyes the field of view is the game's: fov_desired is across a 4:3 picture, a wider one sees more at the sides,
     // ScaleFOVByWidthRatio; elsewhere it is across the view itself, as hlmv has it)
@@ -4444,7 +4701,31 @@ void main() {
     this.resize();
   }
   /** The horizontal field of view in use: the view's, or the camera behind a followed character's own. */
-  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.followState?.mode === "first" ? this.firstFovX : this.fovX; }
+  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.followState?.mode === "first" ? this.zoomedFov() : this.fovX; }
+
+  /**
+   * The player's own field of view set by his weapon (CBasePlayer::SetFOV: the sniper rifle's zoom, 20 degrees, over 0.1 s), from his eyes:
+   * eased from where it was to it (C_BasePlayer::GetFOV, SimpleSplineRemapValClamped); 0 is his wanted one (fov_desired).
+   */
+  private zoom = { from: 0, to: 0, at: 0, rate: 0.1 };
+  setZoomFov(fov: number | null, rate = 0.1) {
+    const to = fov ?? 0;
+    if (to === this.zoom.to) return;
+    this.zoom = { from: this.zoomedFov(), to, at: performance.now(), rate };
+    this.zoomMoving = true;
+  }
+  private zoomMoving = false;
+  private zoomedFov(): number {
+    const want = this.zoom.to || this.firstFovX;
+    const t = (performance.now() - this.zoom.at) / 1000 / this.zoom.rate;
+    if (t >= 1) return want;
+    const k = Math.max(0, t) * Math.max(0, t) * (3 - 2 * Math.max(0, t));
+    return this.zoom.from + (want - this.zoom.from) * k;
+  }
+  /** How much the mouse turns the view now (the view.cpp FOV sensitivity adjust: the field of view in use over the wanted one). */
+  zoomSensitivity(): number { return this.followState?.mode === "first" && this.zoom.to ? this.zoomedFov() / this.firstFovX : 1; }
+  /** Zoomed in (TF_COND_ZOOMED): the viewmodel is not drawn. */
+  zoomHidesViewmodel = false;
   /** The view's own horizontal field of view (not the one behind a followed character). */
   get viewFov(): number { return this.fovX; }
   /** The field of view of the camera behind a followed character (horizontal degrees; TF2's own is 90). */
@@ -4619,6 +4900,8 @@ void main() {
   private followState: FollowState | null = null;
   /** The taunt camera of the followed player in first person: the view angles of the taunt's start, its distance now and where it goes. */
   private tauntCam: { yaw: number; pitch: number; dist: number; target: number } | null = null;
+  /** The view is out behind the player for his taunt (the game's taunt camera). */
+  get inTauntCamera() { return !!this.tauntCam; }
   /**
    * A taunt starts (`on`) or ends for the player followed in first person: the camera goes out behind him (C_TFPlayer::TurnOnTauntCam), and
    * back into his eyes after (TurnOffTauntCam).
@@ -5382,6 +5665,7 @@ void main() {
     for (const entry of this.unusualEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const lane of this.conditionParticles.all) groups.push(lane.group);
     for (const lane of this.tauntParticles.all) groups.push(lane.group);
+    for (const lane of this.gibParticles.all) groups.push(lane.group);
     for (const entry of this.weaponEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) groups.push(effect.group);
     return groups;

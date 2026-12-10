@@ -205,6 +205,34 @@ pub fn refresh_workshop(state: State<'_, AppState>) -> Result<(), String> {
     state.refresh_workshop()
 }
 
+/// Copies an item zip (a taunt the game's importer built) into the importer's own folder, `tf/workshop/import_source`, beside the cosmetics:
+/// it stays, as the importer's own zips do (the next workshop refresh mounts it). Returns where it went and whether one of that name was
+/// replaced; a zip already there is left as it is.
+#[tauri::command]
+pub fn install_workshop_zip(state: State<'_, AppState>, path: String) -> Result<serde_json::Value, String> {
+    let src = PathBuf::from(&path);
+    if src.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some("zip") { return Err("an item zip is a .zip".into()); }
+    let name = src.file_name().ok_or("no file name")?.to_owned();
+    let dir = state.vpk()?.game_root().ok_or("TF2's game folder is unavailable")?.join("workshop").join("import_source");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(&name);
+    let same = std::fs::canonicalize(&src).ok().zip(std::fs::canonicalize(&dest).ok()).is_some_and(|(a, b)| a == b);
+    let replaced = !same && dest.exists();
+    if !same { std::fs::copy(&src, &dest).map_err(|e| format!("{}: {e}", dest.display()))?; }
+    Ok(serde_json::json!({ "path": dest.to_string_lossy(), "replaced": replaced, "already": same }))
+}
+
+/// Deletes a workshop item's zip (by its file name, no `.zip`) from the importer's folder, `tf/workshop/import_source`, and nothing outside
+/// it; the next workshop refresh forgets its item.
+#[tauri::command]
+pub fn delete_workshop_zip(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") { return Err("not a zip's name".into()); }
+    let dir = state.vpk()?.game_root().ok_or("TF2's game folder is unavailable")?.join("workshop").join("import_source");
+    let path = dir.join(format!("{name}.zip"));
+    if !path.is_file() { return Err(format!("{} is not in the importer's folder", path.display())); }
+    std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Takes dropped item zips to mount in place (read-only, this session only): the next workshop refresh mounts them, and their cosmetics
 /// show under Workshop without copying into the game folder.
 #[tauri::command]
@@ -338,6 +366,8 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     mount_source_games(&vpk, &PathBuf::from(&tf_dir));
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
     apply_disabled_content(&app, &vpk);
+    // (the custom folder's addons over the game's own files, as in the game, when the setting asks: models, animations, textures)
+    if crate::settings::load(&app).custom_overrides { vpk.set_custom_overrides(Some(&PathBuf::from(&tf_dir).join("custom"))); }
     state.set_vpk(vpk);
     Ok(IndexDto {
         tf_dir,
@@ -388,12 +418,14 @@ fn thumb_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// The state of the game's archives, worked out once for each game folder.
 fn archive_stamp(vpk: &VpkSet) -> u64 {
-    static STAMPS: std::sync::Mutex<Vec<(PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+    // (and once with tf/custom over them: what they show is not the same then)
+    static STAMPS: std::sync::Mutex<Vec<(PathBuf, bool, u64)>> = std::sync::Mutex::new(Vec::new());
     let root = vpk.game_root().map(PathBuf::from).unwrap_or_default();
+    let on = vpk.custom_overrides_on();
     let mut stamps = STAMPS.lock().unwrap();
-    if let Some((_, s)) = stamps.iter().find(|(r, _)| *r == root) { return *s; }
+    if let Some((_, _, s)) = stamps.iter().find(|(r, o, _)| *r == root && *o == on) { return *s; }
     let s = vpk.archive_stamp();
-    stamps.push((root, s));
+    stamps.push((root, on, s));
     s
 }
 
@@ -768,6 +800,18 @@ pub async fn load_particle_asset(state: State<'_, AppState>, path: String) -> Re
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Every particle system the game's particles/*.pcf define, with its file, sorted by name: what a taunt's own particles can name.
+#[tauri::command]
+pub async fn particle_system_names(app: tauri::AppHandle) -> Result<Vec<(String,String)>,String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let files=app.state::<AppState>().particle_files()?;
+        let mut out: Vec<(String,String)> = files.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
+        out.sort_by(|a,b|a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+        Ok(out)
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn particle_system_file(state: State<'_,AppState>, system: String) -> Result<String,String> {
     let files=state.particle_files()?;
@@ -1119,7 +1163,17 @@ pub fn get_settings(app: tauri::AppHandle) -> crate::settings::Settings {
 
 /// Stores the app settings. Settings that are applied when the window opens need a restart.
 #[tauri::command]
-pub fn set_settings(app: tauri::AppHandle, settings: crate::settings::Settings) -> Result<(), String> {
+pub fn set_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: crate::settings::Settings) -> Result<(), String> {
+    // (tf/custom over the game's files, at once: what is read from now on is read through it, the models and animations read so far forgotten)
+    if let Ok(vpk) = state.vpk() {
+        if let Some(tf) = vpk.game_root().map(|p| p.to_path_buf()) {
+            let dir = tf.join("custom");
+            if vpk.custom_overrides_on() != settings.custom_overrides {
+                vpk.set_custom_overrides(settings.custom_overrides.then_some(dir.as_path()));
+                state.forget_everything_read();
+            }
+        }
+    }
     crate::settings::save(&app, &settings)
 }
 

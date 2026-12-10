@@ -45,6 +45,8 @@ export interface SceneEntity {
   group?: string;
   /** Hidden by its eye in the hierarchy. */
   hidden?: boolean;
+  /** A prop made a physics prop (true) or not one (false) in Play mode by hand; none: by its model. */
+  physics?: boolean;
   placement: { x: number; y: number; z: number; yaw: number; /** Tip of a character that is not upright (radians). */ pitch?: number; roll?: number; scale?: [number, number, number]; /** Placed by hand (the spacing slider leaves it alone). */ placed: boolean };
   loadout: { item: number; paint: number | null; style: number; /** Hidden with its eye: in the loadout, not worn. */ hidden?: boolean; /** Worn in this team's skin whatever the character's. */ skin?: 0 | 1; /** The Hotrod's mask down (see Equipped.pose). */ pose?: "down" }[];
   /** The cosmetic the paint palette edits. */
@@ -154,6 +156,10 @@ export interface SceneFile {
   backdrop?: Backdrop;
   wireframe: boolean;
   jiggle: boolean;
+  /** Models at the LOD the game draws them at for their distance (see the World panel's LODs). */
+  lods?: boolean;
+  /** The World panel's holiday (none when it is "none"). */
+  holiday?: import("./mapScene").Holiday;
   /** Index of the selected character. */
   selected: number;
   /** The groups of the characters hierarchy. */
@@ -284,6 +290,7 @@ export function parseScene(text: string): SceneFile {
     backdrop: parseBackdrop(raw.backdrop),
     wireframe: raw.wireframe === true,
     jiggle: raw.jiggle !== false,
+    lods: raw.lods === true,
     selected: isNum(raw.selected) ? Math.min(Math.max(Math.floor(raw.selected), 0), entities.length - 1) : 0,
     groups: parseGroups(raw.groups),
     entities,

@@ -110,6 +110,11 @@ export const BOSSES: Record<string, Boss> = {
   sealSmall: { label: "Selbyen seal (small)", model: "props_selbyen/seal_small", sequence: "idlesleepy", map: "pd_selbyen", voice: { folders: ["selbyen/"] } },
   // Davy Jones, the Flying Dutchman's captain who announces pd_cursed_cove_event, which packs his model (idling, pointing, stomping) and lines
   davyJones: { label: "Davy Jones", model: "props_pirate/pirate_character/pirate_character", sequence: "idle", map: "pd_cursed_cove_event", voice: { folders: ["vo/pirate_"] } },
+  // the reindeer robot of pd_snowville_event, which packs its model: a grey Pyro bot that only stands and runs like a loser (or is stunned)
+  // the Pumpkin Buster of cp_freaky_fair (its potion makes a player one), which packs its model: the Sentry Buster as a jack-o'-lantern
+  // (red, and blue in its second skin), standing as the Sentry Buster does, with the Sentry Buster's sounds as the map's script plays them
+  pumpkinBuster: { label: "Pumpkin Buster", model: "bots/demo/bot_sentry_buster_pumpkin", sequence: "stand_item1", map: "cp_freaky_fair", voice: { sounds: ["MVM.SentryBuster"] } },
+  deerPyro: { label: "Deer Pyro", model: "bots/pyro/deer_pyro", sequence: "Stand_LOSER", map: "pd_snowville_event" },
   // the farm's chickens of ctf_applejack, which packs their model (standing, sitting, pecking, walking and running; five feathers)
   chicken: { label: "Chicken", model: "applejack/applejack_chicken", sequence: "stand_a", map: "ctf_applejack" },
 };

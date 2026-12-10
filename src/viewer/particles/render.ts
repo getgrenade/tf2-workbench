@@ -124,7 +124,9 @@ export class ParticleDraw {
             right.xy = vec2(right.x * cy + right.y * sy, right.y * cy - right.x * sy);
             center += modelViewMatrix * vec4(right * offset.x + vec3(0., 0., offset.y), 0.);
           }
-          else if (orientation == 2.) center += modelViewMatrix * vec4(offset.y, offset.x, 0., 0.);
+          // (2: parallel to the ground; 3, TF2's own: across each particle's normal, which is straight up unless an initializer turns it,
+          // so it lies flat too: the helper does not send the normals, so a system that turns them lies flat all the same)
+          else if (orientation == 2. || orientation == 3.) center += modelViewMatrix * vec4(offset.y, offset.x, 0., 0.);
           else {
             // Source spritecard_vsxx.fxc rotates the rolled billboard about view Y.
             // Keep the depth displacement: yaw makes the flat card turn edge-on.

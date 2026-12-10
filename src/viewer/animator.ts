@@ -16,6 +16,38 @@ const _q = new THREE.Quaternion();
 const _qb = new THREE.Quaternion();
 const _one = new THREE.Vector3(1, 1, 1);
 const _local = new THREE.Matrix4();
+const _mp = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const _mq = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
+const _mt = new THREE.Quaternion();
+
+/**
+ * The same sequence baked at other settings of two blend pose parameters (a moving taunt's move_x and move_y: see TauntBlend), mixed into the
+ * clip at the same frame: toward `x` by `wx`, toward `y` by `wy`, toward `xy` (both) by both, as a blend sequence interpolates its grid.
+ */
+export interface ClipMix { x: ClipData | null; y: ClipData | null; xy: ClipData | null; wx: number; wy: number }
+
+/** Bone `b` of `clip` at a frame (interpolated) into `p` and `q`. */
+function sampleBone(clip: ClipData, frame: number, b: number, p: THREE.Vector3, q: THREE.Quaternion) {
+  const last = clip.frames - 1, f = Math.min(Math.max(frame, 0), last), i0 = Math.floor(f), i1 = Math.min(i0 + 1, last), s = f - i0, nb = clip.numBones;
+  const a = (i0 * nb + b) * 3, c = (i1 * nb + b) * 3;
+  p.set(clip.pos[a] + (clip.pos[c] - clip.pos[a]) * s, clip.pos[a + 1] + (clip.pos[c + 1] - clip.pos[a + 1]) * s, clip.pos[a + 2] + (clip.pos[c + 2] - clip.pos[a + 2]) * s);
+  const qa = (i0 * nb + b) * 4, qc = (i1 * nb + b) * 4;
+  q.set(clip.quat[qa], clip.quat[qa + 1], clip.quat[qa + 2], clip.quat[qa + 3]);
+  if (s > 0 && i1 !== i0) q.slerp(_mt.set(clip.quat[qc], clip.quat[qc + 1], clip.quat[qc + 2], clip.quat[qc + 3]), s);
+}
+
+/** Mixes `mix` into bone `b`'s sampled `p`/`q` (the base clip's). */
+function mixBone(mix: ClipMix, nb: number, frame: number, b: number, p: THREE.Vector3, q: THREE.Quaternion) {
+  const ok = (c: ClipData | null): c is ClipData => !!c && c.numBones === nb;
+  const wx = ok(mix.x) ? Math.min(Math.max(mix.wx, 0), 1) : 0, wy = ok(mix.y) ? Math.min(Math.max(mix.wy, 0), 1) : 0;
+  if (wx > 0) { sampleBone(mix.x!, frame, b, _mp[0], _mq[0]); p.lerp(_mp[0], wx); q.slerp(_mq[0], wx); }
+  if (wy <= 0) return;
+  // the other edge of the grid: y, toward xy by the same x weight
+  sampleBone(mix.y!, frame, b, _mp[1], _mq[1]);
+  if (wx > 0 && ok(mix.xy)) { sampleBone(mix.xy, frame, b, _mp[2], _mq[2]); _mp[1].lerp(_mp[2], wx); _mq[1].slerp(_mq[2], wx); }
+  p.lerp(_mp[1], wy);
+  q.slerp(_mq[1], wy);
+}
 
 /** Bone hierarchy with bind matrices; computes bone-to-world matrices (Source space) from poses. */
 export class Rig {
@@ -49,7 +81,7 @@ export class Rig {
    * `overlay`: a gesture's movement on top (a delta clip, see `deltaClip`: each bone's turn and move from the gesture's first frame), at
    * its frame and weight: the flinch of a hit over whatever the character is playing, as the game's gesture slot layers it.
    */
-  poseFromClip(clip: ClipData, frame: number, overlay?: { clip: ClipData; frame: number; weight: number } | null) {
+  poseFromClip(clip: ClipData, frame: number, overlay?: { clip: ClipData; frame: number; weight: number } | null, mix?: ClipMix | null) {
     const last = clip.frames - 1;
     const f = Math.min(Math.max(frame, 0), last);
     const i0 = Math.floor(f);
@@ -72,6 +104,7 @@ export class Rig {
         _qb.set(clip.quat[qc], clip.quat[qc + 1], clip.quat[qc + 2], clip.quat[qc + 3]);
         _q.slerp(_qb, s);
       }
+      if (mix) mixBone(mix, nb, f, b, _p, _q);
       if (overlay && overlay.clip.numBones === nb && overlay.weight > 0) {
         const o = overlay.clip, of = Math.min(Math.max(overlay.frame, 0), o.frames - 1), o0 = Math.floor(of), o1 = Math.min(o0 + 1, o.frames - 1), os = of - o0;
         const pa = (o0 * nb + b) * 3, pc = (o1 * nb + b) * 3, w = overlay.weight;
