@@ -80,6 +80,33 @@ export class DetailSprites {
   private readonly material: THREE.ShaderMaterial;
   private readonly inv = new THREE.Matrix4();
   private texBase: Float32Array | null = null;
+  private readonly all: Record<string, Float32Array>;
+  private readonly total: number;
+  private readonly maxSq: number;
+  private readonly sortedAt = new THREE.Vector3(Infinity, 0, 0);
+  private pendingCount = 0;
+  private dirty = true;
+
+  /** Puts the sprites within their distance of `eye` (the map's space) on the GPU, farthest first. */
+  private sort(eye: THREE.Vector3) {
+    const o = this.all.iOrigin, near: number[] = [], dist: number[] = [];
+    for (let i = 0; i < this.total; i++) {
+      const dx = o[i * 3] - eye.x, dy = o[i * 3 + 1] - eye.y, dz = o[i * 3 + 2] - eye.z;
+      const d = dx * dx + dy * dy + dz * dz;
+      // (a little past the distance: the order holds until the view has moved again)
+      if (d < this.maxSq * 1.1 + 4096) { near.push(i); dist[i] = d; }
+    }
+    near.sort((a, b) => dist[b] - dist[a]);
+    const geo = this.mesh.geometry;
+    for (const [name, data] of Object.entries(this.all)) {
+      const attr = geo.getAttribute(name) as THREE.InstancedBufferAttribute, size = attr.itemSize, out = attr.array as Float32Array;
+      near.forEach((i, k) => { for (let j = 0; j < size; j++) out[k * size + j] = data[i * size + j]; });
+      attr.addUpdateRange(0, near.length * size);
+      attr.needsUpdate = true;
+    }
+    this.pendingCount = near.length;
+    this.sortedAt.copy(eye);
+  }
 
   constructor(json: DetailSpritesJson, buf: ArrayBuffer, blob: number, exposure: { value: number }, parent: THREE.Object3D) {
     const all = new Float32Array(buf, blob + json.objects, json.count * 16);
@@ -107,15 +134,17 @@ export class DetailSprites {
         mode.push(kind === 1 ? o[10] : 0);
       }
     }
-    const inst = (name: string, data: number[], size: number) => geo.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(data), size));
-    inst("iOrigin", origin, 3);
-    inst("iRight", right, 3);
-    inst("iUp", up, 3);
-    inst("iRect", rect, 4);
-    inst("iTex", tex, 4);
-    inst("iLight", light, 3);
-    inst("iMode", mode, 1);
-    geo.instanceCount = mode.length;
+    // (all of them kept here; those near enough to be seen go to the GPU each time the view has moved, farthest first: they are
+    // blended over each other, as the game sorts its translucent detail sprites)
+    this.all = { iOrigin: Float32Array.from(origin), iRight: Float32Array.from(right), iUp: Float32Array.from(up), iRect: Float32Array.from(rect), iTex: Float32Array.from(tex), iLight: Float32Array.from(light), iMode: Float32Array.from(mode) };
+    this.total = mode.length;
+    for (const [name, data] of Object.entries(this.all)) {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(data.length), data.length / this.total || 1);
+      a.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute(name, a);
+    }
+    geo.instanceCount = 0;
+    this.maxSq = json.dist * json.dist;
     const start = Math.max(0, json.dist - json.fade);
     this.material = new THREE.ShaderMaterial({
       vertexShader,
@@ -139,7 +168,10 @@ export class DetailSprites {
     this.mesh.onBeforeRender = (_r, _s, camera) => {
       const u = this.material.uniforms;
       this.inv.copy(parent.matrixWorld).invert();
-      (u.uCamPos.value as THREE.Vector3).setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.inv);
+      const eye = (u.uCamPos.value as THREE.Vector3).setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.inv);
+      // (the order sent last time is drawn now: what this sends reaches the GPU with the next frame)
+      (this.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = this.pendingCount;
+      if (this.dirty || eye.distanceToSquared(this.sortedAt) > 4) { this.dirty = false; this.sort(eye); }
       (u.uCamRight.value as THREE.Vector3).setFromMatrixColumn(camera.matrixWorld, 0).transformDirection(this.inv);
       (u.uCamUp.value as THREE.Vector3).setFromMatrixColumn(camera.matrixWorld, 1).transformDirection(this.inv);
     };
@@ -155,15 +187,14 @@ export class DetailSprites {
     if (old && old !== texture) old.dispose();
     this.material.uniforms.tBase.value = texture;
     const ratio = width / Math.max(1, height);
-    const tex = this.mesh.geometry.getAttribute("iTex") as THREE.InstancedBufferAttribute;
-    const base = (this.texBase ??= Float32Array.from(tex.array as Float32Array));
-    const out = tex.array as Float32Array;
+    const out = this.all.iTex;
+    const base = (this.texBase ??= Float32Array.from(out));
     for (let i = 0; i < out.length; i += 4) {
       out[i] = base[i]; out[i + 2] = base[i + 2];
       out[i + 1] = base[i + 1] * (ratio > 1 ? ratio : 1);
       out[i + 3] = base[i + 3] * (ratio > 1 ? ratio : 1);
     }
-    tex.needsUpdate = true;
+    this.dirty = true;
     this.mesh.visible = !!texture;
   }
 
