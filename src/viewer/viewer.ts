@@ -337,6 +337,12 @@ export class Viewer {
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
+    // (a crit boosted attacker's hit is critical: "CRITICAL HIT!!!" over the head of who it hit and its sound, to the attacker,
+    // C_TFPlayer's TFPlayer.CritHit / crit_text; not for the afterburn, nor on himself)
+    if(hit.attacker && hit.attacker!==victim && hit.attacker.conditions?.crit && !hit.burn){
+      void this.waterEffect(victim,"crit_text",{height:Math.max(1,victim.bindHeight)*0.95,seconds:2});
+      void startSoundEntry("TFPlayer.CritHit");
+    }
     this.onDamageDealt?.(victim,amount,left<=0);
     if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
     if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
@@ -2267,7 +2273,8 @@ void main() {
   private readonly lastCharge=new Map<Actor,number>();
   /** `sniper`: a sniper rifle's charged damage (50..150) and whether it may headshot (scoped long enough). */
   fireWeapon(actor: Actor,direction?:THREE.Vector3,charge=0,sniper?:{damage:number;headshots:boolean},aim?:{minigunSpin?:number}) {
-    const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge);this.lastCharge.set(actor,charge);
+    // (crit boosted: a critical shot, its projectile's crit trail, its tracer's)
+    const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge,actor.conditions.crit);this.lastCharge.set(actor,charge);
     if(!effect) projectileReport(`no weapon effects to fire (${this.weaponEffects.has(actor) ? this.weaponStages.get(actor) ?? "being made" : "none made"})`);
     if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction,effect.profile.hurt?.damage ?? 0);
     if(effect?.profile?.hitscan && direction){
@@ -2297,10 +2304,10 @@ void main() {
         const traced=this.tracerCount++ % (profile.weaponClass==="tf_weapon_minigun" ? 4 : 2)===0;
         // a prop in the way takes the bullet when it is nearer than a character
         const prop=this.propHit(start,far);
-        if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,way,700/bullets);if(traced)effect.tracer(way,prop.source,reach);continue;}
+        if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,way,700/bullets);if(traced)effect.tracer(way,prop.source,reach,actor.conditions.crit);continue;}
         // a body lying nearer takes it (it jerks, and bleeds)
         const corpse=this.hitReactionsEnabled ? this.reactionSystem().traceCorpse(start,far) : null;
-        if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point)) && (!prop || corpse.distance<prop.distance)){this.reactionSystem().shoveCorpse(corpse.actor,corpse.bone,way,corpse.point);if(traced)effect.tracer(way,corpse.point,reach);continue;}
+        if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point)) && (!prop || corpse.distance<prop.distance)){this.reactionSystem().shoveCorpse(corpse.actor,corpse.bone,way,corpse.point);if(traced)effect.tracer(way,corpse.point,reach,actor.conditions.crit);continue;}
         if(hit && this.hitReactionsEnabled){
           // each bullet at its damage for the distance; a sniper rifle its charge, three times on a scoped headshot (CTFSniperRifle: crits
           // from the head once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME)
@@ -2316,7 +2323,7 @@ void main() {
           }
         }
         else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds,way);
-        if(traced)effect.tracer(way,hit?.point ?? wall?.point ?? null,reach);
+        if(traced)effect.tracer(way,hit?.point ?? wall?.point ?? null,reach,actor.conditions.crit);
       }
       for(const [victim,s] of struck)this.hurtActor(victim,s.amount,{kind:"generic",direction:s.direction,point:s.point,force:s.force,bone:s.bone,floor:this.floorLevel(),group:s.group,attacker:actor});
     }
@@ -2574,7 +2581,7 @@ void main() {
   }
   /** The flamethrower's compression blast of a character: its puff at the muzzle. */
   airblastWeapon(actor: Actor) {this.weaponEffects.get(actor)?.effect?.airblast();}
-  setWeaponFiring(actor: Actor, firing: boolean) {this.weaponEffects.get(actor)?.effect?.setFiring(firing);}
+  setWeaponFiring(actor: Actor, firing: boolean) {this.weaponEffects.get(actor)?.effect?.setFiring(firing,actor.conditions.crit);}
 
   /** Distance between neighbouring characters; repositions all of them. */
   setSpacing(units: number) {

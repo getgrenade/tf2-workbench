@@ -222,6 +222,8 @@ export interface WeaponProfile {
   consumable?: { kind: "food" | "drink"; type: number; recharge: number; heal?: number; firstBiteBuff?: string; buffSeconds: number; keepsMelee?: boolean; stays?: boolean; drinkAt?: number; buff?: string; splash?: string } | null;
   projectile?: ProjectileProfile | null;
   muzzle: string; brass: string; ejectTimes: number[]; continuous: boolean;
+  /** The flamethrower's flame when its fire is critical (CTFFlameThrower::FlameCritEffectName); empty for other weapons. */
+  muzzleCrit?: string;
 }
 /** A character's most health in the game (its class's, with what its items add or take away). */
 export const maxHealth = (className: string, items: number[]) => invoke<number>("max_health", { class: className, items });

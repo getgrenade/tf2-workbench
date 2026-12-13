@@ -159,6 +159,21 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     else if weapon_class=="tf_weapon_particle_cannon" {if team==1 {"drg_cow_muzzleflash_normal_blue"} else {"drg_cow_muzzleflash_normal"}.to_owned()}
     else if weapon_class=="tf_weapon_raygun" {"drg_bison_muzzleflash".to_owned()}
     else {muzzle.to_owned()};
+    // The flamethrower's flame when its fire is critical (CTFFlameThrower::FlameCritEffectName): its mode's, else the item's "fire particle
+    // red crit" / "blue crit", else new_flame_crit_red / _blue
+    let muzzle_crit = if flame {
+        match attribute("set_weapon_mode",0.) as i32 {
+            1 => "drg_phlo_stream_crit_new_flame".to_owned(), 2 => "flamethrower_crit_giant_mvm_new_flame".to_owned(), 3 => "flamethrower_rainbow_new_flame".to_owned(),
+            _ => {
+                let name = if team==1 {"fire particle blue crit"} else {"fire particle red crit"};
+                ["attributes","static_attrs"].iter().find_map(|section| kv::find(&item,section).and_then(kv::Node::block).and_then(|b|b.iter().find_map(|n| {
+                    let def=attributes.iter().find(|a|a.key==n.key || a.block().is_some_and(|b|value(b,"name")==n.key));
+                    if !def.and_then(kv::Node::block).is_some_and(|b|value(b,"name")==name) {return None;}
+                    n.as_str().map(str::to_owned).or_else(|| n.block().map(|b|value(b,"value")))
+                }))).unwrap_or_else(|| if team==1 {"new_flame_crit_blue".to_owned()} else {"new_flame_crit_red".to_owned()})
+            }
+        }
+    } else { String::new() };
     // The lunchboxes (CTFLunchBox): the kind of food or drink is the item's weapon mode attribute; what is thrown with the secondary fire depends on it.
     let lunchbox=attribute("set_weapon_mode",0.) as i32;
     let plate=match lunchbox {
@@ -411,7 +426,7 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         "reloadTime":(if singly {duration("VM_RELOAD",num("TimeReload",0.5))} else {(duration("VM_RELOAD",num("TimeReload",0.5))-0.2).max(0.1)})*reload_scale,
         "reloadPlaybackRate":if reload_scale>0. {(1./reload_scale).clamp(-4.,12.)} else {1.},
         "flame":if flame {vec![attribute("flame_speed",0.),attribute("flame_lifetime",0.),attribute("flame_random_life_time_offset",0.),attribute("flame_drag",0.),attribute("flame_gravity",0.),attribute("flame_up_speed",0.),attribute("flame_spread_degree",0.),attribute("mult_flame_size",1.),attribute("mult_end_flame_size",1.),attribute("flame_ignore_player_velocity",0.)]} else {vec![]},
-        "reloadEnd":duration("RELOAD_FINISH",0.),"ammoEvent":ammo_event,"muzzle":muzzle,"projectile":projectile,"colors":colors,"charge":charge,"throwable":throwable,"animReplacement":anim_replacement,"tracer":tracer,"consumable":consumable,"healing":healing,
+        "reloadEnd":duration("RELOAD_FINISH",0.),"ammoEvent":ammo_event,"muzzle":muzzle,"muzzleCrit":muzzle_crit,"projectile":projectile,"colors":colors,"charge":charge,"throwable":throwable,"animReplacement":anim_replacement,"tracer":tracer,"consumable":consumable,"healing":healing,
         "melee":if value(&item,"item_slot")=="melee" || role=="MELEE" {Some(serde_json::json!({"range":(if attribute("is_a_sword",0.)>0. {72.} else {48.})*attribute("melee_range_multiplier",1.),"hull":18.*attribute("melee_bounds_multiplier",1.),"delay":num("SmackDelay",0.2)}))} else {None},"hitscan":matches!(weapon_class,"tf_weapon_scattergun"|"tf_weapon_soda_popper"|"tf_weapon_pep_brawler_blaster"|"tf_weapon_minigun"|"tf_weapon_sniperrifle"|"tf_weapon_sniperrifle_decap"|"tf_weapon_sniperrifle_classic"|"tf_weapon_smg"|"tf_weapon_charged_smg"|"tf_weapon_revolver"|"tf_weapon_pistol"|"tf_weapon_pistol_scout"|"tf_weapon_handgun_scout_primary"|"tf_weapon_handgun_scout_secondary") || (weapon_class.contains("shotgun") && weapon_class!="tf_weapon_shotgun_building_rescue"),"range":num("Range",8192.),"brass":brass,"ejectTimes":eject,"continuous":weapon_class=="tf_weapon_minigun" || flame}))
 }
 
