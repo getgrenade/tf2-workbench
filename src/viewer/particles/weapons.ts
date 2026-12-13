@@ -25,6 +25,12 @@ export class WeaponEffects {
   readonly group = new THREE.Group();
   private projectiles: WeaponProjectiles | null = null;
   private readonly muzzleSims: NativeSimulation[] = [];
+  /** The flamethrower's flame of a critical fire (profile.muzzleCrit), drawn in place of its flame while it is crit boosted. */
+  private readonly critMuzzleSims: NativeSimulation[] = [];
+  /** The critical shots' tracers (the tracer's _crit system: CTFWeaponBase's pTracerEffectCrit). */
+  private readonly critTracers:{sim:NativeSimulation;start:THREE.Matrix4;end:THREE.Vector3|null}[]=[];
+  private critTracerNext=0;
+  private critFiring=false;
   private readonly chargeSims:NativeSimulation[]=[];
   private readonly sims: NativeSimulation[] = [];
   private readonly draws: Draw[] = [];
@@ -69,6 +75,13 @@ export class WeaponEffects {
         effect.sims.push(sim); effect.muzzleSims.push(sim); sim.emission(2);
         for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
       }
+      if (profile.muzzleCrit && profile.continuous && attachments.attachments.some(a=>a.name.toLowerCase()==="muzzle")) {
+        const system=visionParticle(profile.muzzleCrit);
+        stage(`starting its critical flame particles (${system})`);
+        const file=await particleSystemFile(system).catch(()=>null);
+        const sim=file ? await NativeSimulation.tryCreate(await loadDefinitions(file),()=>effect.fxAttachment("muzzle") ?? new THREE.Matrix4(),console.error,file,system,()=>[],0,profile.flame,profile.colors) : null;
+        if (file && sim) { effect.sims.push(sim); effect.critMuzzleSims.push(sim); sim.emission(2); for (const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);} }
+      }
       if (profile.brass && !profile.continuous && effect.attachment("eject_brass")) {
         stage(`loading its shell (${profile.brass})`);
         await effect.loadShellTemplate(profile.brass,loadShell,materials);
@@ -99,9 +112,10 @@ export class WeaponEffects {
           }
         }
       }
-      if(profile.tracer && profile.hitscan && effect.attachment("muzzle")) {
+      // (and the critical shots' own: the tracer's _crit, the team's tracer with "_crit" after it; not the rails')
+      for (const [system, into] of [[profile.tracer, effect.tracers], [/_(red|blue)$/.test(profile.tracer ?? "") ? `${profile.tracer}_crit` : "", effect.critTracers]] as const) if(system && profile.hitscan && effect.attachment("muzzle")) {
         // (a tracer that the game's files do not have is left out: not every weapon's name leads to a system)
-        const system=profile.tracer,file=await particleSystemFile(system).catch(()=>null);
+        const file=await particleSystemFile(system).catch(()=>null);
         if(file) {
           const definitions=await loadDefinitions(file);
           // (enough for a scattergun's pellets: one tracer in every two bullets, FX_FireBullets' m_iTracerFreq)
@@ -109,7 +123,7 @@ export class WeaponEffects {
             const tracer={sim:null as unknown as NativeSimulation,start:new THREE.Matrix4(),end:null as THREE.Vector3|null};
             const sim=await NativeSimulation.tryCreate(definitions,()=>tracer.start,console.error,file,system,()=>[],0,[],[],1,()=>[],()=>tracer.end?.toArray() ?? []);
             if(!sim) break;
-            tracer.sim=sim;effect.tracers.push(tracer);effect.sims.push(sim);sim.emission(2);
+            tracer.sim=sim;into.push(tracer);effect.sims.push(sim);sim.emission(2);
             for(const node of sim.walk()) {effect.nodes.push({file,node});await effect.addDraws(node);}
           }
         }
@@ -260,7 +274,8 @@ export class WeaponEffects {
     }
     return this.lastFrames.get(name)?.clone() ?? null;
   }
-  shot(direction?:THREE.Vector3,charge=0) {
+  /** A shot (crit: a critical one, its projectile's crit trail). */
+  shot(direction?:THREE.Vector3,charge=0,crit=false) {
     if (this.disposed || this.frozen || !this.profile) return;
     // (seen from the eyes with nowhere on the hands to flash from: no flash, rather than one from the hidden body's weapon)
     const unseen = !!this.viewmodel?.() && !this.fxAttachment("muzzle");
@@ -268,7 +283,7 @@ export class WeaponEffects {
     const thrown=this.profile.throwable;
     // a weapon without a muzzle (the Crusader's Crossbow) fires from the eye: GetProjectileFireSetup( 23.5 forward, 8 right, 3 down )
     const origin=this.attachment("muzzle") ?? (thrown && direction ? this.throwOrigin(direction) : this.profile.projectile?.kind==="arrow" && direction ? this.eyeOrigin(direction,23.5,8,-3) : this.profile.projectile?.kind==="plate" && direction ? this.eyeOrigin(direction,0,0,-8) : null);
-    if(origin && this.projectiles) this.projectiles.shot(origin,direction ?? new THREE.Vector3().setFromMatrixColumn(origin,0),charge,this.profile.charge?.seconds,thrown?.delay ?? 0);
+    if(origin && this.projectiles) this.projectiles.shot(origin,direction ?? new THREE.Vector3().setFromMatrixColumn(origin,0),charge,this.profile.charge?.seconds,thrown?.delay ?? 0,crit);
     else if(this.profile.projectile) projectileReport(`${this.profile.projectile.kind}: not fired (${!this.projectiles ? "its projectiles were not made" : "no muzzle attachment on the weapon model"})`);
     if (this.template) for (const delay of this.profile.ejectTimes.length ? this.profile.ejectTimes : [0]) this.pendingShells.push(this.time+delay);
   }
@@ -283,14 +298,15 @@ export class WeaponEffects {
     return new THREE.Matrix4().makeTranslation(position.x,position.y,position.z);
   }
   /** Draws a tracer from the muzzle to where the shot ended (the next of the tracer systems restarts for it). */
-  tracer(direction:THREE.Vector3,hit:THREE.Vector3|null,range:number) {
+  tracer(direction:THREE.Vector3,hit:THREE.Vector3|null,range:number,crit=false) {
     if(this.disposed || this.frozen || !this.tracers.length) return;
+    const list=crit && this.critTracers.length ? this.critTracers : this.tracers;
     const start=this.fxAttachment("muzzle"); if(!start) return;
     const from=new THREE.Vector3().setFromMatrixPosition(start),way=direction.clone().normalize();
     // it ends where the shot did: on what it hit, else on the floor, else far away
     let end=hit ?? from.clone().addScaledVector(way,range);
     if(!hit && way.z<0 && from.z>this.floor) {const t=(from.z-this.floor)/-way.z; if(t<range) end=from.clone().addScaledVector(way,t);}
-    const slot=this.tracers[this.tracerNext++ % this.tracers.length];
+    const slot=list===this.critTracers ? list[this.critTracerNext++ % list.length] : list[this.tracerNext++ % list.length];
     slot.start.copy(start);slot.end=end;slot.sim.emission(1);
   }
   /** The splash of a drink: the system starts again at the can. */
@@ -303,10 +319,16 @@ export class WeaponEffects {
     if(changed) this.healingSim?.emission(target ? 3 : 2);
   }
   detonate(direction:THREE.Vector3) {const origin=this.attachment("muzzle");this.projectiles?.detonate(origin ? new THREE.Vector3().setFromMatrixPosition(origin) : new THREE.Vector3().setFromMatrixPosition(this.actor.particleRootFrame()).applyMatrix4(TO_SOURCE),direction);}
-  setFiring(firing: boolean) {
+  /** Firing or not (crit: a critical fire, the flamethrower's crit flame in place of its flame, swapped as the boost comes and goes). */
+  setFiring(firing: boolean, crit = false) {
     if(!firing) this.setHealingTarget(null);
-    if ((!this.profile?.continuous && !this.chargeSims.length) || this.firing===firing || this.disposed || this.frozen) return;
-    this.firing=firing; for (const sim of this.profile?.continuous ? this.muzzleSims : this.chargeSims) sim.emission(firing ? 3 : 2);
+    if ((!this.profile?.continuous && !this.chargeSims.length) || this.disposed || this.frozen) return;
+    const critNow = firing && crit && this.critMuzzleSims.length > 0;
+    if (this.firing===firing && this.critFiring===critNow) return;
+    if (!this.profile?.continuous) { this.firing=firing; for (const sim of this.chargeSims) sim.emission(firing ? 3 : 2); return; }
+    this.firing=firing; this.critFiring=critNow;
+    for (const sim of this.muzzleSims) sim.emission(firing && !critNow ? 3 : 2);
+    for (const sim of this.critMuzzleSims) sim.emission(critNow ? 3 : 2);
   }
   private eject() {
     const matrix=this.fxAttachment("eject_brass"); if (!matrix || !this.template) return;
@@ -380,7 +402,7 @@ export class WeaponEffects {
       if(!s.settled) this.moveShell(s,dt);
     }
     // the muzzle flash on the muzzle as it moves (walking, turning): its particles are locked to it, and the helper's answer is a moment late
-    for(const sim of this.muzzleSims) {
+    for(const sim of [...this.muzzleSims,...this.critMuzzleSims]) {
       const drift=sim.drift(_drift),nodes=new Set(sim.walk());
       for(const draw of this.draws) if(nodes.has(draw.simulation as NativeRenderNode)) {draw.mesh.position.copy(drift);draw.mesh.updateMatrix();}
     }
