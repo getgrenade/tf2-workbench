@@ -64,10 +64,8 @@ async function showPreview(item: MenuItem, row: HTMLElement, panel: HTMLElement)
   const img = document.createElement("img");
   img.src = url;
   img.alt = "";
-  const name = document.createElement("div");
-  name.className = "popPreviewName";
-  name.textContent = item.label;
-  box.append(img, name);
+  // (the picture alone: the entry beside it already names it)
+  box.append(img);
   document.body.append(box);
   previewBox = box;
   // (beside the panel, on the side with room, level with the entry)
