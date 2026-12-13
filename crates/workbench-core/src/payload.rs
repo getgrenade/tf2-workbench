@@ -406,6 +406,9 @@ struct SeqJson {
     /// A face flex to set when this pose is selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     flex: Option<(&'static str, f32)>,
+    /// Who comes with an unofficial pose: the class (`heavy`) and that class's pose, spawned where the character stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    partner: Option<(&'static str, &'static str)>,
 }
 
 #[derive(Serialize)]
@@ -437,11 +440,11 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
         sequences: set
             .sequences()
             .into_iter()
-            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden || set.is_held_set(s.index), activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), fade: { let f = set.fade_times(s.index); [f.0, f.1] }, snap: set.fade_times(s.index).2, unofficial: set.is_unofficial(s.index), sort_last: set.unofficial_sort_last(s.index), weapon: set.unofficial_weapon(s.index), worn: Vec::new(), note: set.unofficial_note(s.index), ball: false, left: None, flex: None } })
+            .map(|s| { let activity = set.activity_name(s.index); SeqJson { index: s.index, name: s.name, frames: s.frames, fps: s.fps, looping: s.looping, hidden: s.hidden || set.is_held_set(s.index), activity, window: set.taunt_window(s.index).map(|(a, b)| [a, b]), on_clock: set.runs_on_clock(s.index), ground_speed: set.ground_speed(s.index), fade: { let f = set.fade_times(s.index); [f.0, f.1] }, snap: set.fade_times(s.index).2, unofficial: set.is_unofficial(s.index), sort_last: set.unofficial_sort_last(s.index), weapon: set.unofficial_weapon(s.index), worn: Vec::new(), note: set.unofficial_note(s.index), ball: false, left: None, flex: None, partner: None } })
             // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
             .chain(set.pose_holds().into_iter().enumerate().map(|(k, (hold, seq))| {
                 let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
-                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, fade: [0.2, 0.2], snap: false, unofficial: true, sort_last: false, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball, left: hold.left, flex: hold.flex }
+                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, fade: [0.2, 0.2], snap: false, unofficial: true, sort_last: false, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball, left: hold.left, flex: hold.flex, partner: hold.partner }
             }))
             .collect(),
         pose_params: set

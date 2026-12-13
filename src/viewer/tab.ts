@@ -528,6 +528,9 @@ interface Entity {
   beforeTaunt?: SavedAnimation;
   /** The held weapon is the stock stand-in of the sequence picked (see holdForSequence), not one picked by hand. */
   autoHeld?: boolean;
+  /** The other character a two-character pose brought (Meet the Scout's Heavy with the Scout), or the one that brought this one: picking
+   * the pose again does not bring another. */
+  posePartner?: Entity;
   /** The worn weapons a pose put on (the Demoman WAR pose's Chargin' Targe): taken off again when another sequence is picked. */
   autoWorn?: Set<number>;
   /** What a pose holds in the other hand (the Engineer's toolbox besides his wrench): put away when another sequence is picked. */
@@ -1007,7 +1010,11 @@ export function createViewTab(els: Els) {
     }
     // An unofficial pose or animation comes with its weapons.
     const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && (s.frames === 1 || s.weapon !== undefined));
-    if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
+    if (pose && !isBuildingCls(e.cls)) {
+      await holdPoseWeapons(e, pose);
+      if (pose.partner) await addPosePartner(e, pose.partner);
+      return;
+    }
     // a pose the program adds (the TF2 website pose, the main menu pose) comes with the class's weapon of its picture
     const website = specialPoses(modelPath(e)).find((p) => p.name === sequence)?.entry ?? null;
     if (website && !isBuildingCls(e.cls)) {
@@ -1070,7 +1077,8 @@ export function createViewTab(els: Els) {
     const db = await loadItemDb();
     const game = gameClassOf(e.cls);
     const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
-    const weapon = pose.weapon !== undefined ? byId(pose.weapon) : null;
+    // (the pose's own weapon even when the class has none of it: Meet the Scout's Scout eats the Heavy's Sandvich)
+    const weapon = pose.weapon !== undefined ? byId(pose.weapon) ?? db.weapons.find((w) => w.id === pose.weapon) ?? null : null;
     const worn = (pose.worn ?? []).map(byId).filter((w): w is ItemInfo => !!w);
     e.leftHeld = pose.left !== undefined ? byId(pose.left) : null;
     if (weapon) {
@@ -1093,6 +1101,31 @@ export function createViewTab(els: Els) {
     }
     await applyLoadout(e, e.applied); // (the pose picked stays: no idle is switched to)
   }
+  /**
+   * The other character of a two-character pose (Meet the Scout's Scout and Heavy, posed together in one shot): `cls` in its pose `name`,
+   * where the character stands (the poses are made from the same spot), in the same team and folder. Once: picked again, the pose keeps
+   * the one it brought, as long as that is still in the scene.
+   */
+  async function addPosePartner(e: Entity, [cls, name]: [string, string]) {
+    const alive = (x?: Entity) => !!x && entities.includes(x);
+    if (alive(e.posePartner) || entities.some((x) => x.posePartner === e && x.cls === cls)) return;
+    const v = ensureViewer();
+    const p = newEntity(v.addActor(), cls, e.team);
+    p.group = e.group;
+    p.posePartner = e;
+    e.posePartner = p;
+    v.copyPlacement(e.actor, p.actor);
+    p.actor.setScale(e.actor.scale);
+    entities.push(p);
+    markTeams();
+    renderEntities();
+    recordAdd(`Add ${name}`, [{ kind: "character", id: String(p.id) }]);
+    await show(p, cls, { seqName: name });
+    if (alive(p)) await holdForSequence(p, name);
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
+    v.charactersChanged();
+  }
+
   const flex = createFlexUi(els.flex, (globals, edited) => {
     if (selected?.poseFlex && edited && (Array.isArray(edited) ? edited : [edited]).includes(selected.poseFlex.key)) selected.poseFlex.edited = true;
     selected?.actor.setFlexControllers(globals);
