@@ -2225,3 +2225,7 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .mapSub > .ui-prop:first-child { margin-top: 0; }
 .mapSub:not(:has(> :not([hidden]))) { display: none; }
 .mapSub > .ui-prop { grid-template-columns: calc(var(--ui-label-col) - 18px) minmax(0, 1fr); }
+/* a menu entry's picture while the pointer rests on it (popMenu.ts: preview, the map list's thumbnails) */
+.popPreview { position: fixed; z-index: 2001; pointer-events: none; padding: 4px; background: var(--panel); border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius-l); box-shadow: 0 8px 22px var(--ui-shade-3); }
+.popPreview img { display: block; width: 256px; height: auto; border-radius: var(--ui-radius); }
+.popPreviewName { padding: 4px 2px 1px; font-size: 11px; color: var(--ui-text-dim); }

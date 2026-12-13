@@ -14062,7 +14062,7 @@ export function createViewTab(els: Els) {
       [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([mode, names]) => ({
         label: mode,
         hint: String(names.length),
-        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name) })),
+        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name), preview: () => mapThumb(name) })),
       }));
     const count = (groups: Map<string, string[]>) => String([...groups.values()].reduce((n, l) => n + l.length, 0));
     // (itemtest, the game's map for looking at items, first)
@@ -14073,7 +14073,7 @@ export function createViewTab(els: Els) {
     }
     return mapNames
       ? [
-          ...(itemtest ? [{ label: "itemtest", hint: mapSource(itemtest), checked: worldMap?.name === itemtest, run: () => pick(itemtest) }] : []),
+          ...(itemtest ? [{ label: "itemtest", hint: mapSource(itemtest), checked: worldMap?.name === itemtest, run: () => pick(itemtest), preview: () => mapThumb(itemtest) }] : []),
           ...modes(official),
           ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, children: modes(custom) }] : []),
           ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, children: modes(workshop) }] : []),
@@ -14084,6 +14084,32 @@ export function createViewTab(els: Els) {
           }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
+  }
+  /**
+   * A map's picture, as the game's map vote and Casual menu show it (materials/vgui/maps/menu_thumb_<map>, the game's or a custom
+   * folder's): a picture's URL, null when it has none. Read once.
+   */
+  const mapThumbs = new Map<string, Promise<string | null>>();
+  function mapThumb(name: string): Promise<string | null> {
+    const kind = mapKind(name);
+    if (kind !== "game" && kind !== "custom") return Promise.resolve(null);
+    const key = mapLabel(name).toLowerCase().replace(/\.bsp$/, "");
+    let thumb = mapThumbs.get(key);
+    if (!thumb) {
+      thumb = loadTextureFrames(`vgui/maps/menu_thumb_${key}`, 1).then((buf) => {
+        const f = parseTextureFrames(buf)[0];
+        if (!f) return null;
+        const canvas = document.createElement("canvas");
+        canvas.width = f.width;
+        canvas.height = f.height;
+        const g = canvas.getContext("2d");
+        if (!g) return null;
+        g.putImageData(new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height), 0, 0);
+        return canvas.toDataURL("image/png");
+      }).catch(() => null);
+      mapThumbs.set(key, thumb);
+    }
+    return thumb;
   }
   /** A map's own name (the last part of a custom or workshop map's path). */
   function mapLabel(name: string): string { return name.split("/").pop() ?? name; }
