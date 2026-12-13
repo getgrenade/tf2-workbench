@@ -2220,3 +2220,8 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .qcFinder .qcLine, .qcFinder .qcList { font-family: ui-monospace, Consolas, monospace; font-size: var(--ui-fs-small); }
 .qcFinder .qcList { width: 100%; box-sizing: border-box; resize: vertical; }
 .qcFinder .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* a map setting's own settings, under it (mapPanel.ts: sub) */
+.mapSub { margin: var(--ui-row-gap) 0 0 6px; padding: 0 0 2px 10px; border-left: 2px solid var(--ui-line); }
+.mapSub > .ui-prop:first-child { margin-top: 0; }
+.mapSub:not(:has(> :not([hidden]))) { display: none; }
+.mapSub > .ui-prop { grid-template-columns: calc(var(--ui-label-col) - 18px) minmax(0, 1fr); }
