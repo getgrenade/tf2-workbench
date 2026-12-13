@@ -2,6 +2,7 @@ import { projectileReport } from "./particles/projectiles";
 import { Precipitation, type WeatherState } from "./weather";
 import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
+import { PYRO_GLSL, PyroPost, pyroUniforms } from "./pyroPost";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
 import { decalGroup, impactDecalsOf, playSoundEntry, startSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
@@ -951,6 +952,7 @@ void main() {
         uLookRes: { value: this.lookRes },
         tBloom: { value: null },
         ...overlayUniforms,
+        ...pyroUniforms,
         tCC0: { value: null },
         tCC1: { value: null },
         uCCWeight: { value: new THREE.Vector2(0, 0) },
@@ -974,6 +976,7 @@ ${AO_APPLY_GLSL}
 ${FOG_GLSL}
 ${LOOK_GLSL}
 ${OVERLAY_GLSL}
+${PYRO_GLSL}
 uniform highp sampler3D tCC0;
 uniform highp sampler3D tCC1;
 uniform vec2 uCCWeight;
@@ -992,7 +995,9 @@ vec3 colorCorrect(vec3 c) {
 varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
-  vec3 c = lookScene(tScene, scopeUv(overlayUv(vUv))).rgb;
+  vec2 pu = pyroUv(vUv);
+  vec3 c = lookScene(tScene, scopeUv(overlayUv(pu))).rgb;
+  c = pyroDof(tScene, tDepth, pu, c);
   c = aoApply(c, su);
   vec3 fogOver;
   float fogA = fogLayers(su, fogOver) * (1.0 - fogFree(su));
@@ -1019,6 +1024,7 @@ void main() {
     }
     c = mix(c, uOutlineColor, clamp(n * (1.0 - m) * uSelOutline, 0.0, 1.0));
   }
+  if (uPyroOn > 0.5) c = ccLinear(pyroFrame(ccSrgb(c), vUv));
   c = overlayColor(c, vUv);
   c = scopeColor(c, vUv);
   c = meterColor(c, vUv);
@@ -1170,7 +1176,7 @@ void main() {
       else this.reflection.mesh.visible = false;
       this.shadowView(() => this.renderLightShadows(moved));
       this.collectParticleDepthUsers();
-      this.ensureSceneDepth(this.fogOn || this.ao.enabled || this.look.dof?.enabled === true || this.particleDepthSeen);
+      this.ensureSceneDepth((this.pyroland && this.pyroDof) || this.fogOn || this.ao.enabled || this.look.dof?.enabled === true || this.particleDepthSeen);
       this.sortEditorAfterFloor();
       this.renderer.setRenderTarget(this.sceneTarget);
       this.motionTexture = this.renderLiveScene();
@@ -4115,6 +4121,9 @@ void main() {
       u.tCC0.value = cc[0]?.lut ?? null;
       u.tCC1.value = cc[1]?.lut ?? null;
       (u.uCCWeight.value as THREE.Vector2).set(cc[0]?.weight ?? 0, cc[1]?.weight ?? 0);
+      const now = performance.now() / 1000;
+      this.pyroPost.update(this.pyroland, this.pyroDof, now, this.pyroAt ? Math.min(0.1, now - this.pyroAt) : 0, this.camera, buf.x, buf.y);
+      this.pyroAt = now;
     }
     const bloom = this.look.bloom;
     if (bloom?.enabled && bloom.intensity > 0) {
@@ -4588,6 +4597,11 @@ void main() {
     if (this.skybox && this.skybox.object.parent !== this.skyboxScene) this.skyboxScene.add(this.skybox.object);
   }
 
+  /** Pyrovision's look over the view (Pyroland: see PyroPost), and whether its depth of field is drawn (pyro_dof). */
+  pyroland = false;
+  pyroDof = true;
+  private readonly pyroPost = new PyroPost();
+  private pyroAt = 0;
   /** The map's colour correction where the view is (see MapScene.colorCorrection): up to two lookups and their weights; null: none. */
   colorCorrection: ((eye: THREE.Vector3) => { lut: THREE.Data3DTexture; weight: number }[]) | null = null;
   /** The map's 3D skybox (see MapScene.skybox), drawn in a pass of its own before the scene (see renderScene). */

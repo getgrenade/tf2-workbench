@@ -1,6 +1,7 @@
 import { TriggerHurts, playerHull, type HurtJson } from "./triggerHurt";
 import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
+import { DetailSprites, type DetailSpritesJson } from "./detailSprites";
 import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
 import { RopeLights } from "./ropeLights";
@@ -110,6 +111,7 @@ interface MapJson {
   /** Its particle systems that play from the start (info_particle_system: see particles/mapParticles.ts). */
   particles?: MapParticleJson[];
   /** Its color_correction entities: each lookup's offset in the blob (32×32×32 RGB bytes), where it is, how it weighs (see colorCorrection). */
+  details?: DetailSpritesJson | null;
   colorCorrections?: { name: string; file: string; lut: number; origin: V3; minFalloff: number; maxFalloff: number; maxWeight: number; disabled: boolean }[];
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
@@ -361,11 +363,17 @@ const fragmentShader = /* glsl */ `
   uniform bool uRimMask;
   uniform bool uHalfLambert;
   uniform bool uSelfIllum;
-  // Pyroland (TF2's pyro_vision shader, $EFFECT 1, as its replacements.vmt sets it): the grey of the base texture, made brighter
-  // ($GRAY_POWER) and stretched ($GRAY_STEP), times the light, picked out of its colour bar ($COLORBAR); $DIFFUSE_WHITE the light at
-  // which the bar's end is reached, $DIFFUSE_BASE the light it has without any, $LIGHTMAP_GRADIENTS the steps of the light. (The game's
-  // shader is not in the SDK: this follows its parameters.)
+  // Pyroland (TF2's pyro_vision shader, $EFFECT 1, as its replacements.vmt sets it; pyro_vision_ps2x.fxc): the base texture whitened
+  // by $DIFFUSE_BASE, greyed toward 0.5 by $DIFFUSE_WHITE (lightmapped only), lit; its grey, to $GRAY_POWER, smoothstepped over $GRAY_STEP
+  // and cut in $LIGHTMAP_GRADIENTS steps, is looked up in its colour bar and darkened by itself; its stripes over that
   uniform bool uPyro;
+  uniform bool uPyroVertexLit;
+  uniform bool uPyroSelfIllum;
+  uniform bool uPyroStripes;
+  uniform sampler2D tStripe;
+  uniform vec3 uStripeScale;
+  uniform vec3 uStripeColor;
+  uniform float uStripeLm;
   uniform sampler2D tColorbar;
   uniform float uPyroGrayPower;
   uniform vec2 uPyroGrayStep;
@@ -551,15 +559,25 @@ const fragmentShader = /* glsl */ `
     }
 
     // (as the game's shader: lit and self-lit mixed by the mask, per channel)
-    if (uSelfIllum) light = mix(light, uSelfIllumTint / max(uExposure, 1e-4), uHasIllum ? texture2D(tIllum, vUv).rgb : vec3(albedo.a));
+    if (uSelfIllum && !uPyro) light = mix(light, uSelfIllumTint / max(uExposure, 1e-4), uHasIllum ? texture2D(tIllum, vUv).rgb : vec3(albedo.a));
     if (uPyro) {
-      float grey = pow(clamp(dot(albedo.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0), uPyroGrayPower);
-      grey = clamp((grey - uPyroGrayStep.x) / max(uPyroGrayStep.y - uPyroGrayStep.x, 1e-4), 0.0, 1.0);
-      // (the surface's colour is the bar's at its grey; it is lit as any other, by the map's baked light and the shadows in it)
-      albedo.rgb = texture2D(tColorbar, vec2(clamp(grey, 0.002, 0.998), 0.5)).rgb;
-      // the light in steps ($LIGHTMAP_GRADIENTS; 255: smooth), never darker than $DIFFUSE_BASE of it
-      if (uPyroGradients > 1.0 && uPyroGradients < 255.0) light = floor(light * uExposure * uPyroGradients + 0.5) / uPyroGradients / max(uExposure, 1e-4);
-      light = max(light, vec3(uPyroBase / max(uExposure, 1e-4)) * 0.5);
+      vec3 base = mix(albedo.rgb, vec3(1.0), uPyroBase);
+      vec3 res = uPyroVertexLit ? base : mix(base, vec3(0.5), uPyroWhite);
+      res *= light;
+      if (uPyroSelfIllum) res = mix(res, uSelfIllumTint * base, albedo.a);
+      float grey = dot(res, vec3(0.30, 0.59, 0.11));
+      grey = pow(max(grey, 0.0), uPyroGrayPower);
+      grey = smoothstep(uPyroGrayStep.x, uPyroGrayStep.y, grey);
+      grey = ceil(grey * uPyroGradients) / uPyroGradients;
+      res = texture2D(tColorbar, vec2(clamp(grey, 0.0, 1.0), 0.5)).rgb * grey;
+      if (uPyroStripes) {
+        vec3 sc = vSrcPos * uStripeScale;
+        vec4 stripe = texture2D(tStripe, sc.yz + sc.xz + sc.xy);
+        stripe.rgb *= uStripeColor * mix(1.0, grey, uStripeLm);
+        res = mix(res, stripe.rgb, stripe.a);
+      }
+      albedo.rgb = res;
+      light = vec3(1.0);
     }
     vec3 color = albedo.rgb * light;
     // (and the ones added after the light, by VertexLitGeneric only: TextureCombinePostLighting, its self-illuminated detail)
@@ -765,6 +783,19 @@ export class MapScene {
     if (on === this.pyroland) return;
     this.pyroland = on;
     for (const key of this.materials.keys()) void this.fill(key).catch(() => undefined);
+    void this.loadDetailTexture();
+  }
+  /** The map's detail sprites and their sheet's material (see DetailSprites). */
+  private details: { sprites: DetailSprites; material: string } | null = null;
+  private detailAsk = 0;
+  /** The detail sprites' sheet, as the map is drawn (Pyroland: its replacement's). */
+  private async loadDetailTexture() {
+    const d = this.details;
+    if (!d) return;
+    const ask = ++this.detailAsk;
+    const pic = await this.spritePicture(d.material, this.pyroland).catch(() => null);
+    if (ask !== this.detailAsk || this.details !== d || this.disposed) { pic?.texture.dispose(); return; }
+    d.sprites.setTexture(pic?.texture ?? null, pic?.width ?? 1, pic?.height ?? 1);
   }
   /** In the viewer's axes, moved so the spawn point is at the origin. */
   readonly group = new THREE.Group();
@@ -1527,6 +1558,10 @@ export class MapScene {
     });
     await this.loadProps(props, progress);
     this.applyKits();
+    if (json.details && !this.disposed) {
+      this.details = { sprites: new DetailSprites(json.details, buf, blob, this.shared.uExposure, this.group), material: json.details.material };
+      void this.loadDetailTexture();
+    }
     this.setSoldierStatue(this.statueOn, true);
     progress("");
   }
@@ -1607,9 +1642,9 @@ export class MapScene {
   /** A material's base texture as the map's sprites and ropes take it (a material name under materials/): a grappling hook's cable. */
   materialPicture(name: string) { return this.spritePicture(name); }
 
-  private async spritePicture(name: string): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {
+  private async spritePicture(name: string, pyroland = false): Promise<{ texture: THREE.Texture; width: number; height: number; additive: boolean } | null> {
     // (a material's name under materials/, as loadMapMaterial reads it: without that folder or the extension)
-    const buf = await loadMapMaterial(name.replace(/\\/g, "/").replace(/^\/?materials\//i, "").replace(/\.vmt$/i, ""), TEXTURE_SIZE);
+    const buf = await loadMapMaterial(name.replace(/\\/g, "/").replace(/^\/?materials\//i, "").replace(/\.vmt$/i, ""), TEXTURE_SIZE, undefined, false, pyroland);
     if (this.disposed) return null;
     const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
     const t = json.textures.find((x) => x.slot === "base");
@@ -1696,6 +1731,13 @@ export class MapScene {
         uPyroWhite: { value: 0.5 },
         uPyroBase: { value: 0 },
         uPyroGradients: { value: 255 },
+        uPyroVertexLit: { value: false },
+        uPyroSelfIllum: { value: false },
+        uPyroStripes: { value: false },
+        tStripe: { value: null },
+        uStripeScale: { value: new THREE.Vector3(0.002, 0.002, 0.2) },
+        uStripeColor: { value: new THREE.Vector3(0, 1, 1) },
+        uStripeLm: { value: 0 },
       },
     });
     // (the map is no character: it casts no ground shadow and no light shadow)
@@ -1781,7 +1823,7 @@ export class MapScene {
         continue;
       }
       // (a detail texture is read as sRGB but for the mod2x blend, as the shaders load it: LoadTexture with TEXTUREFLAGS_SRGB)
-      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2" || t.slot === "colorbar" || (t.slot === "detail" && Number(p["$detailblendmode"] ?? 0) !== 0);
+      const srgb = t.slot === "base" || t.slot === "base2" || t.slot === "texture2" || t.slot === "colorbar" || t.slot === "stripe" || (t.slot === "detail" && Number(p["$detailblendmode"] ?? 0) !== 0);
       const tex = t.format && t.levels ? this.compressedTexture(buf, blob, t.format, t.width, t.height, t.levels, srgb) : this.dataTexture(buf, blob + t.offset, t.width, t.height, srgb);
       if (t.slot === "texture2") { u.tBase2.value = tex; u.uTexture2.value = true; }
       if (t.slot === "base") { u.tBase.value = tex; u.uHasBase.value = true; }
@@ -1793,6 +1835,7 @@ export class MapScene {
       if (t.slot === "exponent") { u.tExponent.value = tex; u.uHasExponent.value = true; }
       if (t.slot === "lightwarp") { tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; u.tLightWarp.value = tex; u.uHasLightWarp.value = flag("$phong"); }
       if (t.slot === "illum") { u.tIllum.value = tex; u.uHasIllum.value = true; }
+      if (t.slot === "stripe") { tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.needsUpdate = true; u.tStripe.value = tex; }
       if (t.slot === "colorbar") { tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; u.tColorbar.value = tex; }
       if (t.slot === "detail") {
         // (10 and 11 light by the detail as a self-shadowed bump map: not drawn)
@@ -1844,9 +1887,16 @@ export class MapScene {
       u.uPyroGrayPower.value = Number(p["$gray_power"] ?? 1) || 1;
       const step = (p["$gray_step"] ?? "").replace(/[[\]]/g, " ").trim().split(/\s+/).map(Number);
       (u.uPyroGrayStep.value as THREE.Vector2).set(Number.isFinite(step[0]) ? step[0] : 0, Number.isFinite(step[1]) ? step[1] : 1);
-      u.uPyroWhite.value = Number(p["$diffuse_white"] ?? 0.5) || 0.5;
+      // (the shader's defaults: SET_PARAM_*_IF_NOT_DEFINED in pyro_vision.cpp)
+      u.uPyroWhite.value = Number(p["$diffuse_white"] ?? 0) || 0;
       u.uPyroBase.value = Number(p["$diffuse_base"] ?? 0) || 0;
-      u.uPyroGradients.value = Number(p["$lightmap_gradients"] ?? 255) || 255;
+      u.uPyroGradients.value = Math.max(1, Number(p["$lightmap_gradients"] ?? 255) || 255);
+      u.uPyroVertexLit.value = Number(p["$vertex_lit"] ?? 0) !== 0;
+      u.uPyroSelfIllum.value = flag("$selfillum");
+      u.uPyroStripes.value = !!u.tStripe.value;
+      (u.uStripeScale.value as THREE.Vector3).set(...(vmtColor(p["$stripe_scale"], [0.002, 0.002, 0.2]) as [number, number, number]));
+      (u.uStripeColor.value as THREE.Vector3).set(...(vmtColor(p["$stripe_color"], [0, 1, 1]) as [number, number, number]));
+      u.uStripeLm.value = Number(p["$stripe_lm_scale"] ?? 0) || 0;
     }
     u.uPhong.value = flag("$phong");
     u.uPhongExponent.value = Number(p["$phongexponent"] ?? 5) || 5;
@@ -2859,6 +2909,8 @@ export class MapScene {
   }
 
   dispose() {
+    this.details?.sprites.dispose();
+    this.details = null;
     for (const c of this.colorCorrections) c.lut.dispose();
     this.colorCorrections = [];
     this.disposed = true;
