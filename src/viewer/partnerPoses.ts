@@ -95,6 +95,15 @@ export const PARTNER_POSES: Record<string, PartnerPose> = {
   ] },
 };
 
+/**
+ * Where a pose's partner stands, from where the character that brought it stands (that character's frame: x across, y up, z toward the
+ * camera when he faces it; Source units), and how much more he is turned (degrees about up). Meet the Scout's Heavy lies beside the
+ * Scout, not at his feet: placed by hand to sit as in the film (Chickenman).
+ */
+export const PARTNER_PLACES: Record<string, { at: [number, number, number]; yaw: number }> = {
+  "Meet the Scout (Heavy)": { at: [16.5519, 1.462, 20.9811], yaw: 97.0862 },
+};
+
 /** A partner pose on a skeleton: `base` (its reference pose) with the pose's bones, matched by name; null when none matches. */
 export function partnerPose(entry: PartnerPose, boneNames: string[], base: PoseData): PoseData | null {
   const pos = base.pos.slice();
