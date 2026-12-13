@@ -1755,6 +1755,10 @@ export class MapScene {
     // (the map is no character: it casts no ground shadow and no light shadow)
     m.userData.noShadow = true;
     m.userData.mapMaterial = name;
+    // (its own uniforms as made, to start from again when it is filled again: Pyroland's material has none of the normal one's
+    // bump map, detail, cubemap...)
+    const shared = new Set(Object.keys(this.shared));
+    m.userData.defaults = Object.entries(m.uniforms).filter(([k]) => !shared.has(k)).map(([k, u]) => [k, (u.value as { clone?: () => unknown } | null)?.clone && !(u.value instanceof THREE.Texture) ? (u.value as { clone: () => unknown }).clone() : u.value]);
     this.materials.set(key, m);
     return m;
   }
@@ -1811,6 +1815,18 @@ export class MapScene {
     if (this.disposed) return;
     const { json, blob } = split(buf) as { json: MaterialJson; blob: number };
     if (json.reflectivity) this.reflectivities.set(name.toLowerCase(), json.reflectivity);
+    // (filled again, as Pyroland turns on or off: from its uniforms and state as made, nothing of the other material's kept)
+    for (const [k, v] of (m.userData.defaults ?? []) as [string, unknown][]) {
+      m.uniforms[k].value = (v as { clone?: () => unknown } | null)?.clone && !(v instanceof THREE.Texture) ? (v as { clone: () => unknown }).clone() : v;
+    }
+    m.transparent = false;
+    m.depthWrite = true;
+    m.blending = THREE.NormalBlending;
+    m.side = THREE.FrontSide;
+    m.userData.hidden = false;
+    m.visible = true;
+    m.polygonOffset = false;
+    delete m.userData.renderOrder;
     const p = json.params;
     const flag = (k: string) => Number(p[k] ?? 0) !== 0;
     const u = m.uniforms;
@@ -2023,6 +2039,8 @@ export class MapScene {
     if (u.tBase.value) frames[0] = u.tBase.value as THREE.Texture;
     if (u.tBump.value) bumpFrames[0] = u.tBump.value as THREE.Texture;
     const timed = hasTimeProxies(proxies);
+    // (its animation of before, when filled again, is the other material's)
+    for (let i = this.dynamicMaterials.length - 1; i >= 0; i--) if (this.dynamicMaterials[i].material === m) this.dynamicMaterials.splice(i, 1);
     if ((anim && frames.filter(Boolean).length > 1) || (bumpAnim && bumpFrames.filter(Boolean).length > 1) || timed) {
       this.dynamicMaterials.push({ material: m, frames: frames.filter(Boolean), anim, bumpFrames: bumpFrames.filter(Boolean), bumpAnim, timed, params: p, proxies });
     }
