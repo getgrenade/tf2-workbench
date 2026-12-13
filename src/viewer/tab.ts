@@ -14090,7 +14090,7 @@ export function createViewTab(els: Els) {
   }
   /**
    * A map's picture, as the game's map vote and Casual menu show it (materials/vgui/maps/menu_thumb_<map>, the game's or a custom
-   * folder's): a picture's URL, null when it has none. Read once.
+   * folder's, cropped to 4:3 as the vote's clip shows it): a picture's URL, null when it has none. Read once.
    */
   const mapThumbs = new Map<string, Promise<string | null>>();
   function mapThumb(name: string): Promise<string | null> {
@@ -14102,9 +14102,11 @@ export function createViewTab(els: Els) {
       thumb = loadTextureFrames(`vgui/maps/menu_thumb_${key}`, 1).then((buf) => {
         const f = parseTextureFrames(buf)[0];
         if (!f) return null;
+        // (the top three quarters of the square picture, as the game shows it: the map vote's MapImageClip is as wide as the picture
+        // and 0.75 of that tall, with the picture at its top; the rest of the texture is padding)
         const canvas = document.createElement("canvas");
         canvas.width = f.width;
-        canvas.height = f.height;
+        canvas.height = Math.min(f.height, Math.round(f.width * 0.75));
         const g = canvas.getContext("2d");
         if (!g) return null;
         g.putImageData(new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height), 0, 0);
