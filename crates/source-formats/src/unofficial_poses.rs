@@ -163,6 +163,9 @@ pub const HOLDS: &[Hold] = &[
     // (the Heavy's is not in his list: he comes with the Scout's)
     Hold { hidden: true, ..duo("Meet the Scout, Heavy (animation)", 5, "Meet the Scout (Heavy)", None, ("scout", "Meet the Scout")) },
     hold("item_preview_soldier", 5, "Soldier WAR pose 1", None, &[]),
+    // (and the same with the Heavy lying dead under his boot, posed as in the SFM session the pose was made in: the program's
+    // partner pose "Heavy dead (WAR pose 1)", not a sequence)
+    duo("item_preview_soldier", 5, "Soldier WAR pose 1 (Heavy)", None, ("heavy", "Heavy dead (WAR pose 1)")),
     hold("item_preview_soldier", 9, "Soldier WAR pose 2", None, &[]),
     hold("item_preview_soldier", 10, "Soldier WAR pose 3", None, &[]),
     hold("item_preview_soldier", 11, "Soldier WAR pose 4", Some(205), &[]),
