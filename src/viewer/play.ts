@@ -144,6 +144,8 @@ export interface PlayHost {
   onDamage?:(action:PlayDamageAction,direction:THREE.Vector3)=>void;
   onMelee?: (direction:THREE.Vector3,profile:WeaponProfile) => void;
   onShot?: (direction: THREE.Vector3, charge?:number) => void;
+  /** Whether a shot kicks the view (the weapon's PunchAngle), as in the game (default on). */
+  viewPunch?: () => boolean;
   /** A sound of the weapon held (by the kinds of its profile's sounds: single_shot, reload, melee_miss, special1...): once, or (with `on`) a loop on or off. */
   onWeaponSound?: (kind: string, on?: boolean) => void;
   /** The sniper rifle zoomed in or out, and its charge (0..1): the view's zoom, the scope and its charge meter. */
@@ -989,7 +991,34 @@ export class PlayController {
     this.host.actor.setWeaponBarrel?.(this.barrelAngle);
   }
 
-  private aimDirection() {const pitch=this.motion.pitch*Math.PI/180,yaw=this.motion.yaw;return new THREE.Vector3(Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch));}
+  /**
+   * The view's kick (the player's punch angle, up being +, degrees) and how fast it moves: a shot kicks it (UpdatePunchAngles: a whole number
+   * of degrees from PunchAngle - 1 to + 1, SharedRandomInt), and a damped spring brings it back (CGameMovement::DecayPunchAngle). The view
+   * looks, and shots go, along the aim with it.
+   */
+  private punch = 0;
+  private punchVel = 0;
+  private kickView(angle: number) {
+    if (!(angle > 0) || !this.viewPunchOn()) return;
+    const lo = Math.trunc(angle - 1), hi = Math.trunc(angle + 1);
+    this.punch = Math.min(89, this.punch + lo + Math.floor(Math.random() * (hi - lo + 1)));
+  }
+  private viewPunchOn() { return this.host.viewPunch?.() ?? true; }
+  private decayPunch(dt: number) {
+    if (this.punch * this.punch <= 0.001 && this.punchVel * this.punchVel <= 0.001) { this.punch = this.punchVel = 0; return; }
+    // (the engine's own tick: 66 a second, each a step of the spring)
+    for (let left = dt; left > 1e-6; ) {
+      const t = Math.min(left, 1 / 66);
+      left -= t;
+      this.punch += this.punchVel * t;
+      this.punchVel *= Math.max(0, 1 - 9 * t);
+      this.punchVel -= this.punch * Math.min(Math.max(65 * t, 0), 2);
+      this.punch = Math.min(Math.max(this.punch, -89), 89);
+    }
+  }
+  /** Where the view looks up and down: the aim with its kick, as far as the game lets it. */
+  private viewPitch() { return Math.min(Math.max(this.motion.pitch + this.punch, -89), 89); }
+  private aimDirection() {const pitch=this.viewPitch()*Math.PI/180,yaw=this.motion.yaw;return new THREE.Vector3(Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch));}
 
   private updateFiring(dt: number) {
     if(this.host.isDamaged?.())return;
@@ -1102,6 +1131,7 @@ export class PlayController {
         if(!profile?.continuous) this.host.onWeaponSound?.("single_shot");
         this.host.onShot?.(this.aimDirection(),event.charge);
       }
+      this.kickView(profile?.punchAngle ?? 0);
       return;
     }
     // a reload (each shell of one that loads them one at a time) sounds as the game's world reload
@@ -1522,6 +1552,7 @@ export class PlayController {
     else if (wasGround && !grounded(m) && m.vy > 0) this.jumpEvent = "jump";
     // TF2 cancels rifle zoom when the player jumps.
     this.updateSniper(dt);
+    this.decayPunch(dt);
     if (!moving) stepFeet(m, isMoving(m, run), dt);
     // the height is over the floor under the feet: the start's, or a map's where the character is
     let y = this.floorY + m.h;
@@ -1547,7 +1578,7 @@ export class PlayController {
     // (placed with its pose as it is shown; at once until there is a pose to show it with, and while taunting)
     if (this.taunting || !this.shown.length) this.host.actor.setPlacement(place.x, place.y, place.z, place.yaw);
     // (where it aims, at once: what the first-person camera looks along)
-    this.host.actor.aimView = { yaw: m.yaw, pitch: m.pitch };
+    this.host.actor.aimView = { yaw: m.yaw, pitch: this.viewPitch() };
     (this.host.actor.livePlace ??= new THREE.Vector3()).set(place.x, place.y, place.z);
     this.host.actor.liveSpeed = Math.hypot(m.vx, m.vz);
     this.host.actor.crouched = m.crouching;

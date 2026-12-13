@@ -18,6 +18,7 @@ export const DEFAULTS: Settings = {
   customOverrides:false,
   playHideGameUi:false,
   playSniperBell:true,
+  playViewPunch:true,
   playHitSounds:true,
   playHitSoundEffect:0,
   playKillSounds:true,

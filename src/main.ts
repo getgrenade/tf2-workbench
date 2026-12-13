@@ -349,7 +349,7 @@ app.innerHTML = `
         </section>
       </div>
       <div id="postPane" class="postPane" hidden>
-        <div class="postHead"><span class="dim">Effects in the scene</span><button id="postAdd" aria-haspopup="menu" title="Add an effect to the scene">+ Add</button></div>
+        <div class="postHead"><span class="dim">Effects in the scene</span><span class="postHeadButtons"><button id="postHideAll" aria-pressed="false" title="Hides every post-processing effect at once, to see the scene without them (each keeps its settings and its own switch)">Hide all</button><button id="postAdd" aria-haspopup="menu" title="Add an effect to the scene">+ Add</button></span></div>
         <div id="postList" class="entList hier postList"></div>
       </div>
       <div id="flexPane" class="flexPane" hidden>

@@ -259,6 +259,8 @@ export class Viewer {
   private readonly conditionParticles = new ConditionParticles();
   /** The particle systems of what the characters play (a taunt's events, the Shred Alert's lightning), on lanes of their own (see setTauntParticles). */
   private readonly tauntParticles = new ConditionParticles();
+  /** The QC attachment finder's particle, at the attachment being placed (see setAttachmentProbe). */
+  private readonly probeParticles = new ConditionParticles(undefined, (error) => this.onProbeError(error), 2);
   private readonly tauntTokens = new Map<Actor, number>();
   /** The particles gibs carry (their trails of blood), on lanes of their own: enough for a few bursts' worth of pieces. */
   private readonly gibParticles = new ConditionParticles(undefined, undefined, 24);
@@ -949,6 +951,9 @@ void main() {
         uLookRes: { value: this.lookRes },
         tBloom: { value: null },
         ...overlayUniforms,
+        tCC0: { value: null },
+        tCC1: { value: null },
+        uCCWeight: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
       // While a character is flashing, a ring around its silhouette (taken from the mask target) is mixed over the picture.
@@ -969,6 +974,21 @@ ${AO_APPLY_GLSL}
 ${FOG_GLSL}
 ${LOOK_GLSL}
 ${OVERLAY_GLSL}
+uniform highp sampler3D tCC0;
+uniform highp sampler3D tCC1;
+uniform vec2 uCCWeight;
+// the map's colour correction (its color_correction entities' lookups, 32 steps a side, read on the picture as the screen shows it)
+vec3 ccSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+vec3 ccLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 colorCorrect(vec3 c) {
+  if (uCCWeight.x + uCCWeight.y <= 0.0) return c;
+  vec3 g = ccSrgb(c);
+  vec3 at = g * (31.0 / 32.0) + 0.5 / 32.0;
+  vec3 o = g * (1.0 - uCCWeight.x - uCCWeight.y);
+  if (uCCWeight.x > 0.0) o += texture(tCC0, at).rgb * uCCWeight.x;
+  if (uCCWeight.y > 0.0) o += texture(tCC1, at).rgb * uCCWeight.y;
+  return ccLinear(o);
+}
 varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
@@ -977,6 +997,7 @@ void main() {
   vec3 fogOver;
   float fogA = fogLayers(su, fogOver) * (1.0 - fogFree(su));
   c = c * (1.0 - fogA) + fogOver * (1.0 - fogFree(su));
+  c = colorCorrect(c);
   c = lookColor(c, vUv, 1.0);
   if (uOutline > 0.0) {
     float m = texture2D(tMask, su).a;
@@ -1068,10 +1089,12 @@ void main() {
       if (!moved && this.reactions?.animating) moved = true;
       for (const entry of this.unusualEffects.values()) entry.effect?.step(dt, this.camera);
       this.placeEffectGizmo();
+      this.placeProbe();
       if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
       if (this.doorDecals.length) this.moveDoorDecals();
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
+      this.probeParticles.step(dt, this.camera);
       this.stepGibEffects();
       this.gibParticles.step(dt, this.camera);
       this.waterParticles.step(dt, this.camera);
@@ -1274,6 +1297,7 @@ void main() {
     for (const entry of this.unusualEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const lane of this.conditionParticles.all) effects.push(lane);
     for (const lane of this.tauntParticles.all) effects.push(lane);
+    for (const lane of this.probeParticles.all) effects.push(lane);
     for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
@@ -1907,6 +1931,92 @@ void main() {
   private effectGizmos: GizmoSet | null = null;
   /** The effect was moved or turned with its gizmo: its offset and turn as they now are (for the panel and the scene to keep). */
   onEffectPlaced: (actor: Actor, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number]) => void = () => {};
+  /**
+   * The QC attachment finder's attachment on a character (null: none): a marker where it is, a particle there if asked, and a move and
+   * rotate gizmo to place it. `frame` is its bone's frame in the character's particle space (null: not there now); the attachment's own
+   * frame on it is `local()`, and a drag reports the new one, in the bone's space, through `dragged`. While it is dragged the character's
+   * animation holds still, so the bone stays where the drag is measured from.
+   */
+  setAttachmentProbe(probe: { actor: Actor; frame: () => THREE.Matrix4 | null; local: () => THREE.Matrix4; gizmo: boolean; system: string | null;
+    dragged: (local: THREE.Matrix4) => void; error: (error: unknown) => void } | null) {
+    const was = this.probe;
+    if (was && (!probe || was.actor !== probe.actor || was.system !== probe.system)) this.probeParticles.sync(was.actor, [], true);
+    if (!probe) this.endProbeDrag();
+    this.probe = probe;
+    this.onProbeError = probe?.error ?? (() => {});
+    if (probe?.gizmo && !this.probeGizmos) {
+      if (!this.probePivot.parent) this.scene.add(this.probePivot);
+      const set = this.probeGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.probePivot, space: { move: "world", rotate: "local" } });
+      set.on("dragging-changed", (_role, _control, e) => {
+        this.controls.enabled = !e.value;
+        if (e.value && this.probe && !this.probeHeld) { this.probeHeld = { actor: this.probe.actor, playing: this.probe.actor.playback.playing }; this.probe.actor.playback.playing = false; }
+        else if (!e.value) this.endProbeDrag();
+      });
+      set.on("objectChange", () => this.probeMoved());
+      set.exclusiveDrag(() => this.placeProbe());
+    }
+    if (probe?.system) {
+      const actor = probe.actor, system = probe.system;
+      this.probeParticles.sync(actor, [{ system, id: "qc-attachment", key: system, target: () => ({ actor, cp: () => this.probeFrame() ?? new THREE.Matrix4(), boxes: () => [] }) }]);
+    }
+    this.placeProbe();
+  }
+  private probe: { actor: Actor; frame: () => THREE.Matrix4 | null; local: () => THREE.Matrix4; gizmo: boolean; system: string | null; dragged: (local: THREE.Matrix4) => void } | null = null;
+  private onProbeError: (error: unknown) => void = () => {};
+  private readonly probePivot = new THREE.Object3D();
+  private probeGizmos: GizmoSet | null = null;
+  private probeHeld: { actor: Actor; playing: boolean } | null = null;
+  /** A small sphere and axes where the attachment is (its X red, forward; Z blue, up), drawn over everything. */
+  private readonly probeMarker = (() => {
+    const g = new THREE.Group();
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffc857, depthTest: false, transparent: true }));
+    const axes = new THREE.AxesHelper(4);
+    (axes.material as THREE.Material).depthTest = false;
+    dot.renderOrder = axes.renderOrder = 1100;
+    g.add(dot, axes);
+    g.visible = false;
+    g.userData.noShadow = true;
+    return g;
+  })();
+  private endProbeDrag() {
+    const held = this.probeHeld;
+    this.probeHeld = null;
+    if (held) held.actor.playback.playing = held.playing;
+  }
+  /** The attachment's frame in the character's particle space (its bone's times its own), or null. */
+  private probeFrame(): THREE.Matrix4 | null {
+    const bone = this.probe?.frame();
+    return bone ? bone.clone().multiply(this.probe!.local()) : null;
+  }
+  private placeProbe() {
+    const p = this.probe, at = p ? this.probeFrame() : null;
+    const world = p && at ? p.actor.particleRootFrame().multiply(at) : null;
+    if (world && !this.probeGizmos?.dragging) {
+      world.decompose(this.probePivot.position, this.probePivot.quaternion, this.probePivot.scale);
+      this.probePivot.scale.set(1, 1, 1);
+      this.probePivot.updateMatrixWorld(true);
+    }
+    if (!this.probeMarker.parent) this.scene.add(this.probeMarker);
+    this.probeMarker.visible = !!world;
+    if (world) { this.probeMarker.position.copy(this.probePivot.position); this.probeMarker.quaternion.copy(this.probePivot.quaternion); }
+    const on = !!world && !!p?.gizmo;
+    this.probeGizmos?.show("move", on, this.probePivot);
+    this.probeGizmos?.show("rotate", on, this.probePivot);
+  }
+  private probeMoved() {
+    const p = this.probe, bone = p?.frame();
+    if (!p || !bone) return;
+    // (the pivot back in the bone's space: (root · bone)⁻¹ · pivot)
+    const boneWorld = p.actor.particleRootFrame().multiply(bone);
+    const pivot = new THREE.Matrix4().compose(this.probePivot.position, this.probePivot.quaternion, new THREE.Vector3(1, 1, 1));
+    const local = boneWorld.invert().multiply(pivot);
+    // (a scaled character's bone scales the offset: the pivot's own scale is taken off the turn)
+    const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    local.decompose(pos, q, sc);
+    p.dragged(new THREE.Matrix4().compose(pos, q, new THREE.Vector3(1, 1, 1)));
+    this.probeMarker.position.copy(this.probePivot.position); this.probeMarker.quaternion.copy(this.probePivot.quaternion);
+  }
+
   /** Puts the move and rotate gizmo on a character's hat or taunt effect (null: takes it away). */
   editEffectPlacement(actor: Actor | null, kind: "hat" | "taunt" = "hat") {
     this.effectEdit = actor ? { actor, kind } : null;
@@ -2542,7 +2652,7 @@ void main() {
   /** The other selected characters, lights and cameras that the gizmo moves, turns and scales with the character it is on; the gizmo sits at their average. */
   /** True while the pointer is over a gizmo handle (of a character, a light, a camera or the pose rig): a press there belongs to the gizmo. */
   get gizmoHot(): boolean {
-    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || !!this.effectGizmos?.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
+    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || !!this.effectGizmos?.hot || !!this.probeGizmos?.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
   }
 
   /** True while a mouse transform (Shift + W / E / R) of a character, a light or a camera is in progress: the next click confirms it. */
@@ -3168,7 +3278,7 @@ void main() {
 
   /** Everything drawn over the scene that is not part of it (gizmos, markers, camera and light symbols): left out of captures and of the shadow and lighting passes. */
   private get editorObjects(): THREE.Object3D[] {
-    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...(this.effectGizmos?.objects ?? []), ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
+    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...(this.effectGizmos?.objects ?? []), ...(this.probeGizmos?.objects ?? []), this.probeMarker, ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
   }
 
   private buildGizmo() {
@@ -3999,6 +4109,13 @@ void main() {
     }
     if (!this.motionTexture && this.motionAcc) { this.motionAcc.dispose(); this.motionAcc = null; }
     this.presentMaterial.uniforms.tScene.value = source;
+    {
+      const cc = this.colorCorrection?.(this.camera.getWorldPosition(new THREE.Vector3())) ?? [];
+      const u = this.presentMaterial.uniforms;
+      u.tCC0.value = cc[0]?.lut ?? null;
+      u.tCC1.value = cc[1]?.lut ?? null;
+      (u.uCCWeight.value as THREE.Vector2).set(cc[0]?.weight ?? 0, cc[1]?.weight ?? 0);
+    }
     const bloom = this.look.bloom;
     if (bloom?.enabled && bloom.intensity > 0) {
       this.bloomPass ??= new BloomPass();
@@ -4471,6 +4588,8 @@ void main() {
     if (this.skybox && this.skybox.object.parent !== this.skyboxScene) this.skyboxScene.add(this.skybox.object);
   }
 
+  /** The map's colour correction where the view is (see MapScene.colorCorrection): up to two lookups and their weights; null: none. */
+  colorCorrection: ((eye: THREE.Vector3) => { lut: THREE.Data3DTexture; weight: number }[]) | null = null;
   /** The map's 3D skybox (see MapScene.skybox), drawn in a pass of its own before the scene (see renderScene). */
   private skybox: SkyboxDraw | null = null;
   private readonly skyboxScene = new THREE.Scene();
@@ -5665,6 +5784,7 @@ void main() {
     for (const entry of this.unusualEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const lane of this.conditionParticles.all) groups.push(lane.group);
     for (const lane of this.tauntParticles.all) groups.push(lane.group);
+    for (const lane of this.probeParticles.all) groups.push(lane.group);
     for (const lane of this.gibParticles.all) groups.push(lane.group);
     for (const entry of this.weaponEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) groups.push(effect.group);
@@ -5673,7 +5793,7 @@ void main() {
 
   /** Whether these characters have a particle effect on them now (smoke, a hat's effect, a weapon's, a condition's). */
   hasParticles(actors: Actor[]): boolean {
-    return actors.some((a) => !!this.unusualEffects.get(a)?.effect || !!this.weaponEffects.get(a)?.effect || (this.storedWeaponEffects.get(a)?.length ?? 0) > 0) || this.conditionParticles.all.length > 0 || this.tauntParticles.busy > 0;
+    return actors.some((a) => !!this.unusualEffects.get(a)?.effect || !!this.weaponEffects.get(a)?.effect || (this.storedWeaponEffects.get(a)?.length ?? 0) > 0) || this.conditionParticles.all.length > 0 || this.tauntParticles.busy > 0 || this.probeParticles.busy > 0;
   }
 
   /** Runs `job` with the particle effects hidden: what measures the characters themselves (their silhouette), not the smoke round them. */
@@ -6268,6 +6388,9 @@ void main() {
     this.conditionParticles.dispose();
     this.waterParticles.dispose();
     this.tauntParticles.dispose();
+    this.probeParticles.dispose();
+    this.probeGizmos?.dispose();
+    this.probeMarker.removeFromParent();
     for (const actor of [...this.dispenserScreens.keys()]) this.clearBuildingScreens(actor);
     for (const actor of new Set([...this.weaponEffects.keys(),...this.storedWeaponEffects.keys()])) this.clearWeaponEffects(actor);
     this.reactions?.reset();

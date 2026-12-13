@@ -42,6 +42,8 @@ pub struct Settings {
     pub play_hide_game_ui: bool,
     /// The full-charge bell of a sniper rifle (tf_sniper_fullcharge_bell).
     pub play_sniper_bell: bool,
+    /// A shot kicks the view up (the weapon script's PunchAngle), as in the game.
+    pub play_view_punch: bool,
     pub play_hit_sounds: bool,
     pub play_hit_sound_effect: u32,
     pub play_kill_sounds: bool,
@@ -117,6 +119,7 @@ impl Default for Settings {
             custom_overrides: false,
             play_hide_game_ui: false,
             play_sniper_bell: true,
+            play_view_punch: true,
             play_hit_sounds: true,
             play_hit_sound_effect: 0,
             play_kill_sounds: true,

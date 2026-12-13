@@ -41,6 +41,8 @@ export interface Settings {
   playHideGameUi:boolean;
   /** The bell of a sniper rifle fully charged (tf_sniper_fullcharge_bell). */
   playSniperBell:boolean;
+  /** A shot kicks the view up (the weapon's PunchAngle), as in the game. */
+  playViewPunch:boolean;
   playHitSounds:boolean;
   playHitSoundEffect:number;
   /** ... and its kill sound when he kills one (tf_dingalingaling_lasthit, tf_dingalingaling_last_effect). */
@@ -189,6 +191,8 @@ export interface WeaponProfile {
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
   sounds?: Record<string, string>;
   itemId: number; weaponClass: string;
+  /** Its script's PunchAngle: how many degrees a shot kicks the view up (CTFWeaponBaseGun::UpdatePunchAngles; 0: none). */
+  punchAngle?: number;
   /** Its crosshair: a part of a sprite sheet (the weapon script's TextureData "crosshair"), in the sheet's pixels. */
   crosshair?: { file: string; x: number; y: number; width: number; height: number } | null; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;

@@ -109,6 +109,8 @@ interface MapJson {
   ropeLights?: boolean;
   /** Its particle systems that play from the start (info_particle_system: see particles/mapParticles.ts). */
   particles?: MapParticleJson[];
+  /** Its color_correction entities: each lookup's offset in the blob (32×32×32 RGB bytes), where it is, how it weighs (see colorCorrection). */
+  colorCorrections?: { name: string; file: string; lut: number; origin: V3; minFalloff: number; maxFalloff: number; maxWeight: number; disabled: boolean }[];
   beams?: MapBeamJson[];
   bounds: [number, number, number, number, number, number];
   /** Its PVS (see MapVis in bsp.rs): offsets into the blob of the tree's planes (4 f32 each) and nodes (3 i32), the leaves' clusters (i32), the rows. */
@@ -1499,6 +1501,18 @@ export class MapScene {
     }
     this.cubemaps = json.cubemaps ?? [];
     this.particles = json.particles ?? [];
+    // its colour corrections, each lookup a 32×32×32 3D texture (red fastest: x), filtered as the game reads it, between its steps
+    this.colorCorrections = (json.colorCorrections ?? []).filter((c) => !c.disabled).map((c) => {
+      const rgba = new Uint8Array(32 * 32 * 32 * 4), rgb = new Uint8Array(buf, blob + c.lut, 32 * 32 * 32 * 3);
+      for (let i = 0; i < 32 * 32 * 32; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; rgba[i * 4 + 3] = 255; }
+      const lut = new THREE.Data3DTexture(rgba, 32, 32, 32);
+      lut.format = THREE.RGBAFormat;
+      lut.minFilter = lut.magFilter = THREE.LinearFilter;
+      lut.wrapS = lut.wrapT = lut.wrapR = THREE.ClampToEdgeWrapping;
+      lut.unpackAlignment = 1;
+      lut.needsUpdate = true;
+      return { lut, origin: new THREE.Vector3(...c.origin), min: c.minFalloff, max: c.maxFalloff, weight: Math.max(0, Math.min(1, c.maxWeight)), name: c.name };
+    });
     await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
     this.ropeLightsAllowed = json.ropeLights !== false;
     await this.loadRopes(json.ropes ?? []).catch((err) => console.warn("map ropes", err));
@@ -1513,6 +1527,7 @@ export class MapScene {
     });
     await this.loadProps(props, progress);
     this.applyKits();
+    this.setSoldierStatue(this.statueOn, true);
     progress("");
   }
 
@@ -2409,6 +2424,30 @@ export class MapScene {
     });
   }
 
+  /** The Soldier statue (CTFGameRules::CreateSoldierStatue: on the game's maps in the Soldier's holiday): put up or not. */
+  private statueOn = false;
+  private get statueIndex(): number { return this.props.findIndex((p) => p.name === "__soldier_statue"); }
+  setSoldierStatue(on: boolean, force = false) {
+    if (on === this.statueOn && !force) return;
+    this.statueOn = on;
+    const n = this.statueIndex;
+    if (n < 0) return;
+    if (on) this.kitsOff.delete(n);
+    else this.kitsOff.add(n);
+    this.placeProp(n);
+    const solid = on;
+    for (const part of this.propParts.get(n) ?? []) if (part.collider?.matrices) part.collider.matrices[part.i] = solid ? this.colliderMatrix(n) : new THREE.Matrix4().makeScale(0, 0, 0);
+  }
+  /** Whether the map is one the game puts the statue on. */
+  get hasSoldierStatue(): boolean { return this.statueIndex >= 0; }
+  /** Where the statue stands (the view's space), when it is up. */
+  soldierStatueAt(): THREE.Vector3 | null {
+    const n = this.statueIndex;
+    if (n < 0 || !this.statueOn) return null;
+    this.group.updateMatrixWorld();
+    return new THREE.Vector3(...this.props[n].origin).applyMatrix4(this.group.matrixWorld);
+  }
+
   /** Whether shots, the camera and the like meet a prop: not a kit (a trigger), not made SOLID_NONE by the map. */
   static meetsTraces(p: MapProp): boolean {
     return p.kitOf == null && p.solid !== 0;
@@ -2799,7 +2838,29 @@ export class MapScene {
     return moved;
   }
 
+  /** The map's colour corrections (see load): their lookups and how each weighs. */
+  private colorCorrections: { lut: THREE.Data3DTexture; origin: THREE.Vector3; min: number; max: number; weight: number; name: string }[] = [];
+  /**
+   * The colour corrections where the view is (`eye` in the view's space), as C_ColorCorrection::ClientThink weighs them: one with no
+   * falloff (-1) everywhere at its maxweight; else full within minfalloff of the eye, none past maxfalloff, between them in proportion.
+   * The game's lookups blend by their weights (their sum held to 1); the two that weigh most are kept, which is all the maps use at once.
+   */
+  colorCorrection(eye: THREE.Vector3): { lut: THREE.Data3DTexture; weight: number }[] {
+    if (!this.colorCorrections.length) return [];
+    const at = eye.clone().applyMatrix4(this.group.matrix.clone().invert());
+    const weighed = this.colorCorrections.map((c) => {
+      if (c.min < 0 || c.max < 0) return { lut: c.lut, weight: c.weight };
+      const d = at.distanceTo(c.origin);
+      const k = d <= c.min ? 1 : d >= c.max ? 0 : 1 - (d - c.min) / Math.max(1e-3, c.max - c.min);
+      return { lut: c.lut, weight: c.weight * k };
+    }).filter((c) => c.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, 2);
+    const sum = weighed.reduce((t, c) => t + c.weight, 0);
+    return sum > 1 ? weighed.map((c) => ({ lut: c.lut, weight: c.weight / sum })) : weighed;
+  }
+
   dispose() {
+    for (const c of this.colorCorrections) c.lut.dispose();
+    this.colorCorrections = [];
     this.disposed = true;
     for (const d of this.doors) { d.movingSound?.stop(); d.movingSound = null; d.moving = false; }
     this.effects.dispose();
