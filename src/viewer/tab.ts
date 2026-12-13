@@ -86,7 +86,7 @@ import { createSceneTabs } from "./sceneTabs";
 import { gizmoKey } from "./gizmos";
 import { createHierarchy, type HierarchyHooks, type OutlinerNode, type Pick } from "./hierarchy";
 import { editHistory } from "./editHistory";
-import { PARTNER_POSES, partnerPose } from "./partnerPoses";
+import { PARTNER_PLACES, PARTNER_POSES, partnerPose } from "./partnerPoses";
 import type { PlacementHistory } from "./placementHistory";
 import { cameraSize, horizontalFov, nearestRatio, verticalFov, type SceneCamera } from "./cameraData";
 import { combine, createBoxSelect, type BoxHits, type BoxMode } from "./boxSelect";
@@ -1134,6 +1134,15 @@ export function createViewTab(els: Els) {
     e.posePartner = p;
     v.copyPlacement(e.actor, p.actor);
     p.actor.setScale(e.actor.scale);
+    // (moved from there where the pose has him elsewhere: turned with the character, at its scale)
+    const place = PARTNER_PLACES[name];
+    if (place) {
+      const scale = e.actor.scale.x || 1;
+      const d = new THREE.Vector3(...place.at).multiplyScalar(scale).applyAxisAngle(new THREE.Vector3(0, 1, 0), e.actor.yaw);
+      const at = e.actor.offset.clone().add(d), yaw = e.actor.yaw + place.yaw * RAD;
+      v.placeActorAt(p.actor, at.x, at.y, at.z);
+      p.actor.setPlacement(at.x, at.y, at.z, yaw);
+    }
     entities.push(p);
     markTeams();
     renderEntities();
