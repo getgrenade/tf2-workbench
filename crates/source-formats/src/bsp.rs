@@ -1428,6 +1428,24 @@ struct Lump<'a> {
     data: std::borrow::Cow<'a, [u8]>,
 }
 
+/// Whether a map's lump directory has Left 4 Dead 2's order (each entry version, offset, length, uncompressed size: the l4d2 branch's
+/// lump_t) rather than Source's (offset, length, version, uncompressed size). Both are version 21 (Counter-Strike: Global Offensive's
+/// too, in Source's order), so it is told by the values: in Source's order every lump with data starts past the header (1036 bytes),
+/// in Left 4 Dead 2's the first field is a small lump version and the second the offset.
+fn l4d2_lump_order(head: &[u8]) -> bool {
+    if u32_at(head, 4) != Some(21) { return false; }
+    let entries: Vec<(u32, u32, u32)> = (0..64).filter_map(|i| Some((u32_at(head, 8 + i * 16)?, u32_at(head, 8 + i * 16 + 4)?, u32_at(head, 8 + i * 16 + 8)?))).collect();
+    let header = (8 + 64 * 16 + 4) as u32;
+    entries.iter().all(|&(a, _, _)| a < header) && entries.iter().any(|&(_, b, c)| b >= header && c > 0)
+}
+
+/// A map's lump `index`: its offset, length and the size it unpacks to (0 when stored), in either lump order (see `l4d2_lump_order`).
+pub fn lump_entry(head: &[u8], index: usize) -> (usize, usize, u32) {
+    let at = 8 + index * 16;
+    let f = |o: usize| u32_at(head, at + o).unwrap_or(0);
+    if l4d2_lump_order(head) { (f(4) as usize, f(8) as usize, f(12)) } else { (f(0) as usize, f(4) as usize, f(12)) }
+}
+
 /// The lumps of a map, uncompressed.
 struct Bsp<'a> {
     file: &'a [u8],
@@ -1443,12 +1461,7 @@ impl<'a> Bsp<'a> {
         if !(19..=21).contains(&version) {
             return Err(bad(&format!("version {version}")));
         }
-        let lumps = (0..64)
-            .map(|i| {
-                let at = 8 + i * 16;
-                (u32_at(file, at).unwrap_or(0) as usize, u32_at(file, at + 4).unwrap_or(0) as usize, u32_at(file, at + 12).unwrap_or(0))
-            })
-            .collect();
+        let lumps = (0..64).map(|i| lump_entry(file, i)).collect();
         Ok(Bsp { file, lumps })
     }
 
@@ -1640,6 +1653,8 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
     entities.extend(extra.iter().cloned());
     let mut props = Vec::new();
     let mut spawns = Vec::new();
+    // (another Source game's starts, for a map without team spawns: Left 4 Dead 2's survivors', its own maps' info_player_start)
+    let mut other_starts: Vec<(bool, MapSpawn)> = Vec::new();
     let mut sky = None;
     let mut shown_models: Vec<(usize, [f32; 3], [f32; 3], Option<[u8; 3]>)> = vec![(0, [0.0; 3], [0.0; 3], None)];
     let mut solid_entity_models: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
@@ -1738,6 +1753,9 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
                 };
                 let color = rgb.map(|c| (c / 255.0).powf(2.2) * bright);
                 sun = Some(MapSun { dir: normalize(toward), color });
+            }
+            "info_survivor_position" | "info_player_start" => {
+                other_starts.push((class == "info_survivor_position", MapSpawn { origin, yaw: angles[1], team: 0, disabled: false, classes: 0, summary: false }));
             }
             "info_player_teamspawn" => {
                 let int = |k: &str| e.get(k).and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(0);
@@ -2632,6 +2650,11 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
     let water = light.water_brushes();
+    if spawns.is_empty() {
+        // (the survivors' positions when it has them: Left 4 Dead 2 starts its players there, not at info_player_start)
+        let survivors = other_starts.iter().any(|(s, _)| *s);
+        spawns.extend(other_starts.into_iter().filter(|(s, _)| *s == survivors).map(|(_, sp)| sp));
+    }
     Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups, windows, relays, autos })
 }
 
@@ -2937,6 +2960,26 @@ mod tests {
         assert_eq!([2, 3].map(|t| filter_passes(&e, "either", t, 0)), [Some(true), Some(true)]);
         assert_eq!(filter_passes(&e, "by_name", 2, 0), None);
         assert_eq!(filter_passes(&e, "missing", 2, 0), None);
+    }
+
+    #[test]
+    fn left_4_dead_2s_lump_order_is_read_too() {
+        // a header with lump 0 at 2000 (100 bytes) and lump 40 at 3000 (50 bytes), in Source's order and in Left 4 Dead 2's
+        let head = |l4d2: bool| {
+            let mut h = b"VBSP".to_vec();
+            h.extend_from_slice(&21u32.to_le_bytes());
+            h.resize(8 + 64 * 16 + 4, 0);
+            for (i, ofs, len) in [(0usize, 2000u32, 100u32), (40, 3000, 50)] {
+                let fields = if l4d2 { [1, ofs, len, 0] } else { [ofs, len, 1, 0] };
+                for (k, f) in fields.iter().enumerate() { h[8 + i * 16 + k * 4..8 + i * 16 + k * 4 + 4].copy_from_slice(&f.to_le_bytes()); }
+            }
+            h
+        };
+        for l4d2 in [false, true] {
+            let h = head(l4d2);
+            assert_eq!(l4d2_lump_order(&h), l4d2);
+            assert_eq!((lump_entry(&h, 0), lump_entry(&h, 40)), ((2000, 100, 0), (3000, 50, 0)));
+        }
     }
 
     #[test]
