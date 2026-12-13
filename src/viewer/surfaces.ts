@@ -1,3 +1,4 @@
+import { visionSound, visionVoicePitch } from "./vision";
 /**
  * What the map's surfaces are made of, as the game knows it, and what they sound like: a face's material's `$surfaceprop` (a prop's: its
  * QC's), its surface property (scripts/surfaceproperties*.txt: its game material letter, its step and bullet impact sounds) and the letter's
@@ -66,7 +67,8 @@ export async function decalGroup(name: string): Promise<string[]> {
 const entries = new Map<string, Promise<SoundEntry | null>>();
 /** Plays a sound script entry once at `volume` (times the entry's own), at its pitch; muted with the program's sounds. */
 export async function playSoundEntry(name: string, volume = 1) {
-  await startSoundEntry(name, volume);
+  // (the player's own sounds: through Pyrovision swapped as anyone's, but his voice not made higher)
+  await startSoundEntry(name, volume, false, { local: true });
 }
 
 /**
@@ -74,8 +76,10 @@ export async function playSoundEntry(name: string, volume = 1) {
  * sound emitter plays a script's own, SNDLVL_NORM for a bare wave); looped when asked. Its stop ends it (as the engine's StopSound).
  */
 /** `loop`: true loops it (from its wave's cue point when it has one); "cue": only a wave with a cue point loops (as the engine plays any sound). */
-export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop: boolean | "cue" = false): Promise<{ stop(): void } | null> {
+export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop: boolean | "cue" = false, opts: { local?: boolean } = {}): Promise<{ stop(): void } | null> {
   if (!name || voiceMuted() || (typeof volume === "number" && volume <= 0)) return null;
+  // (as Pyrovision hears it: its own sounds, and the laughs for the pains)
+  name = visionSound(name);
   let p = entries.get(name.toLowerCase());
   if (!p) {
     p = soundEntries([name]).then((r) => r[name.toLowerCase()] ?? null).catch(() => null);
@@ -84,13 +88,14 @@ export async function startSoundEntry(name: string, volume: number | ((soundleve
   // (a bare wave, as a door's noise may name one)
   const e: SoundEntry | null = /\.(wav|mp3)$/i.test(name) ? { name, waves: [name.replace(/\\/g, "/")], volume: 1, soundlevel: 75 } : await p;
   if (!e?.waves.length) return null;
-  const buffer = await loadVoice(e.waves[Math.floor(Math.random() * e.waves.length)]);
+  const wave = visionSound(e.waves[Math.floor(Math.random() * e.waves.length)]);
+  const buffer = await loadVoice(wave);
   if (!buffer || voiceMuted()) return null;
   const a = audioContext();
   const source = a.createBufferSource();
   source.buffer = buffer;
   const [lo, hi] = e.pitch ?? [1, 1];
-  source.playbackRate.value = lo + Math.random() * (hi - lo);
+  source.playbackRate.value = (lo + Math.random() * (hi - lo)) * visionVoicePitch(wave, !!opts.local);
   const gain = a.createGain();
   const level = typeof volume === "number" ? volume : volume(e.soundlevel ?? 75);
   if (level <= 0) return null;

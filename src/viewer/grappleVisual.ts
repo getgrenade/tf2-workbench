@@ -9,6 +9,7 @@ import { SOURCE_TO_VIEWER } from "./animator";
 import { projectileModel, projectileRotation } from "./particles/projectiles";
 import type { ShellLoader } from "./particles/weapons";
 import type { SourceMaterials } from "./sourceMaterials";
+import { RopeLights, type LightPicture } from "./ropeLights";
 
 const VIEWER_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 export const GRAPPLE_HOOK_MODEL = "models/weapons/c_models/c_grapple_proj/c_grapple_proj.mdl";
@@ -57,6 +58,21 @@ export class GrappleVisual {
   private loading: Promise<void> | null = null;
   private team = -1;
   private disposed = false;
+  /**
+   * The holiday lights on the cable, as on every rope of the map (c_rope.cpp: at Christmas, and in Pyrovision, a light at each point it is
+   * drawn through: its 5 nodes, C_RopeKeyframe::Create's numSegments, and rope_subdiv's 2 points between each two).
+   */
+  private readonly lights: RopeLights;
+  private lightStyle: 0 | 1 | null = null;
+  private readonly exposure = { value: 1 };
+  private static readonly LIGHT_POINTS = 5 + 4 * 2;
+  /** The lights the cable carries (style 0 bulbs, 1 Pyrovision's fluff; null none), and their pictures. */
+  setLights(style: 0 | 1 | null, bulb: LightPicture | null, fluff: LightPicture | null) {
+    this.lightStyle = style;
+    this.lights.setPictures(bulb, fluff);
+  }
+  /** The view's exposure (the lights are drawn as bright as the map's). */
+  setExposure(value: number) { this.exposure.value = value; }
 
   constructor() {
     this.group.name = "Grappling hook";
@@ -77,6 +93,8 @@ export class GrappleVisual {
     this.cable.frustumCulled = false;
     this.cable.visible = false;
     this.group.add(this.cable);
+    this.lights = new RopeLights([{ points: Array.from({ length: GrappleVisual.LIGHT_POINTS }, () => [0, 0, 0] as [number, number, number]), perNode: 2 }], null, this.exposure);
+    this.group.add(this.lights.mesh);
     this.group.visible = false;
   }
 
@@ -118,7 +136,10 @@ export class GrappleVisual {
     if (muzzle) {
       this.cableMaterial.uniforms.uStart.value.copy(muzzle);
       this.cableMaterial.uniforms.uEnd.value.copy(hook.at);
+      const n = GrappleVisual.LIGHT_POINTS;
+      this.lights.setPoints(Array.from({ length: n }, (_, i) => muzzle.clone().lerp(hook.at, i / (n - 1)).toArray() as [number, number, number]));
     }
+    this.lights.update(muzzle ? this.lightStyle : null, muzzle ?? hook.at, performance.now() / 1000);
   }
 
   dispose() {
@@ -126,5 +147,6 @@ export class GrappleVisual {
     this.group.removeFromParent();
     for (const g of this.geometries) g.dispose();
     this.cableMaterial.dispose();
+    this.lights.dispose();
   }
 }

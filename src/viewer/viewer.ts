@@ -1,3 +1,4 @@
+import { pyrovision, setPyrovision, visionParticle } from "./vision";
 import { projectileReport } from "./particles/projectiles";
 import { Precipitation, type WeatherState } from "./weather";
 import type { MapParticles } from "./particles/mapParticles";
@@ -382,6 +383,12 @@ export class Viewer {
    * either way a burst throws confetti ("bday_confetti" 32 units over the feet), and on the birthday plays its song (C_TFRagdoll::CreateTFGibs).
    */
   setGibVision(pyro: boolean, birthday: boolean) {
+    // (and the particles and sounds Pyrovision swaps: see vision.ts; a weapon's effects made for the other look are made again)
+    if (pyro !== pyrovision()) {
+      setPyrovision(pyro);
+      for (const list of this.storedWeaponEffects.values()) for (const effect of list) effect.dispose();
+      this.storedWeaponEffects.clear();
+    }
     this.gibVision = { pyro, birthday };
     if (this.reactions) this.reactions.vision = { pyro, birthday };
   }
@@ -1824,7 +1831,8 @@ void main() {
           else if (bone) frame.copy(bone);
           return frame;
         };
-        wants.push({ system: p.system, id: p.id, key: p.key, target: () => {
+        // (as Pyrovision sees it: the balloons of the Pyro's taunts, TranslateEffectForVisionFilter)
+        wants.push({ system: visionParticle(p.system), id: p.id, key: `${p.key}|${visionParticle(p.system)}`, target: () => {
           const start = p.follow ? null : at(); // a system that does not follow stays where it started
           return { actor, cp: () => start ? start.clone() : at(), boxes: () => [], ...(p.timeScale && p.timeScale !== 1 ? { timeScale: p.timeScale } : {}) };
         } });
@@ -1841,7 +1849,7 @@ void main() {
 
   /** Builds lanes for a system ahead of the moment a taunt starts it (starting a helper takes longer than a frame). */
   warmTauntParticles(systems: string[]) {
-    for (const system of new Set(systems)) this.tauntParticles.warm(system, 1);
+    for (const system of new Set(systems.map((x) => visionParticle(x)))) this.tauntParticles.warm(system, 1);
   }
 
   private async conditionWants(actor: Actor): Promise<LaneWant[]> {
@@ -2121,7 +2129,7 @@ void main() {
   async prepareWeaponEffects(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, floor: number, report: (what: string) => void = () => {}) {
     const stage=(what:string)=>{this.weaponStages.set(actor,what);report(what);};
     this.retireWeaponEffects(actor);
-    const stored=this.storedWeaponEffects.get(actor),index=stored?.findIndex(e=>e.profile?.itemId===profile.itemId) ?? -1;
+    const stored=this.storedWeaponEffects.get(actor),index=stored?.findIndex(e=>e.profile?.itemId===profile.itemId && e.pyrovision===pyrovision()) ?? -1;
     if(stored && index>=0) {this.weaponEffects.set(actor,{effect:stored.splice(index,1)[0]});return;}
     const entry = {effect:null as WeaponEffects|null}; this.weaponEffects.set(actor,entry);
     stage("loading the hit reactions' hitboxes and physics");

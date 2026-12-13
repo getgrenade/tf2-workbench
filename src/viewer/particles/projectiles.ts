@@ -1,3 +1,4 @@
+import { visionParticle } from "../vision";
 import * as THREE from "three";
 import type { ProjectileProfile, WeaponProfile } from "../../api";
 import { bakeSequence, particleSystemFile } from "../../api";
@@ -165,7 +166,8 @@ export class WeaponProjectiles {
         result.slots.push({ group, matrix: new THREE.Matrix4(), motion: null, action: 0, stopped: -Infinity, model: profile.projectile.model, team: profile.projectile.team });
       }
       if(profile.projectile.spriteTrail) { stage(`making its projectiles (${kind}): its sprite trail`); for(const slot of result.slots) await result.addSpriteTrail(slot,profile.projectile.spriteTrail); }
-      const system = profile.projectile.trail;
+      // (as Pyrovision sees them: TranslateEffectForVisionFilter, the soap bubbles for the smoke)
+      const system = visionParticle(profile.projectile.trail);
       if (system) await particles(`its trail particles (${system})`, async () => {
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
         const sim = await NativeSimulation.tryCreate(definitions, () => new THREE.Matrix4(), console.error, file, system, () => [], 0, [], profile.weaponClass === "tf_weapon_raygun" ? [...(profile.colors ?? []).slice(3), ...(profile.colors ?? []).slice(0,3)] : profile.colors, count, () => result.slots.map(slot => {
@@ -175,9 +177,9 @@ export class WeaponProjectiles {
         if (sim) await register(sim, file);
       });
       for(const name of new Set([profile.projectile.impact,profile.projectile.impactAir].filter((s):s is string=>!!s))) await particles(`its burst particles (${name})`, async () => {
-        const file=await particleSystemFile(name), definitions=await loadDefinitions(file);
+        const seen=visionParticle(name),file=await particleSystemFile(seen), definitions=await loadDefinitions(file);
         const slots=Array.from({length:8},()=>({matrix:new THREE.Matrix4(),action:0}));result.impacts.set(name,slots);
-        const sim=await NativeSimulation.tryCreate(definitions,()=>new THREE.Matrix4(),console.error,file,name,()=>[],0,[],profile.colors,slots.length,
+        const sim=await NativeSimulation.tryCreate(definitions,()=>new THREE.Matrix4(),console.error,file,seen,()=>[],0,[],profile.colors,slots.length,
           ()=>slots.map(slot=>{const row=[...nativeControlPoint(slot.matrix),slot.action];slot.action=0;return row;}));
         if(sim) await register(sim,file);
       });

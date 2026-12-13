@@ -105,6 +105,13 @@ export class RopeLights {
 
   get count() { return this.rope.length; }
 
+  /** Moves the lights (as many as it was made with: a rope that moves, the Grappling Hook's cable), in its own space. */
+  setPoints(points: V[]) {
+    const attr = this.mesh.geometry.getAttribute("center") as THREE.InstancedBufferAttribute;
+    points.slice(0, this.count).forEach((p, i) => this.centers.set(p, i * 3));
+    attr.needsUpdate = true;
+  }
+
   /** The pictures of the two kinds (the bulb, the fluff), once they are read. */
   setPictures(bulb: LightPicture | null, fluff: LightPicture | null) {
     this.pictures = [bulb, fluff];

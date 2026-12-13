@@ -534,7 +534,7 @@ export class HitReactions {
         const surfaceprop=assets[n].surfaceprop;
         if(simulation)simulation.onImpact=(point,speed)=>{
           if(!this.enabled || this.frozen)return;
-          if(metadata.bloodSplat)this.decals().add(point,new THREE.Vector3(0,0,1));
+          if(metadata.bloodSplat && !this.vision.pyro)this.decals().add(point,new THREE.Vector3(0,0,1));
           this.impactSound(surfaceprop,point,speed);
         };
         const renderBones=gib.bones.map(()=>{const b=new THREE.Bone();b.matrixAutoUpdate=false;b.matrixWorldAutoUpdate=false;return b;});
