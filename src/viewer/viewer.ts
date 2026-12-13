@@ -388,11 +388,14 @@ export class Viewer {
       setPyrovision(pyro);
       for (const list of this.storedWeaponEffects.values()) for (const effect of list) effect.dispose();
       this.storedWeaponEffects.clear();
+      this.onPyrovisionChange?.();
     }
     this.gibVision = { pyro, birthday };
     if (this.reactions) this.reactions.vision = { pyro, birthday };
   }
   private gibVision = { pyro: false, birthday: false };
+  /** Pyrovision turned on or off: Play mode makes the held weapon's effects again, as it sees them now. */
+  onPyrovisionChange: (() => void) | null = null;
   /** The items that fall off their wearer when he dies (`drop_type` "drop"), by id. */
   droppingItems: ReadonlySet<number> = new Set();
   private readonly waterParticles = new ConditionParticles();

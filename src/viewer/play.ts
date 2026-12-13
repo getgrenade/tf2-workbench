@@ -1074,12 +1074,17 @@ export class PlayController {
     if (!firing) {
       if (!this.flame) return;
       this.flame = null;
+      // (the arms back to their idle, WeaponIdle's ACT_VM_IDLE once the fire is let go)
+      this.host.onViewmodel?.("idle");
       const seq = findMinigunTransition(this.seqNames, false, crouched);
       this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0 };
       return;
     }
     if (!this.flame) {
       this.flame = { t: 0, next: 0.16 };
+      // (the arms' fire, ACT_VM_PRIMARYATTACK sent once as the fire starts: a loop, played on until it is let go, not restarted for
+      // each of the flames: CTFFlameThrower::PrimaryAttack's FT_STATE_IDLE)
+      this.host.onViewmodel?.("fireLoop");
       const seq = findMinigunTransition(this.seqNames, true, crouched);
       this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0, hold: true };
       return;
@@ -1115,7 +1120,8 @@ export class PlayController {
   private weaponEvent(event: WeaponEvent) {
     // (the viewmodel plays it too: the shot, each step of a reload)
     // (the minigun's arms go by its spin: see updateWeaponInput)
-    if (!(event.type === "shot" && this.weaponMode() === "minigun")) this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
+    // (and the flamethrower's arms: its firing loop, sent once as it starts firing, see flameBody)
+    if (!(event.type === "shot" && (this.weaponMode() === "minigun" || this.weapon?.profile.weaponClass === "tf_weapon_flamethrower"))) this.host.onViewmodel?.(event.type === "shot" ? "fire" : event.phase === "start" ? "reloadStart" : event.phase === "end" ? "reloadEnd" : "reload");
     if (event.type === "shot") {
       if (this.weapon?.profile.throwable) this.thrownAt = performance.now();
       // (a flamethrower's body is its own: see flameBody)

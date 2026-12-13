@@ -7608,6 +7608,12 @@ export function createViewTab(els: Els) {
       return r.duration;
     };
     const label=()=>CLASSES.some(([, , g])=>g===gameClassOf(e.cls));
+    // (Pyroland turned on or off while playing: the weapon in hand's particles made again, as Pyrovision swaps them: its rainbow flame)
+    v.onPyrovisionChange=()=>{
+      const profile=e.held ? profiles.get(e.held.id) : undefined;
+      if(!play?.active || !profile) return;
+      void v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor).catch(error=>console.error(error));
+    };
     /** CTFPlayer::SpeakWeaponFire: the attack expression at most every 5 s (then for as long as it lasts), not over a line being said. */
     const speakWeaponFire=()=>{
       const now=performance.now();
@@ -8485,6 +8491,7 @@ export function createViewTab(els: Els) {
     const lap = (what: string) => { const now = performance.now(); laps.push([what, now - lastLap]); lastLap = now; };
     cancelRespawn();
     cancelBotRespawns();
+    if (viewer) viewer.onPyrovisionChange = null;
     engyStop?.();
     engyStop = null;
     void showVoiceMenu(null);
