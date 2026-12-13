@@ -5921,7 +5921,7 @@ export function createViewTab(els: Els) {
       map.setWorldVis(s.worldVis);
       map.setSoldierStatue(s.soldierStatue);
     }
-    if (v) v.colorCorrection = map && s.colorCorrection ? (eye) => (postAllHidden ? [] : map.colorCorrection(eye)) : null;
+    if (v) v.colorCorrection = map && s.colorCorrection ? (eye) => (postAllHidden ? null : map.colorCorrection(eye)) : null;
     // Pyroland: on a map the game supports, or forced on another
     if (map) learnPyrolandMaps();
     const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);

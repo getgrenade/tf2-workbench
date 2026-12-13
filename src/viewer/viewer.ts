@@ -2,7 +2,7 @@ import { projectileReport } from "./particles/projectiles";
 import { Precipitation, type WeatherState } from "./weather";
 import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
-import { PYRO_GLSL, PyroPost, pyroUniforms } from "./pyroPost";
+import { PYRO_GLSL, PyroPost, pyroUniforms, pyroFrameMesh } from "./pyroPost";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
 import { decalGroup, impactDecalsOf, playSoundEntry, startSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
@@ -953,8 +953,9 @@ void main() {
         tBloom: { value: null },
         ...overlayUniforms,
         ...pyroUniforms,
-        tCC0: { value: null },
-        tCC1: { value: null },
+        tCC: { value: null },
+        uCCCount: { value: 1 },
+        uCCIndex: { value: new THREE.Vector2(0, 0) },
         uCCWeight: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
@@ -977,8 +978,10 @@ ${FOG_GLSL}
 ${LOOK_GLSL}
 ${OVERLAY_GLSL}
 ${PYRO_GLSL}
-uniform highp sampler3D tCC0;
-uniform highp sampler3D tCC1;
+// (the final pass may read at most 16 textures on some GPUs, Direct3D's: the lookups are stacked in one, uCCCount of them)
+uniform highp sampler3D tCC;
+uniform float uCCCount;
+uniform vec2 uCCIndex;
 uniform vec2 uCCWeight;
 // the map's colour correction (its color_correction entities' lookups, 32 steps a side, read on the picture as the screen shows it)
 vec3 ccSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -988,8 +991,8 @@ vec3 colorCorrect(vec3 c) {
   vec3 g = ccSrgb(c);
   vec3 at = g * (31.0 / 32.0) + 0.5 / 32.0;
   vec3 o = g * (1.0 - uCCWeight.x - uCCWeight.y);
-  if (uCCWeight.x > 0.0) o += texture(tCC0, at).rgb * uCCWeight.x;
-  if (uCCWeight.y > 0.0) o += texture(tCC1, at).rgb * uCCWeight.y;
+  if (uCCWeight.x > 0.0) o += texture(tCC, vec3(at.xy, (uCCIndex.x + at.z) / uCCCount)).rgb * uCCWeight.x;
+  if (uCCWeight.y > 0.0) o += texture(tCC, vec3(at.xy, (uCCIndex.y + at.z) / uCCCount)).rgb * uCCWeight.y;
   return ccLinear(o);
 }
 varying vec2 vUv;
@@ -1024,7 +1027,6 @@ void main() {
     }
     c = mix(c, uOutlineColor, clamp(n * (1.0 - m) * uSelOutline, 0.0, 1.0));
   }
-  if (uPyroOn > 0.5) c = ccLinear(pyroFrame(ccSrgb(c), vUv));
   c = overlayColor(c, vUv);
   c = scopeColor(c, vUv);
   c = meterColor(c, vUv);
@@ -1039,6 +1041,8 @@ void main() {
     const present = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.presentMaterial);
     present.frustumCulled = false;
     this.presentScene.add(present);
+    // (Pyrovision's painted frame: over the picture, in a pass of its own)
+    this.presentScene.add(pyroFrameMesh());
     this.scene.background = new THREE.Color(HLMV_BACKGROUND);
     this.buildGizmo();
     this.buildPointGizmo();
@@ -4116,11 +4120,13 @@ void main() {
     if (!this.motionTexture && this.motionAcc) { this.motionAcc.dispose(); this.motionAcc = null; }
     this.presentMaterial.uniforms.tScene.value = source;
     {
-      const cc = this.colorCorrection?.(this.camera.getWorldPosition(new THREE.Vector3())) ?? [];
+      const cc = this.colorCorrection?.(this.camera.getWorldPosition(new THREE.Vector3())) ?? null;
       const u = this.presentMaterial.uniforms;
-      u.tCC0.value = cc[0]?.lut ?? null;
-      u.tCC1.value = cc[1]?.lut ?? null;
-      (u.uCCWeight.value as THREE.Vector2).set(cc[0]?.weight ?? 0, cc[1]?.weight ?? 0);
+      const [a, b] = cc?.picks ?? [];
+      u.tCC.value = cc?.lut ?? null;
+      u.uCCCount.value = cc?.count ?? 1;
+      (u.uCCIndex.value as THREE.Vector2).set(a?.index ?? 0, b?.index ?? 0);
+      (u.uCCWeight.value as THREE.Vector2).set(a?.weight ?? 0, b?.weight ?? 0);
       const now = performance.now() / 1000;
       this.pyroPost.update(this.pyroland, this.pyroDof, now, this.pyroAt ? Math.min(0.1, now - this.pyroAt) : 0, this.camera, buf.x, buf.y);
       this.pyroAt = now;
@@ -4603,7 +4609,7 @@ void main() {
   private readonly pyroPost = new PyroPost();
   private pyroAt = 0;
   /** The map's colour correction where the view is (see MapScene.colorCorrection): up to two lookups and their weights; null: none. */
-  colorCorrection: ((eye: THREE.Vector3) => { lut: THREE.Data3DTexture; weight: number }[]) | null = null;
+  colorCorrection: ((eye: THREE.Vector3) => { lut: THREE.Data3DTexture; count: number; picks: { index: number; weight: number }[] } | null) | null = null;
   /** The map's 3D skybox (see MapScene.skybox), drawn in a pass of its own before the scene (see renderScene). */
   private skybox: SkyboxDraw | null = null;
   private readonly skyboxScene = new THREE.Scene();

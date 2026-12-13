@@ -16,12 +16,15 @@ export const pyroUniforms = {
   uPyroNearFar: { value: new THREE.Vector2(1, 1000) },
   uPyroTime: { value: 0 },
   tPyroVignette: { value: null as THREE.Texture | null },
-  tPyroTile: { value: null as THREE.Texture | null },
-  tPyroNoise: { value: null as THREE.Texture | null },
-  tPyroStrip: { value: null as THREE.Texture | null },
   uPyroTexel: { value: new THREE.Vector2(1 / 1024, 1 / 1024) },
-  uPyroAspect: { value: 1 },
-  // the strips: their corners (clip space: x0, y0, x1, y1) and their glow and whether they lie along the top or bottom (1) or a side (0)
+};
+
+/** The frame's own pass: the paper, the strips (their corners in clip space: x0, y0, x1, y1; their glow, and 1 along the top or bottom). */
+const frameUniforms = {
+  uPyroOn: pyroUniforms.uPyroOn,
+  tPyroVignette: pyroUniforms.tPyroVignette,
+  tPyroTile: { value: null as THREE.Texture | null },
+  tPyroStrip: { value: null as THREE.Texture | null },
   uPyroSides: { value: Array.from({ length: 25 }, () => new THREE.Vector4()) },
   uPyroSideInfo: { value: Array.from({ length: 25 }, () => new THREE.Vector2()) },
 };
@@ -29,27 +32,31 @@ export const pyroUniforms = {
 /** The game's far plane (r_mapextents 16384, times the square root of 3): what the depth of field's depth is a fraction of. */
 const GAME_FAR = 16384 * Math.sqrt(3);
 
+/**
+ * In the view's final pass (which may read at most 16 textures on some GPUs, Direct3D's: it reads one more here, the frame, for its
+ * ripple; rj/noise's sliding noise is made in the shader).
+ */
 export const PYRO_GLSL = /* glsl */ `
 uniform float uPyroOn;
 uniform float uPyroDof;
 uniform vec2 uPyroNearFar;
 uniform float uPyroTime;
 uniform sampler2D tPyroVignette;
-uniform sampler2D tPyroTile;
-uniform sampler2D tPyroNoise;
-uniform sampler2D tPyroStrip;
 uniform vec2 uPyroTexel;
-uniform float uPyroAspect;
-uniform vec4 uPyroSides[25];
-uniform vec2 uPyroSideInfo[25];
 // (the game's textures are read top row first: D3D's)
 vec2 pyroTex(vec2 uv) { return vec2(uv.x, 1.0 - uv.y); }
+float pyroHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float pyroNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(pyroHash(i), pyroHash(i + vec2(1.0, 0.0)), f.x), mix(pyroHash(i + vec2(0.0, 1.0)), pyroHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 // the edges' ripple: the scene read a little lower where the frame's alpha is
 vec2 pyroUv(vec2 uv) {
   if (uPyroOn < 0.5) return uv;
   vec2 t = pyroTex(uv);
   float warp = smoothstep(0.1, 1.0, texture2D(tPyroVignette, t).a);
-  float noise = texture2D(tPyroNoise, vec2(t.x, t.y * 0.2 + uPyroTime * 0.02)).r;
+  float noise = pyroNoise(vec2(t.x, t.y * 0.2 + uPyroTime * 0.02) * 64.0);
   return uv - vec2(0.0, warp * noise * 0.04);
 }
 // the depth of field: the blurred picture over the sharp one, by depth
@@ -72,12 +79,22 @@ vec3 pyroDof(sampler2D scene, sampler2D depth, vec2 uv, vec3 c) {
   }
   return mix(c, sum / w, amount);
 }
-// the painted frame (on the picture as it shows: the frame and the paper as their textures hold them)
-vec3 pyroFrame(vec3 shown, vec2 uv) {
-  if (uPyroOn < 0.5) return shown;
-  vec2 t = pyroTex(uv);
+`;
+
+/** The painted frame, laid over the picture as it shows (the paper as its texture holds it, by the frame's amount). */
+const FRAME_GLSL = /* glsl */ `
+uniform float uPyroOn;
+uniform sampler2D tPyroVignette;
+uniform sampler2D tPyroTile;
+uniform sampler2D tPyroStrip;
+uniform vec4 uPyroSides[25];
+uniform vec2 uPyroSideInfo[25];
+varying vec2 vUv;
+void main() {
+  if (uPyroOn < 0.5) discard;
+  vec2 t = vec2(vUv.x, 1.0 - vUv.y);
   float v = texture2D(tPyroVignette, t).r;
-  vec2 ndc = uv * 2.0 - 1.0;
+  vec2 ndc = vUv * 2.0 - 1.0;
   for (int i = 0; i < 25; i++) {
     vec2 info = uPyroSideInfo[i];
     if (info.x <= 0.0) continue;
@@ -91,9 +108,29 @@ vec3 pyroFrame(vec3 shown, vec2 uv) {
   vec4 tile = texture2D(tPyroTile, t * 50.0);
   float delta = v - tile.a;
   float k = delta <= 0.0 ? 0.0 : mix(v, 1.0, delta / max(v, 1e-4));
-  return mix(shown, tile.rgb, k * v);
+  gl_FragColor = vec4(tile.rgb, k * v);
 }
 `;
+
+let frameMesh: THREE.Mesh | null = null;
+
+/** The frame's pass, for the view's final scene (drawn after its picture, blended over it). */
+export function pyroFrameMesh(): THREE.Mesh {
+  const m = new THREE.ShaderMaterial({
+    uniforms: frameUniforms,
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+    fragmentShader: FRAME_GLSL,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 10;
+  mesh.visible = false;
+  frameMesh = mesh;
+  return mesh;
+}
 
 function texture(name: string, repeat: boolean): Promise<THREE.Texture | null> {
   return loadTextureFrames(name, 1).then((buf) => {
@@ -134,18 +171,18 @@ export class PyroPost {
   update(on: boolean, dof: boolean, time: number, dt: number, camera: THREE.Camera, width: number, height: number) {
     const u = pyroUniforms;
     if (on && !this.loading) {
-      this.loading = Promise.all([texture("rj/rj_warp_vignette", false), texture("rj/papergrain_pink", true), texture("rj/noise", true), texture("rj/vignette_strip", false)]).then(([v, t, n, s]) => {
-        u.tPyroVignette.value = v; u.tPyroTile.value = t; u.tPyroNoise.value = n; u.tPyroStrip.value = s;
+      this.loading = Promise.all([texture("rj/rj_warp_vignette", false), texture("rj/papergrain_pink", true), texture("rj/vignette_strip", false)]).then(([v, t, s]) => {
+        u.tPyroVignette.value = v; frameUniforms.tPyroTile.value = t; frameUniforms.tPyroStrip.value = s;
         this.ready = !!v && !!t;
       });
     }
     u.uPyroOn.value = on && this.ready ? 1 : 0;
+    if (frameMesh) frameMesh.visible = u.uPyroOn.value === 1;
     u.uPyroDof.value = on && dof && camera instanceof THREE.PerspectiveCamera ? 1 : 0;
     if (!on) { this.sides = []; return; }
     if (camera instanceof THREE.PerspectiveCamera) u.uPyroNearFar.value.set(camera.near, camera.far);
     u.uPyroTime.value = time;
     u.uPyroTexel.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
-    u.uPyroAspect.value = width / Math.max(1, height);
     if (!this.sides.length) { this.create(this.next); this.next = (this.next + 1) & 7; }
     for (const s of this.sides) {
       if (s.rising) { s.intensity += s.rate * dt; if (s.intensity >= s.limit) s.rising = false; }
@@ -153,10 +190,10 @@ export class PyroPost {
     }
     this.sides = this.sides.filter((s) => s.rising || s.intensity > 0);
     if (this.sides.length < 25) { this.create(this.next); this.next = (this.next + 1) & 7; }
-    u.uPyroSides.value.forEach((v, i) => {
+    frameUniforms.uPyroSides.value.forEach((v, i) => {
       const s = this.sides[i];
       v.set(...(s?.rect ?? [0, 0, 0, 0]));
-      u.uPyroSideInfo.value[i].set(s ? Math.max(0, s.intensity) : 0, s?.horizontal ? 1 : 0);
+      frameUniforms.uPyroSideInfo.value[i].set(s ? Math.max(0, s.intensity) : 0, s?.horizontal ? 1 : 0);
     });
   }
 }
