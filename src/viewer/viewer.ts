@@ -1891,10 +1891,32 @@ void main() {
           if (vmFor !== w.path) { vmFor = w.path; vmBoxes = cosmeticHitboxes(v, w.itemId, w.path, weaponModel); }
           return { v, w };
         };
+        // (the lane hangs under the character, so the viewmodel's frames, which are the camera's, are given in the character's space:
+        // the system's control point with the viewmodel's mirroring and squeeze taken out, the hitboxes as the weapon is drawn)
+        const vmToActor = (v: Actor) => actor.particleRootFrame().invert().multiply(v.particleRootFrame());
+        const upright = (m: THREE.Matrix4) => {
+          const world = actor.particleRootFrame().multiply(m), pos = new THREE.Vector3().setFromMatrixPosition(world);
+          const forward = new THREE.Vector3().setFromMatrixColumn(world, 0).normalize(), up = new THREE.Vector3().setFromMatrixColumn(world, 2).normalize();
+          const left = up.clone().cross(forward).normalize(); up.copy(forward).cross(left).normalize();
+          return actor.particleRootFrame().invert().multiply(new THREE.Matrix4().makeBasis(forward, left, up).setPosition(pos));
+        };
         wants.push({ system: spec.system, key: held.path, target: () => ({
           actor,
-          cp: () => { const x = vmWeapon(); return (x ? x.v.particleCosmeticRootFrame(x.w.itemId, x.w.path) : actor.particleCosmeticRootFrame(held.itemId, held.path)) ?? new THREE.Matrix4(); },
-          boxes: () => (vmWeapon() && vmBoxes ? vmBoxes() : boxes()),
+          cp: () => {
+            const x = vmWeapon(), local = x ? x.v.particleCosmeticRootFrame(x.w.itemId, x.w.path) : null;
+            if (x && local) return upright(vmToActor(x.v).multiply(local));
+            return actor.particleCosmeticRootFrame(held.itemId, held.path) ?? new THREE.Matrix4();
+          },
+          boxes: () => {
+            const x = vmWeapon();
+            if (!x || !vmBoxes) return boxes();
+            const m = vmToActor(x.v), row = (b: number[]) => {
+              // (each box: min, max, then its bone's 3x4 frame by rows; put in the character's space)
+              const bone = new THREE.Matrix4().set(b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15], b[16], b[17], 0, 0, 0, 1).premultiply(m), f = bone.elements;
+              return [...b.slice(0, 6), f[0], f[4], f[8], f[12], f[1], f[5], f[9], f[13], f[2], f[6], f[10], f[14]];
+            };
+            return vmBoxes().map(row);
+          },
           viewmodel: () => !!vm(),
         }) });
       }
