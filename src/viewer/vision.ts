@@ -14,6 +14,8 @@ const PARTICLES_ALWAYS: Record<string, string> = {
   "flamethrower_rainbow_new_flame": "new_flame",
 };
 const PARTICLES_PYRO: Record<string, string> = {
+  // (the stock flamethrower's flame too: "we weren't changing the default flamethrower previously; let's do that going forward")
+  "new_flame": "flamethrower_rainbow_new_flame",
   "flamethrower_rainbow_new_flame": "flamethrower_rainbow_new_flame",
   "projectile_fireball": "projectile_fireball_pyrovision",
   "taunt_pyro_gasblast_fireblast": "taunt_pyro_gasblast_rainbow",

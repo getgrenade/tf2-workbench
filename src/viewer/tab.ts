@@ -3068,7 +3068,7 @@ export function createViewTab(els: Els) {
 
   /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
   const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab" | "spinLoop" | "fireLoop") {
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab" | "spinLoop" | "fireLoop" | "fireHold") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
     // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
@@ -3094,6 +3094,13 @@ export function createViewTab(els: Els) {
     if (action === "spinLoop" || action === "fireLoop") {
       const name = action === "fireLoop" ? seqs.fire : seqs.fire2;
       if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token, undefined, a);
+      return;
+    }
+    // (the flamethrower's fire, ft_fire, sent once as the fire starts and not looped: held on its last frame while the fire is held, as
+    // the weapon calls no WeaponIdle until it is let go)
+    if (action === "fireHold") {
+      const q = play(seqs.fire, false);
+      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a); }
       return;
     }
     if (action === "spinUp") {
@@ -4365,6 +4372,15 @@ export function createViewTab(els: Els) {
       };
       // (the hats and the like that fall off a player who dies)
       void loadItemDb().then((db) => { if (viewer) viewer.droppingItems = new Set(db.items.filter((i) => i.drops).map((i) => i.id)); }).catch(() => {});
+      // (and the weapon in his hand: CTFPlayer::DropAmmoPack drops it unless its script says DontDrop: the PDAs, the watches, the
+      // sappers and builders, the action items: the weapons of the pda, pda2, building and action slots)
+      if (viewer) viewer.droppingWeapon = (actor) => {
+        const x = entities.find((n) => n.actor === actor);
+        const held = x?.held;
+        if (!x || !held || held.worn || !CLASSES.some(([, , g]) => g === gameClassOf(x.cls))) return null;
+        if (["pda", "pda2", "building", "action"].includes(held.slot.toLowerCase())) return null;
+        return held.id;
+      };
       viewer.setSelectionOutline(document.getElementById("hudOutline")?.classList.contains("on") ?? true);
       // a prop dragged out of the browser, or an entry of the Add menu, dropped on the view is put where it is dropped; while it is
       // dragged over the view a see-through ghost of it shows where that is
@@ -7486,17 +7502,23 @@ export function createViewTab(els: Els) {
    * as in the game.
    */
   const flinchClips = new Map<string, Promise<ClipData | null>>();
-  async function playFlinch(x: Entity, group = 0) {
+  function flinchClip(x: Entity, region: string): Promise<ClipData | null> | null {
     const info = x.anim.info, path = x.anim.modelPath;
-    if (!info || !path || x.actor.isLive) return;
-    const region = ({ 1: "HEAD", 4: "LEFTARM", 5: "RIGHTARM", 6: "LEFTLEG", 7: "RIGHTLEG" } as Record<number, string>)[group] ?? "CHEST";
+    if (!info || !path) return null;
     const seq = info.sequences.find((s) => s.activity?.toUpperCase() === `ACT_MP_GESTURE_FLINCH_${region}`);
-    if (!seq) return;
+    if (!seq) return null;
     const key = `${path}|${seq.index}`;
     let clip = flinchClips.get(key);
     if (!clip) { clip = bakeClip(path, seq.index, info.poseParams.map((p) => p.default)).then(deltaClip).catch(() => null); flinchClips.set(key, clip); }
-    const delta = await clip;
-    if (delta && delta.numBones === x.actor.boneCount) x.actor.playFlinch(delta);
+    return clip;
+  }
+  /** Reads a character's flinches ahead (each a clip to bake: a hit before it is in would not flinch). */
+  function warmFlinches(x: Entity) { for (const r of ["HEAD", "CHEST", "LEFTARM", "RIGHTARM", "LEFTLEG", "RIGHTLEG"]) void flinchClip(x, r); }
+  async function playFlinch(x: Entity, group = 0) {
+    const region = ({ 1: "HEAD", 4: "LEFTARM", 5: "RIGHTARM", 6: "LEFTLEG", 7: "RIGHTLEG" } as Record<number, string>)[group] ?? "CHEST";
+    // (a hit while it is still read: its flinch plays when it is in, if he is still standing)
+    const delta = await flinchClip(x, region);
+    if (delta && delta.numBones === x.actor.boneCount && !viewer?.isDamaged(x.actor)) x.actor.playFlinch(delta);
   }
   /**
    * A character's pain where it stands (CTFPlayer::PainSound): what its class says for TLK_PLAYER_ATTACKER_PAIN (the louder line the game
@@ -7634,8 +7656,11 @@ export function createViewTab(els: Els) {
     };
     // other characters hurt (CTFPlayer::OnTakeDamage_Alive): the flinch of where they were hit and their pain (PainSound), where they are
     const painNext=new Map<Actor,number>();
+    // (every class character's flinches read before the first hit, so none comes late or is missed)
+    for(const x of entities) if(CLASSES.some(([, , g])=>g===gameClassOf(x.cls))) warmFlinches(x);
     v.onCharacterHurt=(actor,_amount,hit)=>{
-      if(actor===e.actor) return;
+      // (the player flinches too, and his view is kicked: ApplyPunchImpulseX(-2), PlayFlinch, on any damage but DMG_GENERIC)
+      if(actor===e.actor) { void playFlinch(e,hit.group); play?.punchView(2); return; }
       const other=entities.find(x=>x.actor===actor);
       if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
       void playFlinch(other,hit.group);

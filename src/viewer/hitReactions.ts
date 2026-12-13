@@ -167,18 +167,43 @@ export class HitReactions {
   private async dropWearables(actor:Actor,entry:Reaction,root:THREE.Matrix4,direction:THREE.Vector3,spin:THREE.Vector3,floor:number){
     const load=this.loader;if(!load || !this.dropsItem)return;
     const worn=actor.wornItems().filter(w=>w.itemId!==undefined && this.dropsItem!(w.itemId) && !!w.data.path);if(!worn.length)return;
-    const frames0=worn.map(w=>root.clone().multiply(actor.particleBoneFrame(w.classBone)!));
-    const assets=await Promise.all(worn.map(w=>this.gibAsset(w.data.path!,load).catch(()=>null)));
+    await this.dropModels(actor,entry,root,worn.map(w=>({item:w,fadeTime:15,
+      velocity:()=>gibVelocity(direction).normalize().multiplyScalar(400).multiplyScalar(1+(Math.random()*0.05-0.025)),
+      angular:(matrix:THREE.Matrix4)=>spin.clone().applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(matrix)))})),floor);
+  }
+  /** Which held weapon a character drops when it dies (its item: the one in hand, unless its script says DontDrop; null: none). */
+  dropsWeapon:((actor:Actor)=>number|null)|null=null;
+  /**
+   * The weapon in his hand falls from it as he dies, ragdolled or gibbed (CTFPlayer::DropAmmoPack: a pack that looks like it, from his
+   * weapon_bone, CTFAmmoPack::InitAmmoPack's impulse: a little up or to his side, 100 to 150 units a second, at most 300, turning up to
+   * 100 degrees a second about its own axis), gone after 30 s (its DieContext).
+   */
+  private async dropWeapon(actor:Actor,entry:Reaction,root:THREE.Matrix4,floor:number){
+    const id=this.dropsWeapon?.(actor);if(id===null || id===undefined)return;
+    const held=actor.heldItem(id);if(!held?.data.path)return;
+    const yaw=new THREE.Vector3(1,0,0).applyMatrix4(new THREE.Matrix4().extractRotation(root.clone().multiply(actor.particleRootFrame())));
+    const right=new THREE.Vector3(yaw.y,-yaw.x,0).normalize(),up=new THREE.Vector3(0,0,1);
+    await this.dropModels(actor,entry,root,[{item:held,fadeTime:30,velocity:()=>{
+      const v=up.clone().multiplyScalar(Math.random()*0.5-0.25).addScaledVector(right,Math.random()*0.5-0.25);
+      if(v.lengthSq()<1e-6)v.set(0,0,1);
+      v.normalize().multiplyScalar(100+Math.random()*50);
+      return v.length()>300?v.setLength(300):v;
+    },angular:(matrix:THREE.Matrix4)=>new THREE.Vector3(0,Math.random()*100*Math.PI/180,0).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(matrix)))}],floor);
+  }
+  /** Models that come off him as he dies (his droppable wearables, his weapon): each a physics object from where it was on him. */
+  private async dropModels(actor:Actor,entry:Reaction,root:THREE.Matrix4,list:{item:ReturnType<Actor["wornItems"]>[number];fadeTime:number;velocity:()=>THREE.Vector3;angular:(matrix:THREE.Matrix4)=>THREE.Vector3}[],floor:number){
+    const load=this.loader;if(!load)return;
+    const frames0=list.map(({item:w})=>root.clone().multiply(actor.particleBoneFrame(w.classBone)!));
+    const assets=await Promise.all(list.map(({item:w})=>this.gibAsset(w.data.path!,load).catch(()=>null)));
     if(this.entries.get(actor)!==entry)return;
     const dropped=new Set<number>();
-    worn.forEach((w,n)=>{
+    list.forEach(({item:w,fadeTime,velocity:makeVelocity,angular:makeAngular},n)=>{
       const asset=assets[n];if(!asset || !asset.model.bones.length)return;
       const {model,physics,rig,meshes,materials}=asset;
       // (where its root is on him, its model's bind pose carried there)
       const matrix=frames0[n].clone().multiply(rig.bindWorld[w.root].clone().invert());
-      const breakVelocity=gibVelocity(direction).normalize().multiplyScalar(400);
-      const velocity=breakVelocity.multiplyScalar(1+(Math.random()*0.05-0.025));
-      const angular=spin.clone().applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(matrix)));
+      const velocity=makeVelocity();
+      const angular=makeAngular(matrix);
       const frames=rig.bindWorld.map(m=>matrix.clone().multiply(m));
       const simulation=this.inWorld(new ArticulatedRagdoll(model,frames,physics,velocity,this.worldOf?.()?floor-4096:floor,angular));
       simulation.onImpact=(point,speed)=>{if(this.enabled && !this.frozen)this.impactSound(asset.surfaceprop,point,speed);};
@@ -192,10 +217,10 @@ export class HitReactions {
         object.frustumCulled=false;group.add(object);
       }
       const wrapper=new THREE.Group();wrapper.matrixAutoUpdate=false;wrapper.matrix.copy(SOURCE_TO_VIEWER);wrapper.add(group);this.scene.add(wrapper);group.userData.wrapper=wrapper;
-      entry.pieces.push({group,simulation,skeleton,age:0,fadeTime:15});
+      entry.pieces.push({group,simulation,skeleton,age:0,fadeTime});
       dropped.add(w.index);
     });
-    if(dropped.size){actor.setDroppedItems(dropped);entry.dropped=true;}
+    if(dropped.size){actor.setDroppedItems(new Set([...(actor.droppedItems ?? []),...dropped]));entry.dropped=true;}
   }
   /**
    * The particle systems a burst's gibs carry, as their models' keyvalues start them on them (C_BaseAnimating: a class gib's
@@ -423,6 +448,7 @@ export class HitReactions {
     else entry.ragdoll=new SkeletonRagdoll(frames,bones.map(b=>b.parent),push.divideScalar(100).add(velocity),floor,bones.map(b=>b.name));
     // (his droppable items fall off him as he ragdolls too: C_TFRagdoll::CreateWearableGibs, after the ragdoll, with a spin of its own)
     void this.dropWearables(actor,entry,root,direction,new THREE.Vector3(Math.random()*120,Math.random()*120,0).multiplyScalar(Math.PI/180),floor);
+    void this.dropWeapon(actor,entry,root,floor);
   }
   /** A hit that does not kill: the blood where it struck (the game's blood impact, TraceBleed). */
   bleed(point:THREE.Vector3,direction:THREE.Vector3){if(this.enabled && !this.frozen)this.blood(point.clone(),direction);}
@@ -567,6 +593,7 @@ export class HitReactions {
       });
       if(effects.length)this.onGibEffects?.(entry,effects);
       void this.dropWearables(actor,entry,root,direction,spin,floor);
+      void this.dropWeapon(actor,entry,root,floor);
       for(const piece of pieces){const wrapper=new THREE.Group();wrapper.matrixAutoUpdate=false;wrapper.matrix.copy(SOURCE_TO_VIEWER);wrapper.add(piece.group);this.scene.add(wrapper);piece.group.userData.wrapper=wrapper;}
       this.trimGibs();
     }catch(error){if(this.entries.get(actor)===entry){this.remove(actor);const down=this.onDown;this.onDown=null;this.ragdoll(actor,direction,floor);this.onDown=down;}throw error;}

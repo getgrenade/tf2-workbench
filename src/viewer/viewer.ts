@@ -398,6 +398,8 @@ export class Viewer {
   onPyrovisionChange: (() => void) | null = null;
   /** The items that fall off their wearer when he dies (`drop_type` "drop"), by id. */
   droppingItems: ReadonlySet<number> = new Set();
+  /** The weapon a character drops from his hand when he dies (its item; null: none), as the tab knows what he holds. */
+  droppingWeapon: ((actor: Actor) => number | null) | null = null;
   private readonly waterParticles = new ConditionParticles();
   private readonly waterTimers = new Map<Actor, number>();
   private waterShots = 0;
@@ -405,6 +407,7 @@ export class Viewer {
     this.reactions.vision={...this.gibVision};
     this.reactions.onGibEffects=(key,effects)=>this.gibEffectsOf(key,effects);
     this.reactions.dropsItem=(id)=>this.droppingItems.has(id);
+    this.reactions.dropsWeapon=(a)=>this.droppingWeapon?.(a) ?? null;
     this.reactions.onPartyGib=(a,birthday)=>{
       void this.waterEffect(a,"bday_confetti",{height:32,seconds:5});
       if(birthday){const at=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());void startSoundEntry("Game.HappyBirthday",(level)=>soundGain(level,this.camera.position.distanceTo(at)));}

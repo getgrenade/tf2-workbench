@@ -1121,7 +1121,7 @@ export class Actor {
       const slot = child.userData.cosmeticSlot as number | undefined;
       const spec = slot ? this.cosmeticList[slot - 1] : undefined;
       const group = child.userData.heldGroup as { part: string; model: number } | undefined;
-      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden && (!group || (this.heldBodygroups[group.part] ?? 0) === group.model);
+      if (spec?.weapon) child.visible = !this.droppedItems?.has(slot! - 1) && !this.heldHidden && !this.tauntWeaponHidden && (!group || (this.heldBodygroups[group.part] ?? 0) === group.model);
       else if (spec?.tauntProp) child.visible = !this.tauntPropHidden && !this.tauntPropsGone;
     }
   }
@@ -2116,8 +2116,20 @@ export class Actor {
       return classBone >= 0 ? [{ data: c.data, skin: c.skin, itemId: c.itemId, index, root, classBone }] : [];
     });
   }
+  /** The held weapon of an item as it is on him (its model, skin, place in the list, root and the class bone it follows), for it to fall off. */
+  heldItem(itemId: number): { data: ModelData; skin: number; itemId?: number; index: number; root: number; classBone: number } | null {
+    const index = this.cosmeticList.findIndex((c) => c.weapon && c.itemId === itemId);
+    const c = this.cosmeticList[index], worn = this.cosmetics[index];
+    if (!c || !worn) return null;
+    const root = c.data.bones.findIndex((b) => b.parent < 0);
+    const classBone = root >= 0 ? worn.map[root] : -1;
+    return classBone >= 0 ? { data: c.data, skin: c.skin, itemId: c.itemId, index, root, classBone } : null;
+  }
+  /** The items fallen off him (their places in the list), none: all on him. */
+  droppedItems: ReadonlySet<number> | null = null;
   /** Worn items no longer drawn on him (by their place in the worn list): fallen off (null: all drawn again). */
   setDroppedItems(indices: ReadonlySet<number> | null) {
+    this.droppedItems = indices;
     this.cosmeticGroup?.traverse((o) => {
       const slot = o.userData.cosmeticSlot as number | undefined;
       if (slot) o.visible = !indices?.has(slot - 1);
@@ -2597,6 +2609,7 @@ export class Actor {
    */
   /** The flinch of a hit playing over the character's animation (a delta clip, see animator's deltaClip) and how far in it is (s). */
   private flinch: { clip: ClipData; time: number } | null = null;
+  private bindFlinchClip: ClipData | null = null;
   /** The playback clip baked at other blend settings, mixed into it (a moving taunt turning: see ClipMix); only while `base` is the clip shown. */
   clipMix: (ClipMix & { base: ClipData }) | null = null;
   /** Plays a hit's flinch over whatever the character plays (the game's gesture slot, GESTURE_SLOT_FLINCH: it starts again on each hit). */
@@ -2617,7 +2630,8 @@ export class Actor {
     if (this.flinch) {
       this.flinch.time += dt;
       if (this.flinch.time * this.flinch.clip.fps >= this.flinch.clip.frames - 1) this.flinch = null;
-      if (pb.clip && !this.isLive) { pb.advance(dt); this.fxDriver?.(pb); this.stepFace(); this.poseBones(); return true; }
+      // (posed again every frame it plays, and the frame it ends: in its bind pose too)
+      if (!this.isLive) { if (pb.clip) { pb.advance(dt); this.fxDriver?.(pb); } this.stepFace(); this.poseBones(); return true; }
     }
     // (an item's own animation runs on its own clock: the class standing still does not stop it)
     for (const c of this.cosmetics) if (c.loop) c.clock += dt;
@@ -2641,10 +2655,15 @@ export class Actor {
   /** Writes the current pose into the bones, the root transform and the eye constants. */
   poseBones() {
     if (!this.rig || !this.modelGroup) return;
-    const clip = this.playback.clip;
+    // (a flinch over a character standing in its bind pose: over that pose, as a clip of one frame)
+    if (!this.playback.clip && this.flinch) {
+      const bind = this.bindPose();
+      if (bind && (!this.bindFlinchClip || this.bindFlinchClip.numBones !== bind.pos.length / 3)) this.bindFlinchClip = poseToClip(clonePose(bind));
+    }
+    const clip = this.playback.clip ?? (this.flinch ? this.bindFlinchClip : null);
     if (clip) {
-      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay(), this.clipMix?.base === clip ? this.clipMix : null);
-      this.rootMatrix(this.modelGroup.matrix, true);
+      this.rig.poseFromClip(clip, clip === this.playback.clip ? this.playback.frame() : 0, this.flinchOverlay(), this.clipMix?.base === clip ? this.clipMix : null);
+      this.rootMatrix(this.modelGroup.matrix, clip === this.playback.clip ? true : this.sourceBind);
     } else {
       this.rig.setBindPose();
       this.rootMatrix(this.modelGroup.matrix, this.sourceBind);
