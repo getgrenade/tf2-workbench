@@ -30,6 +30,10 @@ export interface Settings {
   playWeaponReports:boolean;
   /** A player killed in Play mode waits for its team's respawn wave too, as in the game (off: the death and freeze cam alone). */
   playRespawnWaves:boolean;
+  /** Seconds a bot (any character but the player) killed in Play mode stays dead before it is back where it was placed. */
+  playBotRespawn:number;
+  /** Bots killed in Play mode stay dead, through leaving and entering Play mode again (Reset damage brings them back). */
+  playKeepBotsDead:boolean;
   /** Play mode shows an arrow on the floor in front of the player, which way he faces, when the view is not behind him or in his eyes. */
   playFacingArrow:boolean;
   /** Play mode plays the game's hit sound when the player hurts another character (tf_dingalingaling), and which one (tf_dingalingaling_effect). */

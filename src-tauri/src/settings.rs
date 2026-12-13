@@ -31,6 +31,10 @@ pub struct Settings {
     /// A player killed in Play mode waits out its team's respawn wave as well as the death and freeze cam before it is back on a spawn
     /// point (on by default, as the game: mp_respawnwavetime 10); off: the death and freeze cam alone (mp_disable_respawn_times 1).
     pub play_respawn_waves: bool,
+    /// How many seconds a bot (any character but the player) killed in Play mode stays dead before it is back where it was placed.
+    pub play_bot_respawn: f32,
+    /// Bots killed in Play mode stay dead: they do not come back, nor when Play mode is entered again (Reset damage brings them back).
+    pub play_keep_bots_dead: bool,
     /// Play mode draws an arrow on the floor in front of the player, which way he faces, from a still view (off by default).
     pub play_facing_arrow: bool,
     /// Play mode's hit and kill sounds (the game's tf_dingalingaling, tf_dingalingaling_lasthit), and which of the game's sounds each is.
@@ -114,6 +118,8 @@ impl Default for Settings {
             play_hit_reactions: true,
             play_weapon_reports: false,
             play_respawn_waves: true,
+            play_bot_respawn: 10.0,
+            play_keep_bots_dead: false,
             play_facing_arrow: false,
             play_friendly_fire: false,
             custom_overrides: false,

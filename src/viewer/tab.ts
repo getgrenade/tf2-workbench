@@ -7524,7 +7524,10 @@ export function createViewTab(els: Els) {
     if (!v || !e || play?.active || !e.anim.info) return;
     // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
     v.cameras.stopEditing();
-    v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
+    // (the dead come back, unless the bots are kept dead: then the player alone does)
+    cancelBotRespawns();
+    if (settings().playKeepBotsDead) v.reviveActor(e.actor); else v.resetHitReactions();
+    v.clearWeaponEffects(e.actor);renderEntities();
     // (the map's hazards think anew, and the teams come back on their first spawn points)
     worldMap?.resetHurts();lastSpawn.clear();cancelRespawn();
     // (everyone's health, known before the first hit)
@@ -7649,6 +7652,7 @@ export function createViewTab(els: Els) {
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{
       if(actor===e.actor) { scheduleRespawn(e); return; }
+      scheduleBotRespawn(actor);
       const other=entities.find(x=>x.actor===actor);
       if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
       const at=actor.offset.clone();
@@ -8359,6 +8363,23 @@ export function createViewTab(els: Els) {
   const lastSpawn = new Map<number, number>();
   let respawnTimer = 0;
   function cancelRespawn() { clearInterval(respawnTimer); respawnTimer = 0; }
+  /** The bots killed in Play mode, each back where it was placed after the Bot respawn time (none with Keep bots dead). */
+  const botRespawns = new Map<Actor, number>();
+  function cancelBotRespawns() { for (const t of botRespawns.values()) clearTimeout(t); botRespawns.clear(); }
+  function scheduleBotRespawn(actor: Actor) {
+    clearTimeout(botRespawns.get(actor));
+    botRespawns.delete(actor);
+    const s = settings();
+    if (s.playKeepBotsDead) return;
+    const seconds = Math.max(0, Number(s.playBotRespawn ?? 10) || 0);
+    botRespawns.set(actor, window.setTimeout(() => {
+      botRespawns.delete(actor);
+      const v = viewer;
+      if (!v || !play?.active || actor === playActor || !v.isDamaged(actor) || settings().playKeepBotsDead) return;
+      v.reviveActor(actor);
+      renderEntities();
+    }, seconds * 1000));
+  }
   /**
    * The player is dead: on a map with spawn points it comes back on one of its team's once the game would let it (GetMinTimeWhenPlayer
    * MaySpawn), the time left shown as the game's HUD says it ("Respawn in: 10 seconds").
@@ -8463,6 +8484,7 @@ export function createViewTab(els: Els) {
     const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
     const lap = (what: string) => { const now = performance.now(); laps.push([what, now - lastLap]); lastLap = now; };
     cancelRespawn();
+    cancelBotRespawns();
     engyStop?.();
     engyStop = null;
     void showVoiceMenu(null);
