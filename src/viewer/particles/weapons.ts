@@ -1,3 +1,4 @@
+import { pyrovision, visionParticle } from "../vision";
 import * as THREE from "three";
 import { particleSystemFile, type WeaponProfile } from "../../api";
 import type { Actor } from "../actor";
@@ -19,6 +20,8 @@ const TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 interface Shell { model?:string; group: THREE.Group; velocity: THREE.Vector3; angular: THREE.Vector3; age: number; settled: boolean; fading: THREE.ShaderMaterial[] }
 
 export class WeaponEffects {
+  /** Whether it was made as Pyrovision sees it (its particles swapped: see vision.ts). */
+  readonly pyrovision = pyrovision();
   readonly group = new THREE.Group();
   private projectiles: WeaponProjectiles | null = null;
   private readonly muzzleSims: NativeSimulation[] = [];
@@ -57,7 +60,7 @@ export class WeaponEffects {
     const effect = new WeaponEffects(actor,profile,weapon.path,attachments,floor);
     effect.world = interactions?.world;
     try {
-      for (const [system, anchor] of [[profile.muzzle,"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
+      for (const [system, anchor] of [[visionParticle(profile.muzzle),"muzzle"], [profile.weaponClass === "tf_weapon_minigun" ? "eject_minigunbrass" : "","eject_brass"]]) {
         if (!system || !attachments.attachments.some(a=>a.name.toLowerCase()===anchor)) continue;
         stage(`starting its ${anchor} particles (${system})`);
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);

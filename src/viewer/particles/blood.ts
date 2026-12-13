@@ -1,3 +1,4 @@
+import { visionParticle } from "../vision";
 import * as T from "three";
 import {particleSystemFile} from "../../api";
 import {SOURCE_TO_VIEWER} from "../animator";
@@ -137,7 +138,7 @@ export class BloodPool implements BloodSink {
 
   emit(origin: T.Vector3, normal: T.Vector3, camera?: T.Camera) {
     if (this.disposed || this.frozen) return;
-    for (const plan of bloodPlan(origin, normal, camera)) {
+    for (const plan of bloodPlan(origin, normal, camera).map((p) => ({ ...p, system: visionParticle(p.system) }))) {
       void this.system(plan.system).then((system) => {if (!this.disposed && !this.frozen) system.emit(plan.matrix);}).catch((error) => {if (!this.disposed) console.error("Could not create hit blood", error);});
     }
   }

@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { DetailSprites, type DetailSpritesJson } from "./detailSprites";
 import { listSequences, sequenceEvents, loadMap, loadMapMaterial, loadMapModel, loadMapPropLight, loadModel, mapLightAt, mapMaterialsReflect } from "../api";
 import { hangRope, ropeMesh, ropePoints, type MapRopeJson } from "./mapRopes";
-import { RopeLights } from "./ropeLights";
+import { RopeLights, type LightPicture } from "./ropeLights";
 import { kitModel, type Holiday } from "./holiday";
 import { floodAreas, portalOutline } from "./areas";
 import { MapIO, type IoDoorDef, type IoOutput, type IoRelayDef, type IoTriggerDef } from "./mapIO";
@@ -1646,6 +1646,17 @@ export class MapScene {
       this.ropeLights.setPictures(bulb, fluff);
     }
   }
+  /**
+   * The holiday lights any rope of the map carries now (CRopeManager::IsHolidayLightMode, its style: 0 Christmas bulbs, 1 Pyrovision's
+   * fluff; null: none) and their pictures: for the Grappling Hook's cable too.
+   */
+  async holidayLights(): Promise<{ style: 0 | 1 | null; bulb: LightPicture | null; fluff: LightPicture | null }> {
+    const style = !this.ropeLightsAllowed ? null : this.kitPyroland ? 1 : this.holiday === "christmas" ? 0 : null;
+    this.lightPictures ??= Promise.all(["materials/effects/christmas_bulb", "materials/effects/mtp_fluff"].map((m) => this.spritePicture(m).catch(() => null))) as Promise<[LightPicture | null, LightPicture | null]>;
+    const [bulb, fluff] = await this.lightPictures;
+    return { style, bulb, fluff };
+  }
+  private lightPictures: Promise<[LightPicture | null, LightPicture | null]> | null = null;
   /** The lights on the ropes (none: no ropes, or the map allows none: tf_gamerules' ropes_holiday_lights_allowed 0). */
   private ropeLights: RopeLights | null = null;
   private ropeLightsAllowed = true;

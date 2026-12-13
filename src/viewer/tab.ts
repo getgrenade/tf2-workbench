@@ -1,3 +1,4 @@
+import { visionParticle } from "./vision";
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
@@ -7433,7 +7434,7 @@ export function createViewTab(els: Els) {
     if (profile.sounds) jobs.push(quiet(new WeaponSounds(profile.sounds).load()));
     for (const shell of [profile.brass, profile.projectile?.model]) if (shell) jobs.push(quiet(loadWeaponShell(shell)));
     for (const system of [profile.muzzle, profile.tracer, profile.projectile?.trail, profile.projectile?.impact, profile.projectile?.impactAir]) {
-      if (system) jobs.push(quiet(particleSystemFile(system).then((file) => loadDefinitions(file))));
+      if (system) jobs.push(quiet(particleSystemFile(visionParticle(system)).then((file) => loadDefinitions(file))));
     }
     // the hands it is held in first person
     const hands = profile.viewmodel?.hands;
@@ -7921,6 +7922,8 @@ export function createViewTab(els: Els) {
           const pic = map ? await map.materialPicture(name) : null;
           return pic ? { texture: pic.texture, height: pic.height } : null;
         });
+        // (its cable's holiday lights: Pyrovision's fluff, or Christmas's bulbs, as the map's ropes carry)
+        if (map) void map.holidayLights().then((l) => { visual.setLights(l.style, l.bulb, l.fluff); visual.setExposure(map.exposure); });
       };
       if ([...defaults.values(), ...playPicks.values()].some(isGrapple)) prepare();
       let reel: Promise<{ stop(): void } | null> | null = null, flesh: Promise<{ stop(): void } | null> | null = null;

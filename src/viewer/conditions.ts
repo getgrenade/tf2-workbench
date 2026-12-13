@@ -1,3 +1,4 @@
+import { visionParticle } from "./vision";
 import type { MaterialEffects, Rgb } from "./proxies";
 
 /**
@@ -69,7 +70,8 @@ export function conditionParticles(c: Readonly<Conditions>, team: number): Condi
   const systems: ConditionParticle[] = [];
   if (c.urine) systems.push({ system: "peejar_drips", weapon: false });
   if (c.milk) systems.push({ system: "peejar_drips_milk", weapon: false });
-  if (c.burning) systems.push({ system: team === BLUE ? "burningplayer_blue" : "burningplayer_red", weapon: false });
+  // (through Pyrovision, the rainbow's sparkles: TranslateEffectForVisionFilter)
+  if (c.burning) systems.push({ system: visionParticle(team === BLUE ? "burningplayer_blue" : "burningplayer_red"), weapon: false });
   if (c.crit) systems.push({ system: team === BLUE ? "critgun_weaponmodel_blu" : "critgun_weaponmodel_red", weapon: true });
   // a Bonked Scout (TF_COND_PHASE): the warp haze while he stands still (UpdatePhaseEffects)
   if (c.phase) systems.push({ system: "warp_version", weapon: false });
