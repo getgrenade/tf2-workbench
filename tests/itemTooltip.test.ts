@@ -9,7 +9,7 @@ const item = (over: Partial<ItemInfo>) => ({ displayName: "Hat of Undeniable Wea
 
 test("the tooltip reads as the backpack's: name in the quality's colour, level and type, then the description", () => {
   const lines = itemTooltipLines(item({}));
-  assert.deepEqual(lines.map((l) => [l.kind, l.text]), [["name", "Hat of Undeniable Wealth and Respect"], ["level", "Level 28 Hat"], ["neutral", "Earned by completing 28 objectives."]]);
+  assert.deepEqual(lines.map((l) => [l.kind, l.text]), [["name", "Hat of Undeniable Wealth and Respect"], ["level", "Level 28 Hat"], ["neutral", "Earned by completing 28 objectives."], ["hint", "Tags: Promotional"]]);
   assert.equal(lines[0].color, "#ffd700");
 });
 

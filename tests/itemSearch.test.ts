@@ -29,3 +29,15 @@ test("an item is found by a theme: the game's events it belongs to, or words of 
   // (a medal is in a theme by its events only: a cup's words say nothing of how it looks)
   assert.equal(itemMatches(medal, "military"), false);
 });
+
+test("pets by their item type, promotional items by name, restricted and quickswitch items by their data", () => {
+  const buddy = { displayName: "Teddy Roosebelt", name: "Teddy Roosebelt", typeToken: "tf_wearable_pocketbuddy" } as unknown as ItemInfo;
+  const bills = { displayName: "Bill's Hat", name: "L4D Hat" } as unknown as ItemInfo;
+  const mask = { displayName: "Scout Mask", name: "Scout Mask", slot: "head", equipRegions: ["whole_head"], halloween: true } as unknown as ItemInfo;
+  assert.equal(itemMatches(buddy, "pet"), true);
+  assert.equal(itemMatches(bills, "promotional"), true);
+  assert.equal(itemMatches(bills, "restricted"), false);
+  assert.equal(itemMatches(mask, "restricted"), true);
+  assert.equal(itemMatches(mask, "quickswitch"), true);
+  assert.equal(itemMatches(bills, "quickswitch"), false);
+});

@@ -570,6 +570,9 @@ struct ItemJson<'a> {
     /// The localized item type and description (what the search looks in besides the name).
     #[serde(skip_serializing_if = "str::is_empty")]
     type_name: &'a str,
+    /// The item type's token (`tf_wearable_pocketbuddy`), lowercase without the `#`: the search's pets by it, whatever the language.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    type_token: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     description: &'a str,
     /// The levels an item of this definition can have, [min, max] (absent when unset).
@@ -710,6 +713,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         pyroland: i.pyroland,
         quality: &i.quality,
         type_name: &i.type_name,
+        type_token: &i.type_token,
         description: &i.description,
         level: (i.min_level > 0 || i.max_level > 0).then_some([i.min_level, i.max_level]),
         taunt_scenes: &i.taunt_scenes,

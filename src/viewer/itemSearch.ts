@@ -16,6 +16,8 @@ interface Theme {
   name?: RegExp;
   /** Whole words of the description that put an item in it. */
   description?: RegExp;
+  /** What else of the item's own data puts it in it (its item type, its equip regions, its restriction); medals too. */
+  test?: (item: ItemInfo) => boolean;
 }
 
 const words = (list: string) => new RegExp(`\\b(?:${list})\\b`, "i");
@@ -65,16 +67,92 @@ export const THEMES: Theme[] = [
     name: words("space|astro\\w*|cosmic|cosmonaut|aliens?|martian|lunar|galactic|galaxy|planet\\w*|orbit\\w*|nebula|ufo|rocketeer"),
     description: words("outer space|astronaut|cosmonaut|aliens?|galaxy|space ?ship"),
   },
+  {
+    label: "Pet",
+    words: ["pet", "pets", "companion", "buddy", "mascot"],
+    name: words("pet|pocket|companion|buddy|sidekick|plush\\w*|teddy"),
+    test: (item) => PET_TYPES.has(typeOf(item)),
+  },
+  {
+    label: "Animal",
+    words: ["animal", "critter", "creature"],
+    name: words("animals?|bears?|birds?|birdie|cats?|kitty|kitten|dogs?|pugs?|puggy\\w*|puppy|pooch|hound\\w*|mutt|wolf|wolves|fox|owl|hoot\\w*|eagle|hawk|falcon|crow|raven|rooster|chicken|hen|cockatoo|duck\\w*|ducky|quack\\w*|goose|swan|pigeon|dove|seagull|gull|flamingo|peacock|penguin|parrot|polly|toucan|quetzal|ostrich|emu|kiwi|robin|songbird|tweeter|fish\\w*|shark|squid|octopus|cephalopod|crab|lobster|prawn|shrimp|frog|toad|newt|lizard|chameleon|iguana|gecko|snake|serpent|boomslang|python|cobra|crocs?|crocodiles?|gator|alligator|turtle|tortoise|bats?|bee|bees|bumble|bug|beetle|spider|tarantula|scorpion|horse|pony|unicorn|balloonicorn|reindoonicorn|cow|bull|ox|pig|hog|boar|goat|ram|sheep|lamb|rabbit|bunny|hare|mouse|mice|rat|hamster|squirrel|raccoon|racc|skunk|badger|beaver|otter|monkey|ape|gorilla|chimp|capuchin|baboon|tiger|lion|panther|leopard|cheetah|jaguar|cougar|lynx|camel|kangaroo|koala|wallaby|platypus|dingo|deer|reindeer|caribou|moose|elk|antler\\w*|yak|bison|buffalo|rhino|hippo|elephant|giraffe|zebra|walrus|seal|whale|dolphin|crustacean|snail|slug|worm|maggot|larva|grub|yeti|bigfoot|bugfoot|dragon|griffin|phoenix|kraken"),
+    test: (item) => /^tf_wearable_(birdhead|spiritanimal)$/.test(typeOf(item)),
+  },
+  {
+    label: "Promotional",
+    words: ["promotional", "promo"],
+    test: (item) => PROMOTIONAL.has(plain(item.displayName)) || PROMOTIONAL.has(plain(item.name)),
+  },
+  {
+    label: "Restricted",
+    words: ["restricted", "full moon"],
+    // (worn only at Halloween or a full moon, or seen only in Pyroland: the items the game shows only now and then)
+    test: (item) => !!(item.halloween || item.pyroland),
+  },
+  {
+    label: "Quickswitch",
+    words: ["quickswitch", "quick", "switch"],
+    // (a hat that covers the whole head: its equip region whole_head, worn in the hat's place)
+    test: (item) => item.equipRegions?.includes("whole_head") && (item.slot === "head" || item.equipRegions.includes("hat")),
+  },
 ];
+
+/** A name as the lists below compare them: lower case, letters and digits only, without a leading "The". */
+const plain = (name: string) => name.toLowerCase().replace(/^the\s+/, "").normalize("NFD").replace(/[^a-z0-9]/g, "");
+
+/**
+ * The promotional items (the Team Fortress Wiki's list: given for buying another game or a soundtrack, for a community event, by a
+ * partner), by name: the game's data does not mark them.
+ */
+const PROMOTIONAL = new Set([
+  "Alien Swarm Parasite", "Prinny Machete", "Prinny Hat", "Prinny Pouch", "Faerie Solitaire Pin", "Crosslinker's Coil", "Frying Pan", "Ellis' Cap",
+  "Dadliest Catch", "Reissued Iron Curtain", "Reissued Enthusiast's Timepiece", "Reissued Lugermorph", "Reissued License to Maim", "Reissued Dangeresque, Too?",
+  "Stahlhelm", "Pilotka", "Fishcake", "SpaceChem Pin", "Spiral Sallet", "Lo-Fi Longwave", "Wiki Cap", "Mann Co. Cap", "World Traveler's Hat",
+  "Mann Co. Online Cap", "Professor Speks", "Proof of Purchase", "Horace", "Party Hat", "Spirit of Giving", "Secret Saxton", "Dr. Grordbort's Crest",
+  "Dr. Grordbort's Copper Crest", "Dr. Grordbort's Silver Crest", "Black Rose", "Nostromo Napalmer", "Alien Cranium", "Biomech Backpack", "Xeno Suit",
+  "MK 50", "Sharp Dresser", "Dashin' Hashshashin", "Russian Rocketeer", "Lone Star", "Awesomenauts Badge", "Arkham Cowl", "Fear Monger", "Firefly",
+  "Doe-Boy", "Person in the Iron Mask", "Blind Justice", "Pounding Father", "Vox Diabolus", "Sydney Straw Boat", "Steel Songbird", "Big Daddy",
+  "First American", "Mister Bubbles", "Brimstone", "Buck Turner All-Stars", "Anger", "Brütal Bouffant", "Shred Alert", "Grizzled Growth", "Last Straw",
+  "Prize Plushy", "Heavy Artillery Officer's Cap", "Combat Medic's Crusher Cap", "Heroic Companion Badge", "AWPer Hand", "Bolt Action Blitzer",
+  "Short Circuit", "Widowmaker", "Machina", "Diamondback", "Purity Fist", "Nanobalaclava", "Company Man", "Deus Specs", "Lacking Moral Fiber Mask",
+  "Whale Bone Charm", "Ham Shank", "Wilson Weave", "Dragonborn Helmet", "Pip-Boy", "Ball-Kicking Boots", "Merc's Pride Scarf", "Mask of the Shaman",
+  "Void Monk Hair", "Tribal Bones", "Grenadier Helm", "Ninja Cowl", "Quäckenbirdt", "Chief Constable", "Siberian Sophisticate", "Deadliest Duckling",
+  "That '70s Chapeau", "Hitt Mann Badge", "Hero's Hachimaki", "Battle Bob", "Bushman's Boonie", "Merc Medal", "Foster's Facade", "Stockbroker's Scarf",
+  "Bolgan", "Bolgan Family Crest", "Warsworn Helmet", "Jungle Booty", "Crown of the Old Kingdom", "Tomb Readers", "Bill's Hat", "Planeswalker Goggles",
+  "Planeswalker Helm", "Conjurer's Cowl", "Essential Accessories", "Superfan", "Athletic Supporter", "Hetman's Headpiece", "Janissary Ketche",
+  "Killer Exclusive", "Brain Bucket", "Dead Cone", "Reissued Dealer's Visor", "Dealer's Visor", "Iron Curtain", "Enthusiast's Timepiece", "Lugermorph",
+  "Dangeresque, Too?", "License to Maim", "Long Fall Loafers", "Necronomicrown", "Samson Skewer", "Bloodhound", "Dapper Disguise", "Companion Cube Pin",
+  "Original", "Quadwrangler", "Professor's Pineapple", "Atomic Accolade", "Wingstick", "Maul", "Sun-on-a-Stick", "Sharpened Volcano Fragment",
+  "Apoco-Fists", "Cold War Luchador", "Mark of the Saint", "Big Kill", "Max's Severed Head", "Cockfighter", "Scrap Pack", "Flying Guillotine",
+  "Neon Annihilator", "Huo-Long Heater", "Red-Tape Recorder", "Champ Stamp", "Triad Trinket", "Human Cannonball", "Marxman", "Triclops", "Flamingo Kid",
+  "Fortified Compound", "Gilded Guard", "Dread Hiding Hood", "Criminal Cloak", "Baronial Badge", "Cross-Comm Express", "Cross-Comm Crash Helmet",
+  "Doublecross-Comm", "Tomb Wrapper", "Croft's Crest", "Fortune Hunter", "Fan O'War", "Concheror", "Conniver's Kunai", "Half-Zatoichi", "Samur-Eye",
+  "Dread Knot", "Geisha Boy", "Noh Mercy", "Freedom Staff", "King of Scotland Cape", "Stovepipe Sniper Shako", "Foppish Physician", "Distinguished Rogue",
+  "Menpo", "K-9 Mane", "Beastly Bonnet", "Cheet Sheet", "Centurion", "Steel Sixpack", "Tartan Shade", "Tartantaloons", "Hardy Laurel", "War Head",
+  "Point and Shoot", "El Jefe", "Three-Rune Blade", "Hero's Tail", "Sign of the Wolf's School", "Der Maschinensoldaten-Helm", "Die Regime-Panzerung",
+  "Lumbricus Lid", "Area 451", "Crafty Hair", "Vigilant Pin", "Conspiracy Cap", "Public Accessor", "Robot Chicken Hat", "Boiling Point", "B.M.O.C.",
+  "Ebenezer", "Holiday Headcase", "Bounty Hat", "Treasure Hat", "Hat of Undeniable Wealth and Respect", "Humanitarian's Hachimaki", "Benefactor's Kanmuri",
+  "Magnanimous Monarch", "Archimedes", "Balloonicorn", "Grandmaster", "Spycrab", "Brigade Helm", "Glengarry Bonnet", "Tyrant's Helm", "Stainless Pot",
+  "Respectless Rubber Glove", "Scotsman's Stove Pipe", "Officer's Ushanka", "Tough Guy's Toque", "Engineer's Cap", "Texas Ten Gallon",
+  "Backbiter's Billycock", "Camera Beard", "Bonk Helm", "Otolaryngologist's Mirror", "Master's Yellow Belt", "TF2VRH", "Aperture Labs Hard Hat",
+  "Resurrection Associate Pin", "Earbuds", "Pyrovision Goggles", "Tux", "Randolph the Blood-Nosed Caribou", "Smissmas Caribou", "Sack Fulla Smissmas",
+  "War on Smissmas Battle Socks", "War on Smissmas Battle Hood", "Portable Smissmas Spirit Dispenser", "Towering Pillar of Summer Shades", "Summer Shades",
+  "Little Bear", "Nabler", "Righteous Bison", "Leviathan", "Ye Olde Baker Boy", "Vintage Tyrolean", "Professional's Panama",
+].map(plain));
+
+/** The item types of pets: the pocket buddies, mascots, spooky companions, undead pets and spirit animals. */
+const PET_TYPES = new Set(["pocketbuddy", "mascot", "spookycompanion", "undeadpet", "spiritanimal"].map((t) => `tf_wearable_${t}`));
+const typeOf = (item: ItemInfo) => item.typeToken ?? "";
 
 const themeCache = new WeakMap<ItemInfo, Theme[]>();
 
-/** The themes an item is in (see Theme); a medal or badge only by its events, not by its words (a cup's "battlefield"). */
+/** The themes an item is in (see Theme); a medal or badge only by its events and data, not by its words (a cup's "battlefield"). */
 export function itemThemes(item: ItemInfo): Theme[] {
   let themes = themeCache.get(item);
   if (!themes) {
     const events = item.events ?? [];
-    themes = THEMES.filter((t) => t.events?.some((e) => events.includes(e))
+    themes = THEMES.filter((t) => t.events?.some((e) => events.includes(e)) || !!t.test?.(item)
       || (!item.medal && (!!t.name?.test(item.displayName) || !!t.description?.test(item.description ?? ""))));
     themeCache.set(item, themes);
   }

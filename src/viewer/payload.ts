@@ -373,6 +373,8 @@ export interface ItemInfo {
   medal: boolean;
   /** Worn only at Halloween or a full moon. */
   halloween?: boolean;
+  /** The item type's token (`tf_wearable_pocketbuddy`), lowercase without the `#`. */
+  typeToken?: string;
   /** The seasonal events it belongs to (`halloween`, `smissmas`, `summer`, `birthday`: its holiday restriction, the event collections and
    * cases that list it), for the search's themes. */
   events?: string[];
