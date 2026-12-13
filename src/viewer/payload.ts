@@ -242,6 +242,8 @@ export interface SequenceInfo {
   left?: number;
   /** A face flex to set when this pose is selected. */
   flex?: [string, number];
+  /** Who comes with an unofficial pose: the class (its model's name, `heavy`) and that class's pose, spawned where the character stands. */
+  partner?: [string, string];
   /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
   weapon?: number;
   worn?: number[];
