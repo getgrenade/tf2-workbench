@@ -5934,7 +5934,7 @@ export function createViewTab(els: Els) {
     map?.setPyroland(pyro);
     if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
     // (and Pyrovision's look over the view: its painted frame and depth of field)
-    if (v) v.pyroland = pyro;
+    if (v) { v.pyroland = pyro; v.pyroBorder = s.pyroBorder !== false; }
     applyHoliday();
     syncMapRow();
   }

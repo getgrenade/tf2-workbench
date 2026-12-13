@@ -35,6 +35,8 @@ export interface MapSettings {
    */
   pyroland: boolean;
   pyrolandForce: boolean;
+  /** Pyrovision's painted border around the view (and its rippling edges), as the game draws it (pyro_vignette; off: none). */
+  pyroBorder: boolean;
   /** Props fade out with distance where the map says they do, as in the game (off: every prop drawn, however far). */
   propFade: boolean;
   /** Props drawn only where the map's visibility (its PVS, compiled by vvis) says the view can see them, as in the game (off: all of them). */
@@ -47,7 +49,7 @@ export interface MapSettings {
   soldierStatue: boolean;
 }
 
-export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", fogController: null, customFog: null, doors: "auto", pyroland: false, pyrolandForce: false, propFade: true, propVis: true, worldVis: true, colorCorrection: true, soldierStatue: false };
+export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", fogController: null, customFog: null, doors: "auto", pyroland: false, pyrolandForce: false, pyroBorder: true, propFade: true, propVis: true, worldVis: true, colorCorrection: true, soldierStatue: false };
 
 /** What the panel shows of the map in the scene (null: none). */
 export interface MapPanelInfo {
@@ -305,6 +307,7 @@ export function createMapPanel(host: {
   forceLabel.append(forceBox, document.createTextNode(" Force on unsupported maps"));
   forceLabel.title = "The game only makes Pyroland of the maps it lists (2Fort, Badlands, Dustbowl, Gravel Pit, Viaduct, Hightower, Badwater, Gold Rush, Doomsday). Forced, this map's materials that have a Pyroland look (the game's shared textures) get it too; its own custom textures stay as they are";
   const forceRow = row("", "", forceLabel);
+  const borderRow = chips("Border", "Pyrovision's painted border around the view, with its rippling edges, as the game draws it (pyro_vignette)", [["on", "On", "The painted border, as in the game"], ["off", "Off", "No border"]], (s) => (s.pyroBorder ? "on" : "off"), (s, v) => (s.pyroBorder = v === "on"));
   const pyroNote = make("div", "mapNote", "TF2 doesn't make Pyroland of this map.");
   const pyroNoteRow = row("", "", pyroNote);
   updaters.push(() => { forceBox.checked = host.get().pyrolandForce; });
@@ -336,7 +339,7 @@ export function createMapPanel(host: {
     make("div", "mapGap"),
     statueRow,
     make("div", "mapGap"),
-    pyroRow, pyroNoteRow, forceRow,
+    pyroRow, pyroNoteRow, forceRow, borderRow,
     spawnGap, spawnRow, spawnButtonsRow,
   );
 
@@ -358,6 +361,7 @@ export function createMapPanel(host: {
     doorsRow.hidden = !info.hasDoors;
     // (an unsupported map: a note, and the choice to force it)
     pyroNoteRow.hidden = forceRow.hidden = info.pyrolandSupported || !s.pyroland;
+    borderRow.hidden = !s.pyroland || !(info.pyrolandSupported || s.pyrolandForce);
     const key = info.name + info.spawns.length;
     if (key !== spawnKey) {
       spawnKey = key;
@@ -405,6 +409,7 @@ export function parseMapSettings(raw: unknown): Partial<MapSettings> | undefined
   if (doors) out.doors = doors;
   if (typeof r.pyroland === "boolean") out.pyroland = r.pyroland;
   if (typeof r.pyrolandForce === "boolean") out.pyrolandForce = r.pyrolandForce;
+  if (typeof r.pyroBorder === "boolean") out.pyroBorder = r.pyroBorder;
   if (typeof r.propFade === "boolean") out.propFade = r.propFade;
   if (typeof r.propVis === "boolean") out.propVis = r.propVis;
   if (typeof r.worldVis === "boolean") out.worldVis = r.worldVis;
