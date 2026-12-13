@@ -108,12 +108,18 @@ export const PARTNER_PLACES: Record<string, { at: [number, number, number]; yaw:
  * A prop a pose stands on (the Soldier's WAR pose 1: his left boot on a sack), added with the pose where the character stands: its model,
  * its root bone's place in the character's Source frame, the bones whose meshes are left out (scaled to nothing), and its name.
  */
-export interface PoseProp { model: string; root: [number, number, number]; hide: string[]; name: string }
+export interface PoseProp {
+  model: string; root: [number, number, number]; hide: string[]; name: string;
+  /** Where it stands from the character (his frame, as PARTNER_PLACES), its rotation (pitch, yaw more than his, roll; degrees) and its
+   * scale (times his): placed by hand to sit as in the reference (Chickenman). */
+  place?: { at: [number, number, number]; rot: [number, number, number]; scale: number };
+}
 
 export const POSE_PROPS: Record<string, PoseProp> = {
   // the coffee sack of the Soldier's coffee taunt (its prop wupass_mug.mdl: the sack on its root, the mug on weapon_bone_L, left out), on
   // the floor under his raised left boot (frame 5 of item_preview_soldier: the boot at 7.8, 10.7, 23.1; the sack 20 units tall)
-  "Soldier WAR pose 1": { model: "models/player/items/taunts/wupass_mug/wupass_mug.mdl", root: [6.4, 6.5, 14.1], hide: ["weapon_bone_L"], name: "Coffee sack" },
+  "Soldier WAR pose 1": { model: "models/player/items/taunts/wupass_mug/wupass_mug.mdl", root: [6.4, 6.5, 14.1], hide: ["weapon_bone_L"], name: "Coffee sack",
+    place: { at: [-3.3231, -1.5575, 6.2698], rot: [-3.7091, 139.6516, 97.233], scale: 1.2836 } },
 };
 
 /** A pose prop's pose on its skeleton: `base` with its root moved and the hidden bones scaled to nothing. */

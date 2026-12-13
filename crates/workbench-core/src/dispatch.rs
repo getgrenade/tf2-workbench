@@ -34,11 +34,18 @@ pub fn bake_sequence(state: &AppState, path: &str, sequence: usize, params: &[f3
         let Some(&(hold, seq)) = holds.get(sequence - set.num_sequences()) else {
             return Err(format!("sequence {sequence} out of range ({})", set.num_sequences() + holds.len()));
         };
-        let clip = match target_path {
-            Some(target) => set.bake_for_bones_with(seq, params, &state.model(target)?.bones, None, blend),
-            None => set.bake_with(seq, params, None, blend),
+        let (clip, names): (_, Vec<String>) = match target_path {
+            Some(target) => { let model = state.model(target)?; (set.bake_for_bones_with(seq, params, &model.bones, None, blend), model.bones.iter().map(|b| b.name.clone()).collect()) }
+            None => (set.bake_with(seq, params, None, blend), set.bone_names()),
         };
-        return Ok(payload::encode_clip(&clip.hold(hold.frame)));
+        let mut held = clip.hold(hold.frame);
+        // (and the bones the pose sets apart from its frame: the toolbox put down)
+        for (name, pos, quat) in hold.bones {
+            if let Some(b) = names.iter().position(|n| n.eq_ignore_ascii_case(name)) {
+                if b < held.num_bones { held.pos[b * 3..b * 3 + 3].copy_from_slice(pos); held.quat[b * 4..b * 4 + 4].copy_from_slice(quat); }
+            }
+        }
+        return Ok(payload::encode_clip(&held));
     }
     if on_clock.unwrap_or(false) {
         return Ok(payload::encode_clip(&set.bake_on_clock(sequence, params)));
