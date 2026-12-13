@@ -374,6 +374,28 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         && e.iter().any(|(k, v)| k.eq_ignore_ascii_case("ropes_holiday_lights_allowed") && v.trim() == "0"));
     let particles = map_particles(&ents, &|p| map.in_skybox(p));
     let color_corrections = map_color_corrections(&ents, &vpk, &mut blob);
+    // the detail sprites: their sheet's sprites, and each one as 16 f32 in the blob (origin, angles, sprite, light, orientation, kind,
+    // scale, shape angle and size), with the sheet's material (worldspawn's detailmaterial) and how far they are drawn (cl_detaildist and
+    // cl_detailfade, or less by an env_detail_controller)
+    let details = {
+        let d = source_formats::bsp::detail_sprites(&bytes);
+        let get = |e: &std::collections::HashMap<String, String>, k: &str| e.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
+        let class = |e: &std::collections::HashMap<String, String>, c: &str| get(e, "classname").is_some_and(|v| v.eq_ignore_ascii_case(c));
+        let material = ents.iter().find(|e| class(e, "worldspawn")).and_then(|e| get(e, "detailmaterial")).filter(|m| !m.is_empty()).unwrap_or_else(|| "detail/detailsprites".to_string());
+        let controller = ents.iter().find(|e| class(e, "env_detail_controller"));
+        let num = |k: &str| controller.and_then(|e| get(e, k)).and_then(|v| v.parse::<f32>().ok());
+        let (fade, dist) = (num("fademindist").map_or(400.0, |v| v.min(400.0)), num("fademaxdist").map_or(1200.0, |v| v.min(1200.0)));
+        if d.objects.is_empty() { Value::Null } else {
+            while blob.len() % 4 != 0 { blob.push(0); }
+            let at = blob.len();
+            for o in &d.objects {
+                let v = [o.origin[0], o.origin[1], o.origin[2], o.angles[0], o.angles[1], o.angles[2], o.sprite as f32, o.light[0], o.light[1], o.light[2],
+                    o.orientation as f32, o.kind as f32, o.scale, o.shape_angle as f32, o.shape_size as f32, 0.0];
+                push_f32(&mut blob, &v);
+            }
+            json!({ "material": material.replace('\\', "/"), "sprites": d.sprites, "objects": at, "count": d.objects.len(), "fade": fade, "dist": dist })
+        }
+    };
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
         "ropeLights": rope_lights,
@@ -381,6 +403,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "windows": map.windows.iter().map(|w| json!({ "key": w.key, "mins": w.mins, "maxs": w.maxs, "fadeStart": w.fade_start, "fadeDist": w.fade_dist, "limit": w.limit })).collect::<Vec<_>>(),
         "particles": particles,
         "colorCorrections": color_corrections,
+        "details": details,
         "name": name,
         "meshes": meshes,
         "props": props,

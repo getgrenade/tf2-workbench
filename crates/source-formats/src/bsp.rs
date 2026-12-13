@@ -3292,3 +3292,78 @@ mod sawmill_probe {
         assert_eq!(blades, 2);
     }
 }
+
+/// A map's detail sprites (the game lump `dprp`, version 4: CDetailObjectSystem::LevelInitPreEntity), the grass and flowers its
+/// detail.vbsp scattered over its displacements: the sprites of its sheet (DetailSpriteDictLump_t: the corners of each, in units, and
+/// its texture coordinates) and the instances (DetailObjectLump_t) of sprite types, each with its lighting (TexLightToLinear).
+#[derive(Debug, Clone, Default)]
+pub struct DetailSprites {
+    /// Each sprite of the sheet: [ul.x, ul.y, lr.x, lr.y, texul.x, texul.y, texlr.x, texlr.y].
+    pub sprites: Vec<[f32; 8]>,
+    pub objects: Vec<DetailObject>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DetailObject {
+    pub origin: [f32; 3],
+    pub angles: [f32; 3],
+    pub sprite: u16,
+    pub light: [f32; 3],
+    /// DetailPropOrientation_t: 0 as its angles, 1 facing the view, 2 turned to the view about the vertical.
+    pub orientation: u8,
+    /// DetailPropType_t: 1 a sprite, 2 a cross of two, 3 three in a triangle.
+    pub kind: u8,
+    pub scale: f32,
+    pub shape_angle: u8,
+    pub shape_size: u8,
+}
+
+pub fn detail_sprites(file: &[u8]) -> DetailSprites {
+    let mut out = DetailSprites::default();
+    let Ok(bsp) = Bsp::new(file) else { return out };
+    let game = bsp.lump(LUMP_GAME_LUMP);
+    let g = &game.data[..];
+    let Some(count) = i32_at(g, 0) else { return out };
+    for i in 0..count.max(0) as usize {
+        let h = 4 + i * 16;
+        let (Some(id), Some(flags), Some(version), Some(ofs), Some(len)) = (u32_at(g, h), u16_at(g, h + 4), u16_at(g, h + 6), i32_at(g, h + 8), i32_at(g, h + 12)) else { break };
+        if id != u32::from_be_bytes(*b"dprp") || version != 4 {
+            continue;
+        }
+        let Some(raw) = bsp.file.get(ofs.max(0) as usize..(ofs.max(0) + len.max(0)) as usize) else { continue };
+        let data = if flags & 1 != 0 || raw.starts_with(b"LZMA") { std::borrow::Cow::Owned(lzma(raw).unwrap_or_default()) } else { std::borrow::Cow::Borrowed(raw) };
+        let d = &data[..];
+        // (the models' names first: detail models are not drawn here)
+        let models = i32_at(d, 0).unwrap_or(0).max(0) as usize;
+        let mut at = 4 + models * 128;
+        let sprites = i32_at(d, at).unwrap_or(0).max(0) as usize;
+        at += 4;
+        for k in 0..sprites {
+            let s = at + k * 32;
+            let f = |o: usize| f32_at(d, s + o).unwrap_or(0.0);
+            out.sprites.push(std::array::from_fn(|j| f(j * 4)));
+        }
+        at += sprites * 32;
+        let objects = i32_at(d, at).unwrap_or(0).max(0) as usize;
+        at += 4;
+        for k in 0..objects {
+            let o = at + k * 52;
+            let Some(b) = d.get(o..o + 52) else { break };
+            let f = |x: usize| f32_at(b, x).unwrap_or(0.0);
+            let kind = b[44];
+            if kind == 0 { continue; }
+            out.objects.push(DetailObject {
+                origin: [f(0), f(4), f(8)],
+                angles: [f(12), f(16), f(20)],
+                sprite: u16_at(b, 24).unwrap_or(0),
+                light: rgbe(&b[28..32]),
+                orientation: b[40],
+                kind,
+                scale: f(48),
+                shape_angle: b[38],
+                shape_size: b[39],
+            });
+        }
+    }
+    out
+}

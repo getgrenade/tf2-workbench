@@ -5927,6 +5927,8 @@ export function createViewTab(els: Els) {
     const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
     map?.setPyroland(pyro);
     if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
+    // (and Pyrovision's look over the view: its painted frame and depth of field)
+    if (v) v.pyroland = pyro;
     applyHoliday();
     syncMapRow();
   }
@@ -13924,6 +13926,7 @@ export function createViewTab(els: Els) {
     if (viewer) viewer.worldTrace = null;
     mapStatus = "";
     viewer?.setWorld(null);
+    if (viewer) { viewer.pyroland = false; viewer.colorCorrection = null; }
     eyeUnderwater(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
