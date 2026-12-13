@@ -130,6 +130,8 @@ pub struct Hold {
 
 /// The Wrench and Toolbox pose's toolbox: on the floor beside the Engineer (AndyO's fix of frame 0 of his Engineer poses).
 const TOOLBOX_ON_FLOOR: &[(&str, [f32; 3], [f32; 4])] = &[("weapon_bone_L", [-34.586758, -31.708881, -3.38708], [0.871599, 0.076076, 0.19827, 0.441833])];
+/// The Shotgun and Toolbox pose's: the same place on the floor (where the fix puts it), from his left hand in that pose (frame 2).
+const TOOLBOX_ON_FLOOR_SHOTGUN: &[(&str, [f32; 3], [f32; 4])] = &[("weapon_bone_L", [-33.965998, -32.449025, -2.708653], [0.875294, 0.092868, 0.193466, 0.43337])];
 
 const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
     Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None, partner: None, hidden: false, bones: &[] }
@@ -239,7 +241,7 @@ pub const HOLDS: &[Hold] = &[
     andy("Heavy poses (AndyO)", 3.0, "Tomislav pose 2", Some(424)),
     andy("Heavy poses (AndyO)", 4.0, "Minigun pose 3", Some(202)),
     Hold { bones: TOOLBOX_ON_FLOOR, ..andy_with("Engineer poses (AndyO)", 0.0, "Wrench and Toolbox pose", Some(197), 28) },
-    andy_with("Engineer poses (AndyO)", 2.0, "Shotgun and Toolbox pose", Some(199), 28),
+    Hold { bones: TOOLBOX_ON_FLOOR_SHOTGUN, ..andy_with("Engineer poses (AndyO)", 2.0, "Shotgun and Toolbox pose", Some(199), 28) },
     andy("Engineer poses (AndyO)", 9.0, "Pistol pose", Some(209)),
     andy("Engineer shotgun poses (AndyO)", 0.0, "Shotgun pose", Some(199)),
     andy("Engineer shotgun poses (AndyO)", 1.0, "Widowmaker pose", Some(527)),
