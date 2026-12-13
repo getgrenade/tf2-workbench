@@ -1532,18 +1532,26 @@ export class MapScene {
     }
     this.cubemaps = json.cubemaps ?? [];
     this.particles = json.particles ?? [];
-    // its colour corrections, each lookup a 32×32×32 3D texture (red fastest: x), filtered as the game reads it, between its steps
-    this.colorCorrections = (json.colorCorrections ?? []).filter((c) => !c.disabled).map((c) => {
-      const rgba = new Uint8Array(32 * 32 * 32 * 4), rgb = new Uint8Array(buf, blob + c.lut, 32 * 32 * 32 * 3);
-      for (let i = 0; i < 32 * 32 * 32; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; rgba[i * 4 + 3] = 255; }
-      const lut = new THREE.Data3DTexture(rgba, 32, 32, 32);
+    // its colour corrections' lookups, 32×32×32 each (red fastest: x), stacked in one 3D texture (one sampler for the view's final
+    // pass, which has few to spare), filtered as the game reads them, between their steps
+    const ccs = (json.colorCorrections ?? []).filter((c) => !c.disabled);
+    this.ccLut?.dispose();
+    this.ccLut = null;
+    if (ccs.length) {
+      const rgba = new Uint8Array(32 * 32 * 32 * 4 * ccs.length);
+      ccs.forEach((c, n) => {
+        const rgb = new Uint8Array(buf, blob + c.lut, 32 * 32 * 32 * 3), o = n * 32 * 32 * 32 * 4;
+        for (let i = 0; i < 32 * 32 * 32; i++) { rgba[o + i * 4] = rgb[i * 3]; rgba[o + i * 4 + 1] = rgb[i * 3 + 1]; rgba[o + i * 4 + 2] = rgb[i * 3 + 2]; rgba[o + i * 4 + 3] = 255; }
+      });
+      const lut = new THREE.Data3DTexture(rgba, 32, 32, 32 * ccs.length);
       lut.format = THREE.RGBAFormat;
       lut.minFilter = lut.magFilter = THREE.LinearFilter;
       lut.wrapS = lut.wrapT = lut.wrapR = THREE.ClampToEdgeWrapping;
       lut.unpackAlignment = 1;
       lut.needsUpdate = true;
-      return { lut, origin: new THREE.Vector3(...c.origin), min: c.minFalloff, max: c.maxFalloff, weight: Math.max(0, Math.min(1, c.maxWeight)), name: c.name };
-    });
+      this.ccLut = lut;
+    }
+    this.colorCorrections = ccs.map((c, index) => ({ index, origin: new THREE.Vector3(...c.origin), min: c.minFalloff, max: c.maxFalloff, weight: Math.max(0, Math.min(1, c.maxWeight)), name: c.name }));
     await this.effects.load(json.sprites ?? [], json.beams ?? [], (name) => this.spritePicture(name));
     this.ropeLightsAllowed = json.ropeLights !== false;
     await this.loadRopes(json.ropes ?? []).catch((err) => console.warn("map ropes", err));
@@ -2889,29 +2897,32 @@ export class MapScene {
   }
 
   /** The map's colour corrections (see load): their lookups and how each weighs. */
-  private colorCorrections: { lut: THREE.Data3DTexture; origin: THREE.Vector3; min: number; max: number; weight: number; name: string }[] = [];
+  private colorCorrections: { index: number; origin: THREE.Vector3; min: number; max: number; weight: number; name: string }[] = [];
+  private ccLut: THREE.Data3DTexture | null = null;
   /**
    * The colour corrections where the view is (`eye` in the view's space), as C_ColorCorrection::ClientThink weighs them: one with no
    * falloff (-1) everywhere at its maxweight; else full within minfalloff of the eye, none past maxfalloff, between them in proportion.
    * The game's lookups blend by their weights (their sum held to 1); the two that weigh most are kept, which is all the maps use at once.
    */
-  colorCorrection(eye: THREE.Vector3): { lut: THREE.Data3DTexture; weight: number }[] {
-    if (!this.colorCorrections.length) return [];
+  colorCorrection(eye: THREE.Vector3): { lut: THREE.Data3DTexture; count: number; picks: { index: number; weight: number }[] } | null {
+    const lut = this.ccLut;
+    if (!lut || !this.colorCorrections.length) return null;
     const at = eye.clone().applyMatrix4(this.group.matrix.clone().invert());
     const weighed = this.colorCorrections.map((c) => {
-      if (c.min < 0 || c.max < 0) return { lut: c.lut, weight: c.weight };
+      if (c.min < 0 || c.max < 0) return { index: c.index, weight: c.weight };
       const d = at.distanceTo(c.origin);
       const k = d <= c.min ? 1 : d >= c.max ? 0 : 1 - (d - c.min) / Math.max(1e-3, c.max - c.min);
-      return { lut: c.lut, weight: c.weight * k };
+      return { index: c.index, weight: c.weight * k };
     }).filter((c) => c.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, 2);
     const sum = weighed.reduce((t, c) => t + c.weight, 0);
-    return sum > 1 ? weighed.map((c) => ({ lut: c.lut, weight: c.weight / sum })) : weighed;
+    return { lut, count: this.colorCorrections.length, picks: sum > 1 ? weighed.map((c) => ({ index: c.index, weight: c.weight / sum })) : weighed };
   }
 
   dispose() {
     this.details?.sprites.dispose();
     this.details = null;
-    for (const c of this.colorCorrections) c.lut.dispose();
+    this.ccLut?.dispose();
+    this.ccLut = null;
     this.colorCorrections = [];
     this.disposed = true;
     for (const d of this.doors) { d.movingSound?.stop(); d.movingSound = null; d.moving = false; }
