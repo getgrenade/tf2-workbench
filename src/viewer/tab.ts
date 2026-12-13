@@ -3390,6 +3390,7 @@ export function createViewTab(els: Els) {
     },
     apply: (loadout) => (selected ? applyLoadout(selected, loadout) : Promise.resolve()),
     inspect: (item) => void inspectItem(item, false),
+    detach: (item) => { if (selected) void detachItem(selected, item); },
     sendToBoard: (item) => ({ label: "Send to promo board", icon: "send", children: boardChoices((target) => void sendItemToBoard(item, target)) }),
     workshopStyles: (item, x, y) => openItemStyles(itemStylesHost, item.name, { x, y }),
     allowOverlap: () => settings().allowOverlappingCosmetics,
@@ -14344,6 +14345,39 @@ export function createViewTab(els: Els) {
     return place;
   }
 
+  /**
+   * Makes an item a character wears a prop of its own, where it is on him now: its model placed as he is, posed as the item is on him (its
+   * bones as the bonemerge put them), in its skin and paint; the item comes off him (the caller takes it out of his loadout).
+   */
+  async function detachItem(host: Entity, item: ItemInfo) {
+    const worn = host.actor.wornItemPose(item.id);
+    const v = viewer;
+    if (!worn || !v) return;
+    const paint = host.items.loadout.find((x) => x.item.id === item.id)?.paint ?? null;
+    saveUi(host);
+    const cls = worn.path.replace(/^models\//i, "").replace(/\.mdl$/i, "");
+    const e = newEntity(v.addActor(), cls, worn.skin);
+    e.group = host.group ?? hierarchy().activeGroup();
+    e.name = item.displayName;
+    if (paint) e.tint = host.team === 1 && paint.rgb2 !== null ? paint.rgb2 : paint.rgb;
+    const a = host.actor;
+    e.actor.setScale(a.scale.clone());
+    e.actor.setPlacement(a.offset.x, a.offset.y, a.offset.z, a.yaw);
+    e.actor.setTilt(a.pitch, a.roll);
+    entities.push(e);
+    selected = e;
+    soleSelection(e);
+    v.select(e.actor);
+    restoreUi(e);
+    renderEntities();
+    recordAdd("Detach item", [{ kind: "character", id: String(e.id) }]);
+    await show(e, e.cls);
+    if (!entities.includes(e)) return;
+    // (still, posed as it was on him: no animation of its own)
+    e.actor.playback.playing = false;
+    e.actor.usePose(worn.pose);
+    e.actor.setBodyPaint(tintRgb(e));
+  }
   /** Puts a character's lowest point, as it is posed now (once its animation has posed it), on the floor at `floorY`. */
   async function settleOnFloor(e: Entity, floorY: number) {
     await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
