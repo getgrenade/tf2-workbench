@@ -13,6 +13,7 @@ import { parseTextureFrames } from "./sourceMaterials";
 export const pyroUniforms = {
   uPyroOn: { value: 0 },
   uPyroDof: { value: 0 },
+  uPyroBorder: { value: 1 },
   uPyroNearFar: { value: new THREE.Vector2(1, 1000) },
   uPyroTime: { value: 0 },
   tPyroVignette: { value: null as THREE.Texture | null },
@@ -39,6 +40,7 @@ const GAME_FAR = 16384 * Math.sqrt(3);
 export const PYRO_GLSL = /* glsl */ `
 uniform float uPyroOn;
 uniform float uPyroDof;
+uniform float uPyroBorder;
 uniform vec2 uPyroNearFar;
 uniform float uPyroTime;
 uniform sampler2D tPyroVignette;
@@ -53,7 +55,7 @@ float pyroNoise(vec2 p) {
 }
 // the edges' ripple: the scene read a little lower where the frame's alpha is
 vec2 pyroUv(vec2 uv) {
-  if (uPyroOn < 0.5) return uv;
+  if (uPyroOn < 0.5 || uPyroBorder < 0.5) return uv;
   vec2 t = pyroTex(uv);
   float warp = smoothstep(0.1, 1.0, texture2D(tPyroVignette, t).a);
   float noise = pyroNoise(vec2(t.x, t.y * 0.2 + uPyroTime * 0.02) * 64.0);
@@ -168,7 +170,7 @@ export class PyroPost {
   }
 
   /** Every frame: on or off (Pyroland), whether its depth of field is, the time (s), the frame's time (s), the view's camera and size. */
-  update(on: boolean, dof: boolean, time: number, dt: number, camera: THREE.Camera, width: number, height: number) {
+  update(on: boolean, dof: boolean, border: boolean, time: number, dt: number, camera: THREE.Camera, width: number, height: number) {
     const u = pyroUniforms;
     if (on && !this.loading) {
       this.loading = Promise.all([texture("rj/rj_warp_vignette", false), texture("rj/papergrain_pink", true), texture("rj/vignette_strip", false)]).then(([v, t, s]) => {
@@ -177,7 +179,8 @@ export class PyroPost {
       });
     }
     u.uPyroOn.value = on && this.ready ? 1 : 0;
-    if (frameMesh) frameMesh.visible = u.uPyroOn.value === 1;
+    u.uPyroBorder.value = border ? 1 : 0;
+    if (frameMesh) frameMesh.visible = u.uPyroOn.value === 1 && border;
     u.uPyroDof.value = on && dof && camera instanceof THREE.PerspectiveCamera ? 1 : 0;
     if (!on) { this.sides = []; return; }
     if (camera instanceof THREE.PerspectiveCamera) u.uPyroNearFar.value.set(camera.near, camera.far);

@@ -4128,7 +4128,7 @@ void main() {
       (u.uCCIndex.value as THREE.Vector2).set(a?.index ?? 0, b?.index ?? 0);
       (u.uCCWeight.value as THREE.Vector2).set(a?.weight ?? 0, b?.weight ?? 0);
       const now = performance.now() / 1000;
-      this.pyroPost.update(this.pyroland, this.pyroDof, now, this.pyroAt ? Math.min(0.1, now - this.pyroAt) : 0, this.camera, buf.x, buf.y);
+      this.pyroPost.update(this.pyroland, this.pyroDof, this.pyroBorder, now, this.pyroAt ? Math.min(0.1, now - this.pyroAt) : 0, this.camera, buf.x, buf.y);
       this.pyroAt = now;
     }
     const bloom = this.look.bloom;
@@ -4606,6 +4606,8 @@ void main() {
   /** Pyrovision's look over the view (Pyroland: see PyroPost), and whether its depth of field is drawn (pyro_dof). */
   pyroland = false;
   pyroDof = true;
+  /** Its painted border and rippling edges (the map's Border setting). */
+  pyroBorder = true;
   private readonly pyroPost = new PyroPost();
   private pyroAt = 0;
   /** The map's colour correction where the view is (see MapScene.colorCorrection): up to two lookups and their weights; null: none. */
