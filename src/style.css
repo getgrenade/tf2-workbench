@@ -1515,6 +1515,8 @@ body.dndActive.dndRefused * { cursor: no-drop !important; }
 .mapPanel h3:first-child { margin-top: 0; }
 .mapPanel h3 .accTitle { text-transform: none; letter-spacing: 0; color: var(--fg); }
 .mapPanel select { width: 100%; }
+.mapPanel h3 button + button { margin-left: 4px; }
+.mapPanel h3 button.on { background: var(--ui-accent-soft); border-color: var(--ui-accent-line); color: var(--ui-text); }
 .mapSpawnButtons { display: flex; gap: var(--ui-2); }
 /* a choice of the map's: joined buttons, only the outer ends rounded (as the view's modes and the icon studio's) */
 .mapChoice { display: flex; align-items: center; gap: var(--ui-2); min-width: 0; }
