@@ -129,6 +129,10 @@ pub struct Item {
     pub festive_models: Vec<String>,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
     pub halloween: bool,
+    /// The seasonal events the item belongs to, as the game's data tells (lowercase: `halloween`, `smissmas`, `summer`, `birthday`): its
+    /// `holiday_restriction`, and the events' collections (`item_collections`) and cases' loot lists (`client_loot_lists`: their names
+    /// say the event, `halloween2019_collection`, `winter2016_cosmetic_case_loot_list_105`) that list it.
+    pub events: Vec<String>,
     /// It falls off its wearer when he dies (`drop_type` "drop": ITEM_DROP_TYPE_DROP, C_TFPlayer::CreatePlayerGibs' wearable gibs).
     pub drops: bool,
     /// Seen only in Pyroland (`vision_filter_flags` with the Pyro filter: the Rainblower, the Lollichop, Balloonicorn), not the
@@ -278,6 +282,36 @@ pub fn update_order(update: &str) -> u32 {
         (u, Some(y)) if u.starts_with("Smissmas") => y * 100 + 12,
         (_, Some(y)) => y * 100 + 6,
         _ => 0,
+    }
+}
+
+/// The seasonal event a collection's or loot list's key names (`halloween2019_collection`, `Winter2016_Cosmetics_collection`,
+/// `winter2017_cosmetic_loot_list_117`, `Summer2021Cosmetics_collection`).
+fn event_of_key(key: &str) -> Option<&'static str> {
+    let k = key.to_ascii_lowercase();
+    [("halloween", "halloween"), ("smissmas", "smissmas"), ("winter", "smissmas"), ("xmas", "smissmas"), ("christmas", "smissmas"), ("summer", "summer")]
+        .into_iter().find(|(word, _)| k.contains(word)).map(|(_, event)| event)
+}
+
+/// Adds the events of the collections and cases' loot lists that list an item (by its name) to its `events`.
+fn add_event_tags(game: &[Node], items: &mut [Item]) {
+    let mut by_name: HashMap<String, Vec<&'static str>> = HashMap::new();
+    for block in ["item_collections", "client_loot_lists"] {
+        for list in get_block(game, block).unwrap_or(&[]) {
+            let (Some(event), Some(b)) = (event_of_key(&list.key), list.block()) else { continue };
+            // (a collection lists its items under its grades; a loot list right in it, beside other loot lists' names)
+            let mut stack: Vec<&Node> = b.iter().collect();
+            while let Some(n) = stack.pop() {
+                if let Some(inner) = n.block() { stack.extend(inner.iter()); continue; }
+                let names = by_name.entry(n.key.to_ascii_lowercase()).or_default();
+                if !names.contains(&event) { names.push(event); }
+            }
+        }
+    }
+    for item in items.iter_mut() {
+        for event in by_name.get(&item.name.to_ascii_lowercase()).into_iter().flatten() {
+            if !item.events.iter().any(|e| e == event) { item.events.push(event.to_string()); }
+        }
     }
 }
 
@@ -703,6 +737,12 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         festive_models: festive_models(nodes),
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
+        events: match get_str(nodes, "holiday_restriction").map(|h| h.trim().to_ascii_lowercase()).as_deref() {
+            Some(h) if h.starts_with("halloween") => vec!["halloween".to_string()],
+            Some("christmas") => vec!["smissmas".to_string()],
+            Some("birthday") => vec!["birthday".to_string()],
+            _ => Vec::new(),
+        },
         drops: get_str(nodes, "drop_type").is_some_and(|d| d.trim().eq_ignore_ascii_case("drop")),
         pyroland: get_str(nodes, "vision_filter_flags").and_then(|v| v.trim().parse::<i64>().ok()).is_some_and(|f| f & 1 != 0)
             // (or the attribute that says so: "pyrovision only", the Rainblower's; the goggles' is "pyrovision opt in")
@@ -1281,6 +1321,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     }
     drop_promo_copies(&mut items);
     add_pyroland_looks(&mut items);
+    add_event_tags(game, &mut items);
 
     let mut equip_conflicts = BTreeMap::new();
     if let Some(block) = get_block(game, "equip_conflicts") {

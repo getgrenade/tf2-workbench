@@ -13,3 +13,19 @@ test("an item is found by its name, its type or its description", () => {
   assert.equal(itemMatches(robro, "robot battle"), true);
   assert.equal(itemMatches(robro, "hat"), false);
 });
+
+test("an item is found by a theme: the game's events it belongs to, or words of its name or description", () => {
+  const smissmas = { displayName: "Bomber Knight", name: "The Bomber Knight", description: "", events: ["smissmas"] } as unknown as ItemInfo;
+  const shako = { displayName: "Stout Shako", name: "Stout Shako", description: "" } as unknown as ItemInfo;
+  const ghost = { displayName: "Ghostly Gibus", name: "Ghostly Gibus", description: "" } as unknown as ItemInfo;
+  const medal = { displayName: "Tank Medal", name: "Tank Medal", description: "For the battlefield", medal: true } as unknown as ItemInfo;
+  assert.equal(itemMatches(smissmas, "christmas"), true);
+  assert.equal(itemMatches(smissmas, "xmas"), true);
+  assert.equal(itemMatches(smissmas, "halloween"), false);
+  assert.equal(itemMatches(shako, "military"), true);
+  assert.equal(itemMatches(shako, "military hat"), false);
+  assert.equal(itemMatches(ghost, "halloween"), true);
+  assert.equal(itemMatches(ghost, "spooky"), true);
+  // (a medal is in a theme by its events only: a cup's words say nothing of how it looks)
+  assert.equal(itemMatches(medal, "military"), false);
+});

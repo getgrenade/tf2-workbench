@@ -8,6 +8,7 @@ import { loadMaterial } from "../api";
 import { parseMaterial, type ItemInfo, type PaintInfo } from "./payload";
 import { ensureOverlayFont, overlayFontFamily } from "./overlayFonts";
 import { settings } from "../settingsStore";
+import { itemThemes } from "./itemSearch";
 
 /** The game's quality colours (clientscheme.res QualityColor*) and the word it puts before the name. */
 export const QUALITIES: Record<string, { color: string; prefix: string }> = {
@@ -48,6 +49,9 @@ export function itemTooltipLines(item: ItemInfo, extra: { paint?: PaintInfo | nu
   // (not a taunt's: it only says who made it and for which class, "Community Created Demoman Taunt")
   if (item.description && item.slot !== "taunt") lines.push({ text: item.description, kind: "neutral" });
   if (item.workshop) lines.push({ text: "Your own item, from the workshop importer", kind: "hint" });
+  // (the themes the search finds it by: the game's events, else a guess from its words)
+  const themes = itemThemes(item);
+  if (themes.length) lines.push({ text: `Tags: ${themes.map((t) => t.label).join(", ")}`, kind: "hint" });
   if (extra.hint) lines.push({ text: extra.hint, kind: "hint" });
   return lines;
 }
