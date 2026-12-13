@@ -192,6 +192,26 @@ fn map_particles(ents: &[std::collections::HashMap<String, String>], in_sky: &dy
 
 /// A fog for the viewer. The game makes the fogs of its official maps (Valve's and the community ones it ships) radial whatever the
 /// map says (CFogSystem::LevelInitPostEntity and CSkyCamera::Activate, `IsOfficialMap`).
+/// The map's colour corrections (C_ColorCorrection): each `color_correction`'s lookup (its `filename`, a .raw of 32×32×32 RGB bytes,
+/// red fastest, read from the game or the map's pakfile) put in the blob, with where it is and how it weighs: `maxweight` at most,
+/// in full within `minfalloff` of it and none past `maxfalloff` (both -1: everywhere), and whether it starts disabled.
+fn map_color_corrections(ents: &[std::collections::HashMap<String, String>], vpk: &source_formats::VpkSet, blob: &mut Vec<u8>) -> Vec<Value> {
+    let get = |e: &std::collections::HashMap<String, String>, k: &str| e.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
+    let num = |e: &std::collections::HashMap<String, String>, k: &str, d: f32| get(e, k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+    ents.iter().filter(|e| get(e, "classname").is_some_and(|c| c.eq_ignore_ascii_case("color_correction"))).filter_map(|e| {
+        let file = get(e, "filename")?.replace('\\', "/");
+        let lut = vpk.read(&file).ok().filter(|b| b.len() >= 32 * 32 * 32 * 3)?;
+        while blob.len() % 4 != 0 { blob.push(0); }
+        let at = blob.len();
+        blob.extend_from_slice(&lut[..32 * 32 * 32 * 3]);
+        let o: Vec<f32> = get(e, "origin").map(|o| o.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+        Some(json!({ "name": get(e, "targetname").unwrap_or_default(), "file": file, "lut": at,
+            "origin": if o.len() >= 3 { [o[0], o[1], o[2]] } else { [0.0; 3] },
+            "minFalloff": num(e, "minfalloff", -1.0), "maxFalloff": num(e, "maxfalloff", -1.0), "maxWeight": num(e, "maxweight", 1.0),
+            "disabled": get(e, "StartDisabled").is_some_and(|v| v == "1") }))
+    }).collect()
+}
+
 fn fog_json(f: &source_formats::bsp::EntityFog, official: bool) -> Value {
     json!({
         "color": f.color, "start": f.start, "end": f.end, "max": f.max, "radial": f.radial || official,
@@ -213,6 +233,28 @@ fn door_json(d: &source_formats::bsp::MapDoor) -> Value {
 /// Entity outputs as the viewer runs them (see source_formats::bsp::MapOutput).
 fn outputs_json(outputs: &[source_formats::bsp::MapOutput]) -> Value {
     Value::Array(outputs.iter().map(|o| json!({ "output": o.output, "target": o.target, "input": o.input, "param": o.param, "delay": o.delay, "times": o.times })).collect())
+}
+
+const SOLDIER_STATUE_MODEL: &str = "models/soldier_statue/soldier_statue.mdl";
+/// The statue's name among the map's props (what the view knows it by).
+const SOLDIER_STATUE_NAME: &str = "__soldier_statue";
+
+/// Where the game puts the Soldier statue on a map of its own (s_StatueMaps in tf_gamerules.cpp): its origin and yaw.
+fn soldier_statue(map: &str) -> Option<([f32; 3], f32)> {
+    const MAPS: &[(&str, [f32; 3], f32)] = &[
+        ("ctf_2fort", [483.0, 613.0, 0.0], 180.0), ("cp_dustbowl", [-596.0, 2650.0, -256.0], 180.0), ("cp_granary", [-544.0, -510.0, -416.0], 180.0),
+        ("cp_well", [1255.0, 515.0, -512.0], 180.0), ("cp_foundry", [-85.0, 912.0, 0.0], -90.0), ("cp_gravelpit", [-4624.0, 660.0, -512.0], 0.0),
+        ("ctf_well", [1000.0, -240.0, -512.0], 180.0), ("cp_badlands", [808.0, -1079.0, 64.0], 135.0), ("pl_goldrush", [-2780.0, -650.0, 0.0], 90.0),
+        ("pl_badwater", [2690.0, -416.0, 131.0], -90.0), ("plr_pipeline", [220.0, -2527.0, 128.0], 90.0), ("cp_gorge", [-6970.0, 5920.0, -42.0], 0.0),
+        ("ctf_doublecross", [1304.0, -206.0, 8.0], 180.0), ("pl_thundermountain", [-720.0, -1058.0, 128.0], -90.0), ("cp_mountainlab", [-2930.0, 1606.0, -1069.0], 90.0),
+        ("cp_degrootkeep", [-1000.0, 4580.0, -255.0], -25.0), ("pl_barnblitz", [3415.0, -2144.0, -54.0], 90.0), ("pl_upward", [-736.0, -2275.0, 63.0], 0.0),
+        ("plr_hightower", [5632.0, 7747.0, 8.0], 0.0), ("koth_viaduct", [-979.0, 0.0, 240.0], 180.0), ("koth_king", [715.0, -395.0, -224.0], 135.0),
+        ("sd_doomsday", [-1025.0, 675.0, 128.0], 90.0), ("cp_mercenarypark", [-2800.0, -775.0, -40.0], 0.0), ("ctf_turbine", [718.0, 0.0, -256.0], 180.0),
+        ("koth_harvest_final", [-1428.0, 220.0, -15.0], 0.0), ("pl_swiftwater_final1", [706.0, -2785.0, -934.0], 0.0), ("pl_frontier_final", [3070.0, -3013.0, -193.0], -90.0),
+        ("cp_process_final", [650.0, -980.0, 535.0], 90.0), ("cp_gullywash_final1", [200.0, 83.0, 47.0], -102.0), ("cp_sunshine", [-4725.0, 5860.0, 65.0], 180.0),
+    ];
+    let stem = map.rsplit(['/', '\\']).next().unwrap_or(map).trim_end_matches(".bsp");
+    MAPS.iter().find(|(m, _, _)| m.eq_ignore_ascii_case(stem)).map(|&(_, o, y)| (o, y))
 }
 
 fn push_f32(blob: &mut Vec<u8>, v: &[f32]) -> usize {
@@ -247,7 +289,18 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         let phy = vpk.read(&format!("{}.phy", model.strip_suffix(".mdl")?)).ok()?;
         Some(source_formats::phy::triangles(&phy)).filter(|t| !t.is_empty())
     };
-    let map = source_formats::bsp::read_with(&bytes, &illum, &collision).map_err(|e| e.to_string())?;
+    // (the Soldier statue the game puts up on its maps in the Soldier's holiday, there but hidden till asked for: see soldier_statue)
+    let statue: Vec<_> = soldier_statue(name).into_iter().map(|(o, yaw)| {
+        std::collections::HashMap::from([
+            ("classname".to_string(), "prop_dynamic".to_string()),
+            ("model".to_string(), SOLDIER_STATUE_MODEL.to_string()),
+            ("origin".to_string(), format!("{} {} {}", o[0], o[1], o[2])),
+            ("angles".to_string(), format!("0 {yaw} 0")),
+            ("solid".to_string(), "2".to_string()),
+            ("targetname".to_string(), SOLDIER_STATUE_NAME.to_string()),
+        ])
+    }).collect();
+    let map = source_formats::bsp::read_with_extra(&bytes, &illum, &collision, &statue).map_err(|e| e.to_string())?;
     // (the game's own maps, in its maps folder, stand for its official ones: their fogs are radial, see fog_json)
     let official = !name.contains('/');
     let mut blob = Vec::new();
@@ -320,12 +373,14 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     let rope_lights = !ents.iter().any(|e| e.get("classname").is_some_and(|c| c.eq_ignore_ascii_case("tf_gamerules"))
         && e.iter().any(|(k, v)| k.eq_ignore_ascii_case("ropes_holiday_lights_allowed") && v.trim() == "0"));
     let particles = map_particles(&ents, &|p| map.in_skybox(p));
+    let color_corrections = map_color_corrections(&ents, &vpk, &mut blob);
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
         "ropeLights": rope_lights,
         "areaPortals": area_portals,
         "windows": map.windows.iter().map(|w| json!({ "key": w.key, "mins": w.mins, "maxs": w.maxs, "fadeStart": w.fade_start, "fadeDist": w.fade_dist, "limit": w.limit })).collect::<Vec<_>>(),
         "particles": particles,
+        "colorCorrections": color_corrections,
         "name": name,
         "meshes": meshes,
         "props": props,

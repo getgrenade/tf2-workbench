@@ -1622,6 +1622,11 @@ export class Actor {
   get particleModel(): ModelData | null { return this.classData; }
   get particleTeam(): number { return this.skin; }
 
+  /** The models worn and held (with their item ids): the QC attachment finder lists them. */
+  particleCosmetics(): { itemId: number | null; data: ModelData }[] {
+    return this.cosmeticList.map((c) => ({ itemId: c.itemId ?? null, data: c.data }));
+  }
+
   particleCosmetic(itemId: number | null): ModelData | null {
     return this.cosmeticList.find((item) => item.itemId === itemId)?.data ?? null;
   }

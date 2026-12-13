@@ -21,6 +21,12 @@ export interface TransformState {
 export interface TransformOptions {
   positionLabel?: string;
   positionTitle?: string;
+  rotationLabel?: string;
+  rotationTitle?: string;
+  /** The rotation axes' letters (X, Y, Z: a QC's rotate is P, Y, R). */
+  rotationAxes?: [string, string, string];
+  /** The blocks shown (all three by default). */
+  columns?: Kind[];
   speed?: Partial<Record<"position" | "rotation" | "scale", number>>;
 }
 
@@ -44,9 +50,10 @@ export function createTransformFields(hooks: TransformHooks, options: TransformO
   const el = document.createElement("div");
   el.className = "cameraTransforms";
   const STEP: Record<Kind, string> = { position: ".1", rotation: "1", scale: ".01" };
-  const column = (kind: Kind, label: string, title: string) =>
-    `<fieldset><legend>${label}</legend>${AXES.map((axis) => `<label><span>${axis}</span><input data-field="${kind}-${axis}" type="number" step="${STEP[kind]}" aria-label="${label} ${axis}" title="${title}" /></label>`).join("")}</fieldset>`;
-  el.innerHTML = `<div class="cameraTransformColumns">${column("position", options.positionLabel ?? "Location", options.positionTitle ?? "World position (Source units)")}${column("rotation", "Rotation (°)", "Degrees")}${column("scale", "Scale", "Size, 1 is the normal size")}</div>`;
+  const shown = options.columns ?? KINDS;
+  const column = (kind: Kind, label: string, title: string, letters = AXES) =>
+    `<fieldset${shown.includes(kind) ? "" : " hidden"}><legend>${label}</legend>${AXES.map((axis, i) => `<label><span>${letters[i]}</span><input data-field="${kind}-${axis}" type="number" step="${STEP[kind]}" aria-label="${label} ${letters[i]}" title="${title}" /></label>`).join("")}</fieldset>`;
+  el.innerHTML = `<div class="cameraTransformColumns" style="grid-template-columns: repeat(${shown.length}, minmax(0, 1fr))">${column("position", options.positionLabel ?? "Location", options.positionTitle ?? "World position (Source units)")}${column("rotation", options.rotationLabel ?? "Rotation (°)", options.rotationTitle ?? "Degrees", options.rotationAxes)}${column("scale", "Scale", "Size, 1 is the normal size")}</div>`;
   // the Scale block's link: its axes keep their proportions (here, and on the scale gizmo)
   const link = document.createElement("button");
   link.type = "button";

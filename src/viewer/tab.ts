@@ -46,6 +46,8 @@ import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
 import { SniperScope } from "./sniperScope";
+import { createQcAttachmentFinder, type QcModel } from "./qcAttachmentUi";
+import { attachmentLocal, attachmentPlace } from "./qcAttachment";
 import { setCrosshair } from "./screenOverlay";
 import { behaviorPlan, loadBehavior, loadSegments, segmentPlan } from "./tauntSegments";
 import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
@@ -1327,9 +1329,42 @@ export function createViewTab(els: Els) {
       ui.move.textContent = active ? "Done" : "Move in view";
     }
   }
+  // the QC attachment finder: on the selected character, its model's or a worn item's attachment placed and written as a QC line
+  const qcFinder = createQcAttachmentFinder({
+    target: () => {
+      const e = selected;
+      if (!e) return null;
+      const name = (id: number | null) => e.items.loadout.find((x) => x.item.id === id)?.item.name ?? (e.held?.id === id ? e.held.name : null);
+      const own = e.actor.particleModel;
+      const models: QcModel[] = [
+        ...(own ? [{ label: `${CLASSES.find((c) => c[1] === e.cls)?.[0] ?? e.cls} (${own.path.split("/").pop()})`, path: own.path, itemId: null, bones: own.bones.map((b) => b.name) }] : []),
+        ...e.actor.particleCosmetics().map((c) => ({ label: `${name(c.itemId) ?? "Item"} (${c.data.path.split("/").pop()})`, path: c.data.path, itemId: c.itemId, bones: c.data.bones.map((b) => b.name) })),
+      ];
+      return { key: String(e.id), title: entityTitle(e), models };
+    },
+    attachments: (path) => loadParticleModel(path).then((m) => m.attachments),
+    particleSystems: () => particleSystemNames(),
+    probe: (p) => {
+      const e = selected;
+      if (!viewer) return;
+      if (!p || !e) { viewer.setAttachmentProbe(null); return; }
+      const local = attachmentLocal(p.position, p.rotation);
+      viewer.setAttachmentProbe({
+        actor: e.actor,
+        frame: () => p.model.itemId === null && p.model.path === e.actor.particleModel?.path ? e.actor.particleBoneFrame(p.bone) : e.actor.particleCosmeticBoneFrame(p.model.itemId, p.model.path, p.bone),
+        local: () => local,
+        gizmo: p.gizmo,
+        system: p.system,
+        dragged: (m) => { const place = attachmentPlace(m); local.copy(m); qcFinder.moved(place.position, place.rotation); },
+        error: (error) => console.warn("QC attachment finder particle", error),
+      });
+    },
+  });
+  document.getElementById("particlesPane")?.append(qcFinder.element);
   function syncPanePickers() {
     syncGenteel();
     syncOffsets();
+    qcFinder.sync();
     const e = selected;
     for (const kind of ["hat", "taunt"] as const) {
       const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
@@ -5852,6 +5887,8 @@ export function createViewTab(els: Els) {
     applyMapSettings();
     mapPanel.refresh();
   }
+  /** Every post-processing effect hidden at once (the Post tab's Hide all): the map's colour correction too. */
+  let postAllHidden = (() => { try { return localStorage.getItem("tf2workbench.postAllHidden") === "1"; } catch { return false; } })();
   /** The map's settings that differ from the game's, as a scene saves them (undefined: none). */
   function mapSettingsSaved(): Partial<MapSettings> | undefined {
     const out: Record<string, unknown> = {};
@@ -5882,7 +5919,9 @@ export function createViewTab(els: Els) {
       map.setPropFade(s.propFade);
       map.setPropVis(s.propVis);
       map.setWorldVis(s.worldVis);
+      map.setSoldierStatue(s.soldierStatue);
     }
+    if (v) v.colorCorrection = map && s.colorCorrection ? (eye) => (postAllHidden ? [] : map.colorCorrection(eye)) : null;
     // Pyroland: on a map the game supports, or forced on another
     if (map) learnPyrolandMaps();
     const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
@@ -8179,6 +8218,7 @@ export function createViewTab(els: Els) {
         const crit=e.actor.conditions.crit && (kind==="single_shot" || kind==="melee_miss") && !!weaponSounds?.has("burst");
         if(on===undefined) void weaponSounds?.play(crit ? "burst" : kind); else void weaponSounds?.loop(kind,on);
       },
+      viewPunch: () => settings().playViewPunch !== false,
       onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined,{minigunSpin:play?.minigunSpin()}); speakWeaponFire(); },
       voiceMenu: (menu) => { void showVoiceMenu(menu); },
       onVoiceCommand: (menu,item) => {
@@ -8352,6 +8392,27 @@ export function createViewTab(els: Els) {
    * Each frame on a map in Play mode: the trigger_hurts the living player is in hurt it (CTriggerHurt: half their damage a second, every
    * half second from the touch; through an ÜberCharge), and kill it when its health runs out.
    */
+  /**
+   * The Soldier statue speaking (CEntitySoldierStatue::StatueThink): once a second, to the player standing still within 250 units of it
+   * and in its sight, Soldier.Statue, then not again for 12 to 17 seconds.
+   */
+  let statueThink = 0, statueSpeak = 0;
+  function playStatue(map: MapScene, now: number) {
+    if (now < statueThink) return;
+    statueThink = now + 1000;
+    const v = viewer, e = entities.find((x) => x.actor === playActor);
+    const at = map.soldierStatueAt();
+    if (!v || !e || !at || !play?.active || now < statueSpeak || v.isDamaged(e.actor)) return;
+    const live = play.liveState();
+    if (!live || Math.hypot(live.velocity.x, live.velocity.y, live.velocity.z) > 0.1) return;
+    const feet = new THREE.Vector3(live.feet.x, live.feet.y, live.feet.z);
+    if (feet.distanceToSquared(at) >= 62500) return;
+    const eye = feet.clone().add(new THREE.Vector3(0, 64, 0)), target = at.clone().add(new THREE.Vector3(0, 48, 0));
+    const hit = v.worldTrace?.(eye, target, 0);
+    if (hit && hit.point.distanceTo(target) > 40) return;
+    statueSpeak = now + 12000 + Math.random() * 5000;
+    void startSoundEntry("Soldier.Statue", (lvl) => soundGain(lvl, v.camera.position.distanceTo(at)));
+  }
   function playHazards(map: MapScene, now: number) {
     const v = viewer, e = entities.find((x) => x.actor === playActor);
     if (!v || !e || !play?.active || !map.hasHurts || !v.damageEnabled || v.isDamaged(e.actor)) return;
@@ -13727,6 +13788,7 @@ export function createViewTab(els: Els) {
       doorsAt = t;
       // the pits and saws: the player in one is hurt, and killed
       playHazards(map, t);
+      playStatue(map, t);
       if (t - measured > 100 && map.exposure) {
         const lum = v.measureLuminance();
         if (lum && map.adaptExposure(lum, measured ? (t - measured) / 1000 : 0.1)) v.setSkyExposure(map.skyExposure);
@@ -14468,10 +14530,30 @@ export function createViewTab(els: Els) {
   const looksOf = (items: readonly PostItem[]): LookStates => Object.fromEntries(LOOK_KINDS.flatMap((k) => { const s = statesOf<unknown>(items, k)[0]; return s ? [[k, s]] : []; })) as LookStates;
   /** The item that the controls of a kind are showing (the picked one), or null. */
   const editingItem = (kind: PostKind) => { const i = propsKind === "effect" ? postItems.find((p) => p.id === propsEffect) : undefined; return i?.kind === kind ? i : null; };
-  /** Hands the effects to the view. */
+  /** Every effect hidden at once (Hide all): the view gets none of them, each keeping its settings and its own switch. Kept, not saved with the scene. */
+  const postHideAll = propsEl("postHideAll") as HTMLButtonElement | null;
+  const showPostHideAll = () => {
+    if (!postHideAll) return;
+    postHideAll.classList.toggle("on", postAllHidden);
+    postHideAll.setAttribute("aria-pressed", String(postAllHidden));
+    postHideAll.textContent = postAllHidden ? "Show all" : "Hide all";
+    propsEl("postList")?.classList.toggle("postAllHidden", postAllHidden);
+  };
+  if (postHideAll) postHideAll.onclick = () => {
+    postAllHidden = !postAllHidden;
+    try { localStorage.setItem("tf2workbench.postAllHidden", postAllHidden ? "1" : "0"); } catch { /* not kept */ }
+    showPostHideAll();
+    pushPost();
+  };
+  showPostHideAll();
+  /** Hands the effects to the view (none while they are all hidden). */
   function pushPost() {
     const v = viewer;
     if (!v) return;
+    if (postAllHidden) {
+      v.setShadows([]); v.setFogs([]); v.setRimLights([]); v.setAo({ ...DEFAULT_AO, enabled: false }); v.setLook({});
+      return;
+    }
     v.setShadows(statesOf<ShadowParams>(postItems, "shadow"));
     v.setFogs(statesOf<FogState>(postItems, "fog"));
     v.setRimLights(statesOf<RimLightState>(postItems, "rim"));

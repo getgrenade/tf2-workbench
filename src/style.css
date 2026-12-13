@@ -1020,6 +1020,10 @@ body.dockDragging * { cursor: grabbing !important; }
 /* post-processing: a list of the effects in the scene; the settings of the picked one are in the properties panel */
 .postPane { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1 1 auto; }
 .postHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.postHeadButtons { display: flex; gap: 6px; }
+.postHeadButtons #postHideAll.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+/* (all hidden: the list is faded, its effects kept as they are) */
+.postList.postAllHidden { opacity: .45; }
 .postList.entList.hier { flex: 1 1 auto; min-height: 60px; overflow: auto; }
 .propEffect [data-effect][hidden] { display: none !important; }
 .propEffect .lightCol { border-top: 0; padding-top: 0; }
@@ -2197,3 +2201,20 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .cmpWarPaint .wpList { gap: 6px; }
 .cmpTaunt .tiDetail > .tiPlayRow + .row2.wpButtons { margin-top: 0; padding-top: 0; border-top: 0; }
 .cmpTaunt .tiSegs .cmpRow { grid-template-columns: 72px minmax(0, 1fr) auto; }
+/* the QC attachment finder (Particles panel): a section of its own, its rows label and field, its QC line in a code face */
+.cameraTransforms fieldset[hidden] { display: none; }
+.qcFinder { display: block; padding: 8px 0; border-bottom: 1px solid var(--ui-line); }
+.qcFinder > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; }
+.qcFinder > summary::-webkit-details-marker { display: none; }
+.qcFinder > summary::before { content: "▸"; color: var(--dim); }
+.qcFinder[open] > summary::before { content: "▾"; }
+.qcFinder .qcTitle { font-weight: 600; }
+.qcFinder .qcBody { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.qcFinder .qcRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 6px; }
+.qcFinder .qcRow > span:first-child { color: var(--dim); font-size: var(--ui-fs-small); }
+.qcFinder .qcRow select, .qcFinder .qcRow .text { min-width: 0; width: 100%; }
+.qcFinder .qcParticle, .qcFinder .qcOut { grid-template-columns: 72px minmax(0, 1fr) auto; }
+.qcFinder .qcLine { resize: none; width: 100%; box-sizing: border-box; }
+.qcFinder .qcLine, .qcFinder .qcList { font-family: ui-monospace, Consolas, monospace; font-size: var(--ui-fs-small); }
+.qcFinder .qcList { width: 100%; box-sizing: border-box; resize: vertical; }
+.qcFinder .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

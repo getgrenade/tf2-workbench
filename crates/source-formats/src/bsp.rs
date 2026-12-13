@@ -1555,6 +1555,12 @@ pub fn read(file: &[u8]) -> Result<Map> {
 /// `collision`: a model's collision triangles (its own units; wound counter-clockwise from outside) for a static prop's `m_Solid`: the
 /// static props block the light the props get, as the engine traces them.
 pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collision: &dyn Fn(&str, u8) -> Option<Vec<[[f32; 3]; 3]>>) -> Result<Map> {
+    read_with_extra(file, illum, collision, &[])
+}
+
+/// `read_with`, with entities the game adds to the map of its own after its entities (keys in lower case): the Soldier statue
+/// (CTFGameRules::CreateSoldierStatue), lit and solid as the map's props are.
+pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collision: &dyn Fn(&str, u8) -> Option<Vec<[[f32; 3]; 3]>>, extra: &[HashMap<String, String>]) -> Result<Map> {
     let bsp = Bsp::new(file)?;
     let planes = bsp.lump(LUMP_PLANES);
     let verts = bsp.lump(LUMP_VERTEXES);
@@ -1630,7 +1636,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     };
 
     // the entities: brush entities shown (by model number, with where they are) and the props and spawns
-    let entities = parse_entities(&String::from_utf8_lossy(&entities_lump.data));
+    let mut entities = parse_entities(&String::from_utf8_lossy(&entities_lump.data));
+    entities.extend(extra.iter().cloned());
     let mut props = Vec::new();
     let mut spawns = Vec::new();
     let mut sky = None;
