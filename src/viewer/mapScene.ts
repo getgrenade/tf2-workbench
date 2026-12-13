@@ -367,6 +367,7 @@ const fragmentShader = /* glsl */ `
   // by $DIFFUSE_BASE, greyed toward 0.5 by $DIFFUSE_WHITE (lightmapped only), lit; its grey, to $GRAY_POWER, smoothstepped over $GRAY_STEP
   // and cut in $LIGHTMAP_GRADIENTS steps, is looked up in its colour bar and darkened by itself; its stripes over that
   uniform bool uPyro;
+  #define PYRO_BASE_BIAS 4.0
   uniform bool uPyroVertexLit;
   uniform bool uPyroSelfIllum;
   uniform bool uPyroStripes;
@@ -445,10 +446,13 @@ const fragmentShader = /* glsl */ `
         }
       }
     #endif
-    vec4 albedo = uHasBase ? texture2D(tBase, vUv) : vec4(vec3(uBlank), 1.0);
+    // (Pyroland's surfaces show their textures' broad shapes, not their grain: the game's Pyrovision draws its replaced world
+    // textures that soft, rock strata and grass speckles gone; read far down their mip levels)
+    float baseBias = uPyro ? PYRO_BASE_BIAS : 0.0;
+    vec4 albedo = uHasBase ? texture(tBase, vUv, baseBias) : vec4(vec3(uBlank), 1.0);
     vec3 baseColor = albedo.rgb;
     if (uTexture2) albedo *= texture2D(tBase2, vUv2);
-    else if (uHasBase2) albedo = mix(albedo, texture2D(tBase2, vUv2), b);
+    else if (uHasBase2) albedo = mix(albedo, texture(tBase2, vUv2, baseBias), b);
     // the detail texture, on the texture before it is tinted (TextureCombine, common_ps_fxc.h: $detailblendmode), at the material's
     // texture coordinates through its detail transform
     vec4 detail = vec4(0.0);
