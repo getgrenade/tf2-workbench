@@ -104,6 +104,30 @@ export const PARTNER_PLACES: Record<string, { at: [number, number, number]; yaw:
   "Meet the Scout (Heavy)": { at: [16.5519, 1.462, 20.9811], yaw: 97.0862 },
 };
 
+/**
+ * A prop a pose stands on (the Soldier's WAR pose 1: his left boot on a sack), added with the pose where the character stands: its model,
+ * its root bone's place in the character's Source frame, the bones whose meshes are left out (scaled to nothing), and its name.
+ */
+export interface PoseProp { model: string; root: [number, number, number]; hide: string[]; name: string }
+
+export const POSE_PROPS: Record<string, PoseProp> = {
+  // the coffee sack of the Soldier's coffee taunt (its prop wupass_mug.mdl: the sack on its root, the mug on weapon_bone_L, left out), on
+  // the floor under his raised left boot (frame 5 of item_preview_soldier: the boot at 7.8, 10.7, 23.1; the sack 20 units tall)
+  "Soldier WAR pose 1": { model: "models/player/items/taunts/wupass_mug/wupass_mug.mdl", root: [6.4, 6.5, 14.1], hide: ["weapon_bone_L"], name: "Coffee sack" },
+};
+
+/** A pose prop's pose on its skeleton: `base` with its root moved and the hidden bones scaled to nothing. */
+export function posePropPose(prop: PoseProp, boneNames: string[], base: PoseData): PoseData {
+  const pos = base.pos.slice(), quat = base.quat.slice();
+  const scale = base.scale?.slice() ?? new Float32Array(base.pos.length).fill(1);
+  pos.set(prop.root, 0);
+  for (const name of prop.hide) {
+    const b = boneNames.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+    if (b >= 0) scale.set([0, 0, 0], b * 3);
+  }
+  return { pos, quat, scale };
+}
+
 /** A partner pose on a skeleton: `base` (its reference pose) with the pose's bones, matched by name; null when none matches. */
 export function partnerPose(entry: PartnerPose, boneNames: string[], base: PoseData): PoseData | null {
   const pos = base.pos.slice();

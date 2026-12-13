@@ -86,7 +86,7 @@ import { createSceneTabs } from "./sceneTabs";
 import { gizmoKey } from "./gizmos";
 import { createHierarchy, type HierarchyHooks, type OutlinerNode, type Pick } from "./hierarchy";
 import { editHistory } from "./editHistory";
-import { PARTNER_PLACES, PARTNER_POSES, partnerPose } from "./partnerPoses";
+import { PARTNER_PLACES, PARTNER_POSES, POSE_PROPS, partnerPose, posePropPose, type PoseProp } from "./partnerPoses";
 import type { PlacementHistory } from "./placementHistory";
 import { cameraSize, horizontalFov, nearestRatio, verticalFov, type SceneCamera } from "./cameraData";
 import { combine, createBoxSelect, type BoxHits, type BoxMode } from "./boxSelect";
@@ -534,6 +534,10 @@ interface Entity {
   posePartner?: Entity;
   /** Brought by a pose and not touched since (never selected): it goes when the one that brought it is put in another pose. */
   posePartnerAuto?: boolean;
+  /** The prop a pose brought (the WAR pose's sack under the Soldier's boot): it goes as a pose's partner does. */
+  poseProp?: Entity;
+  /** The pose that brought this prop (the name it is listed by). */
+  posePropOf?: string;
   /** The held weapon is a pose's, held though the class has none of it (Meet the Scout's Scout with the Heavy's Sandvich). */
   poseWeaponAnyClass?: boolean;
   /** The worn weapons a pose put on (the Demoman WAR pose's Chargin' Targe): taken off again when another sequence is picked. */
@@ -1012,6 +1016,11 @@ export function createViewTab(els: Els) {
       if (partner.posePartnerAuto && entities.includes(partner)) { removeEntity(partner); renderEntities(); }
       e.posePartner = undefined;
     }
+    const prop = e.poseProp;
+    if (prop && (!entities.includes(prop) || (prop.posePartnerAuto && prop.posePropOf !== (pose ? sequence : undefined)))) {
+      if (prop.posePartnerAuto && entities.includes(prop)) { removeEntity(prop); renderEntities(); }
+      e.poseProp = undefined;
+    }
     // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
     if (e.autoWorn?.size || e.leftHeld || e.heldSwapped) {
       e.heldSwapped = false;
@@ -1025,6 +1034,8 @@ export function createViewTab(els: Els) {
     if (pose && !isBuildingCls(e.cls)) {
       await holdPoseWeapons(e, pose);
       if (pose.partner) await addPosePartner(e, pose.partner);
+      const spec = POSE_PROPS[pose.name];
+      if (spec) await addPoseProp(e, pose.name, spec);
       return;
     }
     // a pose the program adds (the TF2 website pose, the main menu pose) comes with the class's weapon of its picture
@@ -1158,6 +1169,33 @@ export function createViewTab(els: Els) {
       await show(p, cls, { seqName: name });
       if (alive(p)) await holdForSequence(p, name);
     }
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
+    v.charactersChanged();
+  }
+
+  /** The prop a pose stands on (see POSE_PROPS), where the character stands, in his team (its skin) and folder; once, as a partner is. */
+  async function addPoseProp(e: Entity, poseName: string, spec: PoseProp) {
+    if (e.poseProp && entities.includes(e.poseProp)) return;
+    const v = ensureViewer();
+    const cls = spec.model.replace(/^models\//i, "").replace(/\.mdl$/i, "");
+    const p = newEntity(v.addActor(), cls, e.team);
+    p.group = e.group;
+    p.name = spec.name;
+    p.posePartnerAuto = true;
+    p.posePropOf = poseName;
+    e.poseProp = p;
+    const a = e.actor;
+    p.actor.setScale(a.scale.clone());
+    p.actor.setPlacement(a.offset.x, a.offset.y, a.offset.z, a.yaw);
+    p.actor.setTilt(a.pitch, a.roll);
+    entities.push(p);
+    renderEntities();
+    await show(p, cls);
+    if (!entities.includes(p)) return;
+    // (still: posed by its root and with the parts it does not show left out)
+    p.actor.playback.playing = false;
+    const base = p.actor.snapshotPose() ?? p.actor.bindPose();
+    if (base) p.actor.usePose(posePropPose(spec, p.actor.boneNames, base));
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     v.charactersChanged();
   }
@@ -15190,6 +15228,10 @@ export function createViewTab(els: Els) {
   async function setTeam(e: Entity, team: number) {
     if (e.team === team) return;
     e.team = team;
+    // what a pose brought and that has not been touched since follows: the other character on the other team, the prop in this one
+    const partner = e.posePartner, prop = e.poseProp;
+    if (partner?.posePartnerAuto && entities.includes(partner)) void setTeam(partner, team === 1 ? 0 : 1);
+    if (prop?.posePartnerAuto && entities.includes(prop)) void setTeam(prop, team);
     markTeams();
     renderEntities();
     if (compilerOn && e === selected) compiler.selectionChanged();
