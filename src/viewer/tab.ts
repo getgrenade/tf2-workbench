@@ -86,6 +86,7 @@ import { createSceneTabs } from "./sceneTabs";
 import { gizmoKey } from "./gizmos";
 import { createHierarchy, type HierarchyHooks, type OutlinerNode, type Pick } from "./hierarchy";
 import { editHistory } from "./editHistory";
+import { PARTNER_POSES, partnerPose } from "./partnerPoses";
 import type { PlacementHistory } from "./placementHistory";
 import { cameraSize, horizontalFov, nearestRatio, verticalFov, type SceneCamera } from "./cameraData";
 import { combine, createBoxSelect, type BoxHits, type BoxMode } from "./boxSelect";
@@ -1116,7 +1117,7 @@ export function createViewTab(els: Els) {
   }
   /**
    * The other character of a two-character pose (Meet the Scout's Scout and Heavy, posed together in one shot): `cls` in its pose `name`,
-   * where the character stands (the poses are made from the same spot), in the same team and folder. Once: picked again, the pose keeps
+   * where the character stands (the poses are made from the same spot), in the other team and the same folder. Once: picked again, the pose keeps
    * the one it brought, as long as that is still in the scene. He goes with the pose (another one picked) until he is selected.
    */
   async function addPosePartner(e: Entity, [cls, name]: [string, string]) {
@@ -1125,7 +1126,8 @@ export function createViewTab(els: Els) {
     // (the one a partner was brought by, put in its own pose by hand: it does not bring another)
     if (e.posePartnerAuto) return;
     const v = ensureViewer();
-    const p = newEntity(v.addActor(), cls, e.team);
+    // (on the other team: the Scout's victim is a RED Heavy when he is BLU, the Soldier's a BLU one when he is RED)
+    const p = newEntity(v.addActor(), cls, e.team === 1 ? 0 : 1);
     p.group = e.group;
     p.posePartner = e;
     p.posePartnerAuto = true;
@@ -1136,8 +1138,17 @@ export function createViewTab(els: Els) {
     markTeams();
     renderEntities();
     // (not an edit of its own: he comes and goes with the pose; selected, he is the scene's)
-    await show(p, cls, { seqName: name });
-    if (alive(p)) await holdForSequence(p, name);
+    const fixed = PARTNER_POSES[name];
+    if (fixed) {
+      // a pose of the program's (an SFM session's, the Heavy dead under the Soldier's boot): held on his reference pose, editable in pose mode
+      await show(p, cls, { seqName: "ref" });
+      const base = alive(p) ? p.actor.snapshotPose() ?? p.actor.bindPose() : null;
+      const pose = base && partnerPose(fixed, p.actor.boneNames, base);
+      if (pose) { p.actor.usePose(pose); p.actor.endPose(); }
+    } else {
+      await show(p, cls, { seqName: name });
+      if (alive(p)) await holdForSequence(p, name);
+    }
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     v.charactersChanged();
   }
