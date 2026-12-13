@@ -559,6 +559,9 @@ struct ItemJson<'a> {
     medal: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     halloween: bool,
+    /// The seasonal events it belongs to (`halloween`, `smissmas`, `summer`, `birthday`), for the search.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    events: &'a [String],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     drops: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -702,6 +705,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         jingle: i.jingle,
         medal: i.is_medal(),
         halloween: i.halloween,
+        events: &i.events,
         drops: i.drops,
         pyroland: i.pyroland,
         quality: &i.quality,
