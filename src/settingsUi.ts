@@ -59,6 +59,7 @@ const TOGGLES: ToggleDef[] = [
   { key: "playHideGameUi", section: "play", label: "Hide game UI", description: "Hides the game's own HUD over the view in Play mode: the crosshair, and the sniper scope and its charge meter (as cl_drawhud 0).", needsRestart: false },
   { key: "playSniperBell", section: "play", label: "Sniper full-charge bell", description: "Rings when a sniper rifle is fully charged, as the game's tf_sniper_fullcharge_bell 1 (off by default in the game).", needsRestart: false },
   { key: "playViewPunch", section: "play", label: "Weapon view kick", description: "Firing a weapon kicks the view up and it springs back, as in the game (the shotguns, Scattergun, grenade and sticky launchers, flare guns...: each weapon script's PunchAngle; rocket launchers and the like don't kick).", needsRestart: false },
+  { key: "playKeepBotsDead", section: "play", label: "Keep bots dead", description: "Bots (every character but the one you play) killed in Play mode stay dead: they do not come back, and are still dead when you enter Play mode again. Reset damage brings them back.", needsRestart: false },
   { key: "playFriendlyFire", section: "play", label: "Friendly fire", description: "Lets your attacks hurt and kill teammates, as the game's mp_friendlyfire 1. Off: they pass through teammates and only hurt the other team.", needsRestart: false },
   { key: "playHitSounds", section: "play", label: "Hit sounds", description: "Plays the game's hit sound (tf_dingalingaling) each time the player hurts another character, as loud and as high as the game's defaults.", needsRestart: false },
   { key: "playKillSounds", section: "play", label: "Kill sounds", description: "Plays the game's kill sound (tf_dingalingaling_lasthit) when the player's hit kills a character, in place of the hit sound.", needsRestart: false },
@@ -151,7 +152,7 @@ export async function createSettingsUi(root: HTMLElement) {
   }
 
   /** A number setting with a scrubbable field. */
-  function numberRow(key: "behindDistance" | "behindHeight" | "behindFov" | "firstPersonFov", label: string, description: string, min: number, max: number, step: number, drag: number): HTMLElement {
+  function numberRow(key: "behindDistance" | "behindHeight" | "behindFov" | "firstPersonFov" | "playBotRespawn", label: string, description: string, min: number, max: number, step: number, drag: number): HTMLElement {
     const input = document.createElement("input");
     input.type = "number"; input.className = "settingNumber";
     input.min = String(min); input.max = String(max); input.step = String(step);
@@ -317,7 +318,7 @@ export async function createSettingsUi(root: HTMLElement) {
 
   const builders: Record<SectionId, () => HTMLElement[]> = {
     general: () => [aboutGroup(), group("", ...toggles("general"))],
-    play: () => [group("", ...toggles("play").filter((r) => !/sounds/i.test(r.textContent ?? ""))), group("Hit and kill sounds", ...toggles("play").filter((r) => /sounds/i.test(r.textContent ?? "")), soundRow("playHitSoundEffect", "Hit sound", "Which of the game's hit sounds (tf_dingalingaling_effect)."), soundRow("playKillSoundEffect", "Kill sound", "Which of the game's kill sounds (tf_dingalingaling_last_effect)."))],
+    play: () => [group("", ...toggles("play").filter((r) => !/sounds/i.test(r.textContent ?? "")), numberRow("playBotRespawn", "Bot respawn time", "How many seconds a bot (every character but the one you play) killed in Play mode stays dead before it comes back where it was placed. Not with Keep bots dead.", 0, 120, 0.5, .05)), group("Hit and kill sounds", ...toggles("play").filter((r) => /sounds/i.test(r.textContent ?? "")), soundRow("playHitSoundEffect", "Hit sound", "Which of the game's hit sounds (tf_dingalingaling_effect)."), soundRow("playKillSoundEffect", "Kill sound", "Which of the game's kill sounds (tf_dingalingaling_last_effect)."))],
     interface: () => [group("Size", scaleRow()), group("Style", templateRow(), fontRow()), createThemeSection(), group("Display", ...toggles("interface"))],
     viewport: () => [group("Navigation", ...toggles("viewport").slice(0, 3), scrollRow()), group("Third-person camera", ...behindRows()), group("Maps", ...toggles("viewport").slice(3, 4)), group("Screenshots", screenshotRow(), ...toggles("viewport").slice(4))],
     hotkeys: () => [createHotkeysSection()],

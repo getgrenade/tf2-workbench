@@ -13,6 +13,8 @@ export const DEFAULTS: Settings = {
   playHitReactions:true,
   playWeaponReports:false,
   playRespawnWaves:true,
+  playBotRespawn:10,
+  playKeepBotsDead:false,
   playFacingArrow:false,
   playFriendlyFire:false,
   customOverrides:false,
