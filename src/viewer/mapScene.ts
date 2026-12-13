@@ -2240,8 +2240,8 @@ export class MapScene {
   }
 
   /**
-   * The props of `list` (prop entities of the model at `path`) whose sequence moves (their DefaultAnim, else their first, as the game
-   * plays them): each drawn by its bones, posed every frame (see tick). Returns which they are.
+   * The props of `list` (prop entities of the model at `path`) posed by a sequence (their DefaultAnim, moving or a held pose; else their
+   * first, when it moves; as the game plays them): each drawn by its bones, posed every frame (see tick). Returns which they are.
    */
   private async loadAnimated(path: string, list: number[]): Promise<Set<number>> {
     const out = new Set<number>();
@@ -2270,8 +2270,11 @@ export class MapScene {
       const seq = want ? info.sequences.find((q) => q.name.toLowerCase() === want) : info.sequences[0];
       if (!seq) return null;
       seqOf.set(n, seq.index);
-      if (!clips.has(seq.index)) clips.set(seq.index, await bakeClip(path, seq.index, defaults).then((c) => (clipMoves(c) ? c : null)).catch(() => null));
-      return clips.get(seq.index) ?? null;
+      if (!clips.has(seq.index)) clips.set(seq.index, await bakeClip(path, seq.index, defaults).catch(() => null));
+      const clip = clips.get(seq.index) ?? null;
+      // (a sequence the map names is played even when it holds still: a pose, as pd_watergate's abducted Demomen hold
+      // selectionmenu_startpose, a single frame; without one, a model's first sequence only when it moves, else it stays a static mesh)
+      return clip && (want || clipMoves(clip)) ? clip : null;
     };
     const playing: { n: number; clip: ClipData; scripted?: Map<string, ClipData> }[] = [];
     for (const n of list) {
