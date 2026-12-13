@@ -46,6 +46,35 @@ export interface MenuItem {
   deepSearch?: boolean;
   /** The entry can also be dragged out of the menu (into the view, to put what it adds where it is dropped): the drag carries this. */
   drag?: { type: string; data: string };
+  /** A picture shown beside the menu while the pointer rests on the entry (a map's thumbnail): its URL, null when it has none. */
+  preview?: () => Promise<string | null>;
+}
+
+/** The picture of the entry the pointer rests on (MenuItem.preview), beside its panel. */
+let previewBox: HTMLElement | null = null;
+let previewAsk = 0;
+function hidePreview() { previewAsk++; previewBox?.remove(); previewBox = null; }
+async function showPreview(item: MenuItem, row: HTMLElement, panel: HTMLElement) {
+  const ask = ++previewAsk;
+  const url = await item.preview?.().catch(() => null);
+  if (ask !== previewAsk || !url || !row.isConnected) return;
+  previewBox?.remove();
+  const box = document.createElement("div");
+  box.className = "popPreview";
+  const img = document.createElement("img");
+  img.src = url;
+  img.alt = "";
+  const name = document.createElement("div");
+  name.className = "popPreviewName";
+  name.textContent = item.label;
+  box.append(img, name);
+  document.body.append(box);
+  previewBox = box;
+  // (beside the panel, on the side with room, level with the entry)
+  const p = panel.getBoundingClientRect(), r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+  const x = p.right + 6 + b.width <= window.innerWidth ? p.right + 6 : Math.max(4, p.left - 6 - b.width);
+  box.style.left = `${x}px`;
+  box.style.top = `${Math.max(4, Math.min(window.innerHeight - b.height - 4, r.top + r.height / 2 - b.height / 2))}px`;
 }
 
 const OPEN_DELAY = 140;
@@ -63,6 +92,7 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
 
   const close = () => {
     clearTimeout(timer);
+    hidePreview();
     root.remove();
     window.removeEventListener("pointerdown", onDown, true);
     window.removeEventListener("keydown", onKey, true);
@@ -242,7 +272,9 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         clearTimeout(timer);
         row.focus({ preventScroll: true });
         timer = setTimeout(openChildren, item.children ? OPEN_DELAY : 0);
+        if (item.preview) void showPreview(item, row, panel); else hidePreview();
       };
+      if (item.preview) row.addEventListener("pointerleave", hidePreview);
       if (item.drag && !item.disabled) {
         const drag = item.drag;
         row.draggable = true;
