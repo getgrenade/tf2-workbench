@@ -8438,6 +8438,8 @@ export function createViewTab(els: Els) {
     const team = e.team === 1 ? 3 : 2;
     const others = entities.filter((x) => x !== e && !v.isDamaged(x.actor)).map((x) => x.actor.offset);
     let n = pickSpawn(map.spawns, team, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
+    // (another game's map, without team spawns: its own starts, read as either team's: Left 4 Dead 2's survivor positions)
+    n ??= pickSpawn(map.spawns, 0, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
     // (none the game would use: one of its team's all the same, else any; the game would put it at the world's origin)
     n ??= map.spawns.findIndex((s) => s.team === team);
     if (n < 0) n = 0;
