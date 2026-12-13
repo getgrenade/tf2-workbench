@@ -331,15 +331,18 @@ export function createMapPanel(host: {
 
   // (a row names itself: the groups are parted by a line, not headed by their one row's name again)
   const spawnGap = make("div", "mapGap");
+  // (the settings that belong to the one above them, indented under it with a line down their side: hidden with it)
+  const sub = (...rows: HTMLElement[]) => { const g = make("div", "mapSub"); g.append(...rows); return g; };
+  const [worldRow, ...otherLightRows] = lightRows;
   el.append(
     head,
-    ...lightRows, exposureRow, brightnessRow,
+    worldRow, sub(exposureRow, brightnessRow), ...otherLightRows,
     make("div", "mapGap"),
-    fogMode, controllerRow, ...fogRows, doorsRow, propFadeRow, propVisRow, worldVisRow, ccRow,
+    fogMode, sub(controllerRow, ...fogRows), doorsRow, propFadeRow, propVisRow, worldVisRow, ccRow,
     make("div", "mapGap"),
     statueRow,
     make("div", "mapGap"),
-    pyroRow, pyroNoteRow, forceRow, borderRow,
+    pyroRow, sub(pyroNoteRow, forceRow, borderRow),
     spawnGap, spawnRow, spawnButtonsRow,
   );
 
