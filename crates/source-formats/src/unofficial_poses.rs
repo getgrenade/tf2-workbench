@@ -123,34 +123,40 @@ pub struct Hold {
     pub partner: Option<(&'static str, &'static str)>,
     /// Not in the class's list: only brought by another's pose (Meet the Scout's Heavy, by the Scout's).
     pub hidden: bool,
+    /// Bones set apart from the held frame (name, local position, rotation x y z w): the Engineer's toolbox on the floor beside him, its
+    /// `weapon_bone_L` where AndyO's fixed pose (engineer_toolboxfix.dmx) puts it, not in his hand.
+    pub bones: &'static [(&'static str, [f32; 3], [f32; 4])],
 }
 
+/// The Wrench and Toolbox pose's toolbox: on the floor beside the Engineer (AndyO's fix of frame 0 of his Engineer poses).
+const TOOLBOX_ON_FLOOR: &[(&str, [f32; 3], [f32; 4])] = &[("weapon_bone_L", [-34.586758, -31.708881, -3.38708], [0.871599, 0.076076, 0.19827, 0.441833])];
+
 const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None, partner: None, hidden: false }
+    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None, partner: None, hidden: false, bones: &[] }
 }
 
 const fn hold_with_flex(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, flex: (&'static str, f32)) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: Some(flex), partner: None, hidden: false }
+    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: Some(flex), partner: None, hidden: false, bones: &[] }
 }
 
 /// A pose of a two-character scene (Meet the Scout's): a frame of its sequence, held, with the weapon and the other character it comes with.
 const fn duo(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, partner: (&'static str, &'static str)) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: Some(partner), hidden: false }
+    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: Some(partner), hidden: false, bones: &[] }
 }
 
 /// A pose of one of AndyO's sets, for a weapon (as told by Chickenman), listed by the weapon's name (numbered where a class has several).
 const fn andy(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: None, hidden: false }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: None, hidden: false, bones: &[] }
 }
 
 /// A pose of one of AndyO's sets with something in the other hand too (the Engineer's toolbox).
 const fn andy_with(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>, left: u32) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left), flex: None, partner: None, hidden: false }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left), flex: None, partner: None, hidden: false, bones: &[] }
 }
 
 /// A pose of the Scout's bat set with the Sandman's ball in his other hand.
 const fn ball(frame: f32, name: &'static str) -> Hold {
-    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None, flex: None, partner: None, hidden: false }
+    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None, flex: None, partner: None, hidden: false, bones: &[] }
 }
 
 /// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
@@ -232,7 +238,7 @@ pub const HOLDS: &[Hold] = &[
     andy("Heavy poses (AndyO)", 2.0, "Tomislav pose 1", Some(424)),
     andy("Heavy poses (AndyO)", 3.0, "Tomislav pose 2", Some(424)),
     andy("Heavy poses (AndyO)", 4.0, "Minigun pose 3", Some(202)),
-    andy_with("Engineer poses (AndyO)", 0.0, "Wrench and Toolbox pose", Some(197), 28),
+    Hold { bones: TOOLBOX_ON_FLOOR, ..andy_with("Engineer poses (AndyO)", 0.0, "Wrench and Toolbox pose", Some(197), 28) },
     andy_with("Engineer poses (AndyO)", 2.0, "Shotgun and Toolbox pose", Some(199), 28),
     andy("Engineer poses (AndyO)", 9.0, "Pistol pose", Some(209)),
     andy("Engineer shotgun poses (AndyO)", 0.0, "Shotgun pose", Some(199)),

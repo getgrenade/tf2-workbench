@@ -1184,10 +1184,11 @@ export function createViewTab(els: Els) {
     p.posePartnerAuto = true;
     p.posePropOf = poseName;
     e.poseProp = p;
-    const a = e.actor;
-    p.actor.setScale(a.scale.clone());
-    p.actor.setPlacement(a.offset.x, a.offset.y, a.offset.z, a.yaw);
-    p.actor.setTilt(a.pitch, a.roll);
+    const a = e.actor, place = spec.place;
+    const d = place ? new THREE.Vector3(...place.at).multiplyScalar(a.scale.x || 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw) : new THREE.Vector3();
+    p.actor.setScale(a.scale.clone().multiplyScalar(place?.scale ?? 1));
+    p.actor.setPlacement(a.offset.x + d.x, a.offset.y + d.y, a.offset.z + d.z, a.yaw + (place ? place.rot[1] * RAD : 0));
+    p.actor.setTilt(place ? place.rot[0] * RAD : a.pitch, place ? place.rot[2] * RAD : a.roll);
     entities.push(p);
     renderEntities();
     await show(p, cls);
