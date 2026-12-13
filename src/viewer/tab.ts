@@ -531,6 +531,10 @@ interface Entity {
   /** The other character a two-character pose brought (Meet the Scout's Heavy with the Scout), or the one that brought this one: picking
    * the pose again does not bring another. */
   posePartner?: Entity;
+  /** Brought by a pose and not touched since (never selected): it goes when the one that brought it is put in another pose. */
+  posePartnerAuto?: boolean;
+  /** The held weapon is a pose's, held though the class has none of it (Meet the Scout's Scout with the Heavy's Sandvich). */
+  poseWeaponAnyClass?: boolean;
   /** The worn weapons a pose put on (the Demoman WAR pose's Chargin' Targe): taken off again when another sequence is picked. */
   autoWorn?: Set<number>;
   /** What a pose holds in the other hand (the Engineer's toolbox besides his wrench): put away when another sequence is picked. */
@@ -998,6 +1002,15 @@ export function createViewTab(els: Els) {
    */
   async function holdForSequence(e: Entity, sequence: string) {
     clearPoseFlex(e);
+    e.poseWeaponAnyClass = false;
+    // An unofficial pose or animation comes with its weapons (and a two-character pose with the other character).
+    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && (s.frames === 1 || s.weapon !== undefined));
+    // the other character a pose brought goes when another is picked (one that does not bring him), unless he was touched since
+    const partner = e.posePartner;
+    if (partner && (!entities.includes(partner) || (partner.posePartnerAuto && pose?.partner?.[0] !== partner.cls))) {
+      if (partner.posePartnerAuto && entities.includes(partner)) { removeEntity(partner); renderEntities(); }
+      e.posePartner = undefined;
+    }
     // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
     if (e.autoWorn?.size || e.leftHeld || e.heldSwapped) {
       e.heldSwapped = false;
@@ -1008,8 +1021,6 @@ export function createViewTab(els: Els) {
       if (e === selected) weapons.loadWorn(e.wornWeapons);
       await applyLoadout(e, e.applied);
     }
-    // An unofficial pose or animation comes with its weapons.
-    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && (s.frames === 1 || s.weapon !== undefined));
     if (pose && !isBuildingCls(e.cls)) {
       await holdPoseWeapons(e, pose);
       if (pose.partner) await addPosePartner(e, pose.partner);
@@ -1078,7 +1089,9 @@ export function createViewTab(els: Els) {
     const game = gameClassOf(e.cls);
     const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
     // (the pose's own weapon even when the class has none of it: Meet the Scout's Scout eats the Heavy's Sandvich)
-    const weapon = pose.weapon !== undefined ? byId(pose.weapon) ?? db.weapons.find((w) => w.id === pose.weapon) ?? null : null;
+    const own = pose.weapon !== undefined ? byId(pose.weapon) : null;
+    const weapon = own ?? (pose.weapon !== undefined ? db.weapons.find((w) => w.id === pose.weapon) ?? null : null);
+    e.poseWeaponAnyClass = !!weapon && !own;
     const worn = (pose.worn ?? []).map(byId).filter((w): w is ItemInfo => !!w);
     e.leftHeld = pose.left !== undefined ? byId(pose.left) : null;
     if (weapon) {
@@ -1104,22 +1117,25 @@ export function createViewTab(els: Els) {
   /**
    * The other character of a two-character pose (Meet the Scout's Scout and Heavy, posed together in one shot): `cls` in its pose `name`,
    * where the character stands (the poses are made from the same spot), in the same team and folder. Once: picked again, the pose keeps
-   * the one it brought, as long as that is still in the scene.
+   * the one it brought, as long as that is still in the scene. He goes with the pose (another one picked) until he is selected.
    */
   async function addPosePartner(e: Entity, [cls, name]: [string, string]) {
     const alive = (x?: Entity) => !!x && entities.includes(x);
     if (alive(e.posePartner) || entities.some((x) => x.posePartner === e && x.cls === cls)) return;
+    // (the one a partner was brought by, put in its own pose by hand: it does not bring another)
+    if (e.posePartnerAuto) return;
     const v = ensureViewer();
     const p = newEntity(v.addActor(), cls, e.team);
     p.group = e.group;
     p.posePartner = e;
+    p.posePartnerAuto = true;
     e.posePartner = p;
     v.copyPlacement(e.actor, p.actor);
     p.actor.setScale(e.actor.scale);
     entities.push(p);
     markTeams();
     renderEntities();
-    recordAdd(`Add ${name}`, [{ kind: "character", id: String(p.id) }]);
+    // (not an edit of its own: he comes and goes with the pose; selected, he is the scene's)
     await show(p, cls, { seqName: name });
     if (alive(p)) await holdForSequence(p, name);
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
@@ -1693,7 +1709,7 @@ export function createViewTab(els: Els) {
     const list: CosmeticSpec[] = [];
     const groups: Record<string, number> = {};
     // The held weapon rides along with the cosmetics: it is bonemerged onto the class's weapon bones the same way.
-    const weapon = e.held && itemUsableBy(e.held, cls) ? e.held : null;
+    const weapon = e.held && (itemUsableBy(e.held, cls) || (e.poseWeaponAnyClass && e.autoHeld)) ? e.held : null;
     // a taunt that takes out a weapon of a slot (`taunt force weapon slot`: the Russian Rubdown's minigun) has it in the hands too
     const forcedSlot = weapon?.slot === "taunt" ? tauntWeaponSlotOf(weapon) : null;
     let forced = forcedSlot ? await tauntWeaponFor(e, forcedSlot, cls) : null;
@@ -5617,6 +5633,8 @@ export function createViewTab(els: Els) {
 
   /** Makes the panels show a character. */
   function restoreUi(e: Entity) {
+    // (a character a pose brought, selected, is one the scene keeps: see holdForSequence)
+    e.posePartnerAuto = false;
     if (compilerOn) compiler.selectionChanged();
     syncUnusuals();
     renderBodygroups();
