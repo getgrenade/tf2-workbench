@@ -72,6 +72,8 @@ export function createMapPanel(host: {
   /** A change: `final` once a drag or a typed number ends (the step to undo), not for each step of a slider. */
   set: (s: MapSettings, final: boolean) => void;
   info: () => MapPanelInfo | null;
+  /** Whether the settings are kept when another map is loaded (off: each map starts as the game shows it). */
+  keep: { get: () => boolean; set: (on: boolean) => void };
   /** Looks at a spawn point (its number in `spawns`), from behind and above where a character stands on it. */
   viewSpawn: (n: number) => void;
   /** Puts the selected characters on a spawn point (none selected: false, and the button says so). */
@@ -217,8 +219,14 @@ export function createMapPanel(host: {
   reset.type = "button";
   reset.title = "The map as the game shows it: its baked light, auto exposure, fog and doors, not Pyroland";
   reset.onclick = () => { host.set(structuredClone(DEFAULT_MAP_SETTINGS), true); refresh(); };
+  const keep = make("button", "", "Keep");
+  keep.type = "button";
+  keep.title = "Keep these settings when you load another map (off: each map starts as the game shows it)";
+  const showKeep = () => keep.classList.toggle("on", host.keep.get());
+  keep.onclick = () => { host.keep.set(!host.keep.get()); showKeep(); };
+  showKeep();
   const tools = make("span");
-  tools.append(reset);
+  tools.append(keep, reset);
   head.append(title, tools);
 
   // --- light ------------------------------------------------------------------------------------------------------------------

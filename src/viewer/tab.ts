@@ -5857,6 +5857,8 @@ export function createViewTab(els: Els) {
   // --- the map's settings: its row in the outliner shows them (mapPanel.ts); the scene's, saved with it ---------------------------
   let mapSettings: MapSettings = structuredClone(DEFAULT_MAP_SETTINGS);
   let mapEditBefore: MapSettings | null = null;
+  /** The map's settings kept from one map to the next (the panel's Keep), remembered between sessions. */
+  let mapSettingsKept = (() => { try { return localStorage.getItem("tf2workbench.mapSettingsKeep") === "1"; } catch { return false; } })();
   const mapPanel = createMapPanel({
     get: () => mapSettings,
     set: (next, final) => {
@@ -5868,6 +5870,10 @@ export function createViewTab(els: Els) {
         mapEditBefore = null;
         editHistory.push({ label: "Map settings", undo: () => setMapSettings(before), redo: () => setMapSettings(after) });
       }
+    },
+    keep: {
+      get: () => mapSettingsKept,
+      set: (on) => { mapSettingsKept = on; try { localStorage.setItem("tf2workbench.mapSettingsKeep", on ? "1" : "0"); } catch { /* this session only */ } },
     },
     info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, fogControllers: worldMap.fogControllers.map((c) => c.name), fogStart: worldMap.fogStart, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns, pyrolandSupported: pyrolandSupported(worldMap.name) } : null),
     viewSpawn: (n) => viewSpawn(n),
@@ -13942,8 +13948,8 @@ export function createViewTab(els: Els) {
   /** The Add menu's Map entry: the game's maps by game mode (see mapList), and taking the map out. */
   function mapMenu(): MenuItem {
     const children = mapList((name) => {
-      // (another map starts as the game shows it)
-      if (worldMap?.name !== name) setMapSettings(DEFAULT_MAP_SETTINGS);
+      // (another map starts as the game shows it, or with the settings kept: all but its fog controller, which is the old map's own)
+      if (worldMap?.name !== name) setMapSettings(mapSettingsKept ? { ...mapSettings, fogController: null } : DEFAULT_MAP_SETTINGS);
       void loadWorldMap(name);
     });
     // (the list read again: a map downloaded since, from the workshop or a server, is in it)
@@ -14002,8 +14008,15 @@ export function createViewTab(els: Els) {
         children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name) })),
       }));
     const count = (groups: Map<string, string[]>) => String([...groups.values()].reduce((n, l) => n + l.length, 0));
+    // (itemtest, the game's map for looking at items, first)
+    const itemtest = (mapNames ?? []).find((n) => n.toLowerCase() === "itemtest");
+    for (const [mode, names] of official) {
+      const rest = names.filter((n) => n !== itemtest);
+      if (rest.length) official.set(mode, rest); else official.delete(mode);
+    }
     return mapNames
       ? [
+          ...(itemtest ? [{ label: "itemtest", hint: mapSource(itemtest), checked: worldMap?.name === itemtest, run: () => pick(itemtest) }] : []),
           ...modes(official),
           ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, children: modes(custom) }] : []),
           ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, children: modes(workshop) }] : []),
