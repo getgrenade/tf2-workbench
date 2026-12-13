@@ -34,6 +34,11 @@ export interface SceneEntity {
   attachedTo?: number;
   /** In a scene file: the place in the list of the character a prop is attached to. */
   attachIndex?: number;
+  /** In a scene file: the place in the list of the character whose pose brought this one (a pose's other character or prop), while it is
+   * still the pose's (not selected since): it goes with the pose. */
+  poseOfIndex?: number;
+  /** What it is to that character: its other character ("partner") or its prop, by the pose that brought it ("prop:<pose>"). */
+  poseRole?: string;
   /** A colour it is marked with in the outliner (#rrggbb). */
   tag?: string;
   /** An attached prop held by one bone of the character (no bone of its own is the character's), the model's space into the bone's. */

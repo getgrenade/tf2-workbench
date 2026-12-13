@@ -1185,6 +1185,8 @@ export function createViewTab(els: Els) {
     p.posePropOf = poseName;
     e.poseProp = p;
     const a = e.actor, place = spec.place;
+    // (placed, not in the row of characters: a scene saved with it keeps it where it stands)
+    v.copyPlacement(a, p.actor);
     const d = place ? new THREE.Vector3(...place.at).multiplyScalar(a.scale.x || 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw) : new THREE.Vector3();
     p.actor.setScale(a.scale.clone().multiplyScalar(place?.scale ?? 1));
     p.actor.setPlacement(a.offset.x + d.x, a.offset.y + d.y, a.offset.z + d.z, a.yaw + (place ? place.rot[1] * RAD : 0));
@@ -1196,7 +1198,7 @@ export function createViewTab(els: Els) {
     // (still: posed by its root and with the parts it does not show left out)
     p.actor.playback.playing = false;
     const base = p.actor.snapshotPose() ?? p.actor.bindPose();
-    if (base) p.actor.usePose(posePropPose(spec, p.actor.boneNames, base));
+    if (base) { p.actor.usePose(posePropPose(spec, p.actor.boneNames, base)); p.actor.endPose(); }
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     v.charactersChanged();
   }
@@ -12573,9 +12575,12 @@ export function createViewTab(els: Els) {
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
       // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
-      entities: savable.map(serializeEntity).map(({ attachedTo, ...s }) => {
+      entities: savable.map(serializeEntity).map(({ attachedTo, ...s }, i) => {
         const at = attachedTo === undefined ? -1 : savable.findIndex((x) => x.id === attachedTo);
-        return at < 0 ? s : { ...s, attachIndex: at };
+        // (what a pose brought and that is still the pose's: by the place of the one that brought it)
+        const e = savable[i], host = e.posePartnerAuto ? savable.findIndex((x) => x.posePartner === e || x.poseProp === e) : -1;
+        const pose = host < 0 ? {} : { poseOfIndex: host, poseRole: savable[host].poseProp === e ? `prop:${e.posePropOf ?? ""}` : "partner" };
+        return at < 0 ? { ...s, ...pose } : { ...s, attachIndex: at, ...pose };
       }),
     };
   }
@@ -12788,6 +12793,14 @@ export function createViewTab(els: Els) {
     scene.entities.forEach((s, i) => {
       const host = typeof s.attachIndex === "number" ? entities[s.attachIndex] : undefined;
       if (host && host !== entities[i]) entities[i].attachedTo = host.id;
+      // (what a pose brought goes on being the pose's)
+      const of = typeof s.poseOfIndex === "number" ? entities[s.poseOfIndex] : undefined;
+      if (of && of !== entities[i] && typeof s.poseRole === "string") {
+        const e = entities[i];
+        e.posePartnerAuto = true;
+        if (s.poseRole === "partner") { of.posePartner = e; e.posePartner = of; }
+        else if (s.poseRole.startsWith("prop:")) { of.poseProp = e; e.posePropOf = s.poseRole.slice(5); }
+      }
     });
     // (a scene saved without characters has none)
     selected = entities[scene.selected] ?? entities[0] ?? null;
