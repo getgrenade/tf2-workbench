@@ -297,9 +297,16 @@ struct Group {
     /// The name an unofficial file's sequence is listed by (see `unofficial_poses::Unofficial`): its sequences and animations are named
     /// after it, so they come besides the game's of the same name instead of standing for them.
     rename: Option<&'static str>,
+    /// The only sequences of an unofficial file that are its own (lowercase names in the file); the others keep their names and are the
+    /// game's.
+    only: Option<&'static [&'static str]>,
 }
 
 impl Group {
+    /// Whether the file's sequence `i` is one it brings (not one left to the game's: see `only`).
+    fn brings(&self, i: usize) -> bool {
+        self.only.is_none_or(|only| { let b = self.seq_base(i); let n = cstr(&self.data, rel(b, i32at(&self.data, b + 4))).to_ascii_lowercase(); only.contains(&n.as_str()) })
+    }
     fn seq_base(&self, i: usize) -> usize {
         self.seq_index + i * SIZEOF_SEQDESC
     }
@@ -310,6 +317,7 @@ impl Group {
         let b = self.seq_base(i);
         let name = cstr(&self.data, rel(b, i32at(&self.data, b + 4)));
         match self.rename {
+            Some(_) if !self.brings(i) => name,
             // (the layer an item preview comes with besides its sequence)
             Some(to) if name.to_ascii_lowercase().starts_with("layer_") => format!("{to} (layer)"),
             Some(to) => to.to_string(),
@@ -374,6 +382,7 @@ fn parse_group_header(data: Vec<u8>) -> Result<(Group, Vec<String>)> {
         bone_map: Vec::new(),
         master_bone: Vec::new(),
         rename: None,
+        only: None,
         master_seq: Vec::new(),
         master_anim: Vec::new(),
         master_pose: Vec::new(),
@@ -561,7 +570,7 @@ impl AnimSet {
         // the unofficial poses, after all of the game's (whose sequences keep their places)
         for extra in std::mem::take(&mut set.pending_unofficial) {
             let gi = set.groups.len();
-            if set.add_group_with(vpk, extra.bytes.to_vec(), false, false, extra.name).is_ok() {
+            if set.add_group_only(vpk, extra.bytes.to_vec(), extra.name, extra.only).is_ok() {
                 set.unofficial.push((gi, extra.note, extra.sort_last, extra.weapon));
             }
         }
@@ -573,6 +582,22 @@ impl AnimSet {
             }
         }
         Ok(set)
+    }
+
+    /// An unofficial file's group (see `unofficial_poses::Unofficial`): `only`, the sequences of it listed (the rest are left to the
+    /// game's of their names).
+    fn add_group_only(&mut self, vpk: &VpkSet, data: Vec<u8>, rename: Option<&'static str>, only: Option<&'static [&'static str]>) -> Result<()> {
+        let (mut group, _) = parse_group_header(data)?;
+        group.rename = rename;
+        group.only = only;
+        attach_animation_blocks(vpk, &mut group);
+        let gi = self.groups.len();
+        self.groups.push(group);
+        self.append_sequences(gi);
+        self.append_animations(gi);
+        self.append_bonemap(gi, false);
+        self.append_pose_params(gi);
+        Ok(())
     }
 
     fn add_group(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool) -> Result<()> {
@@ -660,6 +685,10 @@ impl AnimSet {
         let mut master = Vec::with_capacity(n);
         for j in 0..n {
             let name = self.groups[gi].seq_name(j).to_ascii_lowercase();
+            // (a sequence of an unofficial whole file that it does not bring is the game's of that name)
+            if !self.groups[gi].brings(j) {
+                if let Some(&k) = index.get(&name) { master.push(k); continue; }
+            }
             let found = index.get(&name).copied().filter(|&k| k < num_check);
             let k = match found {
                 None => {

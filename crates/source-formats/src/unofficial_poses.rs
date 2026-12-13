@@ -11,6 +11,14 @@ pub struct Unofficial {
     pub note: &'static str,
     pub sort_last: bool,
     pub weapon: Option<u32>,
+    /// For a whole animation file that stands in for the game's (the Spy's smoke taunt, in place of `taunt04` in a full
+    /// `spy_animations.mdl`): the only sequences of it that are listed (their names in the file, lowercase), the rest left to the game's.
+    pub only: Option<&'static [&'static str]>,
+}
+
+/// A whole sequence listed last (after the game's own), like a scene of a Meet the Team film.
+const fn scene(bytes: &'static [u8], name: &'static str, note: &'static str) -> Unofficial {
+    Unofficial { bytes, name: Some(name), note, sort_last: true, weapon: None, only: None }
 }
 
 macro_rules! file {
@@ -18,11 +26,11 @@ macro_rules! file {
 }
 
 const fn named(bytes: &'static [u8], name: &'static str, note: &'static str) -> Unofficial {
-    Unofficial { bytes, name: Some(name), note, sort_last: false, weapon: None }
+    Unofficial { bytes, name: Some(name), note, sort_last: false, weapon: None, only: None }
 }
 
 const fn named_last(bytes: &'static [u8], name: &'static str, note: &'static str, weapon: u32) -> Unofficial {
-    Unofficial { bytes, name: Some(name), note, sort_last: true, weapon: Some(weapon) }
+    Unofficial { bytes, name: Some(name), note, sort_last: true, weapon: Some(weapon), only: None }
 }
 
 /// The unofficial animation models read besides an animation file the class models include
@@ -36,16 +44,18 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
     let Some(file) = path.strip_prefix("player/") else { return Vec::new() };
     match file {
         "soldier_user_animations.mdl" => vec![
-            Unofficial { bytes: file!("soldier_war.mdl"), name: None, note: "", sort_last: false, weapon: None },
+            Unofficial { bytes: file!("soldier_war.mdl"), name: None, note: "", sort_last: false, weapon: None, only: None },
             named(file!("soldier_andy_rocketlauncher.mdl"), "Soldier rocket launcher pose (AndyO)", "Any rocket launcher. Scroll the frames for the pose."),
             named(file!("soldier_andy_shotgun.mdl"), "Soldier shotgun pose (AndyO)", "The shotguns; frame 50 for the Righteous Bison."),
             named(file!("soldier_andy_casual.mdl"), "Soldier casual poses (AndyO)", "Two casual poses, for no weapon in particular."),
         ],
-        "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "", sort_last: false, weapon: None }],
+        "demo_user_animations.mdl" => vec![Unofficial { bytes: file!("demo_war.mdl"), name: None, note: "", sort_last: false, weapon: None, only: None }],
         "pyro_user_animations.mdl" => vec![named(file!("pyro_sit.mdl"), "pyro_sit", "")],
         "scout_user_animations.mdl" => vec![
             named(file!("scout_andy_bat.mdl"), "Scout bat pose (AndyO)", "Scroll the frames for a pose that suits the melee. Frames 100, 126, 130, 135 and 148 are for the Sandman's ball or the Wrap Assassin's ornament."),
             named(file!("scout_marketing_pose.mdl"), "Scout_marketing_pose", ""),
+            scene(file!("scout_meet_the_scout.mdl"), "Meet the Scout", ""),
+            scene(file!("scout_meet_the_scout_sandvich.mdl"), "Meet the Scout w/ Sandwich", ""),
         ],
         "medic_user_animations.mdl" => vec![named(file!("medic_andy_casual.mdl"), "Medic casual poses (AndyO)", "Frames 11 and 12 for the melee weapons; the rest for the syringe guns, or a casual stand with no weapon in mind.")],
         "scout_animations.mdl" => vec![
@@ -68,6 +78,7 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
         "heavy_user_animations.mdl" => vec![
             named(file!("heavy_marketing_pose.mdl"), "Heavy_marketing_pose", ""),
             named_last(file!("heavy_meet_the_heavy.mdl"), "Meet the Heavy", "", 202),
+            scene(file!("heavy_meet_the_scout.mdl"), "Meet the Scout (Heavy)", ""),
         ],
         "heavy_animations.mdl" => vec![named(file!("heavy_andy.mdl"), "Heavy poses (AndyO)", "Frames 0 and 1: the stock Minigun, Natascha and the Iron Curtain. 2 and 3: the Tomislav. 4: the minigun on the ground.")],
         "engineer_animations.mdl" => vec![
@@ -82,7 +93,11 @@ pub fn for_include(path: &str) -> Vec<Unofficial> {
             named(file!("sniper_andy.mdl"), "Sniper poses (AndyO)", "Frame 0: the primary weapons (not the Shooting Star). 1: the Machina. 2: the Huntsman and the Fortified Compound."),
             named(file!("sniper_andy_2.mdl"), "Sniper poses 2 (AndyO)", "The primary weapons (not the Shooting Star). Frame 7: for the Crocodile Dandy, with the Sydney Sleeper or the Sniper Rifle."),
         ],
-        "spy_animations.mdl" => vec![named(file!("spy_andy.mdl"), "Spy poses (AndyO)", "Frame 0: the revolvers. 1: the knives.")],
+        "spy_animations.mdl" => vec![
+            named(file!("spy_andy.mdl"), "Spy poses (AndyO)", "Frame 0: the revolvers. 1: the knives."),
+            // (a whole spy_animations.mdl whose taunt04 is the unused cigarette taunt: only it and its layer are taken from it)
+            Unofficial { only: Some(&["taunt04", "layer_taunt_spy_smoke"]), ..scene(file!("spy_smoke.mdl"), "Unused Spy Cigarette Taunt", "") },
+        ],
         _ => Vec::new(),
     }
 }

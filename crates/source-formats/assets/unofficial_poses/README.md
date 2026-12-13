@@ -15,3 +15,8 @@ Poses that are not in the game, shipped with the program and marked unofficial i
   "WAR! Update Pose" with their Scattergun and Minigun equipped and the `happyBig` face flex set to 1.
 - `heavy_meet_the_heavy.mdl`: the supplied four-part Meet the Heavy animation combined in order as one 24-fps, 1446-frame sequence,
   recentered on Heavy's standard root and with his Minigun equipped automatically.
+- `scout_meet_the_scout.mdl`, `scout_meet_the_scout_sandvich.mdl`, `heavy_meet_the_scout.mdl`: the supplied Meet the Scout poses
+  (each a `<class>_user_animations.mdl` whose `item_preview` holds them), listed last as "Meet the Scout", "Meet the Scout w/ Sandwich"
+  and the Heavy's "Meet the Scout (Heavy)".
+- `spy_smoke.mdl`: the supplied unused Spy cigarette taunt, a whole `spy_animations.mdl` whose `taunt04` is the taunt: only that
+  sequence and its layer (`layer_taunt_spy_smoke`) are taken from it, listed last as "Unused Spy Cigarette Taunt".
