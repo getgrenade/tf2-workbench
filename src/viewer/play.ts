@@ -112,7 +112,7 @@ export interface PlayHost {
   captureMouse?: CaptureMouse;
   weaponProfile?: () => WeaponProfile | null;
   /** The first-person viewmodel plays an action of the weapon (fire, a step of a reload). */
-  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop" | "idle" | "pullStart" | "pullEnd" | "charge" | "chargeStrain" | "dryfire") => void;
+  onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop" | "fireHold" | "idle" | "pullStart" | "pullEnd" | "charge" | "chargeStrain" | "dryfire") => void;
   /** A sound script entry the weapon's code plays (not its script's sounds: the Huntsman's Weapon_CompoundBow.SinglePull). */
   onGameSound?: (name: string) => void;
   /**
@@ -1004,6 +1004,8 @@ export class PlayController {
     this.punch = Math.min(89, this.punch + lo + Math.floor(Math.random() * (hi - lo + 1)));
   }
   private viewPunchOn() { return this.host.viewPunch?.() ?? true; }
+  /** The view kicked up by a hit (CTFPlayer::ApplyPunchImpulseX: the punch set to it, not added). */
+  punchView(angle: number) { if (this.viewPunchOn()) this.punch = angle; }
   private decayPunch(dt: number) {
     if (this.punch * this.punch <= 0.001 && this.punchVel * this.punchVel <= 0.001) { this.punch = this.punchVel = 0; return; }
     // (the engine's own tick: 66 a second, each a step of the spring)
@@ -1084,7 +1086,7 @@ export class PlayController {
       this.flame = { t: 0, next: 0.16 };
       // (the arms' fire, ACT_VM_PRIMARYATTACK sent once as the fire starts: a loop, played on until it is let go, not restarted for
       // each of the flames: CTFFlameThrower::PrimaryAttack's FT_STATE_IDLE)
-      this.host.onViewmodel?.("fireLoop");
+      this.host.onViewmodel?.("fireHold");
       const seq = findMinigunTransition(this.seqNames, true, crouched);
       this.fight = seq === null ? null : { seqs: [seq], at: 0, cycle: 0, hold: true };
       return;

@@ -13,6 +13,7 @@ test("Pyrovision swaps particles and sounds as TranslateEffectForVisionFilter do
   assert.equal(visionParticle("blood_spray_red_01"), "pyrovision_blood");
   assert.equal(visionParticle("burningplayer_red"), "burningplayer_rainbow_red");
   assert.equal(visionParticle("rockettrail"), "pyrovision_rockettrail");
+  assert.equal(visionParticle("new_flame"), "flamethrower_rainbow_new_flame");
   assert.equal(visionSound("vo/scout_PainSharp01.mp3"), "vo/scout_LaughShort01.mp3");
   assert.equal(visionSound(")vo/heavy_PainSevere02.mp3"), "vo/heavy_LaughHappy02.mp3");
   assert.equal(visionVoicePitch("vo/scout_LaughShort01.mp3", false), 1.3);

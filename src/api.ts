@@ -197,6 +197,8 @@ export interface WeaponProfile {
   itemId: number; weaponClass: string;
   /** Its script's PunchAngle: how many degrees a shot kicks the view up (CTFWeaponBaseGun::UpdatePunchAngles; 0: none). */
   punchAngle?: number;
+  /** Its script's DontDrop: not dropped when its holder dies (the PDAs, the watches, the builders). */
+  dontDrop?: boolean;
   /** Its crosshair: a part of a sprite sheet (the weapon script's TextureData "crosshair"), in the sheet's pixels. */
   crosshair?: { file: string; x: number; y: number; width: number; height: number } | null; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;
