@@ -2116,6 +2116,25 @@ export class Actor {
       return classBone >= 0 ? [{ data: c.data, skin: c.skin, itemId: c.itemId, index, root, classBone }] : [];
     });
   }
+  /**
+   * A worn item as it is on him now, to be made a model of its own (detached): its model, its skin, and its bones' pose (each bone in its
+   * parent's space, the root in the model's: what that model, placed where he is, shows as the item on him). Null: not worn.
+   */
+  wornItemPose(itemId: number): { path: string; skin: number; pose: PoseData } | null {
+    const index = this.cosmeticList.findIndex((c) => c.itemId === itemId && !c.weapon);
+    const c = this.cosmeticList[index], worn = this.cosmetics[index];
+    if (!c || !worn) return null;
+    const world = worn.rig.boneWorld, bones = c.data.bones;
+    const pos = new Float32Array(world.length * 3), quat = new Float32Array(world.length * 4);
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), local = new THREE.Matrix4();
+    world.forEach((m, i) => {
+      const parent = bones[i]?.parent ?? -1;
+      local.copy(parent >= 0 ? world[parent] : new THREE.Matrix4()).invert().multiply(m).decompose(p, q, s);
+      p.toArray(pos, i * 3);
+      q.toArray(quat, i * 4);
+    });
+    return { path: c.data.path, skin: c.skin, pose: { pos, quat } };
+  }
   /** The held weapon of an item as it is on him (its model, skin, place in the list, root and the class bone it follows), for it to fall off. */
   heldItem(itemId: number): { data: ModelData; skin: number; itemId?: number; index: number; root: number; classBone: number } | null {
     const index = this.cosmeticList.findIndex((c) => c.weapon && c.itemId === itemId);

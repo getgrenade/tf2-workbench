@@ -80,6 +80,8 @@ export interface ItemsHooks {
   paintTemporary?: (paint: PaintInfo | null) => void;
   /** Opens just this item, alone, in a scene of its own. */
   inspect: (item: ItemInfo) => void;
+  /** Makes a worn item a model of its own where it is on the character (a prop to move and pose), before it is taken off him. */
+  detach?: (item: ItemInfo) => void;
   /** More of one worn cosmetic's popup (its unusual effect), or null. */
   itemSection?: (item: number) => HTMLElement | null;
   /** The name of the unusual effect over a worn cosmetic, or null (its card shows the unusual icon). */
@@ -258,7 +260,15 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
       }
       card.oncontextmenu = (ev) => {
         ev.preventDefault();
-        openMenu({ x: ev.clientX, y: ev.clientY }, itemMenu(e.item, ev.clientX, ev.clientY));
+        // (a worn item can come off as a model of its own, a prop where it was on him: it is taken out of the loadout)
+        const detach: MenuItem[] = hooks.detach && !e.hidden ? [{ label: "Detach as a prop", hint: "a model of its own", run: () => {
+          hooks.detach!(e.item);
+          loadout = loadout.filter((x) => x.item.id !== e.item.id);
+          selection.delete(e.item.id);
+          if (activeId === e.item.id) activeId = visible().at(-1)?.item.id ?? null;
+          changed();
+        } }] : [];
+        openMenu({ x: ev.clientX, y: ev.clientY }, [...itemMenu(e.item, ev.clientX, ev.clientY), ...detach.map((d, i) => (i === 0 ? { ...d, separator: true } : d))]);
       };
       card.onclick = (ev) => {
         if ((ev.target as HTMLElement).classList.contains("x")) {
