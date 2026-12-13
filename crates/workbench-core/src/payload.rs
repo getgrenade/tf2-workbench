@@ -444,7 +444,7 @@ pub fn encode_anim_info(set: &source_formats::anim::AnimSet) -> Vec<u8> {
             // and the unofficial poses on their own, after the sequences (see dispatch::bake_sequence)
             .chain(set.pose_holds().into_iter().enumerate().map(|(k, (hold, seq))| {
                 let fps = set.sequences().get(seq).map_or(30.0, |s| s.fps);
-                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: false, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, fade: [0.2, 0.2], snap: false, unofficial: true, sort_last: false, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball, left: hold.left, flex: hold.flex, partner: hold.partner }
+                SeqJson { index: set.num_sequences() + k, name: hold.name.to_string(), frames: 1, fps, looping: false, hidden: hold.hidden, activity: String::new(), window: None, on_clock: false, ground_speed: 0.0, fade: [0.2, 0.2], snap: false, unofficial: true, sort_last: false, weapon: hold.weapon, worn: hold.worn.to_vec(), note: "", ball: hold.ball, left: hold.left, flex: hold.flex, partner: hold.partner }
             }))
             .collect(),
         pose_params: set

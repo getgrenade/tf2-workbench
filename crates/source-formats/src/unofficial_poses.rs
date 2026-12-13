@@ -121,44 +121,47 @@ pub struct Hold {
     /// Who comes with the pose, posed too: the class (its model's name, `heavy`) and that class's pose (a hold's name), spawned where the
     /// character stands (Meet the Scout's Scout and Heavy, in one shot).
     pub partner: Option<(&'static str, &'static str)>,
+    /// Not in the class's list: only brought by another's pose (Meet the Scout's Heavy, by the Scout's).
+    pub hidden: bool,
 }
 
 const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None, partner: None }
+    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None, partner: None, hidden: false }
 }
 
 const fn hold_with_flex(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, flex: (&'static str, f32)) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: Some(flex), partner: None }
+    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: Some(flex), partner: None, hidden: false }
 }
 
 /// A pose of a two-character scene (Meet the Scout's): a frame of its sequence, held, with the weapon and the other character it comes with.
 const fn duo(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, partner: (&'static str, &'static str)) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: Some(partner) }
+    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: Some(partner), hidden: false }
 }
 
 /// A pose of one of AndyO's sets, for a weapon (as told by Chickenman), listed by the weapon's name (numbered where a class has several).
 const fn andy(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: None }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: None, hidden: false }
 }
 
 /// A pose of one of AndyO's sets with something in the other hand too (the Engineer's toolbox).
 const fn andy_with(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>, left: u32) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left), flex: None, partner: None }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left), flex: None, partner: None, hidden: false }
 }
 
 /// A pose of the Scout's bat set with the Sandman's ball in his other hand.
 const fn ball(frame: f32, name: &'static str) -> Hold {
-    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None, flex: None, partner: None }
+    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None, flex: None, partner: None, hidden: false }
 }
 
 /// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
 /// Launcher (205), the Buff Banner (129), the Shovel (196); the Eyelander (132) and the Chargin' Targe (131), the Stickybomb Launcher (207).
 pub const HOLDS: &[Hold] = &[
     // Meet the Scout's poses, at frame 5: the Scout with his Bat (190), or eating the Sandvich (42), and the Heavy beside him, the same in both;
-    // either one brings the other
+    // the Scout's bring the Heavy
     duo("Meet the Scout (animation)", 5, "Meet the Scout", Some(190), ("heavy", "Meet the Scout (Heavy)")),
     duo("Meet the Scout w/ Sandwich (animation)", 5, "Meet the Scout w/ Sandwich", Some(42), ("heavy", "Meet the Scout (Heavy)")),
-    duo("Meet the Scout, Heavy (animation)", 5, "Meet the Scout (Heavy)", None, ("scout", "Meet the Scout")),
+    // (the Heavy's is not in his list: he comes with the Scout's)
+    Hold { hidden: true, ..duo("Meet the Scout, Heavy (animation)", 5, "Meet the Scout (Heavy)", None, ("scout", "Meet the Scout")) },
     hold("item_preview_soldier", 5, "Soldier WAR pose 1", None, &[]),
     hold("item_preview_soldier", 9, "Soldier WAR pose 2", None, &[]),
     hold("item_preview_soldier", 10, "Soldier WAR pose 3", None, &[]),
