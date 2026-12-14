@@ -1153,7 +1153,7 @@ void main() {
         }
       }
       if (!moved && this.reactions?.animating) moved = true;
-      for (const entry of this.unusualEffects.values()) entry.effect?.step(dt, this.camera);
+      for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) entry.effect?.step(dt, this.camera);
       this.placeEffectGizmo();
       this.placeProbe();
       if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
@@ -1367,7 +1367,7 @@ void main() {
   private collectParticleDepthUsers() {
     const effects = this.depthUsers;
     effects.length = 0;
-    for (const entry of this.unusualEffects.values()) if (entry.effect) effects.push(entry.effect);
+    for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) if (entry.effect) effects.push(entry.effect);
     for (const lane of this.conditionParticles.all) effects.push(lane);
     for (const lane of this.tauntParticles.all) effects.push(lane);
     for (const lane of this.probeParticles.all) effects.push(lane);
@@ -1980,26 +1980,44 @@ void main() {
   private clearUnusuals(actor: Actor) {
     this.unusualEffects.get(actor)?.effect?.dispose();
     this.unusualEffects.delete(actor);
+    this.heldUnusualEffects.get(actor)?.effect?.dispose();
+    this.heldUnusualEffects.delete(actor);
   }
 
+  /**
+   * A character's unusual effects, in two parts made apart: what comes with the weapon in his hands (its unusual effect, its own, a
+   * killstreak's eyes) and the rest (the hat's, the taunt's, what the worn items show). A weapon switch makes the first again and leaves the
+   * rest running, as the game's hat effect plays on through it.
+   */
   async setUnusuals(actor: Actor, settings: UnusualSettings, restart = false, seed = 0): Promise<void> {
-    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { this.clearUnusuals(actor); return; }
+    const items = settings.items ?? [];
+    const { weaponEffect, weaponItem, weaponSuffix, ...rest } = settings;
+    const mainItems = items.filter((x) => !x.held), heldItems = items.filter((x) => x.held);
+    const main: UnusualSettings = { ...rest, ...(mainItems.length ? { items: mainItems } : { items: undefined }) };
+    const held: UnusualSettings = { silver: false, arctic: false, hatItem: null, ...(weaponEffect && weaponItem ? { weaponEffect, weaponItem, weaponSuffix } : {}), ...(heldItems.length ? { items: heldItems } : {}) };
+    await Promise.all([this.setEffectsPart(this.unusualEffects, actor, main, restart, seed), this.setEffectsPart(this.heldUnusualEffects, actor, held, restart, seed)]);
+  }
+  /** The effects that come with the weapon in the hands (see setUnusuals). */
+  private readonly heldUnusualEffects = new Map<Actor, { key: string; settings: UnusualSettings; effect: ActorEffects | null; pending: Promise<void> }>();
+  private setEffectsPart(map: Map<Actor, { key: string; settings: UnusualSettings; effect: ActorEffects | null; pending: Promise<void> }>, actor: Actor, settings: UnusualSettings, restart: boolean, seed: number): Promise<void> {
+    const clear = () => { map.get(actor)?.effect?.dispose(); map.delete(actor); };
+    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { clear(); return Promise.resolve(); }
     // (the model each item with an effect of its own wears too: a style is another model, and its effect is made again on it)
     // (the offsets set by hand move the running effects: they are read live, not made again)
     const { hatOffset, tauntOffset, hatRotation, tauntRotation, ...made } = settings;
     const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), made]);
-    const previous = this.unusualEffects.get(actor);
+    const previous = map.get(actor);
     if (previous?.key === key && !restart) { Object.assign(previous.settings, { hatOffset, tauntOffset, hatRotation, tauntRotation }); return previous.pending; }
-    this.clearUnusuals(actor);
+    clear();
     const entry = { key, settings: { ...settings }, effect: null as ActorEffects | null, pending: Promise.resolve() };
-    this.unusualEffects.set(actor, entry);
+    map.set(actor, entry);
     entry.pending = ActorEffects.create(actor, entry.settings, (error) => {
-      if (this.unusualEffects.get(actor) === entry) this.onUnusualError(actor, error);
+      if (map.get(actor) === entry) this.onUnusualError(actor, error);
     }, () => this.floorLevel(), seed).then((effect) => {
-      if (this.unusualEffects.get(actor) !== entry) effect.dispose();
+      if (map.get(actor) !== entry) effect.dispose();
       else entry.effect = effect;
     }).catch((err) => {
-      if (this.unusualEffects.get(actor) === entry) this.unusualEffects.delete(actor);
+      if (map.get(actor) === entry) map.delete(actor);
       throw err;
     });
     return entry.pending;
@@ -2010,18 +2028,19 @@ void main() {
    * same every time it is taken. `holdEffects(actor, false)` lets them run on. Nothing happens for a character without effects.
    */
   async restartEffects(actor: Actor, seed: number, seconds: number): Promise<void> {
-    const entry = this.unusualEffects.get(actor);
-    if (!entry) return;
-    await this.setUnusuals(actor, entry.settings, true, seed);
-    const effect = this.unusualEffects.get(actor)?.effect;
-    if (!effect) return;
-    effect.hold = true;
-    await effect.advance(seconds);
+    const entry = this.unusualEffects.get(actor), held = this.heldUnusualEffects.get(actor);
+    if (!entry && !held) return;
+    // (both parts again, as one: see setUnusuals)
+    const base: UnusualSettings = entry?.settings ?? { silver: false, arctic: false, hatItem: null };
+    const h = held?.settings;
+    await this.setUnusuals(actor, { ...base, ...(h?.weaponEffect ? { weaponEffect: h.weaponEffect, weaponItem: h.weaponItem, weaponSuffix: h.weaponSuffix } : {}), items: [...(base.items ?? []), ...(h?.items ?? [])] }, true, seed);
+    const effects = [this.unusualEffects.get(actor)?.effect, this.heldUnusualEffects.get(actor)?.effect].filter((x): x is ActorEffects => !!x);
+    for (const effect of effects) effect.hold = true;
+    await Promise.all(effects.map((effect) => effect.advance(seconds)));
   }
 
   holdEffects(actor: Actor, on: boolean) {
-    const effect = this.unusualEffects.get(actor)?.effect;
-    if (effect) effect.hold = on;
+    for (const effect of [this.unusualEffects.get(actor)?.effect, this.heldUnusualEffects.get(actor)?.effect]) if (effect) effect.hold = on;
   }
 
   /** The floor of the scene (the lowest of the characters'), which is also z in Source space. */
@@ -5290,7 +5309,7 @@ void main() {
   private readonly killers = new Map<Actor, Actor | null>();
   /** The character played in Play mode: dead, he is seen from the game's death camera (see deathCamView). */
   deathCamActor: Actor | null = null;
-  private deathCam: { actor: Actor; start: number; yaw: number; pitch: number; dist: number } | null = null;
+  private deathCam: { actor: Actor; start: number; yaw: number; pitch: number; dist: number; aimYaw: number; aimPitch: number } | null = null;
   /**
    * The game's death camera (OBS_MODE_DEATHCAM, C_TFPlayer::CalcDeathCamView): from his body (its ragdoll's origin, 14 units up: the dead
    * view height, over the ragdoll rather than through it), looking the way he last looked, turning to face his killer over half the death
@@ -5301,7 +5320,7 @@ void main() {
     const actor = f.actor, scale = actor.scale.y;
     if (this.deathCam?.actor !== actor) {
       const aim = actor.aimView;
-      this.deathCam = { actor, start: performance.now(), yaw: aim?.yaw ?? actor.yaw, pitch: ((aim?.pitch ?? 0) * Math.PI) / 180, dist: 16 };
+      this.deathCam = { actor, start: performance.now(), yaw: aim?.yaw ?? actor.yaw, pitch: ((aim?.pitch ?? 0) * Math.PI) / 180, dist: 16, aimYaw: aim?.yaw ?? actor.yaw, aimPitch: aim?.pitch ?? 0 };
     }
     const dc = this.deathCam!;
     actor.setFirstPersonHidden(false);
@@ -5318,6 +5337,12 @@ void main() {
         yaw += Math.atan2(Math.sin(toYaw - yaw), Math.cos(toYaw - yaw)) * k;
         pitch += (toPitch - pitch) * k;
       }
+    }
+    // (and the mouse turns it about his body from there: what the view has turned since he fell)
+    const aim = actor.aimView;
+    if (aim) {
+      yaw += aim.yaw - dc.aimYaw;
+      pitch = THREE.MathUtils.clamp(pitch + ((aim.pitch - dc.aimPitch) * Math.PI) / 180, -1.5, 1.5);
     }
     dc.dist = THREE.MathUtils.clamp(dc.dist + dt * 48, 16, 96);
     const forward = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
@@ -5947,7 +5972,7 @@ void main() {
   /** The groups of every particle effect the characters have (a hat's effect, smoke, a weapon's, the conditions'). */
   private particleGroups(): THREE.Object3D[] {
     const groups: THREE.Object3D[] = [];
-    for (const entry of this.unusualEffects.values()) if (entry.effect) groups.push(entry.effect.group);
+    for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) if (entry.effect) groups.push(entry.effect.group);
     for (const lane of this.conditionParticles.all) groups.push(lane.group);
     for (const lane of this.tauntParticles.all) groups.push(lane.group);
     for (const lane of this.probeParticles.all) groups.push(lane.group);
@@ -5959,7 +5984,7 @@ void main() {
 
   /** Whether these characters have a particle effect on them now (smoke, a hat's effect, a weapon's, a condition's). */
   hasParticles(actors: Actor[]): boolean {
-    return actors.some((a) => !!this.unusualEffects.get(a)?.effect || !!this.weaponEffects.get(a)?.effect || (this.storedWeaponEffects.get(a)?.length ?? 0) > 0) || this.conditionParticles.all.length > 0 || this.tauntParticles.busy > 0 || this.probeParticles.busy > 0;
+    return actors.some((a) => !!this.unusualEffects.get(a)?.effect || !!this.heldUnusualEffects.get(a)?.effect || !!this.weaponEffects.get(a)?.effect || (this.storedWeaponEffects.get(a)?.length ?? 0) > 0) || this.conditionParticles.all.length > 0 || this.tauntParticles.busy > 0 || this.probeParticles.busy > 0;
   }
 
   /** Runs `job` with the particle effects hidden: what measures the characters themselves (their silhouette), not the smoke round them. */
@@ -6550,7 +6575,7 @@ void main() {
     for (const control of [this.entityMove,this.entityRotate,this.entityScale,this.entityView,this.entityViewMove]) control.dispose();
     this.fpsCounter.remove();
     cancelAnimationFrame(this.raf);
-    for (const actor of this.unusualEffects.keys()) this.clearUnusuals(actor);
+    for (const actor of [...this.unusualEffects.keys(), ...this.heldUnusualEffects.keys()]) this.clearUnusuals(actor);
     this.conditionParticles.dispose();
     this.waterParticles.dispose();
     this.spellParticles.dispose();

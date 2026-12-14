@@ -1630,7 +1630,7 @@ export function createViewTab(els: Els) {
     const smokeOut = (x: Equipped) => !!e.unusuals.noGenteel || !!x.item.styles[x.style]?.noSmoke;
     const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
     // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
-    const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }) : [];
+    const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }).map((x) => ({ ...x, held: true })) : [];
     // a carried flag's papers (CCaptureFlag::ManageTrailEffects: its flag_paper at the flag's origin, the class's flag attachment, while the
     // carrier runs at 20% of his top speed or more)
     const flagPapers = e.wornWeapons.filter((w) => itemUsableBy(w, gameClassOf(e.cls))).flatMap((w) => {
@@ -1640,7 +1640,7 @@ export function createViewTab(els: Els) {
     });
     const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...flagPapers, ...cigaretteEffects(e.actor.conditions),
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
-      ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
+      ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)).map((x) => ({ ...x, held: true })) : [])];
     const chosen = e.unusuals;
     // (only while that weapon is in the hands of this class: after a class change it is gone, and its effect with it)
     const weaponEffect = e.held && itemUsableBy(e.held, gameClassOf(e.cls)) && e.actor.particleCosmetic(e.held.id) ? e.weaponUnusuals?.get(e.held.id) : undefined;
@@ -8666,20 +8666,11 @@ export function createViewTab(els: Els) {
     respawnTimer = window.setInterval(tick, 100);
     tick();
   }
-  /** Puts the dead player back on its team's next free spawn point (CTFPlayer::EntSelectSpawnPoint), alive and whole. */
-  function respawn(e: Entity) {
-    const v = viewer, map = worldMap, p = play;
-    if (!v || !p?.active || playActor !== e.actor) return;
-    // (no map, or one without spawn points: back where he fell)
-    if (!map?.spawns.length) {
-      v.reviveActor(e.actor);
-      const el = document.getElementById("playNotice");
-      if (el) el.hidden = true;
-      syncHud();
-      return;
-    }
+  /** The spawn point a dead player comes back on (CTFPlayer::EntSelectSpawnPoint): his team's next free one, else another start. */
+  function spawnFor(map: MapScene, e: Entity) {
+    const v = viewer;
     const team = e.team === 1 ? 3 : 2;
-    const others = entities.filter((x) => x !== e && !v.isDamaged(x.actor)).map((x) => x.actor.offset);
+    const others = entities.filter((x) => x !== e && !v?.isDamaged(x.actor)).map((x) => x.actor.offset);
     let n = pickSpawn(map.spawns, team, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
     // (another game's map, without team spawns: its own starts, read as either team's: Left 4 Dead 2's survivor positions)
     n ??= pickSpawn(map.spawns, 0, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
@@ -8687,8 +8678,21 @@ export function createViewTab(els: Els) {
     n ??= map.spawns.findIndex((s) => s.team === team);
     if (n < 0) n = 0;
     lastSpawn.set(team, n);
-    const at = map.spawnPlacement(n);
-    if (!at) return;
+    return map.spawnPlacement(n);
+  }
+  /** Puts the dead player back on its team's next free spawn point (CTFPlayer::EntSelectSpawnPoint), alive and whole. */
+  function respawn(e: Entity) {
+    const v = viewer, map = worldMap, p = play;
+    if (!v || !p?.active || playActor !== e.actor) return;
+    // (no map, or one without spawn points, or none that can be stood on: back where he fell)
+    const at = map?.spawns.length ? spawnFor(map, e) : null;
+    if (!map || !at) {
+      v.reviveActor(e.actor);
+      const el = document.getElementById("playNotice");
+      if (el) el.hidden = true;
+      syncHud();
+      return;
+    }
     v.reviveActor(e.actor);
     v.placeActorAt(e.actor, at.position.x, at.position.y, at.position.z);
     p.respawnAt(at.position.x, at.position.y, at.position.z, at.yaw);

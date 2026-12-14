@@ -1507,7 +1507,8 @@ export class PlayController {
   }
 
   private frame(dt: number) {
-    if(this.host.isDamaged?.())return;
+    // (dead: the mouse still turns the view, which the death camera looks along about his body, as the game's free look while dead)
+    if(this.host.isDamaged?.()){this.host.actor.aimView={yaw:this.motion.yaw,pitch:this.viewPitch()};return;}
     const k = this.keys;
     // (an action's key held, or the arrow that does the same)
     const ARROW: Partial<Record<HotkeyId, string>> = { "play.forward": "ArrowUp", "play.back": "ArrowDown", "play.left": "ArrowLeft", "play.right": "ArrowRight" };
