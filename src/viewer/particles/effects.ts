@@ -68,6 +68,12 @@ export class ActorEffects {
   private readonly hasBase = { hat: false, taunt: false };
   baseFrame(kind: "hat" | "taunt"): THREE.Matrix4 | null { return this.hasBase[kind] ? this.bases[kind] : null; }
 
+  /**
+   * The weapon effects' simulations: their glows are locked to the weapon (Movement Lock to Control Point) and the helper's answer comes a
+   * moment after their control point was sent, so they are drawn on by how far the weapon has gone since (as a weapon's muzzle flash is:
+   * see WeaponEffects), not left behind it as it moves.
+   */
+  private readonly weaponSims: NativeSimulation[] = [];
   /** The systems emitted only while the character moves fast enough (CCaptureFlag::ManageTrailEffects: 20% of the carrier's top speed). */
   private readonly moving: { sim: NativeSimulation; speed: number; on: boolean }[] = [];
   private readonly lastAt = new THREE.Vector3();
@@ -164,6 +170,7 @@ export class ActorEffects {
         if (!native) validateDefinitions(definitions, root);
         const sim = native ?? new ParticleSimulation(definitions.get(root)!, definitions, queries, ((selected ?? ("id" in config ? config.id : id === "silver" ? 273 : 3141)) + seed) >>> 0);
         effect.simulations.push(sim);
+        if (lane.weapon && sim instanceof NativeSimulation) effect.weaponSims.push(sim);
         // (emitted while the character runs, as a carried flag's papers: it starts stopped, see step)
         if (lane.moving !== undefined && sim instanceof NativeSimulation) { sim.emission(2); effect.moving.push({ sim, speed: lane.moving, on: false }); }
         await effect.addDraws(sim);
@@ -231,6 +238,10 @@ export class ActorEffects {
     for (const sim of this.simulations) if (sim instanceof NativeSimulation) {
       const lead = THREE.MathUtils.clamp(this.clock - sim.simClock, 0, 3 / 60);
       for (const node of sim.walk()) node.lead = lead;
+    }
+    for (const sim of this.weaponSims) {
+      const drift = sim.drift(_drift), nodes = new Set<unknown>(sim.walk());
+      for (const draw of this.draws) if (nodes.has(draw.simulation)) { draw.mesh.position.copy(drift); draw.mesh.updateMatrix(); }
     }
     this.group.updateWorldMatrix(true, true);
     for (const draw of this.draws) draw.update(camera);
@@ -383,3 +394,5 @@ export function sampleHitbox(actor: Actor, model: ParticleModelInfo, random: () 
   }
   return result;
 }
+
+const _drift = new THREE.Vector3();
