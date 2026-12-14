@@ -897,6 +897,11 @@ export class Actor {
         const mesh = this.makeSkinnedMesh(m, material, this.skeleton, data, this.flexClass);
         // what the condition materials are made from (a body mask or an eyeball has a material of its own, which they leave alone)
         if (!eye && material.userData.shared) mesh.userData.source = { data: this.materials.get(path) ?? null, paint: this.bodyPaint };
+        // (a zombie's skin under an ÜberCharge: the zombie invulnerable family, two past the zombie one, e.g. soldier_red_zombie_invun:
+        // its own zombie texture, holes and all, with the invulnerability's sheen; C_TFPlayer::GetSkin's + 2, no override material)
+        const zf = this.zombie ? zombieFamily(m.materials.length, this.skin) : null;
+        const zu = zf !== null ? m.materials[zf + 2] : undefined;
+        mesh.userData.zombieUber = zu ? this.materials.get(zu) ?? null : null;
         if (material.uniforms.uBodyHideBits?.value) mesh.userData.bodyMask = { texture: material.uniforms.tBodyMask.value, bits: material.uniforms.uBodyHideBits.value };
         const group = materialBodyGroup(path);
         // (only a class model has these groups: on any other one, an MvM robot's or a prop's, a material named like the head's is no group,
@@ -1018,6 +1023,13 @@ export class Actor {
     return found;
   }
 
+  /** Whether a cosmetic mesh is one of a soul's (an item that makes him a zombie). */
+  private isZombieItemMesh(o: THREE.Object3D): boolean {
+    const slot = o.userData.cosmeticSlot as number | undefined;
+    const item = slot ? this.cosmeticList[slot - 1]?.itemId : undefined;
+    return item !== undefined && this.zombieItems.has(item);
+  }
+
   private applyConditions() {
     const fx = materialEffects(this.conditions, this.skin, this.cloakAmount);
     const uberData = this.conditions.uber ? this.uberData[this.skin === 1 ? 1 : 0] : null;
@@ -1039,7 +1051,13 @@ export class Actor {
           }
           return;
         }
-        const next = uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell ? { ...fx, spell: source.spell } : fx, source.warPaint);
+        // (a zombie under an ÜberCharge is not drawn in the override material: the class model in its zombie invulnerable skin, the soul he
+        // wears in its own, with the invulnerability's level for their proxies)
+        const zombieUber = uber && this.zombie ? (o.userData.zombieUber as MaterialData | null | undefined) : undefined;
+        const soul = uber && this.zombie && this.isZombieItemMesh(o);
+        const next = zombieUber ? this.ctx.mats.material(zombieUber, undefined, source.paint, { ...fx, invuln: 1 })
+          : soul ? this.ctx.mats.material(source.data, undefined, source.paint, { ...fx, invuln: 1 })
+          : uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell ? { ...fx, spell: source.spell } : fx, source.warPaint);
         // a body in grey stays grey: what the conditions make of it shows when the grey is taken off
         if (this.gray && o.userData.ownMaterial) { o.userData.ownMaterial = next; return; }
         if (o.material !== next) o.material = next;
@@ -1423,8 +1441,11 @@ export class Actor {
     this.buildClassMeshes();
   }
 
-  setZombieSkin(on: boolean) {
-    if (on === this.zombie) return;
+  /** The items that make him a zombie (the souls): an ÜberCharge leaves their own materials on them (see applyConditions). */
+  private zombieItems = new Set<number>();
+  setZombieSkin(on: boolean, items: Set<number> = new Set()) {
+    this.zombieItems = items;
+    if (on === this.zombie) { this.applyConditions(); return; }
     this.zombie = on;
     this.buildClassMeshes();
   }

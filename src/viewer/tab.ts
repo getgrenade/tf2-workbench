@@ -1964,7 +1964,7 @@ export function createViewTab(els: Els) {
     await ensureGroupMaterials(e, merged);
     if (token !== e.loadoutToken || !entities.includes(e)) return; // a newer loadout or class superseded this one
     e.actor.setSkin(team);
-    e.actor.setZombieSkin(!!e.zombie);
+    e.actor.setZombieSkin(!!e.zombie, new Set(everything.filter(({ item }) => item.skinOverride).map(({ item }) => item.id)));
     e.actor.setMaskFamily(mask);
     e.bodyItems = groups;
     e.actor.setBodygroups(merged);
@@ -3858,7 +3858,8 @@ export function createViewTab(els: Els) {
       await loadMaterials(wanted);
     }
     const zombie = e.zombie ? zombieFamily(data.skinCount, e.team) : null;
-    if (zombie !== null) await ensureMaterials(data, zombie);
+    // (and its invulnerable family, two on: what an ÜberCharge draws a zombie in, C_TFPlayer::GetSkin's + 2)
+    if (zombie !== null) { await ensureMaterials(data, zombie); await ensureMaterials(data, zombie + 2); }
   }
 
   /** Source's ERROR model (models/error.mdl), loaded once, for a model that cannot be: null when even it cannot be read. */
