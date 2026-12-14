@@ -236,12 +236,14 @@ export class ActorEffects {
     }
     // the state of a simulation is behind the clock by the ticks that are on their way: the draws go on by that much (but not by more than three ticks)
     for (const sim of this.simulations) if (sim instanceof NativeSimulation) {
-      const lead = THREE.MathUtils.clamp(this.clock - sim.simClock, 0, 3 / 60);
+      // (not a weapon's: its particles are carried on by how far the weapon went instead, see below; both would put them past it)
+      const lead = this.weaponSims.includes(sim) ? 0 : THREE.MathUtils.clamp(this.clock - sim.simClock, 0, 3 / 60);
       for (const node of sim.walk()) node.lead = lead;
     }
+    // (moved and turned with the weapon: the glow in the barrel stays in the barrel as he aims, not only as he walks)
     for (const sim of this.weaponSims) {
-      const drift = sim.drift(_drift), nodes = new Set<unknown>(sim.walk());
-      for (const draw of this.draws) if (nodes.has(draw.simulation)) { draw.mesh.position.copy(drift); draw.mesh.updateMatrix(); }
+      const drift = sim.driftFrame(_drift), nodes = new Set<unknown>(sim.walk());
+      for (const draw of this.draws) if (nodes.has(draw.simulation)) { draw.mesh.matrixAutoUpdate = false; draw.mesh.matrix.copy(drift); draw.mesh.matrixWorldNeedsUpdate = true; }
     }
     this.group.updateWorldMatrix(true, true);
     for (const draw of this.draws) draw.update(camera);
@@ -395,4 +397,4 @@ export function sampleHitbox(actor: Actor, model: ParticleModelInfo, random: () 
   return result;
 }
 
-const _drift = new THREE.Vector3();
+const _drift = new THREE.Matrix4();
