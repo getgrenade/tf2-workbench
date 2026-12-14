@@ -320,7 +320,10 @@ pub async fn map_materials_reflect(state: State<'_, AppState>, names: Vec<String
 /// game mode gives the players. Mounting a map again does nothing.
 #[tauri::command]
 pub fn mount_map(state: State<'_, AppState>, map: String) -> Result<(), String> {
-    state.vpk()?.mount_map(&map).map_err(|e| e.to_string())
+    state.vpk()?.mount_map(&map).map_err(|e| e.to_string())?;
+    // (its particle systems are found from now on)
+    state.forget_particle_files();
+    Ok(())
 }
 
 /// A value that changes when the importer's zips do, so the interface can tell when a refresh is due.

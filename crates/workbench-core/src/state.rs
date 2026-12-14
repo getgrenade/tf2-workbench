@@ -98,6 +98,9 @@ impl AppState {
             .ok_or_else(|| "TF2 has not been indexed yet".to_string())
     }
 
+    /// Forgets which file each particle system is in: files were mounted (a map's packed ones, Zombie Infection's zombie_spawn_parent).
+    pub fn forget_particle_files(&self) { if let Ok(mut c) = self.particles.lock() { *c = None; } }
+
     pub fn particle_files(&self) -> Result<Arc<HashMap<String,String>>,String> {
         let mut cache = self.particles.lock().map_err(|e| e.to_string())?;
         if let Some(files) = &*cache { return Ok(files.clone()); }
@@ -105,6 +108,12 @@ impl AppState {
         for path in vpk.search("particles/",usize::MAX).into_iter().filter(|p| p.ends_with(".pcf") && !p.contains("_dx80") && !p.contains("_high")) {
             if let Ok(bytes) = vpk.read(path) { if let Some(names) = crate::game::pcf_system_names(&bytes) {
                 for name in names { files.insert(name,path.to_owned()); }
+            }}
+        }
+        // (and those the mounted maps pack: a zi_ map's Zombie Infection effects; the game's own come first)
+        for path in vpk.map_packed_paths("particles/").into_iter().filter(|p| p.ends_with(".pcf")) {
+            if let Some(bytes) = vpk.map_packed(&path) { if let Some(names) = crate::game::pcf_system_names(&bytes) {
+                for name in names { files.entry(name).or_insert_with(|| path.clone()); }
             }}
         }
         let files = Arc::new(files); *cache = Some(files.clone()); Ok(files)

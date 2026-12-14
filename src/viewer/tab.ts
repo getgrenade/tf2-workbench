@@ -14324,6 +14324,8 @@ export function createViewTab(els: Els) {
           { label: BOSSES.tank.label, run: () => void addBoss("tank") },
           ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           ...(["saxton", "santaHale", "hellHale", "krampus"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          // Zombie Infection's zombies, each class's, rising out of the ground
+          { label: "Zombies", children: Object.keys(BOSSES).filter((k) => BOSSES[k].infected).map((key) => ({ label: BOSSES[key].label.replace(/^Zombie /, ""), drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })) },
           // the creatures of the maps
           ...(["davyJones", "toastmaster", "botler", "botlerMedkit", "salmann", "seal", "sealSmall", "chicken", "deerPyro", "pumpkinBuster"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           // Half-Life 2's characters, from the HL2 content that comes with TF2
@@ -14663,6 +14665,30 @@ export function createViewTab(els: Els) {
     // (on a map: on its floor where it was put)
     ensureViewer().placeActorAt(e.actor, e.actor.offset.x, place.y + (boss.floats ? -e.actor.bindMinY * (boss.scale ?? 1) : 0), e.actor.offset.z);
     if (boss.skin && skinsOf(e) > boss.skin) await setTeam(e, boss.skin);
+    if (boss.emerge) void emergeBoss(e, boss);
+  }
+
+  /** A boss coming into the world (see Boss.emerge): its rise played once, slowed, then its stand; its sounds and the strike at its feet. */
+  async function emergeBoss(e: Entity, boss: (typeof BOSSES)[string]) {
+    const v = ensureViewer(), rise = boss.emerge!;
+    for (const name of rise.sounds) void playSoundEntry(name);
+    if (rise.particle) void v.waterEffect(e.actor, rise.particle, { height: 0, seconds: 3 });
+    const seq = e.anim.info?.sequences.find((q) => q.name.toLowerCase() === rise.sequence.toLowerCase());
+    if (!seq) return;
+    anim.selectByName(e.actor, e.anim, [rise.sequence]);
+    const pb = e.actor.playback;
+    pb.speed = rise.rate;
+    pb.loopAll = false;
+    pb.time = 0;
+    pb.playing = true;
+    // (then its stand, as the player is let go: FinishSpawnEmerge)
+    const seconds = seq.frames / Math.max(1, seq.fps) / rise.rate;
+    setTimeout(() => {
+      if (!entities.includes(e) || e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name !== seq.name) return;
+      e.actor.playback.speed = 1;
+      if (boss.sequence) anim.selectByName(e.actor, e.anim, [boss.sequence]);
+      if (e === selected) anim.show(e.anim, e.actor);
+    }, seconds * 1000 + 200);
   }
 
   /** Swaps a building's model for another level or stage, keeping its place, team and animation clock. */
