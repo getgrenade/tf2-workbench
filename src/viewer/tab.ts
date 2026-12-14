@@ -1947,8 +1947,6 @@ export function createViewTab(els: Els) {
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
     }
-    // what its kind always wears (a Hale's auras: CreateCustomWearable, bonemerged), its particles started by its keyvalues
-    for (const extra of robotOf(e.cls)?.wears ?? []) await add(extra, null, 0, null);
     // the item being built hides what its Hides chips say, as an item of the game does
     if (compilerPreview && e === compilerTarget && compilerPreview.cls === e.cls) Object.assign(groups, compilerPreview.bodygroups);
     // wm_bodygroup_override: a body part of the class model in a state while the item is out (the held Short Circuit takes the Engineer's
@@ -1990,8 +1988,8 @@ export function createViewTab(els: Els) {
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
     e.actor.setHeldBodyState(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
     e.actor.setCosmetics(list);
-    // (their keyvalues' particles with the body's: a Hale's auras)
-    void viewer?.setModelEffects(e.actor, true);
+    // (their keyvalues' particles with the body's, and those of what his kind always wears: a Hale's auras)
+    void viewer?.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []);
     e.actor.setProp(prop);
     e.actor.setDoves(doves);
     if (viewer?.firstPersonActor === e.actor) void refreshViewmodel(); // (the weapon in the first-person hands follows)
@@ -4854,7 +4852,7 @@ export function createViewTab(els: Els) {
       v.setModel(e.actor, data, materials);
       void applyClassLod(e);
       void syncConditions(e);
-      void v.setModelEffects(e.actor, true); // (its keyvalues' particles: a zombie's eye flares)
+      void v.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []); // (its keyvalues' particles: a zombie's eye flares)
       if (e === selected) flex.attach(data);
       else e.actor.setFlexControllers(flexGlobalsFor(data, e.flex));
     } catch (err) {
@@ -7728,7 +7726,20 @@ export function createViewTab(els: Els) {
     const ids = [e.held?.id, ...e.wornWeapons.map((w) => w.id), ...e.applied.map((x) => x.item.id)].filter((x): x is number => typeof x === "number").sort((a, b) => a - b);
     return { cls, ids, key: `${cls}|${ids.join(",")}` };
   }
+  /**
+   * A Hale's health (setup_stat_refresh.nut's CalcBossMaxHealth, by the other players there are: here the other class characters):
+   * 1000 against fewer than two, n²·45 + 2800·min(1, 0.3 + n/10) to 23, then 2000 more each, in hundreds.
+   */
+  function haleMaxHealth(e: Entity): number | null {
+    if (!robotOf(e.cls)?.hale) return null;
+    const n = entities.filter((x) => x !== e && !isBuildingCls(x.cls) && !robotOf(x.cls)?.hale).length;
+    if (n < 2) return 1000;
+    const raw = n <= 23 ? n * n * 45 + 2800 * Math.min(1, 0.3 + n / 10) : 26600 + 2000 * (n - 23);
+    return Math.floor(raw / 100) * 100;
+  }
   function learnMaxHealth(e: Entity) {
+    const hale = haleMaxHealth(e);
+    if (hale !== null) return Promise.resolve(hale);
     const k = healthKey(e);
     if (!k) return Promise.resolve(null);
     let p = maxHealths.get(k.key);
@@ -7737,6 +7748,8 @@ export function createViewTab(els: Els) {
   }
   function maxHealthOfActor(actor: Actor): number | null {
     const e = entities.find((x) => x.actor === actor);
+    const hale = e ? haleMaxHealth(e) : null;
+    if (hale !== null) return hale;
     const k = e ? healthKey(e) : null;
     if (!e || !k) return null;
     const n = knownMaxHealth.get(k.key);
@@ -8513,6 +8526,8 @@ export function createViewTab(els: Els) {
       },
       onMelee: (direction,profile) => {
         speakWeaponFire();
+        // (a Hale's fists: "damage bonus" 3, "melee range multiplier" 1.2, "melee bounds multiplier" 1.1)
+        if(hale) profile={...profile,...(profile.melee ? {melee:{...profile.melee,range:profile.melee.range*1.2,hull:profile.melee.hull*1.1}} : {}),...(profile.hurt ? {hurt:{...profile.hurt,damage:profile.hurt.damage*3}} : {})};
         const struck=v.meleeWeapon(e.actor,direction,profile);
         if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
@@ -8630,6 +8645,12 @@ export function createViewTab(els: Els) {
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
+      // (MovespeedTrait: 1.4 times as fast at full health, up to 2.6 times as he loses it)
+      speedScale: () => {
+        if (!hale) return 1;
+        const max = maxHealthOfActor(e.actor) ?? 1000, health = Math.max(0, v.healthOf(e.actor));
+        return Math.max(1.4, 1.4 + ((max - health) * 1.2) / max);
+      },
       onFrame: (x, z, yaw) => {
         const now = performance.now();
         haleJarated(now);
