@@ -59,7 +59,7 @@ import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
 import type { FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
-import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
+import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, setVoicePitchOf, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
 import { GrappleVisual } from "./grappleVisual";
 import { approachAngle, BUILD_OBJECTS, BUILD_ROTATION_SPEED, ENGINEER_METAL, EngyPdaMenu, placeBlueprint, type GroundRay, type MenuItemState } from "./engyPda";
@@ -177,6 +177,7 @@ import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
+import { FOOTPRINTS, footprintColor, footprintSystem, parseSpells, weaponSpellsFor, withSpells, wornSpells, type ItemSpells } from "./halloweenSpells";
 
 /** A line shown over the view for a few seconds (Play mode's reports: why a weapon does not fire, what its projectiles did). */
 let playNoticeTimer = 0;
@@ -478,6 +479,8 @@ interface Entity {
   festive?: Set<number>;
   /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
   packOnly?: Set<number>;
+  /** Its items' Halloween spells besides the paints (by item id: a weapon's Pumpkin Bombs, a cosmetic's footprints; see halloweenSpells.ts). */
+  spells?: Map<number, ItemSpells>;
   anim: AnimState;
   /** Buildings only: what the building is doing (see buildingFx.ts). */
   fx: BuildingFx;
@@ -1994,7 +1997,7 @@ export function createViewTab(els: Els) {
     void syncConditions(e);
     refreshTextures(); // (the panel lists every character's models, not only the selected one's)
     if (e === selected) renderJiggles();
-    if (e === selected) { refreshFestive(); refreshPackOnly(); refreshWeaponUnusual(); }
+    if (e === selected) { refreshFestive(); refreshPackOnly(); refreshWeaponUnusual(); refreshWeaponSpells(); }
     if (imported) {
       const target = modelPath(e);
       if (e.anim.modelPath !== imported.animation || e.anim.targetPath !== target) {
@@ -2758,7 +2761,7 @@ export function createViewTab(els: Els) {
     if (!weaponPop) return;
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
-    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon) && weapon.styles.length < 2) return closeWeaponPop();
+    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon) && weapon.styles.length < 2 && !settings().spellPaints) return closeWeaponPop();
     if (weaponPopTitle) weaponPopTitle.textContent = weapon.displayName;
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
@@ -2769,6 +2772,7 @@ export function createViewTab(els: Els) {
     refreshFestive();
     refreshPackOnly();
     refreshWeaponUnusual();
+    refreshWeaponSpells();
     refreshWeaponStyle(weapon);
     weaponPop.hidden = false;
     const place = () => {
@@ -3450,12 +3454,22 @@ export function createViewTab(els: Els) {
     unusualOf: (item) => (selected && selected.unusuals.hatItem === item ? unusualName("hat", selected) : null),
     itemSection: (item) => {
       const worn = selected?.applied.find((x) => x.item.id === item)?.item;
-      if (!selected || !hatUnusualSection || !worn || !isHat(worn)) return null;
-      unusualHatFor = item;
-      hatUnusualSection.hidden = false;
-      if (!unusualCatalog.length) void loadUnusualCatalog();
-      syncUnusuals();
-      return hatUnusualSection;
+      if (!selected || !worn) return null;
+      const parts: HTMLElement[] = [];
+      if (hatUnusualSection && isHat(worn)) {
+        unusualHatFor = item;
+        hatUnusualSection.hidden = false;
+        if (!unusualCatalog.length) void loadUnusualCatalog();
+        syncUnusuals();
+        parts.push(hatUnusualSection);
+      }
+      const spells = cosmeticSpellSection(selected, item);
+      if (spells) parts.push(spells);
+      if (!parts.length) return null;
+      if (parts.length === 1) return parts[0];
+      const box = document.createElement("div");
+      box.append(...parts);
+      return box;
     },
     classes: () => {
       const classes = [...new Set(cosmeticTargets().map((e) => gameClassOf(e.cls)))];
@@ -3517,6 +3531,14 @@ export function createViewTab(els: Els) {
     removeTemporary: () => showCompilerItem(null),
   });
   refreshUnusualCards = () => { itemsUi.refreshEquipped(); weapons.refreshEquipped(); };
+  // (Voices From Below on what a character wears: what he says at 0.8 its pitch; his scenes', voice lines' and taunts' voices)
+  setVoicePitchOf((owner) => {
+    const m = /^(?:face|voice|tauntfx)(\d+)$/.exec(owner);
+    const e = m ? entities.find((x) => x.id === Number(m[1])) : undefined;
+    if (!e?.spells) return 1;
+    const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item.id), ...e.wornWeapons.map((w) => w.id), ...(e.held ? [e.held.id] : [])];
+    return wornSpells(e.spells, worn).voice ? 0.8 : 1;
+  });
 
   const buttons = new Map<string, HTMLButtonElement>();
   for (const [label, mdl] of CLASSES) {
@@ -5912,6 +5934,86 @@ export function createViewTab(els: Els) {
     }
   };
 
+  // --- the Halloween spells of the held weapon (offered with the spell paints: Settings, General) ---
+  const spellSection = document.getElementById("weaponSpellSection");
+  const spellBoxes = {
+    pumpkin: document.querySelector<HTMLInputElement>("#weaponSpellPumpkin input"),
+    fire: document.querySelector<HTMLInputElement>("#weaponSpellFire input"),
+    ghosts: document.querySelector<HTMLInputElement>("#weaponSpellGhosts input"),
+  };
+  let spellToken = 0;
+  function refreshWeaponSpells() {
+    if (!spellSection) return;
+    const e = selected, weapon = optionsHeld();
+    const token = ++spellToken;
+    const spells = weapon && e ? e.spells?.get(weapon.id) : undefined;
+    // (a spell that is on is shown even with the setting off, so it can be taken away)
+    const offered = !!weapon && !!e && weapon.slot !== "taunt" && (settings().spellPaints || !!spells);
+    spellSection.hidden = !offered;
+    if (!offered) return;
+    for (const [k, box] of Object.entries(spellBoxes)) if (box) box.checked = !!spells?.[k as "pumpkin" | "fire" | "ghosts"];
+    // (Pumpkin Bombs on what fires rockets or grenades, Halloween Fire on a flamethrower: as its play data says)
+    const row = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.hidden = !on; };
+    row("weaponSpellPumpkin", !!spells?.pumpkin);
+    row("weaponSpellFire", !!spells?.fire);
+    void weaponProfileOf(weapon!.id, gameClassOf(e!.cls), e!.team).then((profile) => {
+      if (token !== spellToken) return;
+      const can = weaponSpellsFor(profile);
+      row("weaponSpellPumpkin", can.pumpkin || !!spells?.pumpkin);
+      row("weaponSpellFire", can.fire || !!spells?.fire);
+    }).catch(() => undefined);
+  }
+  for (const [k, box] of Object.entries(spellBoxes)) if (box) box.onchange = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const key = k as "pumpkin" | "fire" | "ghosts";
+    // every selected character holding that weapon, as the other weapon edits go
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) setItemSpell(t, weapon.id, key, box.checked || undefined);
+  };
+  /**
+   * A cosmetic's Halloween spells in its popup (offered with the spell paints, or when it has one): its footprints (each step leaves them,
+   * CTFPlayer's footstep code: SpawnHalloweenSpellFootsteps) and Voices From Below (his voice at 0.8 its pitch, C_TFPlayer's
+   * halloween_voice_modulation). They count for whoever wears it, as the game hooks them over everything worn.
+   */
+  function cosmeticSpellSection(e: Entity, item: number): HTMLElement | null {
+    const spells = e.spells?.get(item);
+    if (!settings().spellPaints && !spells?.footsteps && !spells?.voice) return null;
+    const box = document.createElement("div");
+    box.className = "paintUnusual cosmeticSpells";
+    box.title = "This cosmetic's Halloween spells, as the game shows them during Halloween";
+    const head = document.createElement("div");
+    head.className = "weaponPopHead";
+    head.textContent = "Halloween spells";
+    const pick = document.createElement("select");
+    pick.setAttribute("aria-label", "Footprints spell");
+    pick.add(new Option("No footprints", ""));
+    for (const f of FOOTPRINTS) pick.add(new Option(f.name, String(f.value)));
+    pick.value = spells?.footsteps ? String(spells.footsteps) : "";
+    pick.onchange = () => {
+      for (const t of cosmeticTargets().filter((x) => x.applied.some((w) => w.item.id === item))) setItemSpell(t, item, "footsteps", pick.value ? Number(pick.value) : undefined);
+    };
+    const voice = document.createElement("label");
+    voice.className = "festiveRow";
+    voice.title = "Voices From Below: his voice deeper (at 0.8 of its pitch)";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = !!spells?.voice;
+    check.onchange = () => {
+      for (const t of cosmeticTargets().filter((x) => x.applied.some((w) => w.item.id === item))) setItemSpell(t, item, "voice", check.checked || undefined);
+    };
+    voice.append(check, " Voices From Below");
+    box.append(head, pick, voice);
+    return box;
+  }
+  /** Sets (or with undefined takes away) one of an item's spells (Play mode takes them up when it next starts). */
+  function setItemSpell<K extends keyof ItemSpells>(e: Entity, item: number, key: K, value: ItemSpells[K] | undefined) {
+    const next: ItemSpells = { ...(e.spells?.get(item) ?? {}) };
+    if (value === undefined || value === false) delete next[key]; else next[key] = value;
+    e.spells ??= new Map();
+    if (Object.keys(next).length) e.spells.set(item, next); else e.spells.delete(item);
+    if (!e.spells.size) e.spells = undefined;
+  }
+
   function selectEntity(e: Entity, keepMulti = false) {
     nothingSelected = false;
     warmPlay(e);
@@ -5935,6 +6037,7 @@ export function createViewTab(els: Els) {
     refreshKillstreak();
     refreshFestive();
     refreshPackOnly();
+    refreshWeaponSpells();
     if (e.held?.id !== weaponPopFor) closeWeaponPop();
     renderEntities();
   }
@@ -6971,6 +7074,7 @@ export function createViewTab(els: Els) {
       e.held = source.held;
       e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
+      if (source.spells) e.spells = new Map([...source.spells].map(([id, sp]) => [id, { ...sp }]));
       if (source.weaponStyles) e.weaponStyles = new Map(source.weaponStyles);
       if (source.packOnly) e.packOnly = new Set(source.packOnly);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
@@ -7693,7 +7797,8 @@ export function createViewTab(els: Els) {
     const profileErrors = new Map<number,string>();
     // (a taunt has no weapon script: its item class is no_entity)
     await Promise.all([...new Map([...defaults.values(),...playPicks.values()].filter(w=>w.slot!=="taunt").map(w=>[w.id,w])).values()].map(async w=> {
-      try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
+      // (with its Halloween spells: Pumpkin Bombs' explosions, Halloween Fire's flames)
+      try {profiles.set(w.id,withSpells(await weaponProfileOf(w.id,cls,e.team),e.spells?.get(w.id),e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
     }));
     if (selected!==e || play?.active) return;
     // (every weapon it can take out read ahead: see preloadWeapon)
@@ -7796,6 +7901,8 @@ export function createViewTab(els: Els) {
     // plays the kill sound alone, when that is on, else the hit sound
     v.onDamageDealt=(actor,_amount,killed)=>{
       if(actor===e.actor || !play?.active) return;
+      // (Exorcism on the weapon he holds: whoever it kills leaves ghosts, 32 units over where he stood: CTFPlayer's halloween_death_ghosts)
+      if(killed && e.held && e.spells?.get(e.held.id)?.ghosts) v.spellBurst(actor.particleTeam===1 ? "halloween_player_death_blue" : "halloween_player_death",{frame:actor.particleRootFrame().multiply(new THREE.Matrix4().makeTranslation(0,0,32))},4);
       const s=settings();
       const name=killed && s.playKillSounds ? hitSoundEntry(true,s.playKillSoundEffect) : s.playHitSounds ? hitSoundEntry(false,s.playHitSoundEffect) : null;
       if(name) void startSoundEntry(name,()=>0.75);
@@ -8358,6 +8465,9 @@ export function createViewTab(els: Els) {
         const set = worn.reduce((n, it) => it.footsteps || n, 0);
         const jingle = worn.reduce((n, it) => n + (it.jingle ?? 0), 0);
         const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
+        // (a footprints spell: each step leaves its prints where he stands, in its colour, not while he is cloaked: SpawnHalloweenSpellFootsteps)
+        const prints = wornSpells(e.spells, worn.map((it) => it.id)).footsteps;
+        if (prints && !cloaked) viewer?.spellBurst(footprintSystem(prints), { frame: e.actor.particleRootFrame() }, 2, prints === 2 ? undefined : footprintColor(prints, e.team));
         // (in water, its own surface's steps at its own volume: PlayStepSound's "wade" to the waist, "water" to the feet)
         void (step.surface ? surfaceNamed(step.surface) : map ? surfaceOf(surface) : surfaceNamed("concrete")).then((info) => {
           const volume = step.volume ?? stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
@@ -12649,6 +12759,7 @@ export function createViewTab(els: Els) {
         ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
+        ...(e.spells?.size ? { spells: Object.fromEntries(e.spells) } : {}),
         ...(e.weaponStyles?.size ? { weaponStyles: Object.fromEntries(e.weaponStyles) } : {}),
         ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
         ...(isBuildingCls(e.cls) ? { building: { ...e.fx } } : {}),
@@ -12749,6 +12860,7 @@ export function createViewTab(els: Els) {
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
+      e.spells = parseSpells(s.spells);
       e.weaponStyles = s.weaponStyles ? new Map(Object.entries(s.weaponStyles).map(([id, v]) => [Number(id), v])) : undefined;
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
       if (s.building) e.fx = { ...s.building };
@@ -14277,12 +14389,12 @@ export function createViewTab(els: Els) {
       ? [
           ...(itemtest ? [{ label: "itemtest", hint: mapSource(itemtest), checked: worldMap?.name === itemtest, run: () => pick(itemtest), preview: () => mapThumb(itemtest) }] : []),
           ...modes(official),
-          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, image: mapIcon("tf2"), preview: folderThumb(sortedNames(custom)), children: modes(custom) }] : []),
-          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, image: mapIcon("tf2"), preview: folderThumb(sortedNames(workshop)), children: modes(workshop) }] : []),
-          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, image: mapIcon("sfm"), preview: folderThumb(sortedNames(sfm)), children: modes(sfm) }] : []),
+          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, imageLater: mapIcon("tf2"), preview: folderThumb(sortedNames(custom)), children: modes(custom) }] : []),
+          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, imageLater: mapIcon("tf2"), preview: folderThumb(sortedNames(workshop)), children: modes(workshop) }] : []),
+          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, imageLater: mapIcon("sfm"), preview: folderThumb(sortedNames(sfm)), children: modes(sfm) }] : []),
           ...(games.size ? [{
             label: "Other games", hint: String([...games.values()].reduce((n, g) => n + Number(count(g)), 0)), separator: !custom.size && !workshop.size && !sfm.size,
-            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), image: mapGameIcon(sortedNames(groups)[0]), preview: folderThumb(sortedNames(groups)), children: modes(groups) })),
+            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), imageLater: mapGameIcon(sortedNames(groups)[0]), preview: folderThumb(sortedNames(groups)), children: modes(groups) })),
           }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
@@ -14291,18 +14403,21 @@ export function createViewTab(els: Els) {
    * The app icons of the games the map menu lists (`tf2`, `sfm`, `maps:<install>/<content folder>` for another game's), as picture URLs:
    * read once each, the menu drawn with them the next time it opens (undefined until then, or when the game has none).
    */
-  const mapIcons = new Map<string, string | null>();
-  function mapIcon(key: string): string | undefined {
-    if (!mapIcons.has(key)) {
-      mapIcons.set(key, null);
-      void gameIcon(key).then((buf) => { mapIcons.set(key, URL.createObjectURL(new Blob([buf], { type: "image/x-icon" }))); }).catch(() => undefined);
-    }
-    return mapIcons.get(key) ?? undefined;
+  const mapIcons = new Map<string, Promise<string | null>>();
+  function mapIcon(key: string): () => Promise<string | null> {
+    return () => {
+      let p = mapIcons.get(key);
+      if (!p) {
+        p = gameIcon(key).then((buf) => URL.createObjectURL(new Blob([buf], { type: "image/x-icon" })), () => null);
+        mapIcons.set(key, p);
+      }
+      return p;
+    };
   }
   /** The app icon of the game a map of another game is of (by its name, `game/<install>/<content folder>/<map>`). */
-  function mapGameIcon(name: string | undefined): string | undefined {
+  function mapGameIcon(name: string | undefined): () => Promise<string | null> {
     const [, install, dir] = name?.split("/") ?? [];
-    return install && dir ? mapIcon(`maps:${install}/${dir}`) : undefined;
+    return install && dir ? mapIcon(`maps:${install}/${dir}`) : async () => null;
   }
   /** A map's name without its version or part (`d2_coast_01`, `cp_foo_rc2`, `pl_bar_b4a`, `koth_baz_final`: `d2_coast`, `cp_foo` …). */
   function mapStem(name: string): string {

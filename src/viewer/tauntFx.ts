@@ -193,7 +193,7 @@ export class TauntFxDriver {
     if (this.fire) {
       for (const { i, offset } of this.cues.step(time, this.plan.sounds.map((s) => s.start))) {
         const buffer = this.buffers[i], s = this.plan.sounds[i];
-        const fired = buffer && audible ? fireVoice(buffer, offset, s.looping, exclusiveChannel(s.channel) ? `${this.owner}|${s.channel}` : undefined) : null;
+        const fired = buffer && audible ? fireVoice(buffer, offset, s.looping, exclusiveChannel(s.channel) ? `${this.owner}|${s.channel}` : undefined, s.channel === "CHAN_VOICE" ? this.owner : undefined) : null;
         if (fired && s.looping) this.loops.push(fired);
       }
     } else {
@@ -203,7 +203,7 @@ export class TauntFxDriver {
         if (!buffer) return;
         let offset = time - s.start;
         if (s.looping && offset >= 0) offset %= buffer.duration;
-        syncVoice(this.owner, String(i), buffer, offset, audible && !cut[i]);
+        syncVoice(this.owner, String(i), buffer, offset, audible && !cut[i], s.channel === "CHAN_VOICE");
       });
     }
     if (this.hides) {
