@@ -141,6 +141,8 @@ export interface PlayHost {
   onMeal?: (event: MealEvent, profile: WeaponProfile) => void;
   weaponReady?: () => boolean;
   isDamaged?:()=>boolean;
+  /** The attack clicked while dead: he comes back (as Garry's Mod's click to respawn). */
+  onDeadClick?:()=>void;
   onDamage?:(action:PlayDamageAction,direction:THREE.Vector3)=>void;
   onMelee?: (direction:THREE.Vector3,profile:WeaponProfile) => void;
   onShot?: (direction: THREE.Vector3, charge?:number) => void;
@@ -916,6 +918,8 @@ export class PlayController {
   private onMouseButtons(flags: number) {
     if (flags & 16) this.middleHeld = true;
     if (flags & 32) this.middleHeld = false;
+    // (dead: a click brings him back; the shot it would be is not fired)
+    if (this.host.isDamaged?.()) { if (flags & 2) this.primaryDown = false; if (flags & 1) this.host.onDeadClick?.(); return; }
     // the taunt picker open: a click plays the taunt under its cursor, the right button closes it
     if (this.picking) {
       if (flags & 1) this.closePicker(true);

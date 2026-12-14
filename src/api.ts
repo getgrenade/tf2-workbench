@@ -36,6 +36,8 @@ export interface Settings {
   playRespawn:number;
   /** The player killed in Play mode stays dead (until Play mode is left). */
   playKeepPlayerDead:boolean;
+  /** A click while dead in Play mode brings the player back at once (Garry's Mod's way). */
+  playClickRespawn:boolean;
   /** Bots killed in Play mode stay dead, through leaving and entering Play mode again (Reset damage brings them back). */
   playKeepBotsDead:boolean;
   /** Play mode shows an arrow on the floor in front of the player, which way he faces, when the view is not behind him or in his eyes. */
