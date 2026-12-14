@@ -1023,25 +1023,6 @@ export class Actor {
     return found;
   }
 
-  /** The zombie invulnerable material of a class's zombie material (`…/medic_red_zombie` → `…/medic_red_zombie_invun`), when loaded. */
-  private zombieInvunOf(data: MaterialData | null): MaterialData | null {
-    const base = data?.path.toLowerCase().replace(/\\/g, "/").replace(/\.vmt$/, "").split("/").pop();
-    if (!base || !base.endsWith("_zombie")) return null;
-    const want = `${base}_invun`;
-    for (const [key, mat] of this.materials) {
-      const k = key.toLowerCase().replace(/\\/g, "/").replace(/\.vmt$/, "");
-      if (mat && (k === want || k.endsWith(`/${want}`))) return mat;
-    }
-    return null;
-  }
-
-  /** Whether a cosmetic mesh is one of a soul's (an item that makes him a zombie). */
-  private isZombieItemMesh(o: THREE.Object3D): boolean {
-    const slot = o.userData.cosmeticSlot as number | undefined;
-    const item = slot ? this.cosmeticList[slot - 1]?.itemId : undefined;
-    return item !== undefined && this.zombieItems.has(item);
-  }
-
   private applyConditions() {
     const fx = materialEffects(this.conditions, this.skin, this.cloakAmount);
     const uberData = this.conditions.uber ? this.uberData[this.skin === 1 ? 1 : 0] : null;
@@ -1063,16 +1044,11 @@ export class Actor {
           }
           return;
         }
-        // (a zombie under an ÜberCharge is not drawn in the override material: the class model in its zombie invulnerable skin, the soul he
-        // wears in its own, with the invulnerability's level for their proxies)
+        // (a zombie under an ÜberCharge is not drawn in the override material: the class model is in its zombie invulnerable skin)
         const zombieUber = uber && this.zombie ? (o.userData.zombieUber as MaterialData | null | undefined) : undefined;
-        const soul = uber && this.zombie && this.isZombieItemMesh(o);
-        // (a soul's parts are drawn in the class's zombie materials, `medic_red_zombie`: under an ÜberCharge those take the class's
-        // zombie invulnerable ones, `medic_red_zombie_invun`, as his body does; its other parts keep their own with the invulnerability's level)
-        const soulUber = soul ? this.zombieInvunOf(source.data) : null;
+        // (a soul's parts are drawn in the class's zombie materials, `medic_red_zombie`; its invulnerable one alpha-tests what the soul
+        // covers away, so the soul is not given it: it takes the invulnerability overlay as any other cosmetic does)
         const next = zombieUber ? this.ctx.mats.material(zombieUber, undefined, source.paint, { ...fx, invuln: 1 })
-          : soulUber ? this.ctx.mats.material(soulUber, undefined, source.paint, { ...fx, invuln: 1 })
-          : soul ? this.ctx.mats.material(source.data, undefined, source.paint, { ...fx, invuln: 1 })
           : uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell ? { ...fx, spell: source.spell } : fx, source.warPaint);
         // a body in grey stays grey: what the conditions make of it shows when the grey is taken off
         if (this.gray && o.userData.ownMaterial) { o.userData.ownMaterial = next; return; }
@@ -1457,10 +1433,8 @@ export class Actor {
     this.buildClassMeshes();
   }
 
-  /** The items that make him a zombie (the souls): an ÜberCharge leaves their own materials on them (see applyConditions). */
-  private zombieItems = new Set<number>();
-  setZombieSkin(on: boolean, items: Set<number> = new Set()) {
-    this.zombieItems = items;
+  /** Puts him in his zombie skin (a soul worn; `_items`, the souls, are drawn as any other cosmetic, the invulnerability overlay included). */
+  setZombieSkin(on: boolean, _items: Set<number> = new Set()) {
     if (on === this.zombie) { this.applyConditions(); return; }
     this.zombie = on;
     this.buildClassMeshes();
