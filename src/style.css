@@ -1728,6 +1728,12 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 /* the Halloween spell paints of the paint chart: a row of their own under the paint cans, each swatch its colour cycle in a ring */
 .paintMenu .paintSpellHead { margin: 8px 0 4px; font-size: var(--ui-fs-micro); text-transform: uppercase; letter-spacing: .06em; color: #b98cff; text-align: center; }
 .paintMenu .palette.spells { display: flex; justify-content: center; gap: 6px; }
+/* a cosmetic's other Halloween spells, under the spell paints: one row each */
+.paintMenu .cosmeticSpells { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.paintMenu .cosmeticSpells .spellRow { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.paintMenu .cosmeticSpells .spellRow > span { flex: none; }
+.paintMenu .cosmeticSpells .spellRow select { flex: 1; min-width: 0; }
+.paintMenu .cosmeticSpells .spellCheck input { margin: 0; }
 .swatch.spell { border-radius: 50%; box-shadow: 0 0 0 1px #8650ac, 0 0 6px rgba(134, 80, 172, 0.8); }
 .swatch.spell.sel { box-shadow: 0 0 0 2px var(--accent), 0 0 8px rgba(134, 80, 172, 0.9); }
 
