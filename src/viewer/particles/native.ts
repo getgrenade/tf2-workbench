@@ -177,6 +177,14 @@ export class NativeSimulation {
     if (!this.shown) return out.identity();
     return out.copy(this.shownFrame).invert().premultiply(this.cp());
   }
+  /**
+   * Its nodes whose particles are locked to control point 0 (Movement Lock to Control Point): they ride it as it moves, so they are the
+   * ones to carry on by driftFrame (the helper's answer is a moment late), not the ones left in the air behind it.
+   */
+  lockedNodes(): Set<NativeRenderNode> {
+    const lock = (f: { name: string; attributes: Record<string, unknown> }) => ((f.attributes.functionName as string | undefined) ?? f.name) === "Movement Lock to Control Point";
+    return new Set(this.nodes.filter((node) => (node.definition.functions.operators ?? []).some(lock)));
+  }
   /** Restart burst emitters without allocating another helper; stopping leaves existing particles alive. */
   emission(action: 1 | 2 | 3) { this.commands.push(action); this.step(0); }
   step(dt: number) {
