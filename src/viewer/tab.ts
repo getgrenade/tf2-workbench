@@ -142,7 +142,7 @@ import { loadSettings, onSettingsChange, settings, updateSetting } from "../sett
 import { accentHex } from "../theme";
 import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
-import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, robotOf } from "./npcs";
+import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, robotOf, sameKindAs } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
 import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -1947,6 +1947,8 @@ export function createViewTab(els: Els) {
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
     }
+    // what its kind always wears (a Hale's auras: CreateCustomWearable, bonemerged), its particles started by its keyvalues
+    for (const extra of robotOf(e.cls)?.wears ?? []) await add(extra, null, 0, null);
     // the item being built hides what its Hides chips say, as an item of the game does
     if (compilerPreview && e === compilerTarget && compilerPreview.cls === e.cls) Object.assign(groups, compilerPreview.bodygroups);
     // wm_bodygroup_override: a body part of the class model in a state while the item is out (the held Short Circuit takes the Engineer's
@@ -1966,7 +1968,7 @@ export function createViewTab(els: Els) {
     if (classData) await ensureClassMaterials(e, classData);
     await ensureGroupMaterials(e, merged);
     if (token !== e.loadoutToken || !entities.includes(e)) return; // a newer loadout or class superseded this one
-    e.actor.setSkin(team);
+    e.actor.setSkin(robotOf(e.cls)?.skin ?? team);
     e.actor.setZombieSkin(!!e.zombie, new Set(everything.filter(({ item }) => item.skinOverride).map(({ item }) => item.id)));
     e.actor.setMaskFamily(mask);
     e.bodyItems = groups;
@@ -1988,6 +1990,8 @@ export function createViewTab(els: Els) {
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
     e.actor.setHeldBodyState(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
     e.actor.setCosmetics(list);
+    // (their keyvalues' particles with the body's: a Hale's auras)
+    void viewer?.setModelEffects(e.actor, true);
     e.actor.setProp(prop);
     e.actor.setDoves(doves);
     if (viewer?.firstPersonActor === e.actor) void refreshViewmodel(); // (the weapon in the first-person hands follows)
@@ -3542,6 +3546,8 @@ export function createViewTab(els: Els) {
     if (!e) return 1;
     const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item.id), ...e.wornWeapons.map((w) => w.id), ...(e.held ? [e.held.id] : [])];
     // (C_TFPlayer: Voices From Below's 0.8, else the voice pitch scale: a Zombie Infection zombie's 0.7, ZOMBIE_PLAYER_ATTRIBS)
+    // (a Hale's 0: his class voice is not heard, VSH's "voice pitch scale" 0)
+    if (robotOf(e.cls)?.hale) return 0;
     if (wornSpells(e.spells, worn).voice) return 0.8;
     return robotOf(e.cls)?.zombie ? 0.7 : 1;
   });
@@ -3876,8 +3882,10 @@ export function createViewTab(els: Els) {
   }
 
   /** Loads the materials of a class model in the team's skin, and in the zombie family of it when the character wears a soul. */
+  /** The skin family a character's body is drawn in: its team's, or the one its kind always has (a Hale's 0, m_nForcedSkin). */
+  const bodySkin = (e: Entity) => robotOf(e.cls)?.skin ?? e.team;
   async function ensureClassMaterials(e: Entity, data: ModelData) {
-    await ensureMaterials(data, e.team);
+    await ensureMaterials(data, bodySkin(e));
     // a disguise mask's family, in every body group's models (the mask is a body group of its own)
     const mask = gameClassOf(e.cls) === "spy" && e.spyMask ? spyMaskFamily(e.spyMask) : null;
     if (mask !== null) {
@@ -4841,7 +4849,7 @@ export function createViewTab(els: Els) {
     if (token !== e.showToken || !entities.includes(e)) return; // a newer selection superseded this one
     const v = ensureViewer();
     try {
-      e.actor.setSkin(e.team);
+      e.actor.setSkin(bodySkin(e));
       e.actor.setBodyPaint(tintRgb(e));
       v.setModel(e.actor, data, materials);
       void applyClassLod(e);
@@ -7764,6 +7772,7 @@ export function createViewTab(els: Els) {
    * plays to the one who hurt it, which the view is), its sound as loud as its sound level carries it to the camera. Its length (s).
    */
   async function hurtLine(x: Entity): Promise<number> {
+    if (robotOf(x.cls)?.hale) return 0; // (his voice is silent)
     const label = CLASSES.find(([, , g]) => g === gameClassOf(x.cls))?.[0] ?? "";
     const criteria: [string, string][] = [["damagecritical", "1"], ["playerclass", label], ["OnRedTeam", x.team === 0 ? "1" : "0"], ["disguised", "0"], ["cloaked", "0"], ["invulnerable", "0"]];
     const r = (await speakConcept("TLK_PLAYER_ATTACKER_PAIN", criteria).catch(() => null)) ?? (await speakConcept("TLK_PLAYER_PAIN", criteria).catch(() => null));
@@ -7799,6 +7808,8 @@ export function createViewTab(els: Els) {
     if (selected !== e || play?.active) return;
     const cls = gameClassOf(e.cls);
     const defaults = playDefaults(db, cls);
+    // (a Hale has his fists alone: TF_COND_CANNOT_SWITCH_FROM_MELEE)
+    if (robotOf(e.cls)?.hale) for (const s of [...defaults.keys()]) if (s !== "melee") defaults.delete(s);
     // the taunt the character has on stays: it is one more slot to scroll to (clicking in it plays the taunt, G from any)
     // (let: the taunt picker, G held, puts another on)
     let taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
@@ -7892,6 +7903,7 @@ export function createViewTab(els: Els) {
     };
     /** CTFPlayer::DeathSound: the class's death sound for how he died (a blast: its explosion death). */
     const deathSound=(how:"generic"|"melee"|"explosion")=>{
+      if(robotOf(e.cls)?.hale) return; // (a voice sound: his is silent)
       void deathSoundsOf(gameClassOf(e.cls)).then(s=>{ if(s && play?.active) void playSoundEntry(s[how]); });
     };
     // other characters hurt (CTFPlayer::OnTakeDamage_Alive): the flinch of where they were hit and their pain (PainSound), where they are
@@ -7914,8 +7926,48 @@ export function createViewTab(els: Els) {
     // the player's hits and kills on others: the game's hit sound (tf_dingalingaling) and kill sound (tf_dingalingaling_lasthit), on by
     // default here; each on the player, at tf_dingaling_volume 0.75 and pitch 100 (CHudAccountPanel::FireGameEvent's player_hurt): a kill
     // plays the kill sound alone, when that is on, else the hit sound
+    // Versus Saxton Hale's lines (bosses/generic/voice_lines), said by the Hale the player is to everyone (PlayAnnouncerVO): his
+    // map's own `saxton_hale.<line>`, from its level sounds (the three Hale maps' are each their own Hale's)
+    const hale=robotOf(e.cls)?.hale ? robotOf(e.cls)! : null;
+    const haleSay=(line:string)=>{ if(hale?.map && play?.active) { haleLineAt=performance.now(); void startSoundEntry(`${hale.map}|saxton_hale.${line}`,1,false,{local:true}); } };
+    let haleLineAt=-Infinity;
+    // (round_start.nut: two seconds into the setup, a long one three times in ten (long_setup_lines), else the usual)
+    if(hale) window.setTimeout(()=>{ if(play?.active && playActor===e.actor) haleSay(Math.random()<0.3 ? "round_start_long" : "round_start"); },2000);
+    /** kill.nut: a kill, no line within 5 s of the last, one in three: half the time the class's own, else a generic one; builing_destroyed: one in four, a dispenser's own one time in five. */
+    const haleKill=(victim:Entity|undefined)=>{
+      if(!hale || !victim || performance.now()-haleLineAt<5000) return;
+      const building=buildingOf(victim.cls);
+      if(building) { if(Math.random()<0.25) haleSay(building.kind==="dispenser" && Math.random()<0.2 ? "kill_dispenser" : "kill_building"); return; }
+      // (a player's: not another boss's, nor an NPC's)
+      if(isBuildingCls(victim.cls) || robotOf(victim.cls)?.hale || Math.random()>=1/3) return;
+      haleSay(Math.random()<0.5 ? "kill_generic" : `kill_${gameClassOf(victim.cls)}`);
+    };
+    // (jarated.nut: each second while the Jarate has more than 6 s left, its first 4 of 10, one in six, not again within 10 s)
+    let urineSince=-1, urineTick=0;
+    const haleJarated=(now:number)=>{
+      const urine=!!e.actor.conditions.urine;
+      if(!urine) { urineSince=-1; return; }
+      if(urineSince<0) { urineSince=now; urineTick=now; }
+      if(now-urineSince>4000 || now-urineTick<1000) return;
+      urineTick=now;
+      if(now-haleLineAt>=10000 && Math.random()<1/6) haleSay("jarated");
+    };
+    // a heavy zombie's footfalls (DoHeavyFootsteps: the Horsemann's, a step per 85 units covered, 0.35 to 0.9 s apart, not standing still)
+    const heavyZombie=robotOf(e.cls)?.zombie && gameClassOf(e.cls)==="heavy";
+    let lastAt:{x:number;z:number;t:number}|null=null, nextFootfall=0;
+    const zombieFootfalls=(x:number,z:number,now:number)=>{
+      if(!heavyZombie) return;
+      const last=lastAt; lastAt={x,z,t:now};
+      if(!last || now<=last.t) return;
+      const speed=Math.hypot(x-last.x,z-last.z)/((now-last.t)/1000);
+      if(speed<10) { nextFootfall=0; return; }
+      if(now<nextFootfall) return;
+      nextFootfall=now+THREE.MathUtils.clamp(85/speed,0.35,0.9)*1000;
+      void startSoundEntry("Halloween.HeadlessBossFootfalls",1,false,{local:true});
+    };
     v.onDamageDealt=(actor,_amount,killed)=>{
       if(actor===e.actor || !play?.active) return;
+      if(killed) haleKill(entities.find(x=>x.actor===actor));
       // (Exorcism on the weapon he holds: whoever it kills leaves ghosts, 32 units over where he stood: CTFPlayer's halloween_death_ghosts)
       if(killed && e.held && e.spells?.get(e.held.id)?.ghosts) v.spellBurst(actor.particleTeam===1 ? "halloween_player_death_blue" : "halloween_player_death",{frame:actor.particleRootFrame().multiply(new THREE.Matrix4().makeTranslation(0,0,32))},4);
       const s=settings();
@@ -8566,13 +8618,22 @@ export function createViewTab(els: Els) {
       },
       zoomSensitivity: () => v.zoomSensitivity(),
       // a taunt from the player's eyes: the game's taunt camera, out behind him while it plays and back into his eyes after
-      onTauntCamera: (on) => { if (v.following?.actor === e.actor) v.setTauntCamera(on); },
+      onTauntCamera: (on) => {
+        if (v.following?.actor === e.actor) v.setTauntCamera(on);
+        // (taunt_handler.nut: a Hale's High Five! and Schadenfreude have his own line)
+        const id = e.held?.slot === "taunt" ? e.held.id : null;
+        if (on && hale && (id === 167 || id === 463)) haleSay(id === 167 ? "high5" : "laugh");
+      },
       turnTauntCamera: (yaw, pitch) => v.turnTauntCamera(yaw, pitch),
-      switchClass: (index) => { const c = CLASSES[index]; if (c && selected === e && e.cls !== c[1]) pick(c[1]); },
+      // (as what the game mode made him: a robot stays a robot, a zombie a zombie; a Hale stays himself)
+      switchClass: (index) => { const c = CLASSES[index]; const to = c && sameKindAs(e.cls, c[2], c[1]); if (to && selected === e && e.cls !== to) pick(to); },
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
       onFrame: (x, z, yaw) => {
+        const now = performance.now();
+        haleJarated(now);
+        if (!v.isDamaged(e.actor)) zombieFootfalls(x, z, now);
         // (CTFPlayerShared::UpdateCritBoostEffect: crit boosted with a weapon out, and not cloaked, the player hears the hum)
         syncCritHum(e.actor.conditions.crit && !!e.held && !e.actor.conditions.cloak);
         // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
@@ -10176,6 +10237,9 @@ export function createViewTab(els: Els) {
         const bossKey = boss && Object.keys(BOSSES).find((k) => BOSSES[k] === boss);
         if (bossKey) return BOSSES[bossKey].voice ? { label: boss.label, game: `npc:${bossKey}` } : null;
         if (isBuildingCls(e.cls)) return null;
+        // (a Hale's lines are his own NPC's)
+        const npc = robotOf(e.cls)?.npc;
+        if (npc && BOSSES[npc]?.voice) return { label: BOSSES[npc].label, game: `npc:${npc}` };
         const robot = robotOf(e.cls)?.zombie ? null : robotOf(e.cls);
         return { label: classLabelOf(e.cls), game: robot ? `${robot.gameClass}|${robot.giant ? "mght" : "norm"}` : gameClassOf(e.cls) };
       },
@@ -13189,7 +13253,10 @@ export function createViewTab(els: Els) {
     void loadItemDb().then(async (db) => {
       if (!entities.includes(e) || e.held || isBuildingCls(e.cls)) return;
       const seqName = e.anim.seqName || "stand_PRIMARY";
-      const stock = weaponForSequence(db.weapons, /^stand_/i.test(seqName) ? seqName : "stand_PRIMARY", gameClassOf(e.cls));
+      // (a zombie or a Hale has his melee out: his fists)
+      const robot = robotOf(e.cls), g = gameClassOf(e.cls);
+      const stock = robot?.zombie || robot?.hale ? db.weapons.find((w) => w.baseItem && itemUsableBy(w, g) && slotForClass(w, g) === "melee")
+        : weaponForSequence(db.weapons, /^stand_/i.test(seqName) ? seqName : "stand_PRIMARY", g);
       if (!stock) return;
       e.held = stock;
       e.autoHeld = true;
@@ -14558,7 +14625,7 @@ export function createViewTab(els: Els) {
         children: [
           {
             label: "MvM robot",
-            children: Object.entries(ROBOTS).filter(([, r]) => !r.giant && !r.zombie).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+            children: Object.entries(ROBOTS).filter(([, r]) => !r.giant && !r.zombie && !r.hale).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
           },
           {
             label: "MvM giant",
@@ -14567,7 +14634,9 @@ export function createViewTab(els: Els) {
           { label: BOSSES.buster.label, run: () => void addBoss("buster") },
           { label: BOSSES.tank.label, run: () => void addBoss("tank") },
           ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
-          ...(["saxton", "santaHale", "hellHale", "krampus"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          // the Hales: Heavies in Versus Saxton Hale's way (see Robot.hale), playable
+          ...Object.entries(ROBOTS).filter(([, r]) => r.hale).map(([key, r], i) => ({ label: r.label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+          ...(["krampus"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           // Zombie Infection's zombies, each class's, rising out of the ground
           { label: "Zombies", children: Object.entries(ROBOTS).filter(([, r]) => r.zombie).map(([key, r]) => ({ label: r.label.replace(/^Zombie /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
           // the creatures of the maps
@@ -14873,17 +14942,18 @@ export function createViewTab(els: Els) {
     const base = selected;
     if (base) saveUi(base);
     // the robots are BLU unless a RED one is wanted; the zombies are BLU (Zombie Infection's zombie team)
-    const team = robot.zombie ? 1 : base && !isBuildingCls(base.cls) ? base.team : 1;
+    const team = robot.zombie || robot.hale ? 1 : base && !isBuildingCls(base.cls) ? base.team : 1;
     const e = newEntity(v.addActor(), key, team);
     // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
     // map: on the map's floor in front
     const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : v.mapShown ? v.floorInFront() : null;
     if (dropAt) v.placeActorAt(e.actor, dropAt.x, dropAt.y, dropAt.z);
     e.group = hierarchy().activeGroup();
-    if (robot.giant) e.actor.setScale(new THREE.Vector3(GIANT_SCALE, GIANT_SCALE, GIANT_SCALE));
+    const size = robot.scale ?? (robot.giant ? GIANT_SCALE : 1);
+    if (size !== 1) e.actor.setScale(new THREE.Vector3(size, size, size));
     const db = await loadItemDb().catch(() => null);
     // (the Medic's medigun, the Engineer's wrench, the Spy's knife; a zombie his melee, his zombie fists, unseen)
-    const slot = robot.zombie ? "melee" : MENU_SLOT[robot.gameClass] ?? "primary";
+    const slot = robot.zombie || robot.hale ? "melee" : MENU_SLOT[robot.gameClass] ?? "primary";
     if (db) e.held = db.weapons.find((w) => w.baseItem && itemUsableBy(w, robot.gameClass) && slotForClass(w, robot.gameClass) === slot) ?? null;
     entities.push(e);
     selected = e;
@@ -14891,7 +14961,7 @@ export function createViewTab(els: Els) {
     v.select(e.actor);
     restoreUi(e);
     renderEntities();
-    recordAdd(robot.zombie ? "Add zombie" : "Add robot", [{ kind: "character", id: String(e.id) }]);
+    recordAdd(robot.zombie ? "Add zombie" : robot.hale ? `Add ${robot.label}` : "Add robot", [{ kind: "character", id: String(e.id) }]);
     await show(e, e.cls);
     v.charactersChanged();
     if (robot.zombie) void emergeZombie(e);
@@ -14924,7 +14994,9 @@ export function createViewTab(els: Els) {
   }
   /** A zombie's melee is his zombie fists: held, its animations his own, the weapon not drawn (see Robot.zombie). */
   function heldUnseen(e: Entity, weapon: ItemInfo | null): boolean {
-    return !!e.weaponHidden || (!!weapon && !!robotOf(e.cls)?.zombie && slotForClass(weapon, gameClassOf(e.cls)) === "melee");
+    const robot = robotOf(e.cls);
+    // (and anything a Hale holds: his fists drawn as nothing, visible_weapon_fix)
+    return !!e.weaponHidden || (!!weapon && !!robot?.hale) || (!!weapon && !!robot?.zombie && slotForClass(weapon, gameClassOf(e.cls)) === "melee");
   }
 
   /** Puts a boss in the scene: a prop of its model, at its size and in its skin, with what the game attaches to it. */

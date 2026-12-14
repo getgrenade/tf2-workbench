@@ -428,25 +428,45 @@ export class Viewer {
    */
   async setModelEffects(actor: Actor, on: boolean) {
     const was = this.modelEffectOwners.get(actor), token = (was?.token ?? 0) + 1;
-    this.modelEffectOwners.set(actor, { token, wants: null, out: false });
-    this.modelParticles.sync(actor, []);
-    if (!on) { this.modelEffectOwners.delete(actor); return; }
+    if (!on) { this.modelParticles.sync(actor, []); this.modelEffectOwners.delete(actor); return; }
+    // (what runs goes on running until the new list is known: the same effects keep their lanes)
+    this.modelEffectOwners.set(actor, { token, wants: was?.wants ?? null, out: was?.out ?? false, synced: was?.synced });
+    // the body's, and what is worn's (a wearable is a C_BaseAnimating too: a Hale's auras)
     const path = actor.particleModel?.path;
-    const model = path ? await loadParticleModel(path).catch(() => null) : null;
+    const sources: { path: string; itemId: number | null; worn: boolean }[] = [
+      ...(path ? [{ path, itemId: null, worn: false }] : []),
+      ...actor.particleCosmetics().map((c) => ({ path: c.data.path, itemId: c.itemId, worn: true })),
+    ];
+    const infos = await Promise.all(sources.map(async (src) => ({ ...src, model: await loadParticleModel(src.path).catch(() => null) })));
     const entry = this.modelEffectOwners.get(actor);
-    if (!entry || entry.token !== token || !model?.effects?.length) return;
-    entry.wants = model.effects.flatMap((effect, i) => {
-      const attachment = effect.attachment ? model.attachments.find((a) => a.name.toLowerCase() === effect.attachment!.toLowerCase()) : null;
-      if (effect.attachment && !attachment) return []; // (the game warns and starts nothing)
-      const frame = new THREE.Matrix4();
-      const at = () => { frame.identity(); if (attachment) { const bone = actor.particleBoneFrame(attachment.bone); if (bone) frame.copy(bone).multiply(attachment.local); } return frame.clone(); };
-      let start: THREE.Matrix4 | null = null;
-      return [{ system: visionParticle(effect.name), id: `${effect.name}:${i}`, key: `${path}:${i}`, target: () => {
-        if (!effect.follow) start ??= at();
-        // (and the hitboxes, for what spreads over the body: zombie_body_parent's Position on Model Random)
-        return { actor, cp: () => start ? start.clone() : at(), boxes: () => nativeHitboxes(actor, model) };
-      } }];
-    });
+    if (!entry || entry.token !== token) return;
+    const wants: LaneWant[] = [];
+    for (const { path: from, itemId, worn, model } of infos) {
+      if (!model?.effects?.length) continue;
+      const boneFrame = (bone: number) => (worn ? actor.particleCosmeticBoneFrame(itemId, from, bone) : actor.particleBoneFrame(bone));
+      const boxes = worn ? cosmeticHitboxes(actor, itemId as number, from, model) : () => nativeHitboxes(actor, model);
+      model.effects.forEach((effect, i) => {
+        const attachment = effect.attachment ? model.attachments.find((a) => a.name.toLowerCase() === effect.attachment!.toLowerCase()) : null;
+        if (effect.attachment && !attachment) return; // (the game warns and starts nothing)
+        const frame = new THREE.Matrix4();
+        // (at its attachment; follow_rootbone: on its root bone, a wearable's the bone it is merged to)
+        const at = () => {
+          frame.identity();
+          const bone = attachment ? boneFrame(attachment.bone) : effect.root ? (worn ? actor.particleCosmeticRootFrame(itemId, from) : actor.particleBoneFrame(0)) : null;
+          if (bone) frame.copy(bone);
+          if (bone && attachment) frame.multiply(attachment.local);
+          return frame.clone();
+        };
+        let start: THREE.Matrix4 | null = null;
+        wants.push({ system: visionParticle(effect.name), id: `${from}:${effect.name}:${i}`, key: `${from}:${i}`, target: () => {
+          if (!effect.follow) start ??= at();
+          // (and the hitboxes, for what spreads over the body: zombie_body_parent's Position on Model Random)
+          return { actor, cp: () => start ? start.clone() : at(), boxes };
+        } });
+      });
+    }
+    entry.wants = wants;
+    entry.synced = false;
   }
   private stepModelEffects() {
     for (const [actor, entry] of this.modelEffectOwners) {

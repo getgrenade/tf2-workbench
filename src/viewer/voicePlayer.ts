@@ -126,7 +126,8 @@ export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offs
   const key = `${owner}|${slot}`;
   // (a voice at another pitch plays longer or shorter: `offset` is the clock's, the sound's own position is offset * rate)
   const rate = voice ? voicePitchOf(owner) : 1;
-  if (!run || muted || offset < 0 || offset * rate >= buffer.duration - 0.02) {
+  // (a voice at pitch 0 is not heard: the engine ignores a sound started at pitch 0, as a Hale's class voice is)
+  if (!run || muted || rate <= 0 || offset < 0 || offset * rate >= buffer.duration - 0.02) {
     stop(key);
     return;
   }
@@ -157,7 +158,7 @@ export function fireVoice(buffer: AudioBuffer, offset: number, loop = false, cha
   const source = a.createBufferSource();
   source.buffer = buffer;
   // (`voiceOf`: the owner whose voice it is, at his voice's pitch)
-  if (voiceOf) source.playbackRate.value = voicePitchOf(voiceOf);
+  if (voiceOf) { const rate = voicePitchOf(voiceOf); if (rate <= 0) return null; source.playbackRate.value = rate; }
   if (cue !== undefined && cue < buffer.duration) { source.loop = true; source.loopStart = cue; source.loopEnd = buffer.duration; }
   source.connect(soundOutput());
   source.start(0, cue !== undefined && offset >= buffer.duration ? cue + ((offset - cue) % Math.max(1e-3, buffer.duration - cue)) : offset);

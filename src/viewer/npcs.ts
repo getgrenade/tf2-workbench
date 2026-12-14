@@ -31,6 +31,22 @@ export interface Robot {
    * sequence ends and `attack` per swing (its own sequences; the weapon itself is not drawn).
    */
   viewmodel?: { hands: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2", string>> };
+  /**
+   * A Versus Saxton Hale boss (the vsh_ maps' VScript, bosses/saxton_hale): a Heavy (SetPlayerClass(TF_CLASS_HEAVY)) in his map's
+   * model with its own animations, at boss_scale, in skin 0 (m_nForcedSkin), holding Hale's Own Fists (Fists, drawn as nothing:
+   * visible_weapon_fix) and nothing else (TF_COND_CANNOT_SWITCH_FROM_MELEE), his class voice silent ("voice pitch scale" 0), saying his
+   * own lines instead (`saxton_hale.<line>` of his map's level sounds), and wearing his auras (CreateCustomWearable), whose keyvalues
+   * start their particles.
+   */
+  hale?: boolean;
+  /** Its size (a Hale's boss_scale, 1.2). */
+  scale?: number;
+  /** The skin its body is always drawn in (m_nForcedSkin), whatever its team. */
+  skin?: number;
+  /** Models it wears, bonemerged, besides its items (paths from the game folder). */
+  wears?: string[];
+  /** The NPC whose lines are its own (BOSSES' key): its voice lines in the Face panel. */
+  npc?: string;
 }
 
 /** tf_mvm_miniboss_scale. */
@@ -63,7 +79,33 @@ export const ROBOTS: Record<string, Robot> = Object.fromEntries([
 for (const [dir, label, gameClass] of CLASS_NAMES) ROBOTS[`zombie_${dir}`] = { label: `Zombie ${label}`, model: `player/${dir}_infected`, gameClass, giant: false, zombie: true, map: "zi_atoll",
   viewmodel: { hands: `models/player/infection/v_models/v_infected_${dir}.mdl`, sequences: { draw: "draw", idle: "idle", fire: "attack", fire2: "attack" } } };
 
+// (the Hales: see Robot.hale; each vsh_ map packs its own, all three with the same script: only the models and the lines differ)
+const HALE_AURAS = ["vsh_effect_body_aura", "vsh_effect_ltarm_aura", "vsh_effect_rtarm_aura"].map((m) => `models/vsh/player/items/${m}.mdl`);
+for (const [key, name, label, map, npc] of [["hale_saxton", "saxton", "Saxton Hale", "vsh_nucleus", "saxton"], ["hale_santa", "santa", "Santa Hale", "vsh_maul", "santaHale"], ["hale_hell", "hell", "Hellfire Hale", "vsh_outburst", "hellHale"]] as const) {
+  ROBOTS[key] = {
+    label, model: `vsh/player/${name}_hale`, gameClass: "heavy", giant: false, hale: true, map, scale: 1.2, skin: 0, wears: HALE_AURAS, npc,
+    // (Hale's Own Fists: his map's arms, viewModel and classArms both, played as the Fists are: ACT_FISTS_VM_*)
+    viewmodel: { hands: `models/vsh/weapons/c_models/c_${name}_hale_arms.mdl`, sequences: { draw: "f_draw", idle: "f_idle", fire: "f_swing_left", fire2: "f_swing_right" } },
+  };
+}
+
 export const robotOf = (cls: string): Robot | null => ROBOTS[cls] ?? null;
+
+/**
+ * The character of the same kind as `cls` for another class (a robot stays a robot, a giant a giant where that class has one, a zombie a
+ * zombie), as switching class in the game keeps what a game mode made the player; `gameClass` itself when `cls` is a merc. A Hale stays
+ * himself (a Heavy only). Null when there is none.
+ */
+export function sameKindAs(cls: string, gameClass: string, mdl: string): string | null {
+  const robot = robotOf(cls);
+  if (!robot) return mdl;
+  if (robot.hale) return null;
+  const kind = (r: Robot) => (r.zombie ? "zombie" : r.hale ? "hale" : r.giant ? "giant" : "robot");
+  const want = kind(robot);
+  const same = Object.entries(ROBOTS).find(([, r]) => r.gameClass === gameClass && kind(r) === want)?.[0];
+  // (a class with no giant of its own: its robot)
+  return same ?? (want === "giant" ? Object.entries(ROBOTS).find(([, r]) => r.gameClass === gameClass && kind(r) === "robot")?.[0] ?? null : null);
+}
 /** How a zombie comes into the world (SpawnEffect, UpdateSpawnBodyAnim): see Boss.emerge. */
 export const ZOMBIE_EMERGE = { sequence: "Spawn_Infected", rate: 0.55, sounds: ["Halloween.spell_skeleton_horde_rise", "Halloween.spell_lightning_cast", "Halloween.spell_lightning_impact"], particle: "zombie_spawn_parent" };
 

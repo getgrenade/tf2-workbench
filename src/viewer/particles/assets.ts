@@ -208,18 +208,18 @@ export interface ParticleModelInfo {
    * The particle systems its keyvalues start on it (`particles { effect { name blood_trail_red_01_goop attachment_type follow_attachment
    * attachment_point bloodpoint } }`, which C_BaseAnimating starts with the model): a gib's trail of blood.
    */
-  effects?: { name: string; attachment: string | null; follow: boolean }[];
+  effects?: { name: string; attachment: string | null; follow: boolean; root?: boolean }[];
 }
 
 /** The `effect` blocks of a model's keyvalues `particles` section (see ParticleModelInfo.effects). */
-export function modelEffects(text: string): { name: string; attachment: string | null; follow: boolean }[] {
-  const out: { name: string; attachment: string | null; follow: boolean }[] = [];
+export function modelEffects(text: string): { name: string; attachment: string | null; follow: boolean; root?: boolean }[] {
+  const out: { name: string; attachment: string | null; follow: boolean; root?: boolean }[] = [];
   const section = /particles\s*\{([\s\S]*?\}\s*)\}/i.exec(text)?.[1] ?? "";
   for (const m of section.matchAll(/"?effect"?\s*\{([^}]*)\}/gi)) {
     const kv = Object.fromEntries([...m[1].matchAll(/"([^"]*)"\s*"([^"]*)"/g)].map((x) => [x[1].toLowerCase(), x[2]]));
     if (!kv.name) continue;
     const type = (kv.attachment_type ?? "").toLowerCase();
-    out.push({ name: kv.name, attachment: type.includes("attachment") ? kv.attachment_point || null : null, follow: !type.startsWith("start_at") });
+    out.push({ name: kv.name, attachment: type.includes("attachment") ? kv.attachment_point || null : null, follow: !type.startsWith("start_at"), ...(type.includes("rootbone") ? { root: true } : {}) });
   }
   return out;
 }
