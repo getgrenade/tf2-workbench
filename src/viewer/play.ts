@@ -1370,6 +1370,22 @@ export class PlayController {
     }
   }
 
+  /** Whether a taunt is playing (a resupply locker does nothing to a taunting player: CRegenerateZone::Touch). */
+  get isTaunting(): boolean { return !!this.taunting || !!this.meal; }
+
+  /**
+   * A resupply locker's refill (CTFPlayer::Regenerate): every weapon's magazine and reserve full (GiveDefaultItems), what recharges
+   * (a thrown weapon, the lunchboxes' meters) ready again.
+   */
+  resupply() {
+    for (const w of this.ammo.values()) {
+      w.clip = Math.max(0, w.profile.clipSize);
+      w.reserve = w.profile.reserve;
+      w.rechargeLeft = 0;
+    }
+    this.mealMeter.clear();
+  }
+
   // --- lunchboxes ------------------------------------------------------------------------------------------------------------------
   /** The eating or drinking taunt that is playing, with the seconds it has run. */
   private meal: { t: number; length: number; seq: number; drank: boolean; bites: number } | null = null;

@@ -423,6 +423,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "relays": map.relays.iter().map(|r| json!({ "name": r.name, "outputs": outputs_json(&r.outputs), "disabled": r.disabled })).collect::<Vec<_>>(),
         "autos": outputs_json(&map.autos),
         "water": map.water.iter().map(|w| json!({ "planes": w.planes, "slime": w.slime })).collect::<Vec<_>>(),
+        "regens": map.regens.iter().map(|r| json!({ "min": r.min, "max": r.max, "brushes": r.brushes, "team": r.team, "model": r.model, "disabled": r.disabled })).collect::<Vec<_>>(),
         "hurts": map.hurts.iter().map(|h| json!({ "min": h.min, "max": h.max, "brushes": h.brushes, "damage": h.damage, "damageType": h.damage_type, "damageCap": h.damage_cap, "doubling": h.doubling, "noForce": h.no_force, "teams": h.teams })).collect::<Vec<_>>(),
         "spins": map.spins.iter().map(|s| json!({ "origin": s.origin, "axis": s.axis, "speed": s.speed })).collect::<Vec<_>>(),
         "sprites": map.sprites.iter().map(|s| json!({ "origin": s.origin, "material": s.material, "scale": s.scale, "color": s.color, "alpha": s.alpha, "mode": s.mode, "fx": s.fx, "proxy": s.proxy, "sky": s.sky, "spin": s.spin })).collect::<Vec<_>>(),

@@ -493,6 +493,17 @@ pub struct MapHurt {
     pub teams: [bool; 2],
 }
 
+/// A resupply locker's zone (`func_regenerate`, CRegenerateZone): its brushes and their box, the team it serves (`TeamNum`: 0 both, 2 RED,
+/// 3 BLU), the locker it opens (`associatedmodel`, a prop's name, lower case), and whether it starts off (`StartDisabled`).
+pub struct MapRegen {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub brushes: Vec<Vec<[f32; 4]>>,
+    pub team: u8,
+    pub model: Option<String>,
+    pub disabled: bool,
+}
+
 pub struct Map {
     pub meshes: Vec<MapMesh>,
     pub props: Vec<MapProp>,
@@ -536,6 +547,8 @@ pub struct Map {
     pub autos: Vec<MapOutput>,
     /// Its `trigger_hurt`s that hurt players (pits, the saws, the train tracks), as the map starts.
     pub hurts: Vec<MapHurt>,
+    /// Its resupply lockers' zones.
+    pub regens: Vec<MapRegen>,
     /// The world's water brushes (see MapLight::water_brushes): what a player swims in.
     pub water: Vec<MapWater>,
     /// Its rotating brushes, sprites and spotlight beams.
@@ -1675,6 +1688,7 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
     let mut autos: Vec<MapOutput> = Vec::new();
     #[allow(clippy::type_complexity)]
     let mut hurt_ents: Vec<(usize, [f32; 3], f32, i32, f32, bool, bool, Option<String>)> = Vec::new();
+    let mut regen_ents: Vec<(usize, [f32; 3], u8, Option<String>, bool)> = Vec::new();
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
     // the prop entities attached to something (by its name): the ones on a door move with it
     let mut prop_parents: Vec<(usize, String)> = Vec::new();
@@ -1876,6 +1890,12 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
                 });
                 movers.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), distance, start, cycle, sounds, origin));
                 door_extra.insert(n, (0.0, false, false, false, false, false, entity_outputs(e)));
+            }
+            ("func_regenerate", Some(n)) => {
+                let team = e.get("teamnum").and_then(|v| v.trim().parse::<i32>().ok()).filter(|t| *t == 2 || *t == 3).unwrap_or(0) as u8;
+                let model = e.get("associatedmodel").map(|m| m.trim().to_ascii_lowercase()).filter(|m| !m.is_empty());
+                let disabled = e.get("startdisabled").and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0) != 0;
+                regen_ents.push((n, origin, team, model, disabled));
             }
             ("trigger_hurt", Some(n)) => {
                 let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
@@ -2233,6 +2253,19 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
             Some(MapTrigger {
                 min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], open, close,
                 name, brushes: light.model_brushes(head, origin), outputs, teams, disabled, wait,
+            })
+        })
+        .collect();
+    let regens: Vec<MapRegen> = regen_ents
+        .into_iter()
+        .filter_map(|(n, origin, team, model, disabled)| {
+            let (lo, hi) = model_box(n)?;
+            let head = models.data.get(n * 48..n * 48 + 48).and_then(|m| i32_at(m, 36))?;
+            Some(MapRegen {
+                min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]],
+                max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]],
+                brushes: light.model_brushes(head, origin),
+                team, model, disabled,
             })
         })
         .collect();
@@ -2655,7 +2688,7 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
         let survivors = other_starts.iter().any(|(s, _)| *s);
         spawns.extend(other_starts.into_iter().filter(|(s, _)| *s == survivors).map(|(_, sp)| sp));
     }
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups, windows, relays, autos })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, regens, water, spins, sprites, beams, vis_groups, windows, relays, autos })
 }
 
 /// An area portal window (func_areaportalwindow): its portal's key; the box of its picture (its target brush, which it draws in place of

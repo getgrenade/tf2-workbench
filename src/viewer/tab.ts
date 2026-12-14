@@ -8591,6 +8591,31 @@ export function createViewTab(els: Els) {
     statueSpeak = now + 12000 + Math.random() * 5000;
     void startSoundEntry("Soldier.Statue", (lvl) => soundGain(lvl, v.camera.position.distanceTo(at)));
   }
+  /**
+   * The resupply lockers (func_regenerate, CRegenerateZone::Touch): the living player in a zone of his team's (or of both), not taunting,
+   * at most every three seconds (TF_REGENERATE_NEXT_USE_TIME), is resupplied (CTFPlayer::Regenerate): his health back to his most (an
+   * overheal kept), the fire, Jarate, Mad Milk and Bonk taken off him, every weapon full, its sound (Regenerate.Touch, to him alone);
+   * and the locker opens.
+   */
+  let nextRegen = 0;
+  function playRegen(map: MapScene, now: number) {
+    const v = viewer, e = entities.find((x) => x.actor === playActor);
+    if (!v || !e || !play?.active || !map.hasRegens || now < nextRegen || play.isTaunting || v.isDamaged(e.actor)) return;
+    const live = play.liveState();
+    const feet = live ? new THREE.Vector3(live.feet.x, live.feet.y, live.feet.z) : e.actor.offset.clone();
+    if (!map.regenPlayer(feet, live?.ducked ?? false, e.team === 1 ? 3 : 2)) return;
+    nextRegen = now + 3000;
+    v.refillHealth(e.actor);
+    const c = e.actor.conditions;
+    if (c.burning || c.urine || c.milk || c.phase) {
+      v.setConditions(e.actor, { ...c, burning: false, urine: false, milk: false, phase: false });
+      void syncConditions(e);
+      if (e === selected) renderConditions();
+    }
+    play.resupply();
+    void playSoundEntry("Regenerate.Touch");
+    syncHud();
+  }
   function playHazards(map: MapScene, now: number) {
     const v = viewer, e = entities.find((x) => x.actor === playActor);
     if (!v || !e || !play?.active || !map.hasHurts || !v.damageEnabled || v.isDamaged(e.actor)) return;
@@ -13979,6 +14004,7 @@ export function createViewTab(els: Els) {
       doorsAt = t;
       // the pits and saws: the player in one is hurt, and killed
       playHazards(map, t);
+      playRegen(map, t);
       playStatue(map, t);
       if (t - measured > 100 && map.exposure) {
         const lum = v.measureLuminance();
