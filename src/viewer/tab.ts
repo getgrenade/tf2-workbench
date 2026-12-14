@@ -27,7 +27,7 @@ import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { particleSystemNames, pyrolandMaps } from "../api";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, gameIcon, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
@@ -14277,15 +14277,32 @@ export function createViewTab(els: Els) {
       ? [
           ...(itemtest ? [{ label: "itemtest", hint: mapSource(itemtest), checked: worldMap?.name === itemtest, run: () => pick(itemtest), preview: () => mapThumb(itemtest) }] : []),
           ...modes(official),
-          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, preview: folderThumb(sortedNames(custom)), children: modes(custom) }] : []),
-          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, preview: folderThumb(sortedNames(workshop)), children: modes(workshop) }] : []),
-          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, preview: folderThumb(sortedNames(sfm)), children: modes(sfm) }] : []),
+          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, image: mapIcon("tf2"), preview: folderThumb(sortedNames(custom)), children: modes(custom) }] : []),
+          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, image: mapIcon("tf2"), preview: folderThumb(sortedNames(workshop)), children: modes(workshop) }] : []),
+          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, image: mapIcon("sfm"), preview: folderThumb(sortedNames(sfm)), children: modes(sfm) }] : []),
           ...(games.size ? [{
             label: "Other games", hint: String([...games.values()].reduce((n, g) => n + Number(count(g)), 0)), separator: !custom.size && !workshop.size && !sfm.size,
-            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), preview: folderThumb(sortedNames(groups)), children: modes(groups) })),
+            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), image: mapGameIcon(sortedNames(groups)[0]), preview: folderThumb(sortedNames(groups)), children: modes(groups) })),
           }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
+  }
+  /**
+   * The app icons of the games the map menu lists (`tf2`, `sfm`, `maps:<install>/<content folder>` for another game's), as picture URLs:
+   * read once each, the menu drawn with them the next time it opens (undefined until then, or when the game has none).
+   */
+  const mapIcons = new Map<string, string | null>();
+  function mapIcon(key: string): string | undefined {
+    if (!mapIcons.has(key)) {
+      mapIcons.set(key, null);
+      void gameIcon(key).then((buf) => { mapIcons.set(key, URL.createObjectURL(new Blob([buf], { type: "image/x-icon" }))); }).catch(() => undefined);
+    }
+    return mapIcons.get(key) ?? undefined;
+  }
+  /** The app icon of the game a map of another game is of (by its name, `game/<install>/<content folder>/<map>`). */
+  function mapGameIcon(name: string | undefined): string | undefined {
+    const [, install, dir] = name?.split("/") ?? [];
+    return install && dir ? mapIcon(`maps:${install}/${dir}`) : undefined;
   }
   /** A map's name without its version or part (`d2_coast_01`, `cp_foo_rc2`, `pl_bar_b4a`, `koth_baz_final`: `d2_coast`, `cp_foo` …). */
   function mapStem(name: string): string {
