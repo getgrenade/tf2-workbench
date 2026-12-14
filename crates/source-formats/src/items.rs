@@ -429,11 +429,15 @@ fn extra_models(nodes: &[Node]) -> Vec<String> {
     out
 }
 
-/// The models a Festivizer attaches to a weapon (`visuals/attached_models_festive`).
+/// The models a Festivizer attaches to a weapon (`attached_models_festive` of its `visuals`, or of its team's, `visuals_red` /
+/// `visuals_blu`: the weapons festivizable since the December 2026 update, the Atomizer, the C.A.P.P.E.R, keep theirs there; the two
+/// teams' are the same models).
 fn festive_models(nodes: &[Node]) -> Vec<String> {
-    get_block(nodes, "visuals")
-        .and_then(|v| get_block(v, "attached_models_festive"))
-        .map(|block| block.iter().filter_map(|n| n.block().and_then(|b| get_str(b, "model"))).filter(|m| !m.is_empty()).map(|m| m.replace('\\', "/")).collect())
+    ["visuals", "visuals_red", "visuals_blu"]
+        .into_iter()
+        .filter_map(|key| get_block(nodes, key).and_then(|v| get_block(v, "attached_models_festive")))
+        .map(|block| block.iter().filter_map(|n| n.block().and_then(|b| get_str(b, "model"))).filter(|m| !m.is_empty()).map(|m| m.replace('\\', "/")).collect::<Vec<_>>())
+        .find(|models| !models.is_empty())
         .unwrap_or_default()
 }
 
