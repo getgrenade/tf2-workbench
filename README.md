@@ -1,3 +1,5 @@
+<img width="2502" height="789" alt="workbenchbanner" src="https://github.com/user-attachments/assets/7cdb7e36-9761-4d54-a3aa-dc38546e19a7" />
+
 # Download https://github.com/getgrenade/tf2-workbench/releases 
 
 # TF2 Workbench
