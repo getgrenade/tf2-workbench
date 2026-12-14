@@ -128,6 +128,7 @@ fn main() {
             commands::install_workshop_zip,
             commands::delete_workshop_zip,
             commands::list_maps,
+            commands::map_thumbnail,
             commands::load_map,
             commands::load_map_material,
             commands::map_materials_reflect,

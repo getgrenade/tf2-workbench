@@ -446,6 +446,8 @@ export const installWorkshopZip = (path: string) => invoke<{ path: string; repla
 export const deleteWorkshopZip = (name: string) => invoke<void>("delete_workshop_zip", { name });
 /** The maps in the game's maps folder (names without .bsp). */
 export const listMaps = () => invoke<string[]>("list_maps");
+/** A map's picture that is not one of the game's menu thumbnails (Garry's Mod's `maps/thumb`, a workshop map's Workshop preview): a PNG or JPEG file's bytes, empty when there is none. */
+export const mapThumbnail = (name: string) => invoke<ArrayBuffer>("map_thumbnail", { name });
 /** A map's geometry, lightmap, props and spawn points (binary; see mapScene.ts). */
 export const loadMap = (name: string) => invoke<ArrayBuffer>("load_map", { name });
 /** The light of the loaded map at points (map units): per point its ambient cube (+X -X +Y -Y +Z -Z) and its key light. */

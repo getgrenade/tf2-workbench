@@ -246,6 +246,99 @@ pub async fn list_maps(state: State<'_, AppState>) -> Result<Vec<String>, String
     workbench_core::map::list_maps(&state)
 }
 
+/// A map's picture beyond the game's own menu thumbnails (those the front end reads from the archives): another game's (Garry's Mod's
+/// `maps/thumb/<map>.png`), or a workshop map's preview picture, as the Steam Workshop shows it (asked of Steam once and kept on disk).
+/// The picture file's bytes (PNG or JPEG), or nothing (an empty body).
+#[tauri::command]
+pub async fn map_thumbnail(app: tauri::AppHandle, state: State<'_, AppState>, name: String) -> Result<tauri::ipc::Response, String> {
+    let vpk = state.vpk()?;
+    let cache = thumb_root(&app).ok().map(|d| d.join("workshop"));
+    let bytes = tauri::async_runtime::spawn_blocking(move || map_thumbnail_bytes(&vpk, cache.as_deref(), &name)).await.map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()))
+}
+
+fn map_thumbnail_bytes(vpk: &VpkSet, cache: Option<&std::path::Path>, name: &str) -> Option<Vec<u8>> {
+    let parts: Vec<&str> = name.trim_end_matches(".bsp").split('/').collect();
+    let is_image = |b: &[u8]| b.starts_with(b"\x89PNG") || b.starts_with(&[0xff, 0xd8]);
+    // another game's: Garry's Mod keeps a picture of each map in maps/thumb (older ones beside the map)
+    if let ["game", install, dir, map] = parts.as_slice() {
+        if let Some(maps) = vpk.game_maps_dir(install, dir) {
+            for p in [maps.join("thumb").join(format!("{map}.png")), maps.join(format!("{map}.png")), maps.join("thumb").join(format!("{map}.jpg"))] {
+                if let Ok(b) = std::fs::read(&p) { if is_image(&b) { return Some(b); } }
+            }
+        }
+        for p in [format!("maps/thumb/{map}.png"), format!("maps/{map}.png")] {
+            if let Ok(b) = vpk.read(&p) { if is_image(&b) { return Some(b); } }
+        }
+        return None;
+    }
+    let id = workshop_id(&parts)?;
+    workshop_preview(&id, cache).filter(|b| is_image(b))
+}
+
+/// The Steam Workshop item a map is of: its folder (`steam-workshop/<id>/…`, `sfm-workshop/<id>/…`, `maps/workshop/<id>/…`) or
+/// the `.ugc<id>` TF2 gives the file of a workshop map it downloaded.
+fn workshop_id(parts: &[&str]) -> Option<String> {
+    let numeric = |s: &str| s.len() >= 4 && s.bytes().all(|b| b.is_ascii_digit());
+    match parts {
+        ["steam-workshop" | "sfm-workshop", id, ..] if numeric(id) => Some(id.to_string()),
+        ["maps", "workshop", rest @ ..] => {
+            let last = rest.last()?.to_ascii_lowercase();
+            if let Some(i) = last.rfind(".ugc") {
+                let id = &last[i + 4..];
+                if numeric(id) { return Some(id.to_string()); }
+            }
+            rest.iter().rev().skip(1).find(|s| numeric(s)).map(|s| s.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// A Workshop item's preview picture: kept in `cache` once read; otherwise its address asked of Steam's Web API
+/// (ISteamRemoteStorage/GetPublishedFileDetails, which needs no key) and the picture downloaded, with Windows' own curl.
+/// An item asked of Steam without an answer is not asked again in this run.
+fn workshop_preview(id: &str, cache: Option<&std::path::Path>) -> Option<Vec<u8>> {
+    static MISSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let file = cache.map(|c| c.join(format!("{id}.img")));
+    if let Some(b) = file.as_ref().and_then(|f| std::fs::read(f).ok()) { return Some(b); }
+    if MISSED.lock().ok()?.iter().any(|m| m == id) { return None; }
+    let got = (|| {
+        let body = curl(&["-s", "-g", "-m", "10", "-d", "itemcount=1", "-d", &format!("publishedfileids[0]={id}"), "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"])?;
+        let json: serde_json::Value = serde_json::from_slice(&body).ok()?;
+        let url = json.pointer("/response/publishedfiledetails/0/preview_url")?.as_str()?.to_string();
+        // (only a picture of Steam's own)
+        let host = url.strip_prefix("https://")?.split('/').next()?.to_ascii_lowercase();
+        if !["steamusercontent.com", "akamaihd.net", "steamstatic.com", "steampowered.com"].iter().any(|h| host == *h || host.ends_with(&format!(".{h}"))) { return None; }
+        curl(&["-s", "-L", "-m", "20", &url])
+    })();
+    match got {
+        Some(b) if !b.is_empty() => {
+            if let Some(f) = &file {
+                if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+                let _ = std::fs::write(f, &b);
+            }
+            Some(b)
+        }
+        _ => {
+            if let Ok(mut m) = MISSED.lock() { m.push(id.to_string()); }
+            None
+        }
+    }
+}
+
+/// What curl prints for these arguments (Windows 10 and later have it in System32), or None when it fails.
+fn curl(args: &[&str]) -> Option<Vec<u8>> {
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
 /// A map's geometry, lightmap, props and spawn points (see `workbench_core::map::load_map`).
 #[tauri::command]
 pub async fn load_map(state: State<'_, AppState>, name: String) -> Result<tauri::ipc::Response, String> {
