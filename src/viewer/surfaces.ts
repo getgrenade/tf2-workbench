@@ -77,7 +77,7 @@ export async function playSoundEntry(name: string, volume = 1) {
  */
 /** `loop`: true loops it (from its wave's cue point when it has one); "cue": only a wave with a cue point loops (as the engine plays any sound). */
 export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop: boolean | "cue" = false, opts: { local?: boolean; rate?: number } = {}): Promise<{ stop(): void } | null> {
-  if (!name || voiceMuted() || (typeof volume === "number" && volume <= 0)) return null;
+  if (!name || voiceMuted() || (typeof volume === "number" && volume <= 0) || (opts.rate ?? 1) <= 0) return null;
   // (as Pyrovision hears it: its own sounds, and the laughs for the pains)
   name = visionSound(name);
   let p = entries.get(name.toLowerCase());
