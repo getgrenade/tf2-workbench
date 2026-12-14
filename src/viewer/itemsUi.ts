@@ -84,6 +84,8 @@ export interface ItemsHooks {
   detach?: (item: ItemInfo) => void;
   /** More of one worn cosmetic's popup (its unusual effect), or null. */
   itemSection?: (item: number) => HTMLElement | null;
+  /** The Halloween spells of a worn cosmetic besides its paint (its footprints, Voices From Below), put at the end with the spell paints. */
+  itemSpells?: (item: number) => HTMLElement | null;
   /** The name of the unusual effect over a worn cosmetic, or null (its card shows the unusual icon). */
   unusualOf?: (item: number) => string | null;
   /** Opens the Styles panel of a workshop item (its styles, and the zips linked to it as styles) at a screen position. */
@@ -471,7 +473,13 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     if (wearing.length) menu.appendChild(skinRow);
     const extra = chosen.length === 1 && wearing.length === 1 ? hooks.itemSection?.(wearing[0].item.id) ?? null : null;
     if (extra) menu.appendChild(extra);
-    if (paintable.length === 0) return;
+    // (its Halloween spells, at the end: under the spell paints, else under a heading of their own)
+    const itemSpells = chosen.length === 1 && wearing.length === 1 ? hooks.itemSpells?.(wearing[0].item.id) ?? null : null;
+    const spellHead = document.createElement("div");
+    spellHead.className = "paintSpellHead";
+    spellHead.textContent = "Halloween spells";
+    const endSpells = (withHead: boolean) => { if (itemSpells) { if (withHead) menu.appendChild(spellHead); menu.appendChild(itemSpells); } };
+    if (paintable.length === 0) return endSpells(true);
     const palette = document.createElement("div");
     palette.className = "palette";
     const swatch = (paint: PaintInfo | null) => {
@@ -507,14 +515,12 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     menu.style.width = `${cols * 22 + 14}px`;
     menu.appendChild(palette);
     // the Halloween spell paints, apart from the paint cans: their colour moves through a cycle (when offered: Settings, General)
-    if (!settings().spellPaints) return;
-    const spellHead = document.createElement("div");
-    spellHead.className = "paintSpellHead";
-    spellHead.textContent = "Halloween spells";
+    if (!settings().spellPaints) return endSpells(true);
     const spells = document.createElement("div");
     spells.className = "palette spells";
     for (const p of spellPaints()) spells.appendChild(swatch(p));
     menu.append(spellHead, spells);
+    endSpells(false);
   }
 
   function renderList() {

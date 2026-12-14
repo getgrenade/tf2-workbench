@@ -3463,14 +3463,13 @@ export function createViewTab(els: Els) {
         syncUnusuals();
         parts.push(hatUnusualSection);
       }
-      const spells = cosmeticSpellSection(selected, item);
-      if (spells) parts.push(spells);
       if (!parts.length) return null;
       if (parts.length === 1) return parts[0];
       const box = document.createElement("div");
       box.append(...parts);
       return box;
     },
+    itemSpells: (item) => (selected && selected.applied.some((x) => x.item.id === item) ? cosmeticSpellSection(selected, item) : null),
     classes: () => {
       const classes = [...new Set(cosmeticTargets().map((e) => gameClassOf(e.cls)))];
       return classes.length ? classes : [gameClassOf(selected?.cls ?? "")];
@@ -5979,21 +5978,24 @@ export function createViewTab(els: Els) {
     const spells = e.spells?.get(item);
     if (!settings().spellPaints && !spells?.footsteps && !spells?.voice) return null;
     const box = document.createElement("div");
-    box.className = "paintUnusual cosmeticSpells";
+    box.className = "cosmeticSpells";
     box.title = "This cosmetic's Halloween spells, as the game shows them during Halloween";
-    const head = document.createElement("div");
-    head.className = "weaponPopHead";
-    head.textContent = "Halloween spells";
+    // (a row each: the footprints' picker with its label, then Voices From Below's switch)
+    const prints = document.createElement("label");
+    prints.className = "spellRow";
+    const printsName = document.createElement("span");
+    printsName.textContent = "Footprints";
     const pick = document.createElement("select");
     pick.setAttribute("aria-label", "Footprints spell");
-    pick.add(new Option("No footprints", ""));
-    for (const f of FOOTPRINTS) pick.add(new Option(f.name, String(f.value)));
+    pick.add(new Option("None", ""));
+    for (const f of FOOTPRINTS) pick.add(new Option(f.name.replace(/ Footprints$/, ""), String(f.value)));
     pick.value = spells?.footsteps ? String(spells.footsteps) : "";
     pick.onchange = () => {
       for (const t of cosmeticTargets().filter((x) => x.applied.some((w) => w.item.id === item))) setItemSpell(t, item, "footsteps", pick.value ? Number(pick.value) : undefined);
     };
+    prints.append(printsName, pick);
     const voice = document.createElement("label");
-    voice.className = "festiveRow";
+    voice.className = "spellRow spellCheck";
     voice.title = "Voices From Below: his voice deeper (at 0.8 of its pitch)";
     const check = document.createElement("input");
     check.type = "checkbox";
@@ -6001,8 +6003,10 @@ export function createViewTab(els: Els) {
     check.onchange = () => {
       for (const t of cosmeticTargets().filter((x) => x.applied.some((w) => w.item.id === item))) setItemSpell(t, item, "voice", check.checked || undefined);
     };
-    voice.append(check, " Voices From Below");
-    box.append(head, pick, voice);
+    const voiceName = document.createElement("span");
+    voiceName.textContent = "Voices From Below";
+    voice.append(check, voiceName);
+    box.append(prints, voice);
     return box;
   }
   /** Sets (or with undefined takes away) one of an item's spells (Play mode takes them up when it next starts). */
