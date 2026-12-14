@@ -117,7 +117,7 @@ export function createPoseHud(host: HTMLElement): PoseHud {
     '<button data-group="leg" class="on">Legs</button>' +
     '<button data-group="face" class="on">Face</button>' +
     '<button data-group="spinebones" title="The individual spine bones and the chest, as extra rings">Spine</button>' +
-    '<button data-group="detail" title="The prp_ bones: pouches, grenades, coat and collar pieces">Detail</button>' +
+    '<button data-group="detail" title="What the class wears and carries: pouches, grenades, coat and collar pieces, dog tags, the medigun hose">Detail</button>' +
     '<button data-group="weapon" title="The weapon_ bones the held weapon rides on">Weapon</button>' +
     '<button data-group="prop" title="The prop_ bones that taunt props ride on">Prop</button>' +
     '<button data-group="fingers" class="on" title="One curl control per finger">Fingers</button>' +
