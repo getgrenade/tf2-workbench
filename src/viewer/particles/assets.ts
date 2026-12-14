@@ -209,6 +209,8 @@ export interface ParticleModelInfo {
    * attachment_point bloodpoint } }`, which C_BaseAnimating starts with the model): a gib's trail of blood.
    */
   effects?: { name: string; attachment: string | null; follow: boolean; root?: boolean }[];
+  /** Its bones' names, by index (what a bonemerged model's bones are matched to the wearer's by). */
+  boneNames?: string[];
 }
 
 /** The `effect` blocks of a model's keyvalues `particles` section (see ParticleModelInfo.effects). */
@@ -258,7 +260,12 @@ export function parseParticleModel(buffer: ArrayBuffer): ParticleModelInfo {
     const at = text.indexOf("mdlkeyvalue");
     if (at >= 0) effects = modelEffects(text.slice(at, at + 8192));
   }
-  return { attachments, hitboxes, bloodSplat: containsAscii(bytes, "bloodsplat"), ...(effects?.length ? { effects } : {}) };
+  // (mstudiobone_t, 216 bytes each, its name first)
+  const boneNames = Array.from({ length: count(i32(156)) }, (_, i) => {
+    const at = i32(160) + i * 216, nameAt = at + i32(at), end = bytes.indexOf(0, nameAt);
+    return nameAt >= 0 && end >= nameAt ? new TextDecoder().decode(bytes.subarray(nameAt, end)) : "";
+  });
+  return { attachments, hitboxes, bloodSplat: containsAscii(bytes, "bloodsplat"), boneNames, ...(effects?.length ? { effects } : {}) };
 }
 const models = new Map<string, Promise<ParticleModelInfo>>();
 export function loadParticleModel(path: string) {

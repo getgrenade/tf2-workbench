@@ -43,7 +43,10 @@ export interface Robot {
   scale?: number;
   /** The skin its body is always drawn in (m_nForcedSkin), whatever its team. */
   skin?: number;
-  /** Models it wears, bonemerged, besides its items (paths from the game folder). */
+  /**
+   * Models it wears, bonemerged, besides its items (paths from the game folder): a Hale's auras, which have no meshes (an .mdl and its
+   * .phy alone), only their keyvalues' particles; these start on the wearer's bones of the same names (see Viewer.setModelEffects).
+   */
   wears?: string[];
   /** The NPC whose lines are its own (BOSSES' key): its voice lines in the Face panel. */
   npc?: string;

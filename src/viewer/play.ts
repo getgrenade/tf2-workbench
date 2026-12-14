@@ -104,6 +104,8 @@ export interface PlayHost {
   world?: () => WorldBridge | null;
   /** Called every frame with where the character is on the floor (viewer units) and the way it faces. */
   onFrame?: (x: number, z: number, yaw: number) => void;
+  /** How much faster than his class he runs ("move speed bonus": a Hale's MovespeedTrait); 1 when absent. */
+  speedScale?: () => number;
   /** Play mode ended by the player (Escape). */
   onExit: () => void;
   /** Suspend editor mouse controls while play mode owns the pointer. */
@@ -1529,7 +1531,8 @@ export class PlayController {
     this.updateFiring(dt);
     this.updateHeldVisibility();
     const aiming = this.scoped || this.spin !== "idle" || this.weapon?.chargeTime!==null && this.weapon?.chargeTime!==undefined;
-    const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : CLASS_SPEED[this.host.gameClass] ?? 300;
+    // (a speed bonus on the class's speed, at most the game's 520: CTFPlayer::TeamFortress_CalculateMaxSpeed's cap)
+    const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : Math.min(520, (CLASS_SPEED[this.host.gameClass] ?? 300) * (this.host.speedScale?.() ?? 1));
     const moving = this.taunting?.plan.move;
     // (a moving taunt on a map goes through the world as the game's movement takes it: its TauntMove's forward move, the hull and all)
     const tauntWorld = moving && !this.noclip ? this.host.world?.() ?? null : null;

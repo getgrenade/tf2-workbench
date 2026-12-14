@@ -426,25 +426,33 @@ export class Viewer {
    * does for any model: a Zombie Infection zombie's eye flares and body glow (`particles { effect { zombie_eyeflare ... eye_particle_R } }`).
    * They're out while he's down (his ragdoll has none, m_bNoModelParticles) and come back with him.
    */
-  async setModelEffects(actor: Actor, on: boolean) {
+  async setModelEffects(actor: Actor, on: boolean, wears: string[] = []) {
     const was = this.modelEffectOwners.get(actor), token = (was?.token ?? 0) + 1;
     if (!on) { this.modelParticles.sync(actor, []); this.modelEffectOwners.delete(actor); return; }
     // (what runs goes on running until the new list is known: the same effects keep their lanes)
     this.modelEffectOwners.set(actor, { token, wants: was?.wants ?? null, out: was?.out ?? false, synced: was?.synced });
     // the body's, and what is worn's (a wearable is a C_BaseAnimating too: a Hale's auras)
     const path = actor.particleModel?.path;
-    const sources: { path: string; itemId: number | null; worn: boolean }[] = [
+    // (`wears`: models with no meshes, never drawn, only bonemerged for their particles: on the body's bones of their bones' names)
+    const sources: { path: string; itemId: number | null; worn: boolean; merged?: boolean }[] = [
       ...(path ? [{ path, itemId: null, worn: false }] : []),
       ...actor.particleCosmetics().map((c) => ({ path: c.data.path, itemId: c.itemId, worn: true })),
+      ...wears.map((w) => ({ path: w, itemId: null, worn: false, merged: true })),
     ];
     const infos = await Promise.all(sources.map(async (src) => ({ ...src, model: await loadParticleModel(src.path).catch(() => null) })));
     const entry = this.modelEffectOwners.get(actor);
     if (!entry || entry.token !== token) return;
     const wants: LaneWant[] = [];
-    for (const { path: from, itemId, worn, model } of infos) {
+    const names = actor.boneNames.map((n) => n.toLowerCase());
+    for (const { path: from, itemId, worn, merged, model } of infos) {
       if (!model?.effects?.length) continue;
-      const boneFrame = (bone: number) => (worn ? actor.particleCosmeticBoneFrame(itemId, from, bone) : actor.particleBoneFrame(bone));
-      const boxes = worn ? cosmeticHitboxes(actor, itemId as number, from, model) : () => nativeHitboxes(actor, model);
+      // (a merged model's bone: the wearer's of its name; its root the first it has, as CBoneMergeCache::GetRootBone)
+      const toBody = (bone: number) => names.indexOf((model.boneNames?.[bone] ?? "").toLowerCase());
+      const mergedRoot = merged ? (model.boneNames ?? []).map((_, i) => toBody(i)).find((b) => b >= 0) ?? 0 : 0;
+      const boneFrame = (bone: number) => (worn ? actor.particleCosmeticBoneFrame(itemId, from, bone) : merged ? (toBody(bone) >= 0 ? actor.particleBoneFrame(toBody(bone)) : null) : actor.particleBoneFrame(bone));
+      const bodyModel = merged ? await loadParticleModel(path ?? "").catch(() => null) : null;
+      if (entry.token !== token) return;
+      const boxes = worn ? cosmeticHitboxes(actor, itemId as number, from, model) : merged ? () => (bodyModel ? nativeHitboxes(actor, bodyModel) : []) : () => nativeHitboxes(actor, model);
       model.effects.forEach((effect, i) => {
         const attachment = effect.attachment ? model.attachments.find((a) => a.name.toLowerCase() === effect.attachment!.toLowerCase()) : null;
         if (effect.attachment && !attachment) return; // (the game warns and starts nothing)
@@ -452,7 +460,7 @@ export class Viewer {
         // (at its attachment; follow_rootbone: on its root bone, a wearable's the bone it is merged to)
         const at = () => {
           frame.identity();
-          const bone = attachment ? boneFrame(attachment.bone) : effect.root ? (worn ? actor.particleCosmeticRootFrame(itemId, from) : actor.particleBoneFrame(0)) : null;
+          const bone = attachment ? boneFrame(attachment.bone) : effect.root ? (worn ? actor.particleCosmeticRootFrame(itemId, from) : actor.particleBoneFrame(mergedRoot)) : null;
           if (bone) frame.copy(bone);
           if (bone && attachment) frame.multiply(attachment.local);
           return frame.clone();
