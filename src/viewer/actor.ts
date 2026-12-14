@@ -1023,6 +1023,18 @@ export class Actor {
     return found;
   }
 
+  /** The zombie invulnerable material of a class's zombie material (`…/medic_red_zombie` → `…/medic_red_zombie_invun`), when loaded. */
+  private zombieInvunOf(data: MaterialData | null): MaterialData | null {
+    const base = data?.path.toLowerCase().replace(/\\/g, "/").replace(/\.vmt$/, "").split("/").pop();
+    if (!base || !base.endsWith("_zombie")) return null;
+    const want = `${base}_invun`;
+    for (const [key, mat] of this.materials) {
+      const k = key.toLowerCase().replace(/\\/g, "/").replace(/\.vmt$/, "");
+      if (mat && (k === want || k.endsWith(`/${want}`))) return mat;
+    }
+    return null;
+  }
+
   /** Whether a cosmetic mesh is one of a soul's (an item that makes him a zombie). */
   private isZombieItemMesh(o: THREE.Object3D): boolean {
     const slot = o.userData.cosmeticSlot as number | undefined;
@@ -1055,7 +1067,11 @@ export class Actor {
         // wears in its own, with the invulnerability's level for their proxies)
         const zombieUber = uber && this.zombie ? (o.userData.zombieUber as MaterialData | null | undefined) : undefined;
         const soul = uber && this.zombie && this.isZombieItemMesh(o);
+        // (a soul's parts are drawn in the class's zombie materials, `medic_red_zombie`: under an ÜberCharge those take the class's
+        // zombie invulnerable ones, `medic_red_zombie_invun`, as his body does; its other parts keep their own with the invulnerability's level)
+        const soulUber = soul ? this.zombieInvunOf(source.data) : null;
         const next = zombieUber ? this.ctx.mats.material(zombieUber, undefined, source.paint, { ...fx, invuln: 1 })
+          : soulUber ? this.ctx.mats.material(soulUber, undefined, source.paint, { ...fx, invuln: 1 })
           : soul ? this.ctx.mats.material(source.data, undefined, source.paint, { ...fx, invuln: 1 })
           : uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell ? { ...fx, spell: source.spell } : fx, source.warPaint);
         // a body in grey stays grey: what the conditions make of it shows when the grey is taken off
