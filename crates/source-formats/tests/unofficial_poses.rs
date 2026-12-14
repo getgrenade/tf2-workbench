@@ -117,7 +117,7 @@ fn war_poses_are_new_sequences_and_held_poses() {
         assert!(set.is_unofficial(war.index));
         assert!(seqs.iter().filter(|s| !set.is_unofficial(s.index)).all(|s| s.index < war.index));
         // its poses, each its own and different from the others
-        let holds: Vec<_> = set.pose_holds().into_iter().filter(|h| !h.0.sequence.contains("AndyO")).collect();
+        let holds: Vec<_> = set.pose_holds().into_iter().filter(|h| !h.0.sequence.contains("AndyO") && !h.0.game && h.0.partner.is_none()).collect();
         assert_eq!(holds.iter().map(|h| h.0.name.to_string()).collect::<Vec<_>>(), (1..=count).map(|n| format!("{label} {n}")).collect::<Vec<_>>());
         assert!(holds.iter().all(|h| h.1 == war.index));
         let clip = set.bake(war.index, &set.default_pose_params());
@@ -191,4 +191,21 @@ fn andy_weapon_poses_resolve() {
         }
     }
     assert_eq!(seen, 110);
+}
+
+#[test]
+fn meet_the_team_is_each_class_own_pose_on_its_reference_pose() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let vpk = VpkSet::open_folder(&tf).expect("tf");
+    for class in ["scout", "soldier", "pyro", "demo", "heavy", "engineer", "medic", "sniper", "spy"] {
+        let set = AnimSet::load(&vpk, &format!("models/player/{class}.mdl")).unwrap();
+        let team: Vec<_> = set.pose_holds().into_iter().filter(|(h, _)| h.name == "Meet the Team").collect();
+        assert_eq!(team.len(), 1, "{class}: its own, not another class's");
+        let (hold, seq) = team[0];
+        assert_eq!(hold.class, Some(class));
+        assert!(set.sequences()[seq].name.eq_ignore_ascii_case("ref"));
+        assert!(!set.is_held_set(seq), "{class}: the reference pose stays in the list");
+        assert!(hold.bones.len() > 50 && hold.bones[0].0 == "bip_pelvis");
+        if class != "pyro" { assert!(hold.face.len() > 40, "{class}: a face"); }
+    }
 }
