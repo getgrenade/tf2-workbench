@@ -4841,6 +4841,7 @@ export function createViewTab(els: Els) {
       v.setModel(e.actor, data, materials);
       void applyClassLod(e);
       void syncConditions(e);
+      void v.setModelEffects(e.actor, true); // (its keyvalues' particles: a zombie's eye flares)
       if (e === selected) flex.attach(data);
       else e.actor.setFlexControllers(flexGlobalsFor(data, e.flex));
     } catch (err) {
