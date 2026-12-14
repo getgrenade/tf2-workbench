@@ -27,7 +27,7 @@ import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { particleSystemNames, pyrolandMaps } from "../api";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
@@ -14263,26 +14263,42 @@ export function createViewTab(els: Els) {
   const mapThumbs = new Map<string, Promise<string | null>>();
   function mapThumb(name: string): Promise<string | null> {
     const kind = mapKind(name);
-    if (kind !== "game" && kind !== "custom") return Promise.resolve(null);
     const key = mapLabel(name).toLowerCase().replace(/\.bsp$/, "");
-    let thumb = mapThumbs.get(key);
+    const cacheKey = kind === "game" || kind === "custom" ? key : name;
+    let thumb = mapThumbs.get(cacheKey);
     if (!thumb) {
-      thumb = loadTextureFrames(`vgui/maps/menu_thumb_${key}`, 1).then((buf) => {
-        const f = parseTextureFrames(buf)[0];
-        if (!f) return null;
-        // (the top three quarters of the square picture, as the game shows it: the map vote's MapImageClip is as wide as the picture
-        // and 0.75 of that tall, with the picture at its top; the rest of the texture is padding)
-        const canvas = document.createElement("canvas");
-        canvas.width = f.width;
-        canvas.height = Math.min(f.height, Math.round(f.width * 0.75));
-        const g = canvas.getContext("2d");
-        if (!g) return null;
-        g.putImageData(new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height), 0, 0);
-        return canvas.toDataURL("image/png");
-      }).catch(() => null);
-      mapThumbs.set(key, thumb);
+      // the picture the game's menus show: TF2's map vote thumbnail (vgui/maps/menu_thumb_<map>), Left 4 Dead 2's chapter picture
+      // (vgui/maps/<map>, as its mission files name them); else another game's own (Garry's Mod's maps/thumb) or the Workshop's
+      const fromGame = kind === "game" || kind === "custom" || kind === "other";
+      const textures = !fromGame ? [] : kind === "other" ? [`vgui/maps/menu_thumb_${key}`, `vgui/maps/${key}`] : [`vgui/maps/menu_thumb_${key}`];
+      thumb = (async () => {
+        for (const t of textures) {
+          const url = await textureThumb(t).catch(() => null);
+          if (url) return url;
+        }
+        if (kind === "game" || kind === "custom") return null;
+        const buf = await mapThumbnail(name).catch(() => null);
+        if (!buf || !buf.byteLength) return null;
+        const bytes = new Uint8Array(buf);
+        return URL.createObjectURL(new Blob([bytes], { type: bytes[0] === 0x89 ? "image/png" : "image/jpeg" }));
+      })();
+      mapThumbs.set(cacheKey, thumb);
     }
     return thumb;
+  }
+  /** A menu picture of the game's as a data URL: a square TF2 thumbnail is shown as the game shows it, its top three quarters. */
+  async function textureThumb(path: string): Promise<string | null> {
+    const f = parseTextureFrames(await loadTextureFrames(path, 1))[0];
+    if (!f) return null;
+    // (the map vote's MapImageClip is as wide as the picture and 0.75 of that tall, with the picture at its top; the rest of the texture
+    // is padding. A picture that is not square, Left 4 Dead 2's 2:1 chapter pictures, is shown whole)
+    const canvas = document.createElement("canvas");
+    canvas.width = f.width;
+    canvas.height = f.width === f.height ? Math.round(f.width * 0.75) : f.height;
+    const g = canvas.getContext("2d");
+    if (!g) return null;
+    g.putImageData(new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height), 0, 0);
+    return canvas.toDataURL("image/png");
   }
   /** A map's own name (the last part of a custom or workshop map's path). */
   function mapLabel(name: string): string { return name.split("/").pop() ?? name; }
