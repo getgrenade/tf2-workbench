@@ -45,7 +45,11 @@ export class ConditionLane {
   expired = false;
   static readonly FADE_LIMIT = 6;
 
+  /** The draws of its particles locked to control point 0: carried on to where it is now (see step). */
+  private readonly lockedDraws: (ParticleDraw | ParticleRopeDraw)[];
   private constructor(readonly system: string, private readonly sim: NativeSimulation, private readonly draws: (ParticleDraw | ParticleRopeDraw)[]) {
+    const locked = sim.lockedNodes();
+    this.lockedDraws = draws.filter((draw) => locked.has(draw.simulation as never));
     this.group.matrixAutoUpdate = false;
     this.group.name = `Condition ${system}`;
     // (seen from the player's eyes only the crit boost's sparks show, and on the viewmodel's weapon: the rest is on his body)
@@ -146,6 +150,12 @@ export class ConditionLane {
       return;
     }
     if (this.abandoned) return;
+    // the particles locked to what they're on (an eye, a hand) drawn where it is now, not where it was when the helper was asked: its
+    // answer comes a frame or more late, and they'd trail the moving bone by that much (the game simulates them in the same frame)
+    if (this.lockedDraws.length) {
+      const drift = this.sim.driftFrame(_drift);
+      for (const draw of this.lockedDraws) { draw.mesh.matrixAutoUpdate = false; draw.mesh.matrix.copy(drift); draw.mesh.matrixWorldNeedsUpdate = true; }
+    }
     this.group.updateWorldMatrix(true, true);
     for (const draw of this.draws) draw.update(camera);
   }
@@ -163,6 +173,8 @@ export class ConditionLane {
     this.group.removeFromParent();
   }
 }
+
+const _drift = new THREE.Matrix4();
 
 /** What a character wants running on it: a system, the lane target to start it with, and a key that says when the target changed (another weapon). */
 export interface LaneWant {

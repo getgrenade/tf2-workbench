@@ -443,7 +443,8 @@ export class Viewer {
       let start: THREE.Matrix4 | null = null;
       return [{ system: visionParticle(effect.name), id: `${effect.name}:${i}`, key: `${path}:${i}`, target: () => {
         if (!effect.follow) start ??= at();
-        return { actor, cp: () => start ? start.clone() : at(), boxes: () => [] };
+        // (and the hitboxes, for what spreads over the body: zombie_body_parent's Position on Model Random)
+        return { actor, cp: () => start ? start.clone() : at(), boxes: () => nativeHitboxes(actor, model) };
       } }];
     });
   }
