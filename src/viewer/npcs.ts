@@ -25,6 +25,12 @@ export interface Robot {
   zombie?: boolean;
   /** The map (in tf/maps) whose packed files have the model. */
   map?: string;
+  /**
+   * The first-person model its melee is held in, in place of the class's arms and the weapon: a zombie's v_infected_<class> (packed
+   * in the zi_ maps), which GiveZombieWeapon puts on the player's viewmodel, played by the script's think as `draw` once, `idle` when a
+   * sequence ends and `attack` per swing (its own sequences; the weapon itself is not drawn).
+   */
+  viewmodel?: { hands: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2", string>> };
 }
 
 /** tf_mvm_miniboss_scale. */
@@ -54,7 +60,8 @@ export const ROBOTS: Record<string, Robot> = Object.fromEntries([
 ]);
 
 // (the zombies: see Robot.zombie)
-for (const [dir, label, gameClass] of CLASS_NAMES) ROBOTS[`zombie_${dir}`] = { label: `Zombie ${label}`, model: `player/${dir}_infected`, gameClass, giant: false, zombie: true, map: "zi_atoll" };
+for (const [dir, label, gameClass] of CLASS_NAMES) ROBOTS[`zombie_${dir}`] = { label: `Zombie ${label}`, model: `player/${dir}_infected`, gameClass, giant: false, zombie: true, map: "zi_atoll",
+  viewmodel: { hands: `models/player/infection/v_models/v_infected_${dir}.mdl`, sequences: { draw: "draw", idle: "idle", fire: "attack", fire2: "attack" } } };
 
 export const robotOf = (cls: string): Robot | null => ROBOTS[cls] ?? null;
 /** How a zombie comes into the world (SpawnEffect, UpdateSpawnBodyAnim): see Boss.emerge. */
