@@ -197,6 +197,24 @@ pub struct CustomInfo {
     pub game: bool,
 }
 
+/// An addon archive's title: its `addoninfo.txt`'s `addontitle` (Left 4 Dead 2's addons), when it has one.
+fn addon_title(set: &VpkSet) -> Option<String> {
+    let bytes = set.read("addoninfo.txt").ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    for line in text.lines() {
+        let mut parts = line.split('"').map(str::trim).filter(|p| !p.is_empty());
+        if parts.next().is_some_and(|k| k.eq_ignore_ascii_case("addontitle")) {
+            if let Some(v) = parts.next() { if !v.is_empty() { return Some(v.to_string()); } }
+        }
+        // (unquoted: `addontitle Some Title`)
+        let t = line.trim();
+        if let Some(rest) = t.get(..10).filter(|k| k.eq_ignore_ascii_case("addontitle")).map(|_| t[10..].trim().trim_matches('"')) {
+            if !rest.is_empty() { return Some(rest.to_string()); }
+        }
+    }
+    None
+}
+
 /// The most files one folder may bring (a folder of a whole game is not an addon).
 const CUSTOM_FILE_LIMIT: usize = 300_000;
 
@@ -723,6 +741,12 @@ impl VpkSet {
     /// each under its name, found by itself: what they hold is listed and read like a loose addon's. An archive with no models or
     /// materials, or one that cannot be read, is left out; the numbered parts of a split one are read through its `_dir`.
     pub fn mount_custom_vpks(&self, dir: &Path) -> Vec<CustomInfo> {
+        self.mount_custom_vpks_as(dir, None)
+    }
+
+    /// As [`Self::mount_custom_vpks`], each archive named `label · <its title>` (its `addoninfo.txt`'s `addontitle`, else its file's
+    /// name): Left 4 Dead 2's addons (`left4dead2/addons`, its workshop downloads in `addons/workshop`, each a `<id>.vpk`).
+    pub fn mount_custom_vpks_as(&self, dir: &Path, label: Option<&str>) -> Vec<CustomInfo> {
         let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
         let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpk"))).collect();
         paths.sort();
@@ -735,6 +759,10 @@ impl VpkSet {
             let name = lower.strip_suffix("_dir").map(|_| stem[..stem.len() - 4].to_string()).unwrap_or(stem.clone());
             let Ok(set) = Self::open_dirs(std::slice::from_ref(&path)) else { continue };
             if !set.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/")) { continue; }
+            let name = match label {
+                Some(label) => format!("{label} · {}", addon_title(&set).unwrap_or(name)),
+                None => name,
+            };
             let set = Some(std::sync::Arc::new(set));
             let root = std::fs::canonicalize(&path).unwrap_or(path.clone());
             let mut mounts = self.custom.write().unwrap();

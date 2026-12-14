@@ -194,3 +194,18 @@ fn of_two_addons_overriding_one_file_the_first_by_name_wins() {
     assert_eq!(set.read("models/weapons/c_models/c_sniper_animations.mdl").unwrap(), b"first");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn left_4_dead_2_addons_are_named_by_their_addoninfo_title() {
+    let dir = temp("l4d2addons");
+    let addons = dir.join("addons");
+    fs::create_dir_all(&addons).unwrap();
+    let info: &[u8] = b"\"AddonInfo\"\n{\n\taddonSteamAppID\t550\n\t\"addontitle\"\t\"Cool Survivors\"\n}\n";
+    fs::write(addons.join("123456.vpk"), vpk_of(&[("mdl", "models/survivors", "x", b"IDST"), ("txt", " ", "addoninfo", info)])).unwrap();
+    fs::write(addons.join("untitled.vpk"), single_vpk(&[("mdl", "models/props", "y", b"IDST")])).unwrap();
+    let set = VpkSet::open_dirs(&[]).unwrap();
+    let mut names: Vec<_> = set.mount_custom_vpks_as(&addons, Some("Left 4 Dead 2 addon")).into_iter().map(|a| a.name).collect();
+    names.sort();
+    assert_eq!(names, vec!["Left 4 Dead 2 addon · Cool Survivors", "Left 4 Dead 2 addon · untitled"]);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -365,6 +365,8 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }
     // (the cache keeps only the copies this run uses)
     source_formats::VpkSet::prune_gmod_cache(&gmod_dirs, &gmod_cache);
+    // and Left 4 Dead 2's addons and workshop downloads (.vpk archives, each named by its addoninfo's title)
+    for dir in source_formats::steam::l4d2_addon_dirs(&PathBuf::from(&tf_dir)) { vpk.mount_custom_vpks_as(&dir, Some(L4D2_ADDON_LABEL)); }
     // and the other Source games installed (Team Fortress 2 Classified, Left 4 Dead 2, Garry's Mod's own content, source mods)
     mount_source_games(&vpk, &PathBuf::from(&tf_dir));
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
@@ -493,6 +495,7 @@ fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// folder brings by itself: read like the game's own files).
 fn source_kind(m: &source_formats::vpk::CustomInfo, tf: Option<&std::path::Path>) -> &'static str {
     if m.name.starts_with(GMOD_LABEL) { return "gmod"; }
+    if m.name.starts_with(L4D2_ADDON_LABEL) { return "l4d2"; }
     if m.game { return "game"; }
     if m.name.starts_with("Source Filmmaker") { return "sfm"; }
     let lower = |p: &std::path::Path| plain_path(p).to_string_lossy().replace('/', "\\").to_ascii_lowercase();
@@ -505,7 +508,7 @@ fn source_kind(m: &source_formats::vpk::CustomInfo, tf: Option<&std::path::Path>
     "tf2"
 }
 /// Whether a source starts off: everything found besides Team Fortress 2's own (the custom folder's addons, the other games' content).
-fn off_by_default(kind: &str) -> bool { matches!(kind, "custom" | "sfm" | "gmod" | "game") }
+fn off_by_default(kind: &str) -> bool { matches!(kind, "custom" | "sfm" | "gmod" | "l4d2" | "game") }
 
 /// Every content source found the last time the content was mounted, on or off (the list shows the ones switched off too).
 static FOUND_CONTENT: std::sync::Mutex<Vec<source_formats::vpk::CustomInfo>> = std::sync::Mutex::new(Vec::new());
@@ -588,6 +591,9 @@ fn mount_source_games(vpk: &source_formats::VpkSet, tf: &std::path::Path) {
     }
 }
 
+/// How Left 4 Dead 2's addons are named in the props browser (each `Left 4 Dead 2 addon · <its title>`).
+const L4D2_ADDON_LABEL: &str = "Left 4 Dead 2 addon";
+
 /// How Garry's Mod content is named in the props browser (each addon `Garry's Mod · <its title>`).
 const GMOD_LABEL: &str = "Garry's Mod";
 
@@ -615,6 +621,7 @@ pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppS
             let gmod_dirs = source_formats::steam::gmod_dirs(&tf);
             for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }
             source_formats::VpkSet::prune_gmod_cache(&gmod_dirs, &gmod_cache);
+            for dir in source_formats::steam::l4d2_addon_dirs(&tf) { vpk.mount_custom_vpks_as(&dir, Some(L4D2_ADDON_LABEL)); }
             mount_source_games(&vpk, &tf);
         }
         for dir in saved { let _ = vpk.mount_custom(&dir, false); }
@@ -661,6 +668,7 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
         let app = match kind {
             "game" | "gmod" => games.iter().find(|g| same_path(&g.dir, &root)).and_then(|g| tf.as_deref().and_then(|t| source_formats::steam::app_id_of_install(t, &g.install))).or(if kind == "gmod" { Some(4000) } else { None }),
             "sfm" => Some(1840),
+            "l4d2" => Some(550),
             "custom" | "tf2" => Some(440),
             _ => None,
         };

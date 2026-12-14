@@ -105,9 +105,10 @@ export const isCustomGame = (game: string) => game.startsWith("custom:");
 /** What the content of other programs is named when it is mounted (each item `<label> · <its name>`): see the app's mounting. */
 export const SFM_LABEL = "Source Filmmaker workshop";
 export const GMOD_LABEL = "Garry's Mod";
+export const L4D2_LABEL = "Left 4 Dead 2 addon";
 
 /** Which program a source of props belongs to, for its icon and its place in the list: a game's own, or one program's many addons. */
-export type GameFamily = "tf2" | "hl2" | "sfm" | "gmod" | "folder" | "game";
+export type GameFamily = "tf2" | "hl2" | "sfm" | "gmod" | "l4d2" | "folder" | "game";
 
 /** The family of a source of props (`tf2`, `custom:Garry's Mod · Buff Pyro`, ...). */
 export function familyOf(game: string): GameFamily {
@@ -117,6 +118,7 @@ export function familyOf(game: string): GameFamily {
   const name = game.slice(7);
   const of = (label: string) => name === label || name.startsWith(`${label} · `) || new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
   if (of(GMOD_LABEL)) return "gmod";
+  if (of(L4D2_LABEL)) return "l4d2";
   if (of(SFM_LABEL)) return "sfm";
   return "folder";
 }

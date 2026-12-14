@@ -8,7 +8,7 @@ import { icon as svgIcon } from "../icons";
 import { openMenu, type MenuItem } from "../viewer/popMenu";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { acceptedPath } from "../filePaths";
-import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, parsePropPaths, propGames, SFM_LABEL, subfolders, type GameFamily, type PropEntry } from "./propList";
+import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, L4D2_LABEL, parsePropPaths, propGames, SFM_LABEL, subfolders, type GameFamily, type PropEntry } from "./propList";
 import { propThumbnail } from "./propThumbs";
 import { spinWhile } from "../loadingSpinner";
 import { CONTENT_CHANGED, openContentSources } from "../contentSources";
@@ -234,7 +234,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   /** The key of a source's icon. */
   const iconKey = (id: string) => (isGameMount(id) ? `mount:${id.slice(7)}` : familyOf(id));
   const loadIcons = () => {
-    const keys = ["tf2", "hl2", "sfm", "gmod", ...[...mounts.values()].filter((m) => m.game).map((m) => `mount:${m.name}`)];
+    const keys = ["tf2", "hl2", "sfm", "gmod", "l4d2", ...[...mounts.values()].filter((m) => m.game).map((m) => `mount:${m.name}`)];
     for (const key of keys) {
       if (icons.has(key)) continue;
       icons.set(key, null);
@@ -294,6 +294,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     };
     group("sfm", SFM_LABEL);
     group("gmod", GMOD_LABEL);
+    group("l4d2", "Left 4 Dead 2 addons");
     const folders = games.filter((g) => familyOf(g.id) === "folder" && !isGameMount(g.id));
     folders.forEach((g, i) => items.push({ label: g.id.slice(7), hint: String(g.count), icon: "folder", separator: i === 0, run: pick(g.id) }));
     items.push({ label: "All", hint: String(all.length), separator: true, run: pick("*") });
@@ -303,7 +304,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   /** The button shows the source that is listed: its icon and its name. */
   function drawGameButton() {
     const family = game === "*" ? null : game.startsWith("group:") ? (game.slice(6) as GameFamily) : game.startsWith("install:") ? "folder" : familyOf(game);
-    const label = game === "*" ? "All" : game.startsWith("install:") ? `All of ${game.slice(8)}` : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : familyOf(game) === "gmod" || familyOf(game) === "sfm" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
+    const label = game === "*" ? "All" : game.startsWith("install:") ? `All of ${game.slice(8)}` : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : game === "group:l4d2" ? `All of ${L4D2_LABEL}s` : familyOf(game) === "gmod" || familyOf(game) === "sfm" || familyOf(game) === "l4d2" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
     const count = game === "*" ? all.length : all.filter((e) => gameMatches(e.game, game)).length;
     const firstOfInstall = game.startsWith("install:") ? all.find((e) => gameMatches(e.game, game))?.game : undefined;
     const image = family ? iconOf(firstOfInstall ? iconKey(firstOfInstall) : game === "*" || game.startsWith("group:") ? family : iconKey(game)) : undefined;

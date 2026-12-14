@@ -14114,7 +14114,19 @@ export function createViewTab(els: Els) {
       syncWorldForTab();
       if (map.sky) {
         skyBeforeMap ??= { ...sky };
-        await setSkyState({ ...sky, name: map.sky });
+        // (as the engine does, an HDR sky that cannot be read is shown from its LDR pictures, `sky_x_hdr` as `sky_x`; a sky that cannot
+        // be read at all, another game's in a format the program does not read or not installed, leaves the map: the sky stays as it was)
+        const names = [map.sky, ...(/_hdr$/i.test(map.sky) ? [map.sky.replace(/_hdr$/i, "")] : [])];
+        let skyErr: unknown = null;
+        for (const skyName of names) {
+          try { await setSkyState({ ...sky, name: skyName }); skyErr = null; break; }
+          catch (err) { skyErr ??= err; }
+        }
+        if (skyErr) {
+          console.warn("map sky", skyErr);
+          if (skyBeforeMap) { const back = skyBeforeMap; await setSkyState(back).catch(() => undefined); }
+          if (worldMap === map) els.info.textContent = `${mapLabel(name)}: its sky ${map.sky} could not be read (${String(skyErr)})`;
+        }
       }
     } catch (err) {
       if (worldMap === map) {

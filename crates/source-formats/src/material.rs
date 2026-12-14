@@ -12,7 +12,7 @@ use crate::{
 
 /// Texture slots a material can fill. Each is `(slot name, VMT parameters that may name it)`.
 const SLOTS: [(&str, &[&str]); 12] = [
-    ("base", &["$basetexture", "$iris", "$diffuse", "$texture1"]),
+    ("base", &["$basetexture", "$iris", "$diffuse", "$texture1", "$hdrbasetexture", "$hdrcompressedtexture"]),
     ("bump", &["$bumpmap", "$normalmap"]),
     ("warp", &["$lightwarptexture"]),
     ("phongwarp", &["$phongwarptexture"]),
