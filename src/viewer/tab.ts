@@ -8437,6 +8437,7 @@ export function createViewTab(els: Els) {
         return p;
       },
       isDamaged:()=>v.isDamaged(e.actor),
+      onDeadClick:()=>deadClick(),
       onDamage:(action,direction)=>{
         if(action==="ragdoll") { deathSound("generic"); v.selfRagdoll(e.actor,direction,floor); }
         else if(action==="explode") { deathSound("explosion"); v.selfExplode(e.actor,direction,floor,loadWeaponShell); }
@@ -8650,21 +8651,36 @@ export function createViewTab(els: Els) {
    * The player is dead: on a map with spawn points it comes back on one of its team's once the game would let it (GetMinTimeWhenPlayer
    * MaySpawn), the time left shown as the game's HUD says it ("Respawn in: 10 seconds").
    */
+  /**
+   * The player is dead: he comes back by himself after the respawn time (Settings, Play; not with Keep player dead), and, with Click to
+   * respawn, on a click once two seconds have gone (Garry's Mod: GM:PlayerDeathThink's NextSpawnTime, the death plus 2, then any attack).
+   * The time left and the click are said over the view.
+   */
+  let deadClickAt = Infinity, deadFor: Entity | null = null;
   function scheduleRespawn(e: Entity) {
     cancelRespawn();
     const s = settings();
-    if (s.playKeepPlayerDead) return;
-    const actor = e.actor, due = performance.now() + Math.max(0, Number(s.playRespawn ?? 3) || 0) * 1000;
-    let said = -1;
+    const actor = e.actor, auto = !s.playKeepPlayerDead, due = performance.now() + Math.max(0, Number(s.playRespawn ?? 3) || 0) * 1000;
+    deadFor = e;
+    deadClickAt = s.playClickRespawn ? performance.now() + 2000 : Infinity;
+    let said = "";
     const tick = () => {
       if (!play?.active || playActor !== actor || !viewer?.isDamaged(actor)) { cancelRespawn(); return; }
-      const left = Math.ceil((due - performance.now()) / 1000);
-      if (left > 0) { if (left !== said) { said = left; playNotice(`Respawn in: ${left} second${left === 1 ? "" : "s"}`); } return; }
-      cancelRespawn();
-      respawn(e);
+      const now = performance.now(), left = Math.ceil((due - now) / 1000);
+      if (auto && left <= 0) { cancelRespawn(); respawn(e); return; }
+      const click = now >= deadClickAt ? "Click to respawn" : "";
+      const text = auto ? `Respawn in: ${left} second${left === 1 ? "" : "s"}${click ? ` (${click.toLowerCase()})` : ""}` : click;
+      if (text !== said) { said = text; if (text) playNotice(text); }
     };
     respawnTimer = window.setInterval(tick, 100);
     tick();
+  }
+  /** A click while dead (see scheduleRespawn): back at once, once he may. */
+  function deadClick() {
+    const e = deadFor;
+    if (!e || performance.now() < deadClickAt || !play?.active || playActor !== e.actor || !viewer?.isDamaged(e.actor)) return;
+    cancelRespawn();
+    respawn(e);
   }
   /** The spawn point a dead player comes back on (CTFPlayer::EntSelectSpawnPoint): his team's next free one, else another start. */
   function spawnFor(map: MapScene, e: Entity) {

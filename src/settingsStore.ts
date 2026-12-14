@@ -16,6 +16,7 @@ export const DEFAULTS: Settings = {
   playBotRespawn:10,
   playRespawn:3,
   playKeepPlayerDead:false,
+  playClickRespawn:true,
   playKeepBotsDead:false,
   playFacingArrow:false,
   playFriendlyFire:false,
