@@ -1,5 +1,6 @@
 import { pyrovision, setPyrovision, visionParticle } from "./vision";
 import { projectileReport } from "./particles/projectiles";
+import { SpellStamps } from "./particles/spellStamps";
 import { Precipitation, type WeatherState } from "./weather";
 import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
@@ -417,21 +418,28 @@ export class Viewer {
   private readonly spellParticles = new ConditionParticles(undefined, undefined, 12);
   private readonly spellTimers = new Map<Actor, number>();
   spellBurst(system: string, where: { frame: THREE.Matrix4 } | { follow: Actor }, seconds: number, cp1?: number[]) {
-    const scene = this.scene;
-    let owner: Actor, cp: () => THREE.Matrix4;
     if ("follow" in where) {
       if (!this.actorList.includes(where.follow)) return;
-      owner = where.follow;
-      cp = () => new THREE.Matrix4();
-    } else {
-      // (its own stand-in each time: a new footprint does not take the last one's lane away)
-      owner = { attachParticles(group: THREE.Group) { if (group.parent !== scene) scene.add(group); group.matrixAutoUpdate = false; group.matrix.identity(); group.matrixWorldNeedsUpdate = true; } } as unknown as Actor;
-      const frame = where.frame.clone();
-      cp = () => frame.clone();
+      const owner = where.follow;
+      this.spellParticles.sync(owner, [{ system, id: system, key: `${system}:${++this.waterShots}`, target: () => ({ actor: owner, cp: () => new THREE.Matrix4(), boxes: () => [], ...(cp1 ? { target: () => cp1 } : {}) }) }]);
+      this.spellTimers.set(owner, seconds);
+      return;
     }
-    this.spellParticles.sync(owner, [{ system, id: system, key: `${system}:${++this.waterShots}`, target: () => ({ actor: owner, cp, boxes: () => [], ...(cp1 ? { target: () => cp1 } : {}) }) }]);
-    this.spellTimers.set(owner, seconds);
+    // (left where it was: a stamp of the system's own helper, which keeps a slot for each of the last ones)
+    const frame = where.frame.clone();
+    let made = this.spellStamps.get(system);
+    if (!made) {
+      made = SpellStamps.create(system).then((stamps) => { this.spellStampsMade.push(stamps); return stamps; }, (error) => { console.error("Spell effect unavailable", error); return null; });
+      this.spellStamps.set(system, made);
+    }
+    void made.then((stamps) => {
+      if (!stamps) return;
+      if (stamps.group.parent !== this.scene) this.scene.add(stamps.group);
+      stamps.stamp(frame, cp1);
+    });
   }
+  private readonly spellStamps = new Map<string, Promise<SpellStamps | null>>();
+  private readonly spellStampsMade: SpellStamps[] = [];
   /** The characters burning in Halloween Fire (a flamethrower with the spell set them alight): their burning throws its flying bits. */
   private readonly greenBurning = new Set<Actor>();
   private readonly waterTimers = new Map<Actor, number>();
@@ -1155,6 +1163,7 @@ void main() {
       this.gibParticles.step(dt, this.camera);
       this.waterParticles.step(dt, this.camera);
       this.spellParticles.step(dt, this.camera);
+      for (const stamps of this.spellStampsMade) stamps.step(dt, this.camera);
       for (const [owner, left] of [...this.spellTimers]) {
         if (left - dt > 0) { this.spellTimers.set(owner, left - dt); continue; }
         this.spellTimers.delete(owner);
@@ -1363,6 +1372,7 @@ void main() {
     for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
     for (const lane of this.spellParticles.all) effects.push(lane);
+    for (const stamps of this.spellStampsMade) effects.push(stamps);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
     if (this.mapParticles && this.world?.visible) effects.push(this.mapParticles);
@@ -6492,6 +6502,8 @@ void main() {
     for (const actor of this.unusualEffects.keys()) this.clearUnusuals(actor);
     this.conditionParticles.dispose();
     this.waterParticles.dispose();
+    this.spellParticles.dispose();
+    for (const stamps of this.spellStampsMade) stamps.dispose();
     this.tauntParticles.dispose();
     this.probeParticles.dispose();
     this.probeGizmos?.dispose();
