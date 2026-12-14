@@ -14,6 +14,8 @@ export const DEFAULTS: Settings = {
   playWeaponReports:false,
   playRespawnWaves:true,
   playBotRespawn:10,
+  playRespawn:3,
+  playKeepPlayerDead:false,
   playKeepBotsDead:false,
   playFacingArrow:false,
   playFriendlyFire:false,

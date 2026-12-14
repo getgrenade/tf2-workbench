@@ -106,7 +106,7 @@ import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene, type Holiday, type MapSurface } from "./mapScene";
 import { OBJECTIVE_ITEMS, OBJECTIVE_SLOT, flagStyles, objectiveFlag, objectiveMapOf } from "./objectiveItems";
-import { pickSpawn, respawnDelay } from "./triggerHurt";
+import { pickSpawn } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
 import { createBodyPicker, createHideTools, type HideTool } from "./bodyPicker";
@@ -8580,6 +8580,7 @@ export function createViewTab(els: Els) {
       captureMouse: (window as { __playCaptureMouse?: CaptureMouse }).__playCaptureMouse,
     });
     playActor = e.actor;
+    v.deathCamActor = e.actor;
     // the view as it was, to come back to; the player followed as it was last in Play mode (in its eyes, or behind it), or as the view
     // followed it already
     const before = v.following;
@@ -8651,8 +8652,9 @@ export function createViewTab(els: Els) {
    */
   function scheduleRespawn(e: Entity) {
     cancelRespawn();
-    if (!worldMap?.spawns.length) return;
-    const actor = e.actor, due = performance.now() + respawnDelay(settings().playRespawnWaves) * 1000;
+    const s = settings();
+    if (s.playKeepPlayerDead) return;
+    const actor = e.actor, due = performance.now() + Math.max(0, Number(s.playRespawn ?? 3) || 0) * 1000;
     let said = -1;
     const tick = () => {
       if (!play?.active || playActor !== actor || !viewer?.isDamaged(actor)) { cancelRespawn(); return; }
@@ -8667,7 +8669,15 @@ export function createViewTab(els: Els) {
   /** Puts the dead player back on its team's next free spawn point (CTFPlayer::EntSelectSpawnPoint), alive and whole. */
   function respawn(e: Entity) {
     const v = viewer, map = worldMap, p = play;
-    if (!v || !map || !p?.active || playActor !== e.actor) return;
+    if (!v || !p?.active || playActor !== e.actor) return;
+    // (no map, or one without spawn points: back where he fell)
+    if (!map?.spawns.length) {
+      v.reviveActor(e.actor);
+      const el = document.getElementById("playNotice");
+      if (el) el.hidden = true;
+      syncHud();
+      return;
+    }
     const team = e.team === 1 ? 3 : 2;
     const others = entities.filter((x) => x !== e && !v.isDamaged(x.actor)).map((x) => x.actor.offset);
     let n = pickSpawn(map.spawns, team, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
@@ -8789,6 +8799,7 @@ export function createViewTab(els: Els) {
     if (!p) return;
     play = null;
     playActor = null;
+    if (viewer) viewer.deathCamActor = null;
     // the view stays as it is: in the player's eyes it stays in them; the camera behind him (Play mode's own) lets go of him where it is.
     // (It used to go back to the view before Play mode, which jumped the camera somewhere else on leaving.)
     const followed = viewer?.following;

@@ -340,6 +340,8 @@ export class Viewer {
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
+    // (who killed him: the death camera turns to face them, C_TFPlayer::CalcDeathCamView's observer target)
+    if(left<=0)this.killers.set(victim,hit.attacker && hit.attacker!==victim ? hit.attacker : null);
     // (a crit boosted attacker's hit is critical: "CRITICAL HIT!!!" over the head of who it hit and its sound, to the attacker,
     // C_TFPlayer's TFPlayer.CritHit / crit_text; not for the afterburn, nor on himself)
     if(hit.attacker && hit.attacker!==victim && hit.attacker.conditions?.crit && !hit.burn){
@@ -1636,7 +1638,9 @@ void main() {
     // (the zoom easing in or out: the lens each frame until it is there)
     if (this.zoomMoving) { this.applyFov(); this.zoomMoving = (performance.now() - this.zoom.at) / 1000 < this.zoom.rate; if (!this.zoomMoving) this.applyFov(); }
     const a = this.vmActor;
-    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam && !this.zoomHidesViewmodel;
+    // (not while dead, watching his body from the death camera)
+    const dead = !!this.firstPersonActor && this.firstPersonActor === this.deathCamActor && this.isDamaged(this.firstPersonActor);
+    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam && !this.zoomHidesViewmodel && !dead;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
     a.setFirstPersonHidden(!shown || this.viewmodelSwapping);
@@ -5282,6 +5286,50 @@ void main() {
    * its spine from where the camera is above it and as far as it is (dragging up or down and the wheel change those), swinging round behind
    * it as it turns (a dragged-away view swings back).
    */
+  /** Who killed each dead character (null: himself, the world), for the death camera. */
+  private readonly killers = new Map<Actor, Actor | null>();
+  /** The character played in Play mode: dead, he is seen from the game's death camera (see deathCamView). */
+  deathCamActor: Actor | null = null;
+  private deathCam: { actor: Actor; start: number; yaw: number; pitch: number; dist: number } | null = null;
+  /**
+   * The game's death camera (OBS_MODE_DEATHCAM, C_TFPlayer::CalcDeathCamView): from his body (its ragdoll's origin, 14 units up: the dead
+   * view height, over the ragdoll rather than through it), looking the way he last looked, turning to face his killer over half the death
+   * animation's time (TF_DEATH_ANIMATION_TIME 2: 1 s, eased by SimpleSpline), drawn back from it at 48 units a second from
+   * CHASE_CAM_DISTANCE_MIN (16) to CHASE_CAM_DISTANCE_MAX (96), held short of a wall (its hull, WALL_OFFSET 6).
+   */
+  private deathCamView(f: NonNullable<typeof this.followed>, dt: number) {
+    const actor = f.actor, scale = actor.scale.y;
+    if (this.deathCam?.actor !== actor) {
+      const aim = actor.aimView;
+      this.deathCam = { actor, start: performance.now(), yaw: aim?.yaw ?? actor.yaw, pitch: ((aim?.pitch ?? 0) * Math.PI) / 180, dist: 16 };
+    }
+    const dc = this.deathCam!;
+    actor.setFirstPersonHidden(false);
+    const origin = actor.boneWorldPoint("bip_pelvis") ?? actor.offset.clone();
+    origin.y += 14 * scale;
+    let yaw = dc.yaw, pitch = dc.pitch;
+    const killer = this.killers.get(actor);
+    if (killer && this.actorList.includes(killer)) {
+      const eye = killer.facePoint() ?? killer.offset.clone().add(new THREE.Vector3(0, 68 * killer.scale.y, 0));
+      const to = eye.sub(origin);
+      if (to.lengthSq() > 1e-6) {
+        const t = THREE.MathUtils.clamp((performance.now() - dc.start) / 1000, 0, 1), k = t * t * (3 - 2 * t);
+        const toYaw = Math.atan2(to.x, to.z), toPitch = Math.asin(THREE.MathUtils.clamp(to.y / to.length(), -1, 1));
+        yaw += Math.atan2(Math.sin(toYaw - yaw), Math.cos(toYaw - yaw)) * k;
+        pitch += (toPitch - pitch) * k;
+      }
+    }
+    dc.dist = THREE.MathUtils.clamp(dc.dist + dt * 48, 16, 96);
+    const forward = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    let dist = dc.dist * scale;
+    if (this.world?.visible && this.worldRaycast) {
+      const hit = this.worldRaycast(origin, forward.clone().negate(), dist + 6 * scale);
+      if (hit) { dist = Math.max(1, hit.distance - 6 * scale); dc.dist = dist / scale; }
+    }
+    this.camera.position.copy(origin).addScaledVector(forward, -dist);
+    this.controls.target.copy(origin);
+  }
+
   private followActor() {
     const f = this.followed;
     if (!f) return;
@@ -5289,6 +5337,9 @@ void main() {
     const now = performance.now();
     const dt = Math.min(0.1, Math.max(0, (now - f.t) / 1000));
     f.t = now;
+    // dead in Play mode, seen from the first-person or behind view: the game's death camera on his body
+    if (f.mode !== "static" && f.actor === this.deathCamActor && this.isDamaged(f.actor)) { this.deathCamView(f, dt); return; }
+    if (this.deathCam?.actor === f.actor) this.deathCam = null;
     // moved by hand (the gizmo, or a mouse transform): the view stays where it is. Carried along with it, the drag's next step would be
     // measured from a camera that has moved too, and the character would run away from the mouse.
     if (this.movingByHand(f.actor)) { f.at.copy(f.actor.offset); return; }

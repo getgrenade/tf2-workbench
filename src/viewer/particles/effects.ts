@@ -69,11 +69,11 @@ export class ActorEffects {
   baseFrame(kind: "hat" | "taunt"): THREE.Matrix4 | null { return this.hasBase[kind] ? this.bases[kind] : null; }
 
   /**
-   * The weapon effects' simulations: their glows are locked to the weapon (Movement Lock to Control Point) and the helper's answer comes a
-   * moment after their control point was sent, so they are drawn on by how far the weapon has gone since (as a weapon's muzzle flash is:
-   * see WeaponEffects), not left behind it as it moves.
+   * The simulations on the helper (a weapon's, a hat's effect): the glows locked to their control point (Movement Lock to Control Point)
+   * come back from the helper a moment after it was sent, so they are drawn on by how far it has gone since (as a weapon's muzzle flash
+   * is: see WeaponEffects), not left behind the weapon or hat as it moves. (What drifts free is carried that moment's way too: a frame or two.)
    */
-  private readonly weaponSims: NativeSimulation[] = [];
+  private readonly followSims: NativeSimulation[] = [];
   /** The systems emitted only while the character moves fast enough (CCaptureFlag::ManageTrailEffects: 20% of the carrier's top speed). */
   private readonly moving: { sim: NativeSimulation; speed: number; on: boolean }[] = [];
   private readonly lastAt = new THREE.Vector3();
@@ -170,7 +170,7 @@ export class ActorEffects {
         if (!native) validateDefinitions(definitions, root);
         const sim = native ?? new ParticleSimulation(definitions.get(root)!, definitions, queries, ((selected ?? ("id" in config ? config.id : id === "silver" ? 273 : 3141)) + seed) >>> 0);
         effect.simulations.push(sim);
-        if (lane.weapon && sim instanceof NativeSimulation) effect.weaponSims.push(sim);
+        if (sim instanceof NativeSimulation) effect.followSims.push(sim);
         // (emitted while the character runs, as a carried flag's papers: it starts stopped, see step)
         if (lane.moving !== undefined && sim instanceof NativeSimulation) { sim.emission(2); effect.moving.push({ sim, speed: lane.moving, on: false }); }
         await effect.addDraws(sim);
@@ -237,11 +237,11 @@ export class ActorEffects {
     // the state of a simulation is behind the clock by the ticks that are on their way: the draws go on by that much (but not by more than three ticks)
     for (const sim of this.simulations) if (sim instanceof NativeSimulation) {
       // (not a weapon's: its particles are carried on by how far the weapon went instead, see below; both would put them past it)
-      const lead = this.weaponSims.includes(sim) ? 0 : THREE.MathUtils.clamp(this.clock - sim.simClock, 0, 3 / 60);
+      const lead = this.followSims.includes(sim) ? 0 : THREE.MathUtils.clamp(this.clock - sim.simClock, 0, 3 / 60);
       for (const node of sim.walk()) node.lead = lead;
     }
     // (moved and turned with the weapon: the glow in the barrel stays in the barrel as he aims, not only as he walks)
-    for (const sim of this.weaponSims) {
+    for (const sim of this.followSims) {
       const drift = sim.driftFrame(_drift), nodes = new Set<unknown>(sim.walk());
       for (const draw of this.draws) if (nodes.has(draw.simulation)) { draw.mesh.matrixAutoUpdate = false; draw.mesh.matrix.copy(drift); draw.mesh.matrixWorldNeedsUpdate = true; }
     }

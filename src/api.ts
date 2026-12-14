@@ -32,6 +32,10 @@ export interface Settings {
   playRespawnWaves:boolean;
   /** Seconds a bot (any character but the player) killed in Play mode stays dead before it is back where it was placed. */
   playBotRespawn:number;
+  /** Seconds the player stays dead in Play mode before coming back (on a map, at one of its team's spawn points). */
+  playRespawn:number;
+  /** The player killed in Play mode stays dead (until Play mode is left). */
+  playKeepPlayerDead:boolean;
   /** Bots killed in Play mode stay dead, through leaving and entering Play mode again (Reset damage brings them back). */
   playKeepBotsDead:boolean;
   /** Play mode shows an arrow on the floor in front of the player, which way he faces, when the view is not behind him or in his eyes. */
