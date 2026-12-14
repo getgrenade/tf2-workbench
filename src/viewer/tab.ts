@@ -510,6 +510,10 @@ interface Entity {
   heldFlex?: Map<string, number>;
   /** A pose's temporary face flex and whether the user changed it. */
   poseFlex?: PoseFlexOverride;
+  /** The whole face a pose put on (Meet the Team's), as it put it: taken off with the pose unless edited since. */
+  poseFace?: Map<string, number>;
+  /** The HWM model was switched on by a pose's face (not by hand): switched off again with it, unless the face was edited since. */
+  poseHwm?: boolean;
   /** The game class the character was last shown as (the Spy's cigarette is lit when it becomes a Spy). */
   classSeen?: string;
   /** The flex sliders hold a face a random roll put there. */
@@ -1014,6 +1018,15 @@ export function createViewTab(els: Els) {
     e.poseWeaponAnyClass = false;
     // An unofficial pose or animation comes with its weapons (and a two-character pose with the other character).
     const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && (s.frames === 1 || s.weapon !== undefined));
+    // the HWM model a pose's face switched on goes back off with it, when another pose (one without a face) is picked and the face was
+    // left as it was (see clearPoseFlex: an edited face is the user's, and so is the model)
+    if (e.poseHwm && !pose?.face?.length) {
+      e.poseHwm = false;
+      e.hwm = false;
+      if (e === selected) markSelected();
+      await show(e, e.cls, { seqName: sequence });
+      if (!entities.includes(e)) return;
+    }
     // the other character a pose brought goes when another is picked (one that does not bring him), unless he was touched since
     const partner = e.posePartner;
     if (partner && (!entities.includes(partner) || (partner.posePartnerAuto && pose?.partner?.[0] !== partner.cls))) {
@@ -1038,8 +1051,10 @@ export function createViewTab(els: Els) {
     if (pose && !isBuildingCls(e.cls)) {
       // a pose with a face of the HWM head's (Meet the Team's): the merc drawn with his HWM model, as it was made with (its face has the
       // controllers the game's model lacks)
-      if (pose.face?.length && !e.hwm && !e.body && CLASSES.some(([, m]) => m === e.cls)) {
+      // (only when the face is to go on: not over one the user made)
+      if (pose.face?.length && !e.hwm && !e.body && CLASSES.some(([, m]) => m === e.cls) && !currentFlex(e).size) {
         e.hwm = true;
+        e.poseHwm = true;
         if (e === selected) markSelected();
         await show(e, e.cls, { seqName: sequence });
         if (!entities.includes(e)) return;
@@ -1227,7 +1242,24 @@ export function createViewTab(els: Els) {
     return e.face?.showing() && e.heldFlex ? new Map(e.heldFlex) : flex.state();
   }
 
+  /** Whether the face is still the one a pose put on (none of it edited since). */
+  function faceIsPoses(e: Entity): boolean {
+    const put = e.poseFace;
+    if (!put) return false;
+    const now = currentFlex(e);
+    return now.size === put.size && [...put].every(([k, v]) => Math.abs((now.get(k) ?? NaN) - v) < 1e-4);
+  }
   function clearPoseFlex(e: Entity) {
+    // a whole face a pose put on: off again with it, unless edited since (then it is the user's, and so is the HWM model it came with)
+    if (e.poseFace) {
+      const untouched = faceIsPoses(e);
+      e.poseFace = undefined;
+      if (untouched) {
+        e.flex = new Map();
+        if (e === selected) flex.restore(e.flex, models.get(modelPath(e)) ?? null);
+        e.actor.setFlexControllers(flexBase(e));
+      } else e.poseHwm = false;
+    }
     const active = e.poseFlex;
     if (!active) return;
     const values = clearPoseFaceFlex(currentFlex(e), active);
@@ -1247,8 +1279,11 @@ export function createViewTab(els: Els) {
         if (c) values.set(flexKey(c.name), flexRealValue(c, w));
       }
       if (!values.size) return;
+      // (not over a face the user made: his stays)
+      if (currentFlex(e).size) return;
       clearFace(e);
       e.flex = values;
+      e.poseFace = new Map(values);
       e.poseFlex = undefined;
       e.rolledFlex = false;
       if (e === selected) flex.restore(values, model);
@@ -3612,6 +3647,7 @@ export function createViewTab(els: Els) {
     const custom = e.actor.snapshotCustomPose();
     const pose = custom ? { bones: e.actor.boneNames, pos: custom.pos, quat: custom.quat, ...(custom.scale ? { scale: custom.scale } : {}), editing: e.actor.isPosing } : undefined;
     e.hwm = !e.hwm;
+    e.poseHwm = false;
     markSelected();
     void show(e, e.cls, { seq: e.anim.seq, seqName: e.anim.seqName, encoded: e.anim.encoded.slice(), playback: resume, pose });
   };
@@ -7250,7 +7286,9 @@ export function createViewTab(els: Els) {
     for (const spot of MEET_THE_TEAM) {
       const e = newEntity(v.addActor(), spot.cls, team);
       e.group = folder;
+      // (the HWM model for the face, as the pose would switch it on: off again with it)
       e.hwm = true;
+      e.poseHwm = true;
       entities.push(e);
       made.push(e);
       v.placeActor(e.actor, spot.across, 0, depth + spot.toward, spot.yaw * RAD);
