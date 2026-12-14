@@ -35,8 +35,7 @@ export interface Robot {
    * A Versus Saxton Hale boss (the vsh_ maps' VScript, bosses/saxton_hale): a Heavy (SetPlayerClass(TF_CLASS_HEAVY)) in his map's
    * model with its own animations, at boss_scale, in skin 0 (m_nForcedSkin), holding Hale's Own Fists (Fists, drawn as nothing:
    * visible_weapon_fix) and nothing else (TF_COND_CANNOT_SWITCH_FROM_MELEE), his class voice silent ("voice pitch scale" 0), saying his
-   * own lines instead (`saxton_hale.<line>` of his map's level sounds), and wearing his auras (CreateCustomWearable), whose keyvalues
-   * start their particles.
+   * own lines instead (`saxton_hale.<line>` of his map's level sounds). (Not the auras he wears in the game: left out.)
    */
   hale?: boolean;
   /** Its size (a Hale's boss_scale, 1.2). */
@@ -83,10 +82,10 @@ for (const [dir, label, gameClass] of CLASS_NAMES) ROBOTS[`zombie_${dir}`] = { l
   viewmodel: { hands: `models/player/infection/v_models/v_infected_${dir}.mdl`, sequences: { draw: "draw", idle: "idle", fire: "attack", fire2: "attack" } } };
 
 // (the Hales: see Robot.hale; each vsh_ map packs its own, all three with the same script: only the models and the lines differ)
-const HALE_AURAS = ["vsh_effect_body_aura", "vsh_effect_ltarm_aura", "vsh_effect_rtarm_aura"].map((m) => `models/vsh/player/items/${m}.mdl`);
+// (without the auras VSH has them wear, vsh_effect_*_aura: left out as asked)
 for (const [key, name, label, map, npc] of [["hale_saxton", "saxton", "Saxton Hale", "vsh_nucleus", "saxton"], ["hale_santa", "santa", "Santa Hale", "vsh_maul", "santaHale"], ["hale_hell", "hell", "Hellfire Hale", "vsh_outburst", "hellHale"]] as const) {
   ROBOTS[key] = {
-    label, model: `vsh/player/${name}_hale`, gameClass: "heavy", giant: false, hale: true, map, scale: 1.2, skin: 0, wears: HALE_AURAS, npc,
+    label, model: `vsh/player/${name}_hale`, gameClass: "heavy", giant: false, hale: true, map, scale: 1.2, skin: 0, npc,
     // (Hale's Own Fists: his map's arms, viewModel and classArms both, played as the Fists are: ACT_FISTS_VM_*)
     viewmodel: { hands: `models/vsh/weapons/c_models/c_${name}_hale_arms.mdl`, sequences: { draw: "f_draw", idle: "f_idle", fire: "f_swing_left", fire2: "f_swing_right" } },
   };
