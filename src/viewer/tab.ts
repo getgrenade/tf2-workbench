@@ -142,7 +142,7 @@ import { loadSettings, onSettingsChange, settings, updateSetting } from "../sett
 import { accentHex } from "../theme";
 import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
-import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
+import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, robotOf } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
 import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -1810,7 +1810,7 @@ export function createViewTab(els: Els) {
     const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: styleOf(w) }));
     // (a weapon that is his own arm, equipped but not out: the Gunslinger's arm stays while Play mode's other weapons are held)
     const armWeapons: Equipped[] = (e.equippedArm && e.equippedArm !== weapon && itemUsableBy(e.equippedArm, cls) ? [e.equippedArm] : []).map((w) => ({ item: w, paint: null, style: 0 }));
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...armWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons, ...armWeapons];
+    const everything: Equipped[] = weapon && !heldUnseen(e, weapon) ? [...loadout, ...wornWeapons, ...armWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons, ...armWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null, followBone?: string) => {
       let data = models.get(path);
@@ -1986,7 +1986,7 @@ export function createViewTab(els: Els) {
     const doves = weapon?.slot === "taunt" && weapon.tauntAttack === "TAUNTATK_MEDIC_HEROIC_TAUNT" ? await doveSpec(weapon.tauntAttackTime ?? 0) : null;
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
-    e.actor.setHeldBodyState(weapon && !e.weaponHidden ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
+    e.actor.setHeldBodyState(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
     e.actor.setCosmetics(list);
     e.actor.setProp(prop);
     e.actor.setDoves(doves);
@@ -4777,6 +4777,9 @@ export function createViewTab(els: Els) {
   /** Loads a character's class model and starts its default animation. */
   async function show(e: Entity, cls: string, preset?: AnimPreset) {
     e.cls = cls;
+    // (a zombie's model is packed in a map: mounted first, a scene with one opened too)
+    const packedIn = robotOf(cls)?.map;
+    if (packedIn) await mountMap(packedIn).catch((err) => { els.info.textContent = `${classLabelOf(cls)} is in maps/${packedIn}.bsp, which could not be read:\n${String(err)}`; });
     warmPlay(e);
     // the height of its eyes, as the game has it (the first-person camera's: still, whatever the body does)
     e.actor.viewHeight = isBuildingCls(cls) ? null : CLASS_VIEW_HEIGHT[gameClassOf(cls)] ?? null;
@@ -10121,7 +10124,7 @@ export function createViewTab(els: Els) {
       ? scene.events.filter((ev) => ev.kind === "speak").map((ev) => ({ start: ev.start, sound: scene.sounds[ev.params.toLowerCase()] })).filter((s) => s.sound?.waves.length)
       : [{ start: 0, sound: line.sound }];
     // a robot says the line's robot waves (the scene names the class's sound)
-    if (robotOf(e.cls)) for (const s of speaks) if (s.sound.name.toLowerCase() === line.sound.name.toLowerCase()) s.sound = line.sound;
+    if (robotOf(e.cls) && !robotOf(e.cls)!.zombie) for (const s of speaks) if (s.sound.name.toLowerCase() === line.sound.name.toLowerCase()) s.sound = line.sound;
     const [classes, lines] = await Promise.all([
       mouthShapesOf(e),
       Promise.all(speaks.map(async (s) => {
@@ -10165,7 +10168,7 @@ export function createViewTab(els: Els) {
         const bossKey = boss && Object.keys(BOSSES).find((k) => BOSSES[k] === boss);
         if (bossKey) return BOSSES[bossKey].voice ? { label: boss.label, game: `npc:${bossKey}` } : null;
         if (isBuildingCls(e.cls)) return null;
-        const robot = robotOf(e.cls);
+        const robot = robotOf(e.cls)?.zombie ? null : robotOf(e.cls);
         return { label: classLabelOf(e.cls), game: robot ? `${robot.gameClass}|${robot.giant ? "mght" : "norm"}` : gameClassOf(e.cls) };
       },
       lines: async (game) => {
@@ -14547,7 +14550,7 @@ export function createViewTab(els: Els) {
         children: [
           {
             label: "MvM robot",
-            children: Object.entries(ROBOTS).filter(([, r]) => !r.giant).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+            children: Object.entries(ROBOTS).filter(([, r]) => !r.giant && !r.zombie).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
           },
           {
             label: "MvM giant",
@@ -14558,7 +14561,7 @@ export function createViewTab(els: Els) {
           ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           ...(["saxton", "santaHale", "hellHale", "krampus"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           // Zombie Infection's zombies, each class's, rising out of the ground
-          { label: "Zombies", children: Object.keys(BOSSES).filter((k) => BOSSES[k].infected).map((key) => ({ label: BOSSES[key].label.replace(/^Zombie /, ""), drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })) },
+          { label: "Zombies", children: Object.entries(ROBOTS).filter(([, r]) => r.zombie).map(([key, r]) => ({ label: r.label.replace(/^Zombie /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
           // the creatures of the maps
           ...(["davyJones", "toastmaster", "botler", "botlerMedkit", "salmann", "seal", "sealSmall", "chicken", "deerPyro", "pumpkinBuster"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           // Half-Life 2's characters, from the HL2 content that comes with TF2
@@ -14853,10 +14856,16 @@ export function createViewTab(els: Els) {
   /** Puts an MvM robot in the scene: a character of the robot's model (a giant at the miniboss scale), in the selected one's team, with its class's stock primary weapon in hand. */
   async function addRobot(key: string, at?: { clientX: number; clientY: number }) {
     const robot = ROBOTS[key];
+    // (a zombie's model is packed in the zi_ maps)
+    if (robot.map) {
+      try { await mountMap(robot.map); }
+      catch (err) { els.info.textContent = `${robot.label} is in maps/${robot.map}.bsp, which could not be read:\n${String(err)}`; return; }
+    }
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
-    const team = base && !isBuildingCls(base.cls) ? base.team : 1; // the robots are BLU unless a RED one is wanted
+    // the robots are BLU unless a RED one is wanted; the zombies are BLU (Zombie Infection's zombie team)
+    const team = robot.zombie ? 1 : base && !isBuildingCls(base.cls) ? base.team : 1;
     const e = newEntity(v.addActor(), key, team);
     // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
     // map: on the map's floor in front
@@ -14865,7 +14874,8 @@ export function createViewTab(els: Els) {
     e.group = hierarchy().activeGroup();
     if (robot.giant) e.actor.setScale(new THREE.Vector3(GIANT_SCALE, GIANT_SCALE, GIANT_SCALE));
     const db = await loadItemDb().catch(() => null);
-    const slot = MENU_SLOT[robot.gameClass] ?? "primary"; // (the Medic's medigun, the Engineer's wrench, the Spy's knife)
+    // (the Medic's medigun, the Engineer's wrench, the Spy's knife; a zombie his melee, his zombie fists, unseen)
+    const slot = robot.zombie ? "melee" : MENU_SLOT[robot.gameClass] ?? "primary";
     if (db) e.held = db.weapons.find((w) => w.baseItem && itemUsableBy(w, robot.gameClass) && slotForClass(w, robot.gameClass) === slot) ?? null;
     entities.push(e);
     selected = e;
@@ -14873,9 +14883,37 @@ export function createViewTab(els: Els) {
     v.select(e.actor);
     restoreUi(e);
     renderEntities();
-    recordAdd("Add robot", [{ kind: "character", id: String(e.id) }]);
+    recordAdd(robot.zombie ? "Add zombie" : "Add robot", [{ kind: "character", id: String(e.id) }]);
     await show(e, e.cls);
     v.charactersChanged();
+    if (robot.zombie) void emergeZombie(e);
+  }
+  /** A zombie rising out of the ground (see ZOMBIE_EMERGE): its rise once, slowed, then the stand of what it holds. */
+  async function emergeZombie(e: Entity) {
+    const v = ensureViewer(), rise = ZOMBIE_EMERGE;
+    for (const name of rise.sounds) void playSoundEntry(name);
+    void v.waterEffect(e.actor, rise.particle, { height: 0, seconds: 3 });
+    const seq = e.anim.info?.sequences.find((q) => q.name.toLowerCase() === rise.sequence.toLowerCase());
+    if (!seq) return;
+    const before = e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name;
+    anim.selectByName(e.actor, e.anim, [rise.sequence]);
+    const pb = e.actor.playback;
+    pb.speed = rise.rate;
+    pb.loopAll = false;
+    pb.time = 0;
+    pb.playing = true;
+    const seconds = seq.frames / Math.max(1, seq.fps) / rise.rate;
+    setTimeout(() => {
+      if (!entities.includes(e) || e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name !== seq.name) return;
+      e.actor.playback.speed = 1;
+      e.actor.playback.loopAll = true;
+      anim.selectByName(e.actor, e.anim, [before ?? "Stand_MELEE", "Stand_MELEE"]);
+      if (e === selected) anim.show(e.anim, e.actor);
+    }, seconds * 1000 + 200);
+  }
+  /** A zombie's melee is his zombie fists: held, its animations his own, the weapon not drawn (see Robot.zombie). */
+  function heldUnseen(e: Entity, weapon: ItemInfo | null): boolean {
+    return !!e.weaponHidden || (!!weapon && !!robotOf(e.cls)?.zombie && slotForClass(weapon, gameClassOf(e.cls)) === "melee");
   }
 
   /** Puts a boss in the scene: a prop of its model, at its size and in its skin, with what the game attaches to it. */

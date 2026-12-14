@@ -35,6 +35,12 @@ pub struct Settings {
     pub play_bot_respawn: f32,
     /// Bots killed in Play mode stay dead: they do not come back, nor when Play mode is entered again (Reset damage brings them back).
     pub play_keep_bots_dead: bool,
+    /// How many seconds the player killed in Play mode stays dead before coming back (on a map at a spawn point; default 3).
+    pub play_respawn: f32,
+    /// The player killed in Play mode stays dead (until he clicks to respawn or Play mode is left).
+    pub play_keep_player_dead: bool,
+    /// Dead in Play mode, a click brings the player back at once (Garry's Mod's way; on by default).
+    pub play_click_respawn: bool,
     /// Play mode draws an arrow on the floor in front of the player, which way he faces, from a still view (off by default).
     pub play_facing_arrow: bool,
     /// Play mode's hit and kill sounds (the game's tf_dingalingaling, tf_dingalingaling_lasthit), and which of the game's sounds each is.
@@ -120,6 +126,9 @@ impl Default for Settings {
             play_respawn_waves: true,
             play_bot_respawn: 10.0,
             play_keep_bots_dead: false,
+            play_respawn: 3.0,
+            play_keep_player_dead: false,
+            play_click_respawn: true,
             play_facing_arrow: false,
             play_friendly_fire: false,
             custom_overrides: false,

@@ -17,6 +17,14 @@ export interface Robot {
   /** The class name items_game.txt uses. */
   gameClass: string;
   giant: boolean;
+  /**
+   * A Zombie Infection zombie (the zi_ maps' VScript): the class's <class>_infected model, which brings the class's animations with its
+   * own MELEE ones (arms out: SetCustomModelWithClassAnimations), holding the class's melee unseen (its zombie fists: a tf_weapon_fists of
+   * the class's zombie soul's index, drawn at alpha 0). Not a robot: it speaks as its class.
+   */
+  zombie?: boolean;
+  /** The map (in tf/maps) whose packed files have the model. */
+  map?: string;
 }
 
 /** tf_mvm_miniboss_scale. */
@@ -45,7 +53,12 @@ export const ROBOTS: Record<string, Robot> = Object.fromEntries([
   ]),
 ]);
 
+// (the zombies: see Robot.zombie)
+for (const [dir, label, gameClass] of CLASS_NAMES) ROBOTS[`zombie_${dir}`] = { label: `Zombie ${label}`, model: `player/${dir}_infected`, gameClass, giant: false, zombie: true, map: "zi_atoll" };
+
 export const robotOf = (cls: string): Robot | null => ROBOTS[cls] ?? null;
+/** How a zombie comes into the world (SpawnEffect, UpdateSpawnBodyAnim): see Boss.emerge. */
+export const ZOMBIE_EMERGE = { sequence: "Spawn_Infected", rate: 0.55, sounds: ["Halloween.spell_skeleton_horde_rise", "Halloween.spell_lightning_cast", "Halloween.spell_lightning_impact"], particle: "zombie_spawn_parent" };
 
 export interface Boss {
   label: string;
