@@ -4,7 +4,7 @@ import { editedItems, EDITED_TITLE } from "./editedItems";
 import { isRobotOnlyItem } from "./robotItems";
 import { loadItemDb, reloadItemDb } from "./itemCatalog";
 import { itemMatches } from "./itemSearch";
-import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
+import { attachItemTooltip, itemColor, itemTooltipLines } from "./itemTooltip";
 import { spellPaints, spellSwatch } from "./spellPaints";
 import { onSettingsChange, settings } from "../settingsStore";
 import { itemIcon } from "./itemIcons";
@@ -112,22 +112,6 @@ const CLASS_LABEL: Record<string, string> = { scout: "Scout", soldier: "Soldier"
 
 /** "whole_head" -> "Whole head". */
 const regionLabel = (r: string) => (r.charAt(0).toUpperCase() + r.slice(1)).replace(/_/g, " ");
-
-/** Border colours of the item qualities (the game's ClientScheme colours). */
-const QUALITY_COLOR: Record<string, string> = {
-  unique: "#ffd700",
-  vintage: "#476291",
-  genuine: "#4d7455",
-  strange: "#cf6a32",
-  unusual: "#8650ac",
-  haunted: "#38f3ab",
-  collectors: "#aa0000",
-  community: "#70b04a",
-  selfmade: "#70b04a",
-  valve: "#a50f79",
-  normal: "#b2b2b2",
-  decorated: "#7d6d00",
-};
 
 const hex = (packed: number) => `#${packed.toString(16).padStart(6, "0")}`;
 
@@ -575,7 +559,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     for (const it of matches.slice(0, MAX_ROWS)) {
       const tile = makeTile({
         title: `${it.displayName}\n${it.name} (#${it.id}) · ${it.slot}`,
-        quality: QUALITY_COLOR[it.quality] ?? QUALITY_COLOR.unique,
+        quality: itemColor(it),
         on: equipped.has(it.id),
         name: it.displayName,
         sub: it.slot,
