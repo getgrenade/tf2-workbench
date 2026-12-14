@@ -418,6 +418,44 @@ export class Viewer {
    * or on the character (`follow`). Let go after `seconds`.
    */
   private readonly spellParticles = new ConditionParticles(undefined, undefined, 12);
+  /** The particles a character's model's keyvalues start on it: whom they're on, with their wants and whether they're out. */
+  private readonly modelParticles = new ConditionParticles(undefined, undefined, 32);
+  private readonly modelEffectOwners = new Map<Actor, { token: number; wants: LaneWant[] | null; out: boolean; synced?: boolean }>();
+  /**
+   * Starts (or puts out) the particles its model's keyvalues ask for on a character, as C_BaseAnimating::DelayedInitModelEffects
+   * does for any model: a Zombie Infection zombie's eye flares and body glow (`particles { effect { zombie_eyeflare ... eye_particle_R } }`).
+   * They're out while he's down (his ragdoll has none, m_bNoModelParticles) and come back with him.
+   */
+  async setModelEffects(actor: Actor, on: boolean) {
+    const was = this.modelEffectOwners.get(actor), token = (was?.token ?? 0) + 1;
+    this.modelEffectOwners.set(actor, { token, wants: null, out: false });
+    this.modelParticles.sync(actor, []);
+    if (!on) { this.modelEffectOwners.delete(actor); return; }
+    const path = actor.particleModel?.path;
+    const model = path ? await loadParticleModel(path).catch(() => null) : null;
+    const entry = this.modelEffectOwners.get(actor);
+    if (!entry || entry.token !== token || !model?.effects?.length) return;
+    entry.wants = model.effects.flatMap((effect, i) => {
+      const attachment = effect.attachment ? model.attachments.find((a) => a.name.toLowerCase() === effect.attachment!.toLowerCase()) : null;
+      if (effect.attachment && !attachment) return []; // (the game warns and starts nothing)
+      const frame = new THREE.Matrix4();
+      const at = () => { frame.identity(); if (attachment) { const bone = actor.particleBoneFrame(attachment.bone); if (bone) frame.copy(bone).multiply(attachment.local); } return frame.clone(); };
+      let start: THREE.Matrix4 | null = null;
+      return [{ system: visionParticle(effect.name), id: `${effect.name}:${i}`, key: `${path}:${i}`, target: () => {
+        if (!effect.follow) start ??= at();
+        return { actor, cp: () => start ? start.clone() : at(), boxes: () => [] };
+      } }];
+    });
+  }
+  private stepModelEffects() {
+    for (const [actor, entry] of this.modelEffectOwners) {
+      if (!entry.wants) continue;
+      const out = !!this.reactions?.has(actor);
+      if (entry.synced && out === entry.out) continue;
+      entry.out = out; entry.synced = true;
+      this.modelParticles.sync(actor, out ? [] : entry.wants);
+    }
+  }
   private readonly spellTimers = new Map<Actor, number>();
   spellBurst(system: string, where: { frame: THREE.Matrix4 } | { follow: Actor }, seconds: number, cp1?: number[]) {
     if ("follow" in where) {
@@ -1165,6 +1203,8 @@ void main() {
       this.gibParticles.step(dt, this.camera);
       this.waterParticles.step(dt, this.camera);
       this.spellParticles.step(dt, this.camera);
+      this.stepModelEffects();
+      this.modelParticles.step(dt, this.camera);
       for (const stamps of this.spellStampsMade) stamps.step(dt, this.camera);
       for (const [owner, left] of [...this.spellTimers]) {
         if (left - dt > 0) { this.spellTimers.set(owner, left - dt); continue; }
@@ -1374,6 +1414,7 @@ void main() {
     for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
     for (const lane of this.spellParticles.all) effects.push(lane);
+    for (const lane of this.modelParticles.all) effects.push(lane);
     for (const stamps of this.spellStampsMade) effects.push(stamps);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
@@ -1695,6 +1736,8 @@ void main() {
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
+    this.modelParticles.forget(actor);
+    this.modelEffectOwners.delete(actor);
     this.tauntTokens.delete(actor);
     this.conditionTokens.delete(actor);
     this.conditionTimers.delete(actor);
@@ -5977,6 +6020,7 @@ void main() {
     for (const lane of this.tauntParticles.all) groups.push(lane.group);
     for (const lane of this.probeParticles.all) groups.push(lane.group);
     for (const lane of this.gibParticles.all) groups.push(lane.group);
+    for (const lane of this.modelParticles.all) groups.push(lane.group);
     for (const entry of this.weaponEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) groups.push(effect.group);
     return groups;
@@ -6579,6 +6623,7 @@ void main() {
     this.conditionParticles.dispose();
     this.waterParticles.dispose();
     this.spellParticles.dispose();
+    this.modelParticles.dispose();
     for (const stamps of this.spellStampsMade) stamps.dispose();
     this.tauntParticles.dispose();
     this.probeParticles.dispose();
