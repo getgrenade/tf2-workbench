@@ -15,6 +15,7 @@ const kindOf = (s: ContentSource) => {
   switch (s.kind) {
     case "tf2": case "custom": return "Team Fortress 2";
     case "gmod": return "Garry's Mod";
+    case "l4d2": return "Left 4 Dead 2";
     case "sfm": return "Source Filmmaker";
     case "game": return s.name.split(" · ")[0];
     case "added": return "Added by you";
@@ -22,7 +23,7 @@ const kindOf = (s: ContentSource) => {
   }
 };
 /** What a source is within its game, shown beside its name (a TF2 custom folder addon, a Garry's Mod addon, a workshop item). */
-const tagOf = (s: ContentSource) => (s.kind === "custom" ? "custom folder" : s.kind === "gmod" && !s.game ? "addon" : s.kind === "sfm" ? "workshop" : "");
+const tagOf = (s: ContentSource) => (s.kind === "custom" ? "custom folder" : (s.kind === "gmod" || s.kind === "l4d2") && !s.game ? "addon" : s.kind === "sfm" ? "workshop" : "");
 
 /** The groups folded away (by their label), kept for the next time (a filter shows them all unfolded). */
 const COLLAPSED_KEY = "tf2workbench.contentSourcesCollapsed";
