@@ -68,9 +68,10 @@ async function showPreview(item: MenuItem, row: HTMLElement, panel: HTMLElement)
   box.append(img);
   document.body.append(box);
   previewBox = box;
-  // (beside the panel, on the side with room, level with the entry)
+  // (beside the panel, on the side with room, level with the entry; a folder's on the side its entries do not open to, when there is room)
   const p = panel.getBoundingClientRect(), r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
-  const x = p.right + 6 + b.width <= window.innerWidth ? p.right + 6 : Math.max(4, p.left - 6 - b.width);
+  const right = p.right + 6 + b.width <= window.innerWidth, left = p.left - 6 - b.width >= 4;
+  const x = (item.children ? left || !right : !right) ? Math.max(4, p.left - 6 - b.width) : p.right + 6;
   box.style.left = `${x}px`;
   box.style.top = `${Math.max(4, Math.min(window.innerHeight - b.height - 4, r.top + r.height / 2 - b.height / 2))}px`;
 }

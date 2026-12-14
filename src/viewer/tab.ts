@@ -14229,10 +14229,20 @@ export function createViewTab(els: Els) {
       const mode = base.includes("_") ? base.slice(0, base.indexOf("_")) : "other";
       into.set(mode, [...(into.get(mode) ?? []), name]);
     }
+    // (a folder shows the picture of the first map in it that has one: Left 4 Dead 2's chapter folders show their chapter's)
+    const folderThumb = (names: string[]) => async () => {
+      for (const name of names.slice(0, 12)) {
+        const url = await mapThumb(name).catch(() => null);
+        if (url) return url;
+      }
+      return null;
+    };
+    const sortedNames = (groups: Map<string, string[]>) => [...groups].sort(([a], [b]) => a.localeCompare(b)).flatMap(([, names]) => names);
     const modes = (groups: Map<string, string[]>): MenuItem[] =>
       [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([mode, names]) => ({
         label: mode,
         hint: String(names.length),
+        preview: folderThumb(names),
         children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name), preview: () => mapThumb(name) })),
       }));
     const count = (groups: Map<string, string[]>) => String([...groups.values()].reduce((n, l) => n + l.length, 0));
@@ -14246,12 +14256,12 @@ export function createViewTab(els: Els) {
       ? [
           ...(itemtest ? [{ label: "itemtest", hint: mapSource(itemtest), checked: worldMap?.name === itemtest, run: () => pick(itemtest), preview: () => mapThumb(itemtest) }] : []),
           ...modes(official),
-          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, children: modes(custom) }] : []),
-          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, children: modes(workshop) }] : []),
-          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, children: modes(sfm) }] : []),
+          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, preview: folderThumb(sortedNames(custom)), children: modes(custom) }] : []),
+          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, preview: folderThumb(sortedNames(workshop)), children: modes(workshop) }] : []),
+          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, preview: folderThumb(sortedNames(sfm)), children: modes(sfm) }] : []),
           ...(games.size ? [{
             label: "Other games", hint: String([...games.values()].reduce((n, g) => n + Number(count(g)), 0)), separator: !custom.size && !workshop.size && !sfm.size,
-            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), children: modes(groups) })),
+            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), preview: folderThumb(sortedNames(groups)), children: modes(groups) })),
           }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
