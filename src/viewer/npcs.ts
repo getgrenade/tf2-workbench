@@ -69,6 +69,13 @@ export interface Boss {
   voice?: { sounds?: string[]; skip?: string[]; folders?: string[] };
   /** A Half-Life 2 character (from the HL2 content that comes with TF2: hl2/hl2_*.vpk), and which part of the HL2 menu it is in. */
   hl2?: "characters" | "combine" | "citizens" | "creatures";
+  /**
+   * How it comes into the world, played once as it is added before its `sequence`: a sequence at a rate, the sounds it makes, and the
+   * effect at its feet (Zombie Infection's rise out of the ground, BeginSpawnEmerge and SpawnEffect).
+   */
+  emerge?: { sequence: string; rate: number; sounds: string[]; particle?: string };
+  /** A Zombie Infection zombie: in the Zombies part of the NPC menu. */
+  infected?: boolean;
 }
 
 export const BOSSES: Record<string, Boss> = {
@@ -164,6 +171,22 @@ const HL2: Record<string, Boss> = {
   pigeon: { label: "Pigeon", model: "pigeon", sequence: "Idle01", hl2: "creatures", voice: { folders: ["ambient/creatures/pigeon"] } },
   seagull: { label: "Seagull", model: "seagull", sequence: "Idle01", hl2: "creatures", voice: { folders: ["ambient/creatures/seagull"] } },
 };
+// Zombie Infection (the zi_ maps' VScript game mode, scripts/vscripts/infection): a zombie is its class's <class>_infected model with the
+// class's animations (szArrZombiePlayerModels, SetCustomModelWithClassAnimations), on BLU, standing in Stand_MELEE; it rises out of the
+// ground in Spawn_Infected at 0.55 (szArrSpawnBodyRiseSeq, SPAWN_BODY_RISE_RATE) to Halloween.spell_skeleton_horde_rise, with a
+// lightning strike (SpawnEffect: Halloween.spell_lightning_cast and _impact, zombie_spawn_parent). The maps pack the models.
+for (const [dir, label] of CLASS_NAMES) {
+  BOSSES[`zombie_${dir}`] = {
+    label: `Zombie ${label}`,
+    model: `player/${dir}_infected`,
+    sequence: "Stand_MELEE",
+    skin: 1,
+    map: "zi_atoll",
+    infected: true,
+    emerge: { sequence: "Spawn_Infected", rate: 0.55, sounds: ["Halloween.spell_skeleton_horde_rise", "Halloween.spell_lightning_cast", "Halloween.spell_lightning_impact"], particle: "zombie_spawn_parent" },
+  };
+}
+
 /** The citizens of HL2: the townspeople (group01), the refugees (02), the rebels (03, some bloody) and the medics (03m), men and women. */
 export const HL2_CITIZEN_GROUPS: { group: string; label: string; bloody?: boolean }[] = [
   { group: "group01", label: "Citizens" },
