@@ -129,6 +129,9 @@ pub struct MapMesh {
     pub spin: Option<usize>,
     /// The picture of an area portal window (an index into [`Map::windows`]): drawn fading in with distance, opaque once the portal shuts.
     pub window: Option<usize>,
+    /// Part of a brush entity drawn with a render alpha (an index into [`Map::faders`]): as see-through as its alpha, which its
+    /// inputs change (`Alpha`).
+    pub fader: Option<usize>,
     /// What of it the game draws from where: runs of `indices` (start, count) and the visibility group (an index into
     /// [`Map::vis_groups`]: the clusters of the leaves they are in) of each; none when it is always drawn (a brush entity's, the 3D
     /// skybox's). The indices are ordered by group.
@@ -186,6 +189,21 @@ pub struct MapBeam {
 fn render_tint(e: &HashMap<String, String>) -> Option<[u8; 3]> {
     let c: Vec<u8> = e.get("rendercolor")?.split_whitespace().filter_map(|v| v.parse::<f32>().ok()).map(|v| v.clamp(0.0, 255.0) as u8).collect();
     (c.len() >= 3 && c[..3] != [255, 255, 255]).then(|| [c[0], c[1], c[2]])
+}
+
+/// An entity's render alpha (`renderamt` / 255) when its `rendermode` uses it (any but Normal, 0, and None, 10): one at 0 is not drawn
+/// (C_BaseEntity's ShouldDraw: an alpha of 0 in a blended mode). None for an entity drawn whole.
+fn render_alpha(e: &HashMap<String, String>) -> Option<f32> {
+    let mode = e.get("rendermode").and_then(|m| m.trim().parse::<i32>().ok()).unwrap_or(0);
+    if mode == 0 || mode == 10 { return None; }
+    let amt = e.get("renderamt").and_then(|a| a.trim().parse::<f32>().ok()).unwrap_or(255.0);
+    Some((amt / 255.0).clamp(0.0, 1.0))
+}
+
+/// A brush entity drawn with a render alpha (see [`render_alpha`]): its name (lower case: what its `Alpha` inputs target) and alpha.
+pub struct MapFader {
+    pub name: String,
+    pub alpha: f32,
 }
 
 fn linear_tint(c: [u8; 3]) -> [f32; 3] {
@@ -555,6 +573,7 @@ pub struct Map {
     pub water: Vec<MapWater>,
     /// Its rotating brushes, sprites and spotlight beams.
     pub spins: Vec<MapSpin>,
+    pub faders: Vec<MapFader>,
     pub sprites: Vec<MapSprite>,
     pub beams: Vec<MapBeam>,
     /// The clusters of each visibility group of the world's faces (see [`MapMesh::vis_runs`]).
@@ -1671,7 +1690,8 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
     // (another Source game's starts, for a map without team spawns: Left 4 Dead 2's survivors', its own maps' info_player_start)
     let mut other_starts: Vec<(bool, MapSpawn)> = Vec::new();
     let mut sky = None;
-    let mut shown_models: Vec<(usize, [f32; 3], [f32; 3], Option<[u8; 3]>)> = vec![(0, [0.0; 3], [0.0; 3], None)];
+    let mut shown_models: Vec<(usize, [f32; 3], [f32; 3], Option<[u8; 3]>, Option<usize>)> = vec![(0, [0.0; 3], [0.0; 3], None, None)];
+    let mut faders: Vec<MapFader> = Vec::new();
     let mut solid_entity_models: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
     let mut sun = None;
     let mut sky_camera = None;
@@ -1712,6 +1732,10 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
     // the windows, by the name of the brush they draw (its model's box filled in below)
     let mut windows: Vec<MapWindow> = Vec::new();
     let mut window_of_name: HashMap<String, usize> = HashMap::new();
+    // (the brush entities something shows, hides or fades in turn: their own meshes, see MapFader; by name, lower case)
+    let switched: std::collections::HashSet<String> = entities.iter().flat_map(entity_outputs)
+        .filter(|o| matches!(o.input.as_str(), "alpha" | "enable" | "disable" | "toggle" | "turnon" | "turnoff"))
+        .map(|o| o.target.clone()).collect();
     for e in entities.iter().filter(|e| e.get("classname").is_some_and(|c| c == "func_areaportalwindow")) {
         let num = |k: &str, d: f32| e.get(k).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(d);
         let (Some(target), Some(key)) = (e.get("target"), e.get("portalnumber").and_then(|v| v.trim().parse::<u32>().ok())) else { continue };
@@ -1974,7 +1998,16 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
             }
             let portal_picture = e.get("targetname").is_some_and(|n| portal_pictures.contains(&n.to_ascii_lowercase()));
             if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && !portal_picture {
-                if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e))); }
+                // (one with a render alpha: its own meshes, as see-through as it is, its inputs fading it; Canaveral's projector slides,
+                // three func_brushes in one place at alpha 0 that its logic shows in turn)
+                // (and one that something switches on and off, func_brush's Enable / Disable / Toggle: its own meshes too, at alpha 1)
+                let name = e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).unwrap_or_default();
+                let switched_here = !name.is_empty() && switched.iter().any(|t| name_matches(&name, t));
+                let fader = (render_alpha(e).is_some() || switched_here).then(|| {
+                    faders.push(MapFader { name, alpha: render_alpha(e).unwrap_or(1.0) });
+                    faders.len() - 1
+                });
+                if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e), fader)); }
             }
             // (a window's picture: drawn by the window, whatever the brush is; its box is the model's, where the brush stands)
             if let (true, Some(w), Ok(m)) = (portal_picture, e.get("targetname").and_then(|t| window_of_name.get(&t.to_ascii_lowercase())).copied(), n.parse::<usize>()) {
@@ -1983,10 +2016,10 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
                     windows[w].mins = [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]];
                     windows[w].maxs = [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]];
                     window_models.insert(m, w);
-                    shown_models.push((m, origin, angles, render_tint(e)));
+                    shown_models.push((m, origin, angles, render_tint(e), None));
                 }
             }
-        } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
+        } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && render_alpha(e) != Some(0.0) {
             props.push(MapProp {
                 static_index: None,
                 model: model.replace('\\', "/").to_ascii_lowercase(),
@@ -2315,11 +2348,11 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
     };
     let face_group: Vec<u32> = face_clusters.into_iter().map(|c| if c.is_empty() { BY_BOX } else { intern(c) }).collect();
     // the faces of the shown models, by material
-    let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>, Option<usize>), MapMesh> = HashMap::new();
+    let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>, Option<usize>, Option<usize>), MapMesh> = HashMap::new();
     // the displacements of the world, by face: the overlays on them follow their surface
     let mut disp_grids: HashMap<usize, DispGrid> = HashMap::new();
     let mut bounds = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
-    for &(model, origin, angles, tint) in &shown_models {
+    for &(model, origin, angles, tint, fader) in &shown_models {
         let Some(m) = models.data.get(model * 48..model * 48 + 48) else { continue };
         let (first, count) = (i32_at(m, 40).unwrap_or(0).max(0) as usize, i32_at(m, 44).unwrap_or(0).max(0) as usize);
         let rotate = rotation(angles);
@@ -2354,7 +2387,7 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
                     in_sky([c[0] + n[0] * 2.0, c[1] + n[1] * 2.0, c[2] + n[2] * 2.0])
                 }
             };
-            let mesh = by_material.entry((material.clone(), sky, door, tint, spin, window)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, window, ..Default::default() });
+            let mesh = by_material.entry((material.clone(), sky, door, tint, spin, window, fader)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, window, fader, ..Default::default() });
             // (the world's faces by the leaves they are in; a brush entity's always: the game draws those by the entity's box)
             mesh.marks.push((mesh.indices.len() as u32, if model == 0 && !sky && door.is_none() && spin.is_none() { face_group[i] } else { ALWAYS }));
             if !sky_face {
@@ -2498,6 +2531,13 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
     // the overlays (posters, signs, stripes on floors: info_overlay, compiled into the map): their quads, a hair off the surface, lit
     // by the lightmap of the face they lie on
     let overlays = bsp.lump(LUMP_OVERLAYS);
+    // (one on a face of a brush entity drawn with a render alpha fades with it: the engine draws a brush model's overlays with it)
+    let mut face_fader: HashMap<usize, usize> = HashMap::new();
+    for &(model, _, _, _, fader) in &shown_models {
+        let (Some(fader), Some(m)) = (fader, models.data.get(model * 48..model * 48 + 48)) else { continue };
+        let (first, count) = (i32_at(m, 40).unwrap_or(0).max(0) as usize, i32_at(m, 44).unwrap_or(0).max(0) as usize);
+        for i in first..first + count { face_fader.insert(i, fader); }
+    }
     for o in overlays.data.chunks_exact(352) {
         let texinfo = i16_at(o, 4).unwrap_or(-1);
         let Some(t) = texinfos.get(texinfo.max(0) as usize).filter(|_| texinfo >= 0) else { continue };
@@ -2519,7 +2559,8 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
             [p[0] + normal[0] * 0.25, p[1] + normal[1] * 0.25, p[2] + normal[2] * 0.25]
         }).collect();
         let uvs = [[u[0], v[0]], [u[0], v[1]], [u[1], v[1]], [u[1], v[0]]];
-        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None, None)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, ..Default::default() });
+        let fader = usize::try_from(face).ok().and_then(|f| face_fader.get(&f).copied());
+        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None, None, fader)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, fader, ..Default::default() });
         mesh.marks.push((mesh.indices.len() as u32, if sky { ALWAYS } else { BY_BOX }));
         let ts = bu;
         let tt = bv.map(|c| -c);
@@ -2690,7 +2731,7 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
         let survivors = other_starts.iter().any(|(s, _)| *s);
         spawns.extend(other_starts.into_iter().filter(|(s, _)| *s == survivors).map(|(_, sp)| sp));
     }
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, regens, water, spins, sprites, beams, vis_groups, windows, relays, autos })
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, regens, water, spins, faders, sprites, beams, vis_groups, windows, relays, autos })
 }
 
 /// An area portal window (func_areaportalwindow): its portal's key; the box of its picture (its target brush, which it draws in place of
@@ -3105,8 +3146,11 @@ pub struct MapMaterial {
     pub hdr_env: Vec<(u32, u32, Vec<u16>)>,
 }
 
-/// The most frames of an animated map texture kept.
-const MAP_ANIMATION_FRAMES: usize = 64;
+/// The most frames of an animated map texture kept (the game's run to 120 and more: Canaveral's shoreline foam).
+const MAP_ANIMATION_FRAMES: usize = 256;
+/// What an animated map texture's frames may take in all (RGBA bytes): a long one is kept at a smaller mip, every frame of it, so that
+/// it loops whole as the game's does.
+const MAP_ANIMATION_BYTES: usize = 48 << 20;
 
 /// The cubemap nearest a point (an index into `cubemaps`), as the engine gives a model the one nearest its lighting origin.
 pub fn nearest_cubemap(cubemaps: &[[i32; 3]], at: [f32; 3]) -> Option<usize> {
@@ -3191,8 +3235,23 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         let var = keys[0];
         let animated = vmt.proxies.iter().any(|p| p.name == "animatedtexture" && p.params.get("animatedtexturevar").is_some_and(|v| v.eq_ignore_ascii_case(var)));
         if animated && info.frames > 1 && (slot == "base" || slot == "bump") {
-            if let Ok(frames) = crate::vtf::decode_frames(&bytes, mip, MAP_ANIMATION_FRAMES) {
-                textures.extend(frames.into_iter().enumerate().skip(1).map(|(i, img)| (format!("{slot}_f{i}"), img)));
+            let count = (info.frames as usize).min(MAP_ANIMATION_FRAMES);
+            let mut anim_mip = mip;
+            while anim_mip + 1 < info.mip_count
+                && count * ((info.width as usize >> anim_mip).max(1) * (info.height as usize >> anim_mip).max(1) * 4) > MAP_ANIMATION_BYTES
+            {
+                anim_mip += 1;
+            }
+            if let Ok(frames) = crate::vtf::decode_frames(&bytes, anim_mip, count) {
+                // (kept smaller: its first frame too, the same size as the others)
+                if anim_mip != mip {
+                    blocks_out.retain(|(s, _)| s != slot);
+                    textures.retain(|(s, _)| s != slot);
+                }
+                for (i, img) in frames.into_iter().enumerate() {
+                    if i == 0 { if anim_mip != mip { textures.push((slot.to_string(), img)); } continue; }
+                    textures.push((format!("{slot}_f{i}"), img));
+                }
             }
         }
     }

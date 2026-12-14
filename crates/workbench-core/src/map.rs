@@ -325,7 +325,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
             for i in &m.indices {
                 blob.extend_from_slice(&i.to_le_bytes());
             }
-            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "window": m.window, "texSize": m.tex_size, "visRuns": vis_runs, "visRunCount": m.vis_runs.len() })
+            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "window": m.window, "fader": m.fader, "texSize": m.tex_size, "visRuns": vis_runs, "visRunCount": m.vis_runs.len() })
         })
         .collect();
     let lightmap = blob.len();
@@ -396,6 +396,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
             json!({ "material": material.replace('\\', "/"), "sprites": d.sprites, "objects": at, "count": d.objects.len(), "fade": fade, "dist": dist })
         }
     };
+    let faders: Vec<_> = map.faders.iter().map(|f| json!({ "name": f.name, "alpha": f.alpha })).collect();
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
         "ropeLights": rope_lights,
@@ -420,6 +421,7 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "fogStart": map.fog_start,
         "doors": map.doors.iter().map(door_json).collect::<Vec<_>>(),
         "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close, "name": t.name, "brushes": t.brushes, "outputs": outputs_json(&t.outputs), "teams": t.teams, "disabled": t.disabled, "wait": t.wait })).collect::<Vec<_>>(),
+        "faders": faders,
         "relays": map.relays.iter().map(|r| json!({ "name": r.name, "outputs": outputs_json(&r.outputs), "disabled": r.disabled })).collect::<Vec<_>>(),
         "autos": outputs_json(&map.autos),
         "water": map.water.iter().map(|w| json!({ "planes": w.planes, "slime": w.slime })).collect::<Vec<_>>(),
