@@ -565,6 +565,9 @@ struct ItemJson<'a> {
     /// The seasonal events it belongs to (`halloween`, `smissmas`, `summer`, `birthday`), for the search.
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     events: &'a [String],
+    /// Its grade (`common` … `ancient`), when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grade: Option<&'a str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     drops: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -712,6 +715,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         medal: i.is_medal(),
         halloween: i.halloween,
         events: &i.events,
+        grade: i.grade.as_deref(),
         drops: i.drops,
         pyroland: i.pyroland,
         quality: &i.quality,

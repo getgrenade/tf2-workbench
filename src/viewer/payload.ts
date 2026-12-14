@@ -386,6 +386,8 @@ export interface ItemInfo {
   pyroland?: boolean;
   /** Definition quality (`unique`, `vintage`, `selfmade`, ...), lowercase. */
   quality: string;
+  /** Its grade (`common` Civilian … `ancient` Elite): its `item_rarity`, or the grade a collection lists it under. */
+  grade?: string;
   /** The localized item type ("Hat", "Cosmetic Robot") and description, as the backpack shows them. */
   typeName?: string;
   description?: string;

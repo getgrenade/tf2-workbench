@@ -1,4 +1,5 @@
 import type { ItemInfo } from "./payload";
+import { GRADES } from "./warPaints";
 
 /**
  * A theme an item can be found by ("christmas", "military"): the game's own events it belongs to (`events`, from its holiday
@@ -165,7 +166,9 @@ export function itemThemes(item: ItemInfo): Theme[] {
  * them ("robot pet" finds the RoBro 3000).
  */
 export function itemMatches(item: ItemInfo, query: string): boolean {
-  const text = [item.displayName, item.name, item.typeName ?? "", item.description ?? ""].join("\n").toLowerCase();
+  // (its grade as the game names it: "elite", "mercenary grade")
+  const grade = item.grade ? GRADES[item.grade]?.name : undefined;
+  const text = [item.displayName, item.name, item.typeName ?? "", item.description ?? "", grade ? `${grade} grade` : ""].join("\n").toLowerCase();
   const themes = () => itemThemes(item);
   return query.split(/\s+/).filter(Boolean).every((word) => text.includes(word) || (word.length >= 3 && themes().some((t) => t.words.some((w) => w.startsWith(word)))));
 }

@@ -41,3 +41,12 @@ test("pets by their item type, promotional items by name, restricted and quicksw
   assert.equal(itemMatches(mask, "quickswitch"), true);
   assert.equal(itemMatches(bills, "quickswitch"), false);
 });
+
+test("a graded item is found by its grade, as the game names it", () => {
+  const hat = { displayName: "Captain Cardbeard Cutthroat", name: "Captain Cardbeard Cutthroat", typeName: "Hat", quality: "unique", grade: "ancient" } as ItemInfo;
+  assert.equal(itemMatches(hat, "elite"), true);
+  assert.equal(itemMatches(hat, "elite grade"), true);
+  assert.equal(itemMatches(hat, "mercenary"), false);
+  assert.equal(itemMatches({ ...hat, grade: "rare" }, "mercenary grade"), true);
+  assert.equal(itemMatches({ ...hat, grade: undefined }, "elite"), false);
+});

@@ -133,6 +133,9 @@ pub struct Item {
     /// `holiday_restriction`, and the events' collections (`item_collections`) and cases' loot lists (`client_loot_lists`: their names
     /// say the event, `halloween2019_collection`, `winter2016_cosmetic_case_loot_list_105`) that list it.
     pub events: Vec<String>,
+    /// Its grade (`common` Civilian … `ancient` Elite): its definition's `item_rarity`, else the grade a collection lists it under
+    /// (`item_collections`: the case and event cosmetic collections). The backpack shows a graded item in its grade's colour.
+    pub grade: Option<String>,
     /// It falls off its wearer when he dies (`drop_type` "drop": ITEM_DROP_TYPE_DROP, C_TFPlayer::CreatePlayerGibs' wearable gibs).
     pub drops: bool,
     /// Seen only in Pyroland (`vision_filter_flags` with the Pyro filter: the Rainblower, the Lollichop, Balloonicorn), not the
@@ -313,7 +316,23 @@ fn add_event_tags(game: &[Node], items: &mut [Item]) {
             if !item.events.iter().any(|e| e == event) { item.events.push(event.to_string()); }
         }
     }
+    // the grades the collections list items under (any collection, not only an event's: Gun Mettle's cosmetics, the cases')
+    let mut grades: HashMap<String, String> = HashMap::new();
+    for list in get_block(game, "item_collections").unwrap_or(&[]) {
+        let Some(items) = list.block().and_then(|b| get_block(b, "items")) else { continue };
+        for grade in items {
+            let key = grade.key.to_ascii_lowercase();
+            let (true, Some(listed)) = (GRADE_KEYS.contains(&key.as_str()), grade.block()) else { continue };
+            for n in listed { grades.entry(n.key.to_ascii_lowercase()).or_insert_with(|| key.clone()); }
+        }
+    }
+    for item in items.iter_mut() {
+        if item.grade.is_none() { item.grade = grades.get(&item.name.to_ascii_lowercase()).cloned(); }
+    }
 }
+
+/// The grades, lowest first, by the game's names for them (Civilian, Freelance, Mercenary, Commando, Assassin, Elite).
+const GRADE_KEYS: [&str; 6] = ["common", "uncommon", "rare", "mythical", "legendary", "ancient"];
 
 /// The update a collection of the game came in, by its key in `item_collections` (`Halloween2018Paintkits_collection`: Scream Fortress
 /// 2018; `Campaign3Paintkits_case1_collection`: Jungle Inferno, the third campaign).
@@ -748,6 +767,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             _ => Vec::new(),
         },
         drops: get_str(nodes, "drop_type").is_some_and(|d| d.trim().eq_ignore_ascii_case("drop")),
+        grade: get_str(nodes, "item_rarity").map(|r| r.trim().to_ascii_lowercase()).filter(|r| GRADE_KEYS.contains(&r.as_str())),
         pyroland: get_str(nodes, "vision_filter_flags").and_then(|v| v.trim().parse::<i64>().ok()).is_some_and(|f| f & 1 != 0)
             // (or the attribute that says so: "pyrovision only", the Rainblower's; the goggles' is "pyrovision opt in")
             || ["attributes", "static_attrs"].iter().filter_map(|b| get_block(nodes, b)).flatten().any(|n| {
