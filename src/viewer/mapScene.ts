@@ -72,7 +72,7 @@ type V3 = [number, number, number];
 
 interface MapJson {
   name: string;
-  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; /** The area portal window whose picture it is (an index into windows). */ window?: number | null; texSize?: [number, number] | null; /** Offset in the blob of its runs of indices by visibility group (start, count, group: u32 each). */ visRuns?: number | null; visRunCount?: number }[];
+  meshes: { material: string; vertexCount: number; indexCount: number; pos: number; normal: number; uv: number; lightmap: number; blend: number; tangentS: number; tangentT: number; index: number; sky?: boolean; door?: number | null; tint?: V3 | null; spin?: number | null; /** The area portal window whose picture it is (an index into windows). */ window?: number | null; /** The brush entity with a render alpha it is part of (an index into faders). */ fader?: number | null; texSize?: [number, number] | null; /** Offset in the blob of its runs of indices by visibility group (start, count, group: u32 each). */ visRuns?: number | null; visRunCount?: number }[];
   props: MapProp[];
   spawns: MapSpawn[];
   lightmap: { width: number; height: number; pages: number; offset: number; range: number; average: number };
@@ -93,6 +93,8 @@ interface MapJson {
   doors?: ({ name: string; dir: V3; distance: number; speed: number; startOpen: boolean; anims?: { on: string; target: string; sequence: string }[]; center?: V3; sounds?: DoorSoundsJson | null; cycle?: boolean; closedAt?: number; idle?: boolean } & Partial<Omit<IoDoorDef, "name" | "dir" | "distance" | "speed" | "startOpen" | "closedAt">>)[];
   /** Its logic_relays and what logic_auto fires as it starts (see mapIO.ts). */
   relays?: IoRelayDef[];
+  /** The brush entities drawn with a render alpha or switched on and off (their name, lower case, and alpha as the map starts). */
+  faders?: { name: string; alpha: number }[];
   autos?: IoOutput[];
   triggers?: ({ min: V3; max: V3; open: string[]; close: string[] } & Partial<Omit<IoTriggerDef, "min" | "max">>)[];
   /** Its trigger_hurts that hurt players (see triggerHurt.ts). */
@@ -327,6 +329,8 @@ const fragmentShader = /* glsl */ `
   uniform float uAlpha;
   // $vertexalpha on a material of one texture: a displacement's painted alpha is its opacity (vBlend; -1 off displacements: opaque)
   uniform bool uVertexAlpha;
+  // the render alpha of the brush entity it is part of (renderamt; its Alpha inputs): see MapScene.faders
+  uniform float uRenderAlpha;
   uniform vec3 uColor;
   uniform vec3 uSrcEye;
   // the fog (the map's, or its 3D skybox's while that is drawn): start, end, how thick at most, on; its colour (linear)
@@ -648,7 +652,7 @@ const fragmentShader = /* glsl */ `
     #ifndef PROP
       if (uVertexAlpha && !uHasBase2 && vBlend >= 0.0) vertexAlpha = clamp(vBlend, 0.0, 1.0);
     #endif
-    gl_FragColor = vec4(color * uExposure, albedo.a * uAlpha * vertexAlpha);
+    gl_FragColor = vec4(color * uExposure, albedo.a * uAlpha * vertexAlpha * uRenderAlpha);
     // the game's range fog (common_ps_fxc.h): by the depth from the eye, at most its density, mixed in by its square
     if (uFog.w > 0.5 && !uNoFog) {
       float range = max(uFog.y - uFog.x, 1.0);
@@ -1454,11 +1458,16 @@ export class MapScene {
     }
     // (a resupply locker opens and closes as its zone resupplies someone: CRegenerateZone::Regenerate's SetAnimation)
     for (const r of json.regens ?? []) if (r.model) this.scriptedAnims.push({ target: r.model, sequence: "open" }, { target: r.model, sequence: "close" });
+    this.faders = (json.faders ?? []).map((f) => ({ name: f.name, alpha: f.alpha, start: f.alpha, enabled: true, meshes: [] }));
     this.io = new MapIO(doorDefs, triggerDefs, json.relays ?? [], json.autos ?? [], {
+      input: (target, input, param) => this.fadeInput(target, input, param),
       sound: (io, what, closing) => { const d = this.doors[this.io!.doors.indexOf(io)]; if (d) this.doorSound(d, what, closing); },
       animate: (target, sequence) => this.animateProp(target, sequence),
       // (the map started again: no door is moving, its sound with it)
-      reset: () => { for (const d of this.doors) { d.soundToken++; d.movingSound?.stop(); d.movingSound = null; d.moving = false; } },
+      reset: () => {
+        for (const d of this.doors) { d.soundToken++; d.movingSound?.stop(); d.movingSound = null; d.moving = false; }
+        for (const f of this.faders) { f.alpha = f.start; f.enabled = true; for (const m of f.meshes) m.visible = f.alpha > 0; }
+      },
     });
     // (the Map panel's Doors as it was set while the map was read: held from the first frame)
     this.io.setHold(this.doorMode);
@@ -1493,7 +1502,9 @@ export class MapScene {
         this.visMeshes.push({ geo: drawn, index, full, runs: new Uint32Array(buf.slice(blob + m.visRuns, blob + m.visRuns + m.visRunCount * 12)) });
       }
       const mesh = new THREE.Mesh(drawn, this.material(m.material, "w"));
-      MapScene.tint(mesh, m.tint);
+      const fader = m.fader != null ? this.faders[m.fader] : undefined;
+      MapScene.tint(mesh, m.tint, fader);
+      if (fader) { fader.meshes.push(mesh); mesh.visible = fader.alpha > 0 && fader.enabled; }
       mesh.name = m.material;
       if (m.texSize) mesh.userData.texSize = m.texSize;
       this.meshesOf.set(`w:${m.material}`, [...(this.meshesOf.get(`w:${m.material}`) ?? []), mesh]);
@@ -1593,15 +1604,39 @@ export class MapScene {
    * Draws a mesh tinted by its entity's colour (linear; none: white): its material, shared with others, takes the colour just before it is
    * drawn when the one drawn before left another.
    */
-  private static tint(mesh: THREE.Object3D, tint: V3 | null | undefined): void {
+  private static tint(mesh: THREE.Object3D, tint: V3 | null | undefined, fader?: { alpha: number }): void {
     const t = new THREE.Vector3(...(tint ?? [1, 1, 1]));
     mesh.onBeforeRender = (_r, _s, _c, _g, material) => {
       const m = material as THREE.ShaderMaterial;
+      // (and its brush entity's render alpha, 1 for any other)
+      const a = m.uniforms?.uRenderAlpha;
+      const alpha = fader ? fader.alpha : 1;
+      if (a && a.value !== alpha) { a.value = alpha; m.uniformsNeedUpdate = true; }
       const u = m.uniforms?.uTint;
       if (!u || (u.value as THREE.Vector3).equals(t)) return;
       (u.value as THREE.Vector3).copy(t);
       m.uniformsNeedUpdate = true;
     };
+  }
+
+  /**
+   * The brush entities drawn with a render alpha or switched on and off (see the map's faders): their meshes, their alpha as their
+   * Alpha inputs set it (renderamt / 255), whether they are drawn (func_brush's Enable / Disable / Toggle). One at alpha 0 is not drawn,
+   * as the game does not (Canaveral's projector slides, which its logic shows in turn).
+   */
+  /** The cubemap each reflecting water shares (see where materials are made), by its look. */
+  private readonly waterCubes = new Map<string, THREE.CubeTexture>();
+  private faders: { name: string; alpha: number; start: number; enabled: boolean; meshes: THREE.Mesh[] }[] = [];
+  private fadeInput(name: string, input: string, param: string) {
+    for (const f of this.faders) {
+      if (!f.name || !(name.endsWith("*") ? f.name.startsWith(name.slice(0, -1)) : f.name === name)) continue;
+      if (input === "alpha") { const v = Number(param); if (Number.isFinite(v)) f.alpha = Math.min(1, Math.max(0, v / 255)); }
+      else if (input === "enable" || input === "turnon") f.enabled = true;
+      else if (input === "disable" || input === "turnoff") f.enabled = false;
+      else if (input === "toggle") f.enabled = !f.enabled;
+      else continue;
+      for (const m of f.meshes) m.visible = f.alpha > 0 && f.enabled;
+    }
   }
 
   /** The rotating brushes, the sprites and the spotlights' beams (in the map's units: the world group, the skybox). */
@@ -1734,6 +1769,7 @@ export class MapScene {
         uAlphaTest: { value: 0 },
         uAlpha: { value: 1 },
         uVertexAlpha: { value: false },
+        uRenderAlpha: { value: 1 },
         uColor: { value: new THREE.Color(1, 1, 1) },
         uTexTransform: { value: new THREE.Matrix3() },
         uTexTransform2: { value: new THREE.Matrix3() },
@@ -1906,16 +1942,24 @@ export class MapScene {
     // a prop's phong material drawn by the Skin shader (WantsSkinShader, vertexlitgeneric_dx9_helper.cpp: with a lightwarp, the base
     // texture's alpha as its phong mask, or a bump map): half-lambert, and its envmap masked as skin_ps20b.fxc masks it
     const skin = (key[0] === "p" || key[0] === "s") && flag("$phong") && (u.uHasLightWarp.value || flag("$basemapalphaphongmask") || u.uHasBump.value);
-    if (faces.length === 6 && faces.every(Boolean)) {
-      const cube = new THREE.CubeTexture(faces);
-      cube.colorSpace = faces[0].colorSpace;
-      cube.type = faces[0].type;
-      cube.flipY = false;
-      cube.generateMipmaps = true;
-      cube.minFilter = THREE.LinearMipmapLinearFilter;
-      cube.magFilter = THREE.LinearFilter;
-      cube.needsUpdate = true;
-      this.textures.push(cube);
+    // (a water that reflects the scene, $reflecttexture: the game draws its reflection, not its cubemap, so the patches vbsp makes of it,
+    // each with the cubemap nearest its part, look the same; here they share one cubemap, else each part shows a different sky and the
+    // water has seams where they meet, as Canaveral's ocean did)
+    const waterKey = json.shader.toLowerCase() === "water" && p["$reflecttexture"] ? `${p["$normalmap"] ?? ""}|${p["$fogcolor"] ?? ""}|${p["$reflecttint"] ?? ""}` : null;
+    const sharedCube = waterKey ? this.waterCubes.get(waterKey) : undefined;
+    if (sharedCube || (faces.length === 6 && faces.every(Boolean))) {
+      const cube = sharedCube ?? new THREE.CubeTexture(faces);
+      if (waterKey && !sharedCube) this.waterCubes.set(waterKey, cube);
+      if (!sharedCube) {
+        cube.colorSpace = faces[0].colorSpace;
+        cube.type = faces[0].type;
+        cube.flipY = false;
+        cube.generateMipmaps = true;
+        cube.minFilter = THREE.LinearMipmapLinearFilter;
+        cube.magFilter = THREE.LinearFilter;
+        cube.needsUpdate = true;
+        this.textures.push(cube);
+      }
       u.tCube.value = cube;
       u.uHasEnv.value = true;
       (u.uEnvTint.value as THREE.Vector3).set(...vmtColor(p["$envmaptint"], [1, 1, 1]));
@@ -2960,7 +3004,7 @@ export class MapScene {
    * outputs and inputs, its doors moving (see mapIO.ts). Returns whether a door moved.
    */
   updateDoors(dt: number, players: { id: number; feet: THREE.Vector3; team: 2 | 3; ducked?: boolean }[]): boolean {
-    if (!this.io || !this.doors.length) return false;
+    if (!this.io || (!this.doors.length && !this.faders.length)) return false;
     const moved = this.io.step(dt, players.map((p) => {
       const f = p.feet.clone().applyMatrix4(this.inverse);
       return { id: p.id, feet: [f.x, f.y, f.z] as [number, number, number], team: p.team, ducked: p.ducked };

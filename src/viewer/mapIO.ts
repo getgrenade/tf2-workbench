@@ -75,6 +75,8 @@ export interface IoHooks {
   animate?(target: string, sequence: string): void;
   /** The map started again (see start): the doors' sounds stop. */
   reset?(): void;
+  /** Any input sent to a name (lower case: target, input, parameter), for the map's other entities (a brush entity's Alpha). */
+  input?(target: string, input: string, param: string): void;
 }
 
 /** Whether an entity's name is what an output targets (a name, or the start of names when it ends in `*`; lower case). */
@@ -162,6 +164,7 @@ export class MapIO {
       else if (input === "toggle") r.disabled = !r.disabled;
     }
     if (input === "setanimation" && param) this.hooks.animate?.(name, param);
+    this.hooks.input?.(name, input, param);
   }
 
   // --- func_door (CBaseDoor) ----------------------------------------------------------------------------------------------------------
