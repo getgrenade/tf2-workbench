@@ -336,6 +336,12 @@ const fragmentShader = /* glsl */ `
   // the fog (the map's, or its 3D skybox's while that is drawn): start, end, how thick at most, on; its colour (linear)
   uniform vec4 uFog;
   uniform vec3 uFogColor;
+  // the map's water seen from above it (see MapScene.setWaterFog): each surface's box (x, y min, x, y max), its height, fog start and end,
+  // its fog colour (linear); what is under it is fogged by the length of water the eye looks through, as the game's refraction draws it
+  uniform int uWaterCount;
+  uniform vec4 uWaterBox[4];
+  uniform vec4 uWaterTop[4];
+  uniform vec3 uWaterFogColor[4];
   varying float vFogDepth;
   // the characters' shadows (as the game casts them, its shadow_control: their silhouettes seen along the way the shadows fall,
   // on what lies behind them within its distance, in its colour)
@@ -653,6 +659,18 @@ const fragmentShader = /* glsl */ `
       if (uVertexAlpha && !uHasBase2 && vBlend >= 0.0) vertexAlpha = clamp(vBlend, 0.0, 1.0);
     #endif
     gl_FragColor = vec4(color * uExposure, albedo.a * uAlpha * vertexAlpha * uRenderAlpha);
+    // under the water, seen through it from above: the water's fog over it, by how much water lies between (the Water shader's refraction,
+    // fogged by $fogstart / $fogend: the deep sea floor is the water's colour, wherever its textures change)
+    for (int i = 0; i < 4; i++) {
+      if (i >= uWaterCount) break;
+      vec4 box = uWaterBox[i], top = uWaterTop[i];
+      if (vSrcPos.z >= top.x - 0.5 || uSrcEye.z <= top.x || vSrcPos.x < box.x || vSrcPos.y < box.y || vSrcPos.x > box.z || vSrcPos.y > box.w) continue;
+      vec3 d = vSrcPos - uSrcEye;
+      vec3 entry = uSrcEye + d * ((top.x - uSrcEye.z) / d.z);
+      float f = clamp((length(vSrcPos - entry) - top.y) / max(top.z - top.y, 1.0), 0.0, 1.0);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, uWaterFogColor[i], f);
+      break;
+    }
     // the game's range fog (common_ps_fxc.h): by the depth from the eye, at most its density, mixed in by its square
     if (uFog.w > 0.5 && !uNoFog) {
       float range = max(uFog.y - uFog.x, 1.0);
@@ -893,6 +911,10 @@ export class MapScene {
     uFog: { value: new THREE.Vector4(0, 1, 0, 0) },
     uFogColor: { value: new THREE.Vector3() },
     uFogRadial: { value: false },
+    uWaterCount: { value: 0 },
+    uWaterBox: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+    uWaterTop: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+    uWaterFogColor: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) },
     uWorldLight: { value: 0 },
     uUnlitBrightness: { value: 1 },
     uSceneAmbient: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) },
@@ -978,6 +1000,28 @@ export class MapScene {
     const first = this.waterLooks.values().next().value;
     return best ?? (first ? { fog: first.fog, overlay: first.overlay } : null);
   }
+  /**
+   * The water surfaces seen from above (the shader's uWaterBox...): the largest four of the water materials' surfaces (a material's
+   * boxes merged: Canaveral's ocean is one), each with its fog.
+   */
+  private setWaterFog() {
+    const surfaces: { box: THREE.Box3; fog: MapFog }[] = [];
+    for (const [key, w] of this.waterLooks) {
+      if (!w.boxes.length || /beneath/i.test(key)) continue;
+      const box = w.boxes.reduce((a, b) => a.clone().union(b));
+      // (one surface's parts in materials of their own, the patches vbsp makes: one surface)
+      const same = surfaces.find((s) => Math.abs(s.box.max.z - box.max.z) < 1 && s.fog.color.every((c, i) => Math.abs(c - w.fog.color[i]) < 1e-3));
+      if (same) same.box.union(box); else surfaces.push({ box: box.clone(), fog: w.fog });
+    }
+    surfaces.sort((a, b) => (b.box.max.x - b.box.min.x) * (b.box.max.y - b.box.min.y) - (a.box.max.x - a.box.min.x) * (a.box.max.y - a.box.min.y));
+    const u = this.shared;
+    u.uWaterCount.value = Math.min(4, surfaces.length);
+    surfaces.slice(0, 4).forEach((s, i) => {
+      u.uWaterBox.value[i].set(s.box.min.x, s.box.min.y, s.box.max.x, s.box.max.y);
+      u.uWaterTop.value[i].set(s.box.max.z, s.fog.start, s.fog.end, 0);
+      u.uWaterFogColor.value[i].set(...(s.fog.color.map((v) => Math.pow(v, 2.2)) as V3));
+    });
+  }
   /** The fog drawn now: the water's for an eye under it, else the map's. */
   private liveFog(): MapFog | null { return this.underwater?.fog ?? this.fog; }
   /** Where the eye looks, in the map's axes (what a blended fog's colour follows). */
@@ -1000,7 +1044,7 @@ export class MapScene {
   /** The sky_camera's origin (map units), and where the eye is in the skybox (see MapEffects.tick). */
   private readonly skyOrigin = new THREE.Vector3();
   private readonly skyEye = new THREE.Vector3();
-  private readonly beforeSky = { eye: new THREE.Vector3(), viewToSrc: new THREE.Matrix4(), shadow: false };
+  private readonly beforeSky = { eye: new THREE.Vector3(), viewToSrc: new THREE.Matrix4(), shadow: false, water: 0 };
   /** What the viewer draws the skybox by (null: the map has none). `drawing` is told when its pass starts (with the camera) and ends. */
   get skyboxDraw(): { object: THREE.Object3D; scale: number; drawing(camera: THREE.Camera | null): void } | null {
     if (!this.skyScale) return null;
@@ -1017,8 +1061,12 @@ export class MapScene {
           u.uSrcEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.skyInverse);
           u.uViewToSrc.value.copy(this.skyInverse);
           u.uShadowOn.value = false;
+          // (and without the map's water over it: the skybox is in its own units)
+          this.beforeSky.water = u.uWaterCount.value;
+          u.uWaterCount.value = 0;
           this.setFog(this.skyFog);
         } else {
+          u.uWaterCount.value = this.beforeSky.water;
           u.uSrcEye.value.copy(this.beforeSky.eye);
           u.uViewToSrc.value.copy(this.beforeSky.viewToSrc);
           u.uShadowOn.value = this.beforeSky.shadow;
@@ -2029,7 +2077,8 @@ export class MapScene {
     u.uUnlit.value = shader === "unlitgeneric" || shader === "sprite" || shader === "unlittwotexture";
     if (shader === "water") {
       // (its fog and overlay for an eye under it, and where its surfaces are: see underwater)
-      const boxes = (this.meshesOf.get(key) ?? []).map((mesh) => {
+      // (the map's own: not the 3D skybox's, in its small units)
+      const boxes = (this.meshesOf.get(key) ?? []).filter((mesh) => mesh.parent !== this.skybox).map((mesh) => {
         const g = (mesh as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
         if (!g) return null;
         g.computeBoundingBox();
@@ -2041,6 +2090,7 @@ export class MapScene {
         fog: { color: vmtColor(p["$fogcolor"], [0.35, 0.43, 0.47]), start: num(p["$fogstart"], 0), end: num(p["$fogend"], 1000), max: 1 },
         overlay: p["$underwateroverlay"]?.trim().replace(/\\/g, "/").replace(/\.vmt$/i, "").toLowerCase() || null,
       });
+      if (p["$abovewater"] === undefined || flag("$abovewater")) this.setWaterFog();
       // water: its fog colour, see-through, with the reflection of its cubemap
       (u.uColor.value as THREE.Color).setRGB(...vmtColor(p["$fogcolor"], [0.35, 0.43, 0.47]));
       u.uHasBase.value = false;
@@ -2087,6 +2137,12 @@ export class MapScene {
       m.polygonOffsetFactor = -2;
       m.polygonOffsetUnits = -2;
       m.userData.renderOrder = 0.5;
+    } else if (flag("$decal")) {
+      // ($decal: a surface meant to lie on another, as Canaveral's projector slides lie on their wall: the game draws it with a depth bias,
+      // the decal polygon offset (MATERIAL_VAR_DECAL's PolyOffset), so it shows over that surface rather than fighting it)
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = -2;
+      m.polygonOffsetUnits = -2;
     }
     for (const mesh of this.meshesOf.get(key) ?? []) {
       mesh.renderOrder = m.userData.renderOrder ?? 0;

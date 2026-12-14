@@ -662,7 +662,9 @@ pub async fn game_icon(state: State<'_, AppState>, game: String) -> Result<tauri
     let vpk = state.vpk()?;
     let tf = vpk.game_root().map(|p| p.to_path_buf()).ok_or("no game folder")?;
     // another Source game's, by the name its content is mounted under
-    let mounted = game.strip_prefix("mount:").and_then(|name| vpk.custom_mounts().into_iter().find(|m| m.game && m.name == name)).map(|m| m.root);
+    let mounted = game.strip_prefix("mount:").and_then(|name| vpk.custom_mounts().into_iter().find(|m| m.game && m.name == name)).map(|m| m.root)
+        // (or by the folders its maps are listed under, `maps:<install>/<content folder>`: the map menu's games)
+        .or_else(|| game.strip_prefix("maps:").and_then(|g| g.split_once('/')).and_then(|(install, dir)| vpk.game_maps_dir(install, dir)).and_then(|m| m.parent().map(|p| p.to_path_buf())));
     let bytes = tauri::async_runtime::spawn_blocking(move || match mounted { Some(root) => source_formats::steam::content_icon(&root), None => source_formats::steam::game_icon(&tf, &game) }).await.map_err(|e| e.to_string())?;
     bytes.map(tauri::ipc::Response::new).ok_or_else(|| "no icon".to_string())
 }
