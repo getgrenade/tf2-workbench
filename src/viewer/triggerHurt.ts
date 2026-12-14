@@ -22,6 +22,19 @@ export interface HurtJson {
   teams: [boolean, boolean];
 }
 
+/** A resupply locker's zone as the map reader gives it (see source-formats' MapRegen). */
+export interface RegenJson {
+  min: V3;
+  max: V3;
+  brushes: [number, number, number, number][][];
+  /** The team it serves: 0 both, 2 RED, 3 BLU (its TeamNum). */
+  team: number;
+  /** The locker prop it opens (`associatedmodel`), lower case. */
+  model: string | null;
+  /** Off as the map starts (StartDisabled). */
+  disabled: boolean;
+}
+
 /** The player's collision hull around its feet (tf_gamerules.cpp g_TFViewVectors: VEC_HULL, VEC_DUCK_HULL). */
 export function playerHull(feet: V3, ducked: boolean): { min: V3; max: V3 } {
   return { min: [feet[0] - 24, feet[1] - 24, feet[2]], max: [feet[0] + 24, feet[1] + 24, feet[2] + (ducked ? 62 : 82)] };

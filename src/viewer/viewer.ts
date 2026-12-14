@@ -323,6 +323,8 @@ export class Viewer {
   private readonly health=new Map<Actor,number>();
   /** A character's most health (null: not known yet: 125, the least a class has). */
   maxHealthOf:(actor:Actor)=>number|null=()=>null;
+  /** Its health back to its most (a resupply locker: CTFPlayer::Regenerate's InitClass), an overheal kept (`bBoosted`). */
+  refillHealth(actor:Actor){const left=this.health.get(actor);if(left===undefined)return;const most=this.maxHealthOf(actor)??125;if(left<most)this.health.delete(actor);}
   /** How much health a character has left (its most while it has not been hurt). */
   healthOf(actor:Actor){return this.health.get(actor) ?? this.maxHealthOf(actor) ?? 125;}
   /**

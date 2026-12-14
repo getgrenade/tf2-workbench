@@ -1,4 +1,4 @@
-import { TriggerHurts, playerHull, type HurtJson } from "./triggerHurt";
+import { TriggerHurts, boxTouches, playerHull, type HurtJson, type RegenJson } from "./triggerHurt";
 import { ERROR_MODEL, missingTexture, namesBaseTexture } from "./missingAssets";
 import * as THREE from "three";
 import { DetailSprites, type DetailSpritesJson } from "./detailSprites";
@@ -97,6 +97,8 @@ interface MapJson {
   triggers?: ({ min: V3; max: V3; open: string[]; close: string[] } & Partial<Omit<IoTriggerDef, "min" | "max">>)[];
   /** Its trigger_hurts that hurt players (see triggerHurt.ts). */
   hurts?: HurtJson[];
+  /** Its resupply lockers' zones (func_regenerate): see regenPlayer. */
+  regens?: RegenJson[];
   /** Its water brushes (see MapLight::water_brushes): the planes a point in each is behind, and whether it is slime. */
   water?: { planes: number[][]; slime: boolean }[];
   /** Where its cubemaps were taken (their pictures: `maps/<map>/c<x>_<y>_<z>`). */
@@ -1431,6 +1433,7 @@ export class MapScene {
     });
     this.effects.setSpins(json.spins ?? []);
     this.hurts = new TriggerHurts(json.hurts ?? []);
+    this.regens = json.regens ?? [];
     this.water = json.water ?? [];
     // the doors' inputs and outputs, as the game runs them (see mapIO.ts): its func_doors and func_movelinears, its triggers and relays
     const doorDefs: IoDoorDef[] = (json.doors ?? []).map((d) => ({
@@ -1443,6 +1446,8 @@ export class MapScene {
     for (const o of [...doorDefs.flatMap((d) => d.outputs), ...triggerDefs.flatMap((t) => t.outputs), ...(json.relays ?? []).flatMap((r) => r.outputs), ...(json.autos ?? [])]) {
       if (o.input === "setanimation" && o.param) this.scriptedAnims.push({ target: o.target, sequence: o.param });
     }
+    // (a resupply locker opens and closes as its zone resupplies someone: CRegenerateZone::Regenerate's SetAnimation)
+    for (const r of json.regens ?? []) if (r.model) this.scriptedAnims.push({ target: r.model, sequence: "open" }, { target: r.model, sequence: "close" });
     this.io = new MapIO(doorDefs, triggerDefs, json.relays ?? [], json.autos ?? [], {
       sound: (io, what, closing) => { const d = this.doors[this.io!.doors.indexOf(io)]; if (d) this.doorSound(d, what, closing); },
       animate: (target, sequence) => this.animateProp(target, sequence),
@@ -2875,6 +2880,30 @@ export class MapScene {
       return { damage: h.damage, direction: direction.lengthSq() > 1e-6 ? direction.normalize() : new THREE.Vector3(0, 0, -1), noForce: h.noForce };
     });
   }
+  /** Its resupply lockers' zones. */
+  private regens: RegenJson[] = [];
+  /** The map has resupply lockers. */
+  get hasRegens(): boolean { return this.regens.length > 0; }
+  /**
+   * The resupply locker zone a player whose feet are at `feet` (the view), ducked or not, of `team` (2 RED, 3 BLU) touches and may use
+   * (CRegenerateZone::Touch: on, and of his team or of both), or null. Its locker opens, and closes two seconds after
+   * (TF_REGENERATE_NEXT_USE_TIME less one: an EventQueue SetAnimation "close"). Whether the player may be resupplied again so soon is
+   * his own (CTFPlayer::GetNextRegenTime): the caller's.
+   */
+  regenPlayer(feet: THREE.Vector3, ducked: boolean, team: 2 | 3): { at: THREE.Vector3 } | null {
+    if (!this.regens.length) return null;
+    const p = feet.clone().applyMatrix4(this.inverse), hull = playerHull([p.x, p.y, p.z], ducked);
+    const zone = this.regens.find((r) => !r.disabled && (r.team === 0 || r.team === team) && boxTouches(hull.min, hull.max, r));
+    if (!zone) return null;
+    if (zone.model) {
+      const name = zone.model;
+      this.animateProp(name, "open");
+      setTimeout(() => this.animateProp(name, "close"), 2000);
+    }
+    const c = zone.min.map((v, i) => (v + zone.max[i]) / 2) as V3;
+    return { at: new THREE.Vector3(...c).applyMatrix4(this.group.matrix) };
+  }
+
   /** Whether someone stands in a spawn point (its player hull, around one of `feet`: the view). */
   spawnOccupied(n: number, feet: THREE.Vector3[]): boolean {
     const sp = this.spawns[n];
