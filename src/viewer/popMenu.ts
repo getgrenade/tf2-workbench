@@ -7,6 +7,8 @@ export interface MenuItem {
   icon?: IconName;
   /** A picture shown before the label in place of an icon (a game's app icon): its URL. */
   image?: string;
+  /** Such a picture still being read: shown when it comes, while the entry is still shown (null: none). */
+  imageLater?: () => Promise<string | null | undefined>;
   /** Dim text after the label. */
   hint?: string;
   /** Sub-menu: opens beside the entry. */
@@ -224,6 +226,16 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         } else if (item.icon) icon.innerHTML = svgIcon(item.icon);
       };
       mark();
+      if (!item.image && item.checked === undefined && item.imageLater) {
+        void item.imageLater().then((url) => {
+          if (!url || !row.isConnected) return;
+          const img = document.createElement("img");
+          img.src = url;
+          img.alt = "";
+          img.draggable = false;
+          icon.replaceChildren(img);
+        }).catch(() => undefined);
+      }
       const label = document.createElement("span");
       label.className = "popLabel";
       label.textContent = item.label;

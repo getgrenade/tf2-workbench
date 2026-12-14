@@ -224,6 +224,8 @@ export interface WeaponProfile {
   muzzle: string; brass: string; ejectTimes: number[]; continuous: boolean;
   /** The flamethrower's flame when its fire is critical (CTFFlameThrower::FlameCritEffectName); empty for other weapons. */
   muzzleCrit?: string;
+  /** Its Halloween spells, as the character's weapon has them (see viewer/halloweenSpells.ts: set on the front end, not read). */
+  spells?: import("./viewer/halloweenSpells").ItemSpells;
 }
 /** A character's most health in the game (its class's, with what its items add or take away). */
 export const maxHealth = (className: string, items: number[]) => invoke<number>("max_health", { class: className, items });

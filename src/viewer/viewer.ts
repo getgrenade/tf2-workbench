@@ -409,6 +409,31 @@ export class Viewer {
   /** The weapon a character drops from his hand when he dies (its item; null: none), as the tab knows what he holds. */
   droppingWeapon: ((actor: Actor) => number | null) | null = null;
   private readonly waterParticles = new ConditionParticles();
+  /**
+   * The Halloween spells' bursts (halloweenSpells.ts): a footprint, an Exorcism's ghosts where the dead fell, Halloween Fire's flying bits on
+   * the burning. Each on a stand-in put in the scene, its control point where it was when it started (a footprint stays where it was left),
+   * or on the character (`follow`). Let go after `seconds`.
+   */
+  private readonly spellParticles = new ConditionParticles(undefined, undefined, 12);
+  private readonly spellTimers = new Map<Actor, number>();
+  spellBurst(system: string, where: { frame: THREE.Matrix4 } | { follow: Actor }, seconds: number, cp1?: number[]) {
+    const scene = this.scene;
+    let owner: Actor, cp: () => THREE.Matrix4;
+    if ("follow" in where) {
+      if (!this.actorList.includes(where.follow)) return;
+      owner = where.follow;
+      cp = () => new THREE.Matrix4();
+    } else {
+      // (its own stand-in each time: a new footprint does not take the last one's lane away)
+      owner = { attachParticles(group: THREE.Group) { if (group.parent !== scene) scene.add(group); group.matrixAutoUpdate = false; group.matrix.identity(); group.matrixWorldNeedsUpdate = true; } } as unknown as Actor;
+      const frame = where.frame.clone();
+      cp = () => frame.clone();
+    }
+    this.spellParticles.sync(owner, [{ system, id: system, key: `${system}:${++this.waterShots}`, target: () => ({ actor: owner, cp, boxes: () => [], ...(cp1 ? { target: () => cp1 } : {}) }) }]);
+    this.spellTimers.set(owner, seconds);
+  }
+  /** The characters burning in Halloween Fire (a flamethrower with the spell set them alight): their burning throws its flying bits. */
+  private readonly greenBurning = new Set<Actor>();
   private readonly waterTimers = new Map<Actor, number>();
   private waterShots = 0;
   private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.passes=(owner,actor)=>!this.canHurt(owner,actor);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
@@ -1129,6 +1154,12 @@ void main() {
       this.stepGibEffects();
       this.gibParticles.step(dt, this.camera);
       this.waterParticles.step(dt, this.camera);
+      this.spellParticles.step(dt, this.camera);
+      for (const [owner, left] of [...this.spellTimers]) {
+        if (left - dt > 0) { this.spellTimers.set(owner, left - dt); continue; }
+        this.spellTimers.delete(owner);
+        this.spellParticles.sync(owner, []);
+      }
       if (!this.impactDebris.group.parent) this.scene.add(this.impactDebris.group);
       this.impactDebris.step(dt, this.camera);
       for (const [actor, left] of [...this.waterTimers]) {
@@ -1331,6 +1362,7 @@ void main() {
     for (const lane of this.probeParticles.all) effects.push(lane);
     for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
+    for (const lane of this.spellParticles.all) effects.push(lane);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
     if (this.mapParticles && this.world?.visible) effects.push(this.mapParticles);
@@ -1736,9 +1768,14 @@ void main() {
     for (const [actor, timers] of [...this.conditionTimers]) {
       if (timers.has("burning") && this.hitReactionsEnabled) {
         let clock = (this.burnClock.get(actor) ?? 0) + dt;
-        while (clock >= 0.5) { clock -= 0.5; this.hurtActor(actor, 4, { kind: "generic", direction: new THREE.Vector3(0, 0, -1), force: new THREE.Vector3(), floor: this.floorLevel(), blood: false, burn: true }); }
+        while (clock >= 0.5) {
+          clock -= 0.5;
+          // (Halloween Fire: each tick of its afterburn throws "halloween_burningplayer_flyingbits" off him, CTFPlayerShared::ConditionThink)
+          if (this.greenBurning.has(actor)) this.spellBurst("halloween_burningplayer_flyingbits", { follow: actor }, 1);
+          this.hurtActor(actor, 4, { kind: "generic", direction: new THREE.Vector3(0, 0, -1), force: new THREE.Vector3(), floor: this.floorLevel(), blood: false, burn: true });
+        }
         this.burnClock.set(actor, clock);
-      } else this.burnClock.delete(actor);
+      } else { this.burnClock.delete(actor); this.greenBurning.delete(actor); }
       let ended = false;
       for (const [key, left] of [...timers]) {
         if (left - dt > 0) { timers.set(key, left - dt); continue; }
@@ -2300,7 +2337,7 @@ void main() {
     // (crit boosted: a critical shot, its projectile's crit trail, its tracer's)
     const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge,actor.conditions.crit);this.lastCharge.set(actor,charge);
     if(!effect) projectileReport(`no weapon effects to fire (${this.weaponEffects.has(actor) ? this.weaponStages.get(actor) ?? "being made" : "none made"})`);
-    if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction,effect.profile.hurt?.damage ?? 0);
+    if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction,effect.profile.hurt?.damage ?? 0,!!effect.profile.spells?.fire);
     if(effect?.profile?.hitscan && direction){
       const muzzle=effect.muzzlePosition;if(!muzzle)return;
       const profile=effect.profile,hurt=profile.hurt;
@@ -2384,13 +2421,14 @@ void main() {
     });
   }
   private readonly flameVictims:Actor[]=[];
-  private igniteAlong(owner:Actor,start:THREE.Vector3|null,direction:THREE.Vector3,damage=0){
+  private igniteAlong(owner:Actor,start:THREE.Vector3|null,direction:THREE.Vector3,damage=0,green=false){
     // burning is damage: with Damage off nothing burns (like the bullets and the blades)
     if(!start || !this.hitReactionsEnabled)return;
     // the flame does not stop at the first character: everyone along the stream is set alight (the flame manager hits every player its box touches)
     for(const actor of this.reactionSystem().traceAll(owner,start,start.clone().addScaledVector(direction,350),12,this.flameVictims)){
       if(actor.conditions.uber)continue;
       this.addTimedCondition(actor,"burning",/pyro/i.test(actor.particleModel?.path ?? "") ? 0.25 : 3);
+      if(green)this.greenBurning.add(actor);else this.greenBurning.delete(actor);
       // (and the flame's own damage, each flame its share of the weapon's damage a second; it does not bleed)
       if(damage>0)this.hurtActor(actor,damage,{kind:"generic",direction,force:direction.clone().normalize().multiplyScalar(200),floor:this.floorLevel(),blood:false,attacker:owner});
     }

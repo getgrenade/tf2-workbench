@@ -92,14 +92,14 @@ export class FaceDriver {
       for (const { i, offset } of this.cues.step(time, s.lines.map((l) => l.start))) {
         const line = s.lines[i];
         this.saidAt.set(i, performance.now() - offset * 1000);
-        if (line.buffer && audible) fireVoice(line.buffer, offset, false, exclusiveChannel(line.channel) ? `${s.owner}|${line.channel}` : undefined);
+        if (line.buffer && audible) fireVoice(line.buffer, offset, false, exclusiveChannel(line.channel) ? `${s.owner}|${line.channel}` : undefined, isVoice(line.channel) ? s.owner : undefined);
         // (a line it cuts off stops moving the mouth too)
         if (exclusiveChannel(line.channel)) s.lines.forEach((o, j) => { if (j !== i && o.channel === line.channel) this.saidAt.delete(j); });
       }
     } else {
       const cut = cutOff(s.lines, time);
       s.lines.forEach((line, i) => {
-        if (line.buffer) syncVoice(s.owner, String(i), line.buffer, time - line.start, audible && !cut[i]);
+        if (line.buffer) syncVoice(s.owner, String(i), line.buffer, time - line.start, audible && !cut[i], isVoice(line.channel));
       });
     }
     const running = s.running ? s.running(pb) : true;
@@ -148,3 +148,6 @@ export class FaceDriver {
     stopAll(this.setup.owner);
   }
 }
+
+/** Whether a line is said (on CHAN_VOICE, or a scene's speak without a channel): what a voice's pitch changes. */
+const isVoice = (channel: string | undefined) => !channel || channel === "CHAN_VOICE";

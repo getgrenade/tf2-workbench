@@ -256,6 +256,11 @@ app.innerHTML = `
           <div id="hatUnusualSection" class="paintUnusual" hidden title="The unusual effect over this cosmetic (one per character)"><div class="weaponPopHead">Unusual effect</div><div class="particlePickerRow"><select id="unusualHat" aria-label="Hat unusual effect"><option value="">None</option><option value="silver">Silver Serenade</option></select><button id="unusualHatClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div></div>
           <div class="weaponPopSection" id="weaponStyleSection" hidden><div class="weaponPopHead">Style</div><select id="weaponStyle" aria-label="Style"></select></div>
           <label id="weaponFestive" class="festiveRow weaponPopSection" hidden title="Put a Festivizer on the held weapon: its string of lights, as in game"><input type="checkbox" /> Festivized</label>
+          <div class="weaponPopSection" id="weaponSpellSection" hidden title="The held weapon's Halloween spells, drawn as the game draws them during Halloween"><div class="weaponPopHead">Halloween spells</div>
+            <label id="weaponSpellPumpkin" class="festiveRow" title="Pumpkin Bombs (Squash Rockets, Gourd Grenades): its rockets, grenades and stickybombs explode in pumpkins, its rockets trail sparks"><input type="checkbox" /> Pumpkin Bombs</label>
+            <label id="weaponSpellFire" class="festiveRow" title="Halloween Fire (Spectral Flame): its flames are green, and what it sets alight burns in green"><input type="checkbox" /> Halloween Fire</label>
+            <label id="weaponSpellGhosts" class="festiveRow" title="Exorcism: whoever it kills leaves ghosts"><input type="checkbox" /> Exorcism</label>
+          </div>
           <label id="weaponPackOnly" class="festiveRow weaponPopSection" hidden title="Leave the held weapon out of the picture but keep the backpack that comes with it (the Quick-Fix's, the Vaccinator's, a banner's); the pose stays the weapon's"><input type="checkbox" /> Hide weapon, keep backpack</label>
         </div>
         <div id="weaponList" class="itemlist"></div>

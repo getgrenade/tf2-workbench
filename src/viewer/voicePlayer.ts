@@ -93,7 +93,16 @@ interface Playing {
   source: AudioBufferSourceNode;
   /** The audio clock time the sound's start lines up with. */
   zero: number;
+  /** The rate it plays at (its owner's voice pitch). */
+  rate: number;
 }
+
+/**
+ * The pitch an owner's voice is played at (1 as recorded): a character with Voices From Below speaks at 0.8 (C_TFPlayer's
+ * halloween_voice_modulation, `pitch *= 0.8f` on what it says). Set by the tab, which knows whose owner is whose.
+ */
+let voicePitchOf: (owner: string) => number = () => 1;
+export function setVoicePitchOf(of: (owner: string) => number) { voicePitchOf = of; }
 
 const playing = new Map<string, Playing>();
 
@@ -113,21 +122,24 @@ export function stopAll(owner?: string) {
  * Keeps one sound of `owner` in step with a clock: playing from `offset` seconds into it while `run` (and not muted), stopped otherwise
  * or when the offset is outside the sound. Called every frame; it only (re)starts the sound when it drifted or was not playing.
  */
-export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offset: number, run: boolean) {
+export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offset: number, run: boolean, voice = false) {
   const key = `${owner}|${slot}`;
-  if (!run || muted || offset < 0 || offset >= buffer.duration - 0.02) {
+  // (a voice at another pitch plays longer or shorter: `offset` is the clock's, the sound's own position is offset * rate)
+  const rate = voice ? voicePitchOf(owner) : 1;
+  if (!run || muted || offset < 0 || offset * rate >= buffer.duration - 0.02) {
     stop(key);
     return;
   }
   const a = audio();
   const p = playing.get(key);
-  if (p && Math.abs(a.currentTime - p.zero - offset) < DRIFT) return;
+  if (p && p.rate === rate && Math.abs(a.currentTime - p.zero - offset) < DRIFT) return;
   stop(key);
   const source = a.createBufferSource();
   source.buffer = buffer;
+  source.playbackRate.value = rate;
   source.connect(soundOutput());
-  source.start(0, offset);
-  const entry = { source, zero: a.currentTime - offset };
+  source.start(0, offset * rate);
+  const entry = { source, zero: a.currentTime - offset, rate };
   source.onended = () => { if (playing.get(key) === entry) playing.delete(key); };
   playing.set(key, entry);
 }
@@ -136,7 +148,7 @@ export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offs
  * Plays a sound once from `offset` seconds into it and leaves it to play out, as the game's fired sound events are (nothing to keep in step).
  * `loop`: it goes on from its cue point when the wave has one (the engine loops such a wave), until stopped. Null when muted or past its end.
  */
-export function fireVoice(buffer: AudioBuffer, offset: number, loop = false, channel?: string): { stop(): void } | null {
+export function fireVoice(buffer: AudioBuffer, offset: number, loop = false, channel?: string, voiceOf?: string): { stop(): void } | null {
   const cue = loop ? waveLoopStart.get(buffer) : undefined;
   // (a sound on an entity's channel stops the one playing on it, as the engine's channels do: CHAN_STATIC and CHAN_AUTO play on top)
   if (channel) { firedOn.get(channel)?.(); firedOn.delete(channel); }
@@ -144,6 +156,8 @@ export function fireVoice(buffer: AudioBuffer, offset: number, loop = false, cha
   const a = audio();
   const source = a.createBufferSource();
   source.buffer = buffer;
+  // (`voiceOf`: the owner whose voice it is, at his voice's pitch)
+  if (voiceOf) source.playbackRate.value = voicePitchOf(voiceOf);
   if (cue !== undefined && cue < buffer.duration) { source.loop = true; source.loopStart = cue; source.loopEnd = buffer.duration; }
   source.connect(soundOutput());
   source.start(0, cue !== undefined && offset >= buffer.duration ? cue + ((offset - cue) % Math.max(1e-3, buffer.duration - cue)) : offset);
