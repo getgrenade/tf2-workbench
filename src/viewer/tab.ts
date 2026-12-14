@@ -3534,9 +3534,11 @@ export function createViewTab(els: Els) {
   setVoicePitchOf((owner) => {
     const m = /^(?:face|voice|tauntfx)(\d+)$/.exec(owner);
     const e = m ? entities.find((x) => x.id === Number(m[1])) : undefined;
-    if (!e?.spells) return 1;
+    if (!e) return 1;
     const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item.id), ...e.wornWeapons.map((w) => w.id), ...(e.held ? [e.held.id] : [])];
-    return wornSpells(e.spells, worn).voice ? 0.8 : 1;
+    // (C_TFPlayer: Voices From Below's 0.8, else the voice pitch scale: a Zombie Infection zombie's 0.7, ZOMBIE_PLAYER_ATTRIBS)
+    if (wornSpells(e.spells, worn).voice) return 0.8;
+    return robotOf(e.cls)?.zombie ? 0.7 : 1;
   });
 
   const buttons = new Map<string, HTMLButtonElement>();
@@ -14892,6 +14894,9 @@ export function createViewTab(els: Els) {
   async function emergeZombie(e: Entity) {
     const v = ensureViewer(), rise = ZOMBIE_EMERGE;
     for (const name of rise.sounds) void playSoundEntry(name);
+    // (and his evil laugh at his zombie pitch, PlayZombieVO: not the Spy's, who keeps quiet to stay hidden)
+    const game = gameClassOf(e.cls);
+    if (game !== "spy") void startSoundEntry(`${game[0].toUpperCase()}${game.slice(1)}.LaughEvil`, 1, false, { local: true, rate: 0.7 });
     void v.waterEffect(e.actor, rise.particle, { height: 0, seconds: 3 });
     const seq = e.anim.info?.sequences.find((q) => q.name.toLowerCase() === rise.sequence.toLowerCase());
     if (!seq) return;

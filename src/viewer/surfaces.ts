@@ -76,7 +76,7 @@ export async function playSoundEntry(name: string, volume = 1) {
  * sound emitter plays a script's own, SNDLVL_NORM for a bare wave); looped when asked. Its stop ends it (as the engine's StopSound).
  */
 /** `loop`: true loops it (from its wave's cue point when it has one); "cue": only a wave with a cue point loops (as the engine plays any sound). */
-export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop: boolean | "cue" = false, opts: { local?: boolean } = {}): Promise<{ stop(): void } | null> {
+export async function startSoundEntry(name: string, volume: number | ((soundlevel: number) => number) = 1, loop: boolean | "cue" = false, opts: { local?: boolean; rate?: number } = {}): Promise<{ stop(): void } | null> {
   if (!name || voiceMuted() || (typeof volume === "number" && volume <= 0)) return null;
   // (as Pyrovision hears it: its own sounds, and the laughs for the pains)
   name = visionSound(name);
@@ -95,7 +95,8 @@ export async function startSoundEntry(name: string, volume: number | ((soundleve
   const source = a.createBufferSource();
   source.buffer = buffer;
   const [lo, hi] = e.pitch ?? [1, 1];
-  source.playbackRate.value = (lo + Math.random() * (hi - lo)) * visionVoicePitch(wave, !!opts.local);
+  // (`rate`: the speaker's voice pitch, as C_TFPlayer's voice pitch scale)
+  source.playbackRate.value = (lo + Math.random() * (hi - lo)) * visionVoicePitch(wave, !!opts.local) * (opts.rate ?? 1);
   const gain = a.createGain();
   const level = typeof volume === "number" ? volume : volume(e.soundlevel ?? 75);
   if (level <= 0) return null;
