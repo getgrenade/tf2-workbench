@@ -126,6 +126,14 @@ pub struct Hold {
     /// Bones set apart from the held frame (name, local position, rotation x y z w): the Engineer's toolbox on the floor beside him, its
     /// `weapon_bone_L` where AndyO's fixed pose (engineer_toolboxfix.dmx) puts it, not in his hand.
     pub bones: &'static [(&'static str, [f32; 3], [f32; 4])],
+    /// The class whose list it is in (its model's name, `heavy`), for a pose that holds a sequence every class has (`ref`); None: the
+    /// classes whose files have its sequence.
+    pub class: Option<&'static str>,
+    /// Its sequence is the game's (the reference pose, under a whole pose of the program's in `bones`): it is not left out of the list.
+    pub game: bool,
+    /// The face that comes with it: the HWM model's flex controllers (name, 0 to 1 over the controller's range); the character is drawn
+    /// with its HWM model for it.
+    pub face: &'static [(&'static str, f32)],
 }
 
 /// The Wrench and Toolbox pose's toolbox: on the floor beside the Engineer (AndyO's fix of frame 0 of his Engineer poses).
@@ -134,36 +142,54 @@ const TOOLBOX_ON_FLOOR: &[(&str, [f32; 3], [f32; 4])] = &[("weapon_bone_L", [-34
 const TOOLBOX_ON_FLOOR_SHOTGUN: &[(&str, [f32; 3], [f32; 4])] = &[("weapon_bone_L", [-33.965998, -32.449025, -2.708653], [0.875294, 0.092868, 0.193466, 0.43337])];
 
 const fn hold(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, worn: &'static [u32]) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None, partner: None, hidden: false, bones: &[] }
+    Hold { sequence, frame: frame as f32, name, weapon, worn, ball: false, left: None, flex: None, partner: None, hidden: false, bones: &[], class: None, game: false, face: &[] }
 }
 
 const fn hold_with_flex(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, flex: (&'static str, f32)) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: Some(flex), partner: None, hidden: false, bones: &[] }
+    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: Some(flex), partner: None, hidden: false, bones: &[], class: None, game: false, face: &[] }
 }
 
 /// A pose of a two-character scene (Meet the Scout's): a frame of its sequence, held, with the weapon and the other character it comes with.
 const fn duo(sequence: &'static str, frame: usize, name: &'static str, weapon: Option<u32>, partner: (&'static str, &'static str)) -> Hold {
-    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: Some(partner), hidden: false, bones: &[] }
+    Hold { sequence, frame: frame as f32, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: Some(partner), hidden: false, bones: &[], class: None, game: false, face: &[] }
 }
 
 /// A pose of one of AndyO's sets, for a weapon (as told by Chickenman), listed by the weapon's name (numbered where a class has several).
 const fn andy(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: None, hidden: false, bones: &[] }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: None, flex: None, partner: None, hidden: false, bones: &[], class: None, game: false, face: &[] }
 }
 
 /// A pose of one of AndyO's sets with something in the other hand too (the Engineer's toolbox).
 const fn andy_with(sequence: &'static str, frame: f32, name: &'static str, weapon: Option<u32>, left: u32) -> Hold {
-    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left), flex: None, partner: None, hidden: false, bones: &[] }
+    Hold { sequence, frame, name, weapon, worn: &[], ball: false, left: Some(left), flex: None, partner: None, hidden: false, bones: &[], class: None, game: false, face: &[] }
 }
 
 /// A pose of the Scout's bat set with the Sandman's ball in his other hand.
 const fn ball(frame: f32, name: &'static str) -> Hold {
-    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None, flex: None, partner: None, hidden: false, bones: &[] }
+    Hold { sequence: "Scout bat pose (AndyO)", frame, name, weapon: Some(44), worn: &[], ball: true, left: None, flex: None, partner: None, hidden: false, bones: &[], class: None, game: false, face: &[] }
+}
+
+/// A Meet the Team pose (see `meet_the_team`): the class's reference pose with the whole session pose on it, its weapon (and the
+/// Engineer's toolbox in his other hand), and its face.
+const fn team(class: &'static str, bones: &'static [(&'static str, [f32; 3], [f32; 4])], face: &'static [(&'static str, f32)], weapon: u32, left: Option<u32>) -> Hold {
+    Hold { sequence: "ref", frame: 0.0, name: "Meet the Team", weapon: Some(weapon), worn: &[], ball: false, left, flex: None, partner: None, hidden: false, bones, class: Some(class), game: true, face }
 }
 
 /// The poses of the item preview cycles, at the frames they are held (as told by Chickenman), with what they come with: the Rocket
 /// Launcher (205), the Buff Banner (129), the Shovel (196); the Eyelander (132) and the Chargin' Targe (131), the Stickybomb Launcher (207).
 pub const HOLDS: &[Hold] = &[
+    // the Meet the Team line-up (accurate_class_lineup.dmx), each merc's on its own: the Flame Thrower (208), the Wrench (197) and the
+    // toolbox (28), the Minigun (202), the Sniper Rifle (201), the Bat (190), the Grenade Launcher (206), the Rocket Launcher (205), the
+    // Revolver (210), the Bonesaw (198); together from Add → Meet the Team
+    team("scout", crate::meet_the_team::SCOUT_BONES, crate::meet_the_team::SCOUT_FACE, 190, None),
+    team("soldier", crate::meet_the_team::SOLDIER_BONES, crate::meet_the_team::SOLDIER_FACE, 205, None),
+    team("pyro", crate::meet_the_team::PYRO_BONES, crate::meet_the_team::PYRO_FACE, 208, None),
+    team("demo", crate::meet_the_team::DEMO_BONES, crate::meet_the_team::DEMO_FACE, 206, None),
+    team("heavy", crate::meet_the_team::HEAVY_BONES, crate::meet_the_team::HEAVY_FACE, 202, None),
+    team("engineer", crate::meet_the_team::ENGINEER_BONES, crate::meet_the_team::ENGINEER_FACE, 197, Some(28)),
+    team("medic", crate::meet_the_team::MEDIC_BONES, crate::meet_the_team::MEDIC_FACE, 198, None),
+    team("sniper", crate::meet_the_team::SNIPER_BONES, crate::meet_the_team::SNIPER_FACE, 201, None),
+    team("spy", crate::meet_the_team::SPY_BONES, crate::meet_the_team::SPY_FACE, 210, None),
     // Meet the Scout's poses, at frame 5: the Scout with his Bat (190), or eating the Sandvich (42), and the Heavy beside him, the same in both;
     // the Scout's bring the Heavy
     duo("Meet the Scout (animation)", 5, "Meet the Scout", Some(190), ("heavy", "Meet the Scout (Heavy)")),

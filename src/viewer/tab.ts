@@ -57,7 +57,7 @@ import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenu
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
 import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
-import type { FlexGlobals } from "./flex";
+import { flexKey, flexRealValue, type FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
 import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, setVoicePitchOf, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
@@ -175,6 +175,7 @@ import { createLookEditors } from "./lookUi";
 import { DEFAULT_RIM_LIGHT, parseRimLight, type RimLightState } from "./rimLight";
 import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
+import { MEET_THE_TEAM } from "./meetTheTeam";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
 import { FOOTPRINTS, footprintColor, footprintSystem, parseSpells, weaponSpellsFor, withSpells, wornSpells, type ItemSpells } from "./halloweenSpells";
@@ -226,10 +227,10 @@ function vmSetGuess(set: string): string {
 }
 
 /** What the characters of Add > All classes start in, with its label in the menu. */
-type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "primary" | "secondary" | "melee";
+type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "team" | "primary" | "secondary" | "melee";
 const ALL_CLASSES_STARTS: [ClassesStart, string][] = [
   ["ref", "Reference pose"], ["winner", "Competitive winner"], ["loser", "Competitive loser"], ["menu", "Selection menu idle"],
-  ["website", "TF2 website lineup"], ["mainmenu", "Main menu poses"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
+  ["website", "TF2 website lineup"], ["mainmenu", "Main menu poses"], ["team", "Meet the Team pose"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
 ];
 /** The classes of Add > All classes, left to right (as they stand in the game's group pictures). */
 /**
@@ -1035,6 +1036,14 @@ export function createViewTab(els: Els) {
       await applyLoadout(e, e.applied);
     }
     if (pose && !isBuildingCls(e.cls)) {
+      // a pose with a face of the HWM head's (Meet the Team's): the merc drawn with his HWM model, as it was made with (its face has the
+      // controllers the game's model lacks)
+      if (pose.face?.length && !e.hwm && !e.body && CLASSES.some(([, m]) => m === e.cls)) {
+        e.hwm = true;
+        if (e === selected) markSelected();
+        await show(e, e.cls, { seqName: sequence });
+        if (!entities.includes(e)) return;
+      }
       await holdPoseWeapons(e, pose);
       if (pose.partner) await addPosePartner(e, pose.partner);
       const spec = POSE_PROPS[pose.name];
@@ -1229,6 +1238,23 @@ export function createViewTab(els: Els) {
   }
 
   function applyPoseFlex(e: Entity, pose: SequenceInfo) {
+    // a whole face (Meet the Team's): each controller at its place over its range, in place of the face there was
+    if (pose.face?.length) {
+      const model = models.get(modelPath(e)) ?? null;
+      const values = new Map<string, number>();
+      for (const [name, w] of pose.face) {
+        const c = model?.flexControllers.find((x) => x.name.toLowerCase() === name.toLowerCase());
+        if (c) values.set(flexKey(c.name), flexRealValue(c, w));
+      }
+      if (!values.size) return;
+      clearFace(e);
+      e.flex = values;
+      e.poseFlex = undefined;
+      e.rolledFlex = false;
+      if (e === selected) flex.restore(values, model);
+      e.actor.setFlexControllers(flexBase(e));
+      return;
+    }
     if (!pose.flex) return;
     clearFace(e);
     const { values, override } = applyPoseFaceFlex(currentFlex(e), pose.flex[0], pose.flex[1]);
@@ -7123,6 +7149,7 @@ export function createViewTab(els: Els) {
    */
   async function addAllClasses(start: ClassesStart) {
     if (start === "website") return addPoseSet(WEBSITE_LINEUP, "TF2 website lineup");
+    if (start === "team") return addMeetTheTeam();
     if (start === "mainmenu") {
       // the main menu poses side by side as the other poses of all classes are (the Spy with his revolver)
       const order = CLASSES.map(([, mdl]) => mdl);
@@ -7202,6 +7229,40 @@ export function createViewTab(els: Els) {
       e.actor.endPose();
     }
     if (!selected && made[0] && entities.includes(made[0][0])) selectEntity(made[0][0]);
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
+    if (!v.cameras.active) v.focusAll(true);
+    else v.charactersChanged();
+  }
+
+  /**
+   * Adds the nine mercs of the Meet the Team line-up (accurate_class_lineup.dmx), each where the session has him (MEET_THE_TEAM), in
+   * his own "Meet the Team" pose, which brings his weapon, his face and his HWM model; in a folder of their own, behind the characters
+   * already in the scene.
+   */
+  async function addMeetTheTeam() {
+    const v = ensureViewer();
+    if (selected) saveUi(selected);
+    const folder = spawnGroup("Meet the Team");
+    const team = selected && !isBuildingCls(selected.cls) ? selected.team : 0;
+    const made: Entity[] = [];
+    const others = entities.slice();
+    const depth = others.length ? Math.min(0, ...others.map((e) => e.actor.offset.z)) - ROW_BEHIND - Math.max(...MEET_THE_TEAM.map((c) => c.toward)) : 0;
+    for (const spot of MEET_THE_TEAM) {
+      const e = newEntity(v.addActor(), spot.cls, team);
+      e.group = folder;
+      e.hwm = true;
+      entities.push(e);
+      made.push(e);
+      v.placeActor(e.actor, spot.across, 0, depth + spot.toward, spot.yaw * RAD);
+    }
+    markTeams();
+    renderEntities();
+    recordAdd("Add the Meet the Team line-up", made.map((e) => ({ kind: "character" as const, id: String(e.id) })));
+    for (const e of made) {
+      await show(e, e.cls, { seqName: "Meet the Team" });
+      if (entities.includes(e)) await holdForSequence(e, "Meet the Team");
+    }
+    if (!selected && made[0] && entities.includes(made[0])) selectEntity(made[0]);
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     if (!v.cameras.active) v.focusAll(true);
     else v.charactersChanged();
@@ -14628,7 +14689,7 @@ export function createViewTab(els: Els) {
       {
         label: "All classes",
         icon: ICON.classes,
-        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 6, run: () => void addAllClasses(start) })),
+        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 7, run: () => void addAllClasses(start) })),
       },
       { label: "Heads", icon: ICON.heads, run: () => void addHeads() },
       {

@@ -427,6 +427,9 @@ pub struct AnimSet {
     pending_unofficial: Vec<crate::unofficial_poses::Unofficial>,
     /// The model's IK chains (`$ikchain`): what its animations' IK rules move (see [`IkRule`]).
     ik_chains: Vec<IkChain>,
+    /// For a class's player model (`models/player/heavy.mdl`, its HWM one too): its name (`heavy`), whose own poses it lists (see
+    /// `unofficial_poses::Hold::class`).
+    class: Option<String>,
 }
 
 /// An IK chain of the model (`mstudioikchain_t`): its three bones (the thigh, the knee and the foot; for an arm the upper arm, the forearm
@@ -564,6 +567,13 @@ impl AnimSet {
             unofficial: Vec::new(),
             pending_unofficial: Vec::new(),
             ik_chains: Vec::new(),
+            class: {
+                let p = mdl_path.replace('\\', "/").to_ascii_lowercase();
+                p.strip_prefix("models/").unwrap_or(&p).strip_prefix("player/")
+                    .map(|f| f.strip_prefix("hwm/").unwrap_or(f))
+                    .filter(|f| !f.contains('/'))
+                    .and_then(|f| f.strip_suffix(".mdl")).map(str::to_string)
+            },
         };
         let data = vpk.read(mdl_path).map_err(|e| ParseError(e.to_string()))?;
         set.add_group(vpk, data, true)?;
@@ -661,15 +671,16 @@ impl AnimSet {
     /// Whether a sequence is an unofficial set whose poses are listed on their own (see `pose_holds`: AndyO's sets, the WAR! item
     /// previews): the whole of it is left out.
     pub fn is_held_set(&self, seq: usize) -> bool {
-        self.pose_holds().iter().any(|&(_, s)| s == seq)
+        self.pose_holds().iter().any(|&(h, s)| s == seq && !h.game)
     }
 
     pub fn pose_holds(&self) -> Vec<(&'static crate::unofficial_poses::Hold, usize)> {
         let seqs = self.sequences();
         crate::unofficial_poses::HOLDS
             .iter()
+            .filter(|h| h.class.is_none_or(|c| self.class.as_deref() == Some(c)))
             .filter_map(|h| {
-                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(h.sequence) && self.is_unofficial(s.index))?;
+                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(h.sequence) && (h.game || self.is_unofficial(s.index)))?;
                 Some((h, s.index))
             })
             .collect()
