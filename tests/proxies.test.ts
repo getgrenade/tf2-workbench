@@ -374,6 +374,15 @@ test("prp_ bones become Detail controls with readable names, sides and aims", ()
   assert.equal(prettyBoneName("prp_grenade_top"), "Grenade top");
 });
 
+test("the class's other carried bones are Detail controls too: the Demoman's grenades and pouches, the Scout's dog tags, the Medic's hose", () => {
+  const names = ["bip_pelvis", "bip_spine_3", "bip_grenade_0_L_0", "bip_stomachpouch_0", "bip_dogtag_0", "bip_dogtag_1", "joint_hose01", "hlp_forearm_L", "bip_hand_L"];
+  const parents = [-1, 0, 1, 0, 1, 4, 1, 1, 1];
+  const c = prpControls(names, parents);
+  assert.deepEqual(c.map((x) => x.bone), ["bip_grenade_0_L_0", "bip_stomachpouch_0", "bip_dogtag_0", "bip_dogtag_1", "joint_hose01"]);
+  assert.deepEqual(c.map((x) => x.label), ["Grenade 0 L 0", "Stomachpouch 0", "Dogtag 0", "Dogtag 1", "Hose01"]);
+  assert.equal(c[2].aim, "bip_dogtag_1");
+});
+
 test("weapon_ and prop_ bones get their own movable control groups", () => {
   const names = ["bip_pelvis", "bip_hand_R", "weapon_bone", "weapon_bone_L", "weapon_bone_1", "prop_bone", "prop_bone_1", "prp_pouch"];
   const parents = [-1, 0, 1, 1, 2, 0, 5, 0];

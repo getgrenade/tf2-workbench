@@ -150,8 +150,8 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
     let mut hash = DefaultHasher::new();
     fs::read(&zip.path).map_err(|e| e.to_string())?.hash(&mut hash);
     class.hash(&mut hash);
-    // (v3: the prop's own bones kept in the animation, see below: the caches of v2 are made again)
-    "workbench-taunt-compiler-v3".hash(&mut hash);
+    // (v3: the prop's own bones kept in the animation, see below; v4: only when it moves them: the older caches are made again)
+    "workbench-taunt-compiler-v4".hash(&mut hash);
     let key = format!("{:016x}", hash.finish());
     // Source's compiler predates Windows verbatim paths returned by canonicalize.
     let cache_text = cache.to_string_lossy();
@@ -181,7 +181,12 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
         // the prop's mesh in the animation model too: its bones (a prop's own, `prop_bone`, not the class's) are then kept, with their
         // animation, where the compiler drops a bone nothing is skinned to and no $definebone names; the prop is posed by them, by name
         // (as a bonemerged prop is in the game), and without them it stood in its bind pose, its pieces strewn about the body
-        let prop_body = match prop.as_ref().and_then(|_| block(class_data, "LOD0")).and_then(|b| string(b, "file")) {
+        // Only when the animation moves bones of the prop's own: a prop whose bones it leaves where they were exported (Smouldering
+        // Standee's board: every key at rest under the pelvis) stays in its own bind pose, as in the game, and its bones are left out.
+        let class_bones: Vec<String> = bones.lines().filter_map(|l| l.trim().strip_prefix("$definebone \"")?.split('"').next().map(str::to_ascii_lowercase)).collect();
+        let moves_prop = crate::dmx::animated_bones(&fs::read(&dmx).map_err(|e| e.to_string())?)
+            .is_some_and(|moved| moved.iter().any(|b| !class_bones.contains(&b.to_ascii_lowercase())));
+        let prop_body = match prop.as_ref().filter(|_| moves_prop).and_then(|_| block(class_data, "LOD0")).and_then(|b| string(b, "file")) {
             Some(source) => format!("$cdmaterials \"\"\n$body \"prop\" {}\n", quoted(&extract(&zip, source, &root)?)?),
             None => String::new(),
         };

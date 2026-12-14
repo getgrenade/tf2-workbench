@@ -805,7 +805,7 @@ export class Actor {
       if (shared) this.ctx.geometry.release(shared);
       if (!shared || o.userData.ownGeometry) o.geometry.dispose();
       const mat = o.material as THREE.Material;
-      if (!mat.userData.shared) {
+      if (!mat.userData.shared && !mat.userData.keep) {
         mat.dispose(); // textures stay cached
         mat.userData.disposed = true;
       }
@@ -862,6 +862,11 @@ export class Actor {
     const data = this.classData;
     if (!data || !this.classGroup || !this.skeleton) return;
     const source = this.lodClass && this.lodClass.bodyParts.length === data.bodyParts.length ? this.lodClass : data;
+    // (the eyes' materials are the actor's own (each eyeball's constants): kept for the rebuilt eyes, not made anew. Disposing them let
+    // their shader program go, and the new ones, compiled in parallel, were not drawn until it was ready: the eyes blinked out for a
+    // moment each time a cosmetic changed a body group)
+    const oldEyes = new Map<string, THREE.ShaderMaterial>();
+    for (const e of this.eyes) { oldEyes.set(`${e.data.bone}|${e.data.material}`, e.material); e.material.userData.keep = true; }
     for (const child of [...this.classGroup.children]) {
       this.classGroup.remove(child);
       this.disposeObject(child);
@@ -882,7 +887,14 @@ export class Actor {
         }
         const eye = sub.eyeballs.find((e) => e.material === m.material);
         const path = this.skinMaterial(m);
-        let material = this.ctx.mats.material(this.materials.get(path) ?? null, eye, this.bodyPaint);
+        // (kept while it is made from the same material and paint)
+        const eyeKey = eye ? `${eye.bone}|${eye.material}` : "";
+        const kept = eye ? oldEyes.get(eyeKey) : undefined;
+        const eyeData = this.materials.get(path) ?? null;
+        const same = !!kept && kept.userData.eyeData === eyeData && kept.userData.eyePaint === String(this.bodyPaint);
+        if (same) oldEyes.delete(eyeKey);
+        let material = same ? kept! : this.ctx.mats.material(eyeData, eye, this.bodyPaint);
+        if (eye) { material.userData.eyeData = eyeData; material.userData.eyePaint = String(this.bodyPaint); delete material.userData.keep; }
         if (this.maskClass && usesBodyAtlas(path)) {
           const bits = hiddenBodyBits(this.maskClass, this.shownRegions);
           if (bits) {
@@ -916,6 +928,8 @@ export class Actor {
         this.classGroup.add(mesh);
       }
     }
+    // (the old eyes' materials no new eye took)
+    for (const m of oldEyes.values()) { delete m.userData.keep; m.dispose(); m.userData.disposed = true; }
     // (and not seen from its own eyes: a class changed while the view is in them keeps the body out of the way)
     this.classGroup.visible = this.shownRegions.size > 0 && !this.firstPersonHidden;
     this.updateFlexes();

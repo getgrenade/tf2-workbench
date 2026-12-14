@@ -1,5 +1,6 @@
 //! Parsers for Source engine file formats. Pure Rust, no UI/Tauri dependency.
 
+pub mod dmx;
 pub mod anim;
 pub mod binary;
 pub mod bsp;

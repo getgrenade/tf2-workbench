@@ -94,7 +94,7 @@ export const BODY_CONTROLS: ControlDef[] = [
 
 /** "prp_coat_front_1_L" -> "Coat front 1 L" ("prp_" is dropped; `keepPrefix` keeps "weapon_bone_L" as "Weapon bone L"). */
 export function prettyBoneName(name: string, keepPrefix = false): string {
-  const words = (keepPrefix ? name : name.replace(/^prp_/i, "")).split("_").filter(Boolean);
+  const words = (keepPrefix ? name : name.replace(/^(prp|bip|joint)_/i, "")).split("_").filter(Boolean);
   const side = words.length && /^[LR]$/i.test(words[words.length - 1]) ? words.pop()!.toUpperCase() : "";
   const text = words.join(" ");
   return ((text.charAt(0).toUpperCase() + text.slice(1)) + (side ? " " + side : "")).trim();
@@ -115,8 +115,15 @@ function familyControls(boneNames: string[], parents: number[], pattern: RegExp,
   return out;
 }
 
-/** Controls for the `prp_` bones (pouches, grenades, parts of the coat and collar; what exists depends on the class). */
-export const prpControls = (names: string[], parents: number[]) => familyControls(names, parents, /^prp_/i, "detail", false);
+/**
+ * The secondary bones of the class models, on what they wear and carry: the `prp_` ones (pouches, grenades, parts of the coat and
+ * collar), and those named otherwise: the Demoman's grenades, jacket collar and pouches (`bip_grenade_*`, `bip_jacketcollar_*`,
+ * `bip_stomachpouch_0`, `bip_crotchflap_0`, and the hip pouch of some of his taunts), the Scout's dog tags and pack, the Medic's
+ * medigun hose and lever, the Soldier's rocket and its handle. (Not the `hlp_` helpers, which the game sets itself.)
+ */
+const DETAIL_BONES = /^(prp_|bip_(grenade|jacketcollar|stomachpouch|crotchflap|hippouch|dogtag|pack)|joint_(lever|hose)|handle_bone$|rocket_joint$)/i;
+/** Controls for the secondary bones (see DETAIL_BONES; what exists depends on the class). */
+export const prpControls = (names: string[], parents: number[]) => familyControls(names, parents, DETAIL_BONES, "detail", false);
 /** Controls for the `weapon_` bones the held weapon rides on. */
 export const weaponControls = (names: string[], parents: number[]) => familyControls(names, parents, /^weapon_/i, "weapon", true);
 /** Controls for the `prop_` bones that taunt props are attached to. */
