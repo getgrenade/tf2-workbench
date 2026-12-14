@@ -14229,13 +14229,34 @@ export function createViewTab(els: Els) {
       const mode = base.includes("_") ? base.slice(0, base.indexOf("_")) : "other";
       into.set(mode, [...(into.get(mode) ?? []), name]);
     }
-    // (a folder shows the picture of the first map in it that has one: Left 4 Dead 2's chapter folders show their chapter's)
-    const folderThumb = (names: string[]) => async () => {
-      for (const name of names.slice(0, 12)) {
-        const url = await mapThumb(name).catch(() => null);
-        if (url) return url;
+    // (a folder shows a map's picture only when it is one map's: a single map, or versions of one map, Half-Life 2's d2_coast_01 … 12 or
+    // cp_foo_b1 and cp_foo_rc2; then the first of them that has a picture)
+    const folderThumb = (names: string[]) => {
+      if (!names.length || (names.length > 1 && new Set(names.map(mapStem)).size > 1)) return undefined;
+      return async () => {
+        for (const name of names.slice(0, 12)) {
+          const url = await mapThumb(name).catch(() => null);
+          if (url) return url;
+        }
+        return null;
+      };
+    };
+    const mapEntry = (name: string): MenuItem => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name), preview: () => mapThumb(name) });
+    // (a map's versions or parts are a folder of their own, in its place: Half-Life 2's d2_coast_01 … 12 under "d2_coast")
+    const variantGroups = (names: string[]): MenuItem[] => {
+      const byStem = new Map<string, string[]>();
+      for (const n of names) byStem.set(mapStem(n), [...(byStem.get(mapStem(n)) ?? []), n]);
+      const out: MenuItem[] = [];
+      const done = new Set<string>();
+      for (const n of names) {
+        const stem = mapStem(n);
+        const group = byStem.get(stem)!;
+        if (group.length < 2 || byStem.size === 1) { out.push(mapEntry(n)); continue; }
+        if (done.has(stem)) continue;
+        done.add(stem);
+        out.push({ label: stem, hint: String(group.length), preview: folderThumb(group), children: group.map(mapEntry) });
       }
-      return null;
+      return out;
     };
     const sortedNames = (groups: Map<string, string[]>) => [...groups].sort(([a], [b]) => a.localeCompare(b)).flatMap(([, names]) => names);
     const modes = (groups: Map<string, string[]>): MenuItem[] =>
@@ -14243,7 +14264,7 @@ export function createViewTab(els: Els) {
         label: mode,
         hint: String(names.length),
         preview: folderThumb(names),
-        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name), preview: () => mapThumb(name) })),
+        children: variantGroups(names),
       }));
     const count = (groups: Map<string, string[]>) => String([...groups.values()].reduce((n, l) => n + l.length, 0));
     // (itemtest, the game's map for looking at items, first)
@@ -14265,6 +14286,13 @@ export function createViewTab(els: Els) {
           }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
+  }
+  /** A map's name without its version or part (`d2_coast_01`, `cp_foo_rc2`, `pl_bar_b4a`, `koth_baz_final`: `d2_coast`, `cp_foo` …). */
+  function mapStem(name: string): string {
+    let stem = mapLabel(name).toLowerCase().replace(/\.bsp$/, "").replace(/\.ugc\d+$/, "");
+    const tail = /[_-](?:v\d+[a-z]?|rc\d*[a-z]?|b\d+[a-z]?|a\d+[a-z]?|beta\d*|alpha\d*|final\d*|fix(?:ed)?\d*|\d+[a-z]?|[a-z])$/;
+    for (let i = 0; i < 4 && tail.test(stem); i++) stem = stem.replace(tail, "");
+    return stem;
   }
   /**
    * A map's picture, as the game's map vote and Casual menu show it (materials/vgui/maps/menu_thumb_<map>, the game's or a custom
