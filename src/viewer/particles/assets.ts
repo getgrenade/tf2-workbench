@@ -26,7 +26,9 @@ export interface UnusualSettings {
     /** The PCF the system is in, for one the catalog does not list (a map's own: a carried flag's papers). */
     file?: string;
     /** Emitted only while the character moves at this speed or more (units / s): a carried flag's papers (ManageTrailEffects). */
-    moving?: number }[];
+    moving?: number;
+    /** It comes with the weapon in his hands (its own effect, a killstreak's eyes): it changes with the weapon, the others play on. */
+    held?: boolean }[];
   /**
    * Where the hat effect and the taunt effect are moved from where the game puts them, in the character's axes (Source units: forward,
    * left, up), set by hand in the Particles panel. Not the game's: none when unset.
