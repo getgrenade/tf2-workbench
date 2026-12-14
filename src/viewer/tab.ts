@@ -2996,7 +2996,9 @@ export function createViewTab(els: Els) {
     if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; vm.key = ""; v.viewmodelFlipped = false; v.viewmodelSwapping = false; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
-    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null, e.equippedArm?.id ?? null]);
+    // (a zombie's melee out: his own first-person model, v_infected_<class>, as GiveZombieWeapon gives him; any other weapon on the class's arms)
+    const own = held && heldUnseen(e, held) && !e.weaponHidden ? robotOf(e.cls)?.viewmodel ?? null : null;
+    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null, e.equippedArm?.id ?? null, own?.hands ?? null]);
     // (the same arms and weapon: only what goes on the weapon may have changed)
     // (the same arms and weapon: only what goes on the weapon may have changed; mirrored as they were)
     if (key === vm.key && !force) { v.viewmodelFlipped = vm.flipped; await vmExtras(e, held, vm.token); return; }
@@ -3004,11 +3006,14 @@ export function createViewTab(els: Els) {
     const token = ++vm.token;
     const profile = held ? await getWeaponProfile(held.id, cls, e.team).catch(() => null) : null;
     if (token !== vm.token) return;
-    const info = profile?.viewmodel ?? null;
+    const info: ViewmodelInfo | null = own ? { hands: own.hands, attached: false, sequences: own.sequences } : profile?.viewmodel ?? null;
     // (the Gunslinger equipped, out or not: every weapon on its arms, as CTFWeaponBase::GetViewModel picks the hand model by it)
     const armHands = cls === "engineer" && e.equippedArm && info?.attached !== false ? "models/weapons/c_models/c_engineer_gunslinger.mdl" : null;
-    const hands = vm.arms[cls] ?? armHands ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
+    const hands = own?.hands ?? vm.arms[cls] ?? armHands ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
     try {
+      // (his own model is in the map that packs it)
+      const packedIn = own ? robotOf(e.cls)?.map : undefined;
+      if (packedIn) await mountMap(packedIn);
       let data = models.get(hands);
       if (!data) { data = parsePayload(await loadModel(hands)); models.set(hands, data); }
       await ensureMaterials(data, e.team);
