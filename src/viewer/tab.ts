@@ -2749,6 +2749,11 @@ export function createViewTab(els: Els) {
     weaponPop.hidden = true;
     weaponPopFor = null;
   };
+  /**
+   * The held weapon whose options (killstreak, Festivizer, backpack, unusual) the panel shows: none while the popup is open for another
+   * weapon (a worn one, the Cozy Camper: it must not show the held SMG's Festivizer as its own).
+   */
+  const optionsHeld = (): ItemInfo | null => { const h = selected?.held ?? null; return h && (weaponPopFor === null || weaponPopFor === h.id) ? h : null; };
   function openWeaponOptions(weapon: ItemInfo, at: { under: DOMRect } | { corner: DOMRect }) {
     if (!weaponPop) return;
     const paintable = !!warPaintWeaponOf(weapon);
@@ -2758,13 +2763,14 @@ export function createViewTab(els: Els) {
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
     if (taunt) { if (!unusualCatalog.length) void loadUnusualCatalog(); syncUnusuals(); }
+    // (the popup is this weapon's: the held weapon's options show in it only when it is the held one)
+    weaponPopFor = weapon.id;
     refreshKillstreak();
     refreshFestive();
     refreshPackOnly();
     refreshWeaponUnusual();
     refreshWeaponStyle(weapon);
     weaponPop.hidden = false;
-    weaponPopFor = weapon.id;
     const place = () => {
       if (weaponPop.hidden) return;
       const w = weaponPop.offsetWidth, h = weaponPop.offsetHeight;
@@ -5752,7 +5758,7 @@ export function createViewTab(els: Els) {
   const canKillstreak = (w: ItemInfo | null | undefined) => !!w && ["primary", "secondary", "melee"].includes(w.slot);
   function refreshKillstreak() {
     if (!ksRow || !ksSheen || !ksEffect || !ksHigh) return;
-    const e = selected, weapon = e?.held;
+    const e = selected, weapon = optionsHeld();
     ksRow.hidden = !canKillstreak(weapon);
     if (ksRow.hidden) return;
     const k = e!.killstreaks?.get(weapon!.id) ?? NO_KILLSTREAK;
@@ -5804,7 +5810,7 @@ export function createViewTab(els: Els) {
   const packOnlyBox = packOnlyRow?.querySelector("input") ?? null;
   function refreshPackOnly() {
     if (!packOnlyRow || !packOnlyBox) return;
-    const weapon = selected?.held;
+    const weapon = optionsHeld();
     const can = !!weapon && packModels(weapon).length > 0;
     packOnlyRow.hidden = !can;
     packOnlyBox.checked = can && !!selected!.packOnly?.has(weapon!.id);
@@ -5829,7 +5835,7 @@ export function createViewTab(els: Els) {
   }
   function refreshWeaponUnusual() {
     if (!weaponUnusualSection || !weaponUnusualPicker) return;
-    const weapon = selected?.held;
+    const weapon = optionsHeld();
     const can = !!weapon && canWeaponUnusual(weapon);
     weaponUnusualSection.hidden = !can;
     if (!can) return;
@@ -5888,7 +5894,7 @@ export function createViewTab(els: Els) {
   const festiveBox = festiveRow?.querySelector("input") ?? null;
   function refreshFestive() {
     if (!festiveRow || !festiveBox) return;
-    const weapon = selected?.held;
+    const weapon = optionsHeld();
     const can = !!weapon && weapon.slot !== "taunt" && !!weapon.festiveModels?.length;
     festiveRow.hidden = !can;
     festiveBox.checked = can && !!selected!.festive?.has(weapon!.id);
