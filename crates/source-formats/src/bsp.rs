@@ -111,7 +111,9 @@ pub struct MapMesh {
     pub tex_size: Option<[f32; 2]>,
     /// Where in the lightmap atlas the vertex is (0..1); (-1, -1) for a face without a lightmap (fullbright).
     pub lightmap_uvs: Vec<f32>,
-    /// How much of a blend material's second texture shows (a displacement's painted alpha, 0..1); 0 elsewhere.
+    /// A displacement's painted alpha (0..1): how much of a blend material's second texture shows, and with `$vertexalpha` how much of a
+    /// single-texture material does (the vertex alpha the engine gives a displacement's vertices). -1 elsewhere (no painted alpha: the
+    /// first texture of a blend, a vertex alpha of 1).
     pub blend: Vec<f32>,
     /// The tangent frame the face's normal map and bump lightmaps are in (the game's: from its texture axes), xyz per vertex.
     pub tangents_s: Vec<f32>,
@@ -2478,7 +2480,7 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
                     mesh.normals.extend_from_slice(&normal);
                     mesh.uvs.extend_from_slice(&uv(p));
                     mesh.lightmap_uvs.extend_from_slice(&lightmap_uv(i, f, t, p));
-                    mesh.blend.push(0.0);
+                    mesh.blend.push(-1.0);
                     let (ts, tt) = tangents(normal);
                     mesh.tangents_s.extend_from_slice(&ts);
                     mesh.tangents_t.extend_from_slice(&tt);
@@ -2582,7 +2584,7 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
                         mesh.normals.extend_from_slice(vn);
                         mesh.uvs.extend_from_slice(uv);
                         mesh.lightmap_uvs.extend_from_slice(luv);
-                        mesh.blend.push(0.0);
+                        mesh.blend.push(-1.0);
                         mesh.tangents_s.extend_from_slice(&ts);
                         mesh.tangents_t.extend_from_slice(&tt);
                     }
@@ -2617,7 +2619,7 @@ pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, co
                 mesh.normals.extend_from_slice(&normal);
                 mesh.uvs.extend_from_slice(uv);
                 mesh.lightmap_uvs.extend_from_slice(&lit.map_or([-1.0, -1.0], |(fi, f, ft)| lightmap_uv(fi, f, ft, *p)));
-                mesh.blend.push(0.0);
+                mesh.blend.push(-1.0);
                 mesh.tangents_s.extend_from_slice(&ts);
                 mesh.tangents_t.extend_from_slice(&tt);
             }

@@ -325,6 +325,8 @@ const fragmentShader = /* glsl */ `
   uniform float uExposure;
   uniform float uAlphaTest;
   uniform float uAlpha;
+  // $vertexalpha on a material of one texture: a displacement's painted alpha is its opacity (vBlend; -1 off displacements: opaque)
+  uniform bool uVertexAlpha;
   uniform vec3 uColor;
   uniform vec3 uSrcEye;
   // the fog (the map's, or its 3D skybox's while that is drawn): start, end, how thick at most, on; its colour (linear)
@@ -642,7 +644,11 @@ const fragmentShader = /* glsl */ `
       color += spec * fresnel / (uEnvHdr ? 1.0 : max(uExposure, 1e-4));
     }
 
-    gl_FragColor = vec4(color * uExposure, albedo.a * uAlpha);
+    float vertexAlpha = 1.0;
+    #ifndef PROP
+      if (uVertexAlpha && !uHasBase2 && vBlend >= 0.0) vertexAlpha = clamp(vBlend, 0.0, 1.0);
+    #endif
+    gl_FragColor = vec4(color * uExposure, albedo.a * uAlpha * vertexAlpha);
     // the game's range fog (common_ps_fxc.h): by the depth from the eye, at most its density, mixed in by its square
     if (uFog.w > 0.5 && !uNoFog) {
       float range = max(uFog.y - uFog.x, 1.0);
@@ -1727,6 +1733,7 @@ export class MapScene {
         uUnlit: { value: false },
         uAlphaTest: { value: 0 },
         uAlpha: { value: 1 },
+        uVertexAlpha: { value: false },
         uColor: { value: new THREE.Color(1, 1, 1) },
         uTexTransform: { value: new THREE.Matrix3() },
         uTexTransform2: { value: new THREE.Matrix3() },
@@ -2003,6 +2010,7 @@ export class MapScene {
     // $translucent or not, it is cut out and drawn opaque, writing depth, as props_moonbase/radar_outpost02's. Additive still adds.)
     const alphaTested = flag("$alphatest");
     const blendsAlpha = flag("$translucent") && (!alphaTested || flag("$vertexalpha") || Number(p["$alpha"] ?? 1) < 1);
+    u.uVertexAlpha.value = flag("$vertexalpha");
     if (blendsAlpha || flag("$additive")) {
       m.transparent = true;
       m.depthWrite = false;
