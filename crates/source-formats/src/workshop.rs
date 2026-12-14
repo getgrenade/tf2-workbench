@@ -150,7 +150,8 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
     let mut hash = DefaultHasher::new();
     fs::read(&zip.path).map_err(|e| e.to_string())?.hash(&mut hash);
     class.hash(&mut hash);
-    "workbench-taunt-compiler-v2".hash(&mut hash);
+    // (v3: the prop's own bones kept in the animation, see below: the caches of v2 are made again)
+    "workbench-taunt-compiler-v3".hash(&mut hash);
     let key = format!("{:016x}", hash.finish());
     // Source's compiler predates Windows verbatim paths returned by canonicalize.
     let cache_text = cache.to_string_lossy();
@@ -177,7 +178,14 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
             }).collect::<String>()
         };
         let qc = dmx.with_extension("qc");
-        fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n{bones}\n$include {}\n", animation.trim_start_matches("models/"), quoted(&qci_file)?)).map_err(|e| e.to_string())?;
+        // the prop's mesh in the animation model too: its bones (a prop's own, `prop_bone`, not the class's) are then kept, with their
+        // animation, where the compiler drops a bone nothing is skinned to and no $definebone names; the prop is posed by them, by name
+        // (as a bonemerged prop is in the game), and without them it stood in its bind pose, its pieces strewn about the body
+        let prop_body = match prop.as_ref().and_then(|_| block(class_data, "LOD0")).and_then(|b| string(b, "file")) {
+            Some(source) => format!("$cdmaterials \"\"\n$body \"prop\" {}\n", quoted(&extract(&zip, source, &root)?)?),
+            None => String::new(),
+        };
+        fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n{bones}\n{prop_body}$include {}\n", animation.trim_start_matches("models/"), quoted(&qci_file)?)).map_err(|e| e.to_string())?;
         compile(&exe, &game, &qc)?;
         if let Some(prop_path) = &prop {
             let source = block(class_data, "LOD0").and_then(|b| string(b, "file")).ok_or("Taunt prop is missing its LOD0 source")?;
