@@ -2137,7 +2137,7 @@ void main() {
     dragged: (local: THREE.Matrix4) => void; error: (error: unknown) => void } | null) {
     const was = this.probe;
     if (was && (!probe || was.actor !== probe.actor || was.system !== probe.system)) this.probeParticles.sync(was.actor, [], true);
-    if (!probe) this.endProbeDrag();
+    if (!probe) { this.probeDragging = false; this.endProbeDrag(); }
     this.probe = probe;
     this.onProbeError = probe?.error ?? (() => {});
     if (probe?.gizmo && !this.probeGizmos) {
@@ -2145,9 +2145,12 @@ void main() {
       const set = this.probeGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.probePivot, space: { move: "world", rotate: "local" } });
       set.on("dragging-changed", (_role, _control, e) => {
         this.controls.enabled = !e.value;
+        this.probeDragging = !!e.value;
         if (e.value && this.probe && !this.probeHeld) { this.probeHeld = { actor: this.probe.actor, playing: this.probe.actor.playback.playing }; this.probe.actor.playback.playing = false; }
         else if (!e.value) this.endProbeDrag();
       });
+      // (a drag ends with the button let go wherever it is: the marker goes back to following the bone even if the gizmo missed it)
+      window.addEventListener("pointerup", () => { if (this.probeDragging) { this.probeDragging = false; this.controls.enabled = true; this.endProbeDrag(); } });
       set.on("objectChange", () => this.probeMoved());
       set.exclusiveDrag(() => this.placeProbe());
     }
@@ -2162,6 +2165,8 @@ void main() {
   private readonly probePivot = new THREE.Object3D();
   private probeGizmos: GizmoSet | null = null;
   private probeHeld: { actor: Actor; playing: boolean } | null = null;
+  /** The attachment's gizmo is being dragged (the marker then stays where the drag puts it, not on the bone). */
+  private probeDragging = false;
   /** A small sphere and axes where the attachment is (its X red, forward; Z blue, up), drawn over everything. */
   private readonly probeMarker = (() => {
     const g = new THREE.Group();
@@ -2187,7 +2192,7 @@ void main() {
   private placeProbe() {
     const p = this.probe, at = p ? this.probeFrame() : null;
     const world = p && at ? p.actor.particleRootFrame().multiply(at) : null;
-    if (world && !this.probeGizmos?.dragging) {
+    if (world && !this.probeDragging) {
       world.decompose(this.probePivot.position, this.probePivot.quaternion, this.probePivot.scale);
       this.probePivot.scale.set(1, 1, 1);
       this.probePivot.updateMatrixWorld(true);
