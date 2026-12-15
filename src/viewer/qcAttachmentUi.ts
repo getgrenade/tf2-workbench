@@ -80,10 +80,10 @@ export function createQcAttachmentFinder(host: QcHost) {
   const system = h("input", { className: "text", value: "drg_pipe_smoke", spellcheck: false, placeholder: "Particle system", title: "The particle shown at it (drg_pipe_smoke: the Genteel Smoke)" });
   system.setAttribute("list", "qcParticleNames");
   const show = h("input", { type: "checkbox", checked: showParticle });
-  const line = h("textarea", { className: "text qcLine", spellcheck: false, rows: 2, title: "The line to put in the model's QC. Paste a $attachment line here (yours, or another tool's) to load it" });
+  const line = h("textarea", { className: "text qcLine", spellcheck: false, rows: 3, title: "The line to put in the model's QC. Paste a $attachment line here (yours, or another tool's) to load it" });
   const copyLine = h("button", { type: "button", textContent: "Copy" });
   const add = h("button", { type: "button", textContent: "Add to list" });
-  const list = h("textarea", { className: "text qcList", rows: 4, spellcheck: false, placeholder: "Lines added here, to copy together", value: load(LINES_KEY, "") });
+  const list = h("textarea", { className: "text qcList", rows: 4, spellcheck: false, placeholder: "Lines added here, to copy together", value: load(LINES_KEY, ""), title: "Lines added here, to copy together. Double-click a line to load it into the finder (and see it on the character)" });
   const copyAll = h("button", { type: "button", textContent: "Copy list" });
   const clear = h("button", { type: "button", textContent: "Clear" });
   const status = h("div", { className: "dim hint", role: "status" });
@@ -151,9 +151,9 @@ export function createQcAttachmentFinder(host: QcHost) {
   }
 
   /** A `$attachment` line pasted or typed in the QC box: its name, bone, offset and rotation loaded (the box keeps the text as typed). */
-  function readLine() {
-    const parsed = parseQcAttachmentLine(line.value);
-    if (!parsed) { if (line.value.trim()) say("Not a $attachment line: $attachment \"name\" \"bone\" x y z [rotate pitch yaw roll]"); return; }
+  function readLine(text = line.value) {
+    const parsed = parseQcAttachmentLine(text);
+    if (!parsed) { if (text.trim()) say("Not a $attachment line: $attachment \"name\" \"bone\" x y z [rotate pitch yaw roll]"); return; }
     if (!model) return;
     const bone = model.bones.findIndex((b) => b.toLowerCase() === parsed.bone.toLowerCase());
     if (bone < 0) { say(`This model has no bone "${parsed.bone}".`); return; }
@@ -175,7 +175,7 @@ export function createQcAttachmentFinder(host: QcHost) {
     say(parsed.absolute ? (bind ? "Loaded (absolute: its offset is now the bone's)." : "Loaded, but its absolute offset could not be put in the bone's space.")
       : parsed.worldAlign ? "Loaded (world_align is not shown: it is placed as a plain attachment)." : "Loaded.");
   }
-  line.oninput = readLine;
+  line.oninput = () => readLine();
   // (once left, the box shows the line as the finder writes it)
   line.onblur = () => { if (parseQcAttachmentLine(line.value)) writeLine(); };
 
@@ -198,6 +198,15 @@ export function createQcAttachmentFinder(host: QcHost) {
     keep(LINES_KEY, list.value);
   };
   list.oninput = () => keep(LINES_KEY, list.value);
+  // (a line of the list double-clicked is loaded: the finder shows what it says)
+  list.ondblclick = () => {
+    const at = list.selectionStart, text = list.value;
+    const start = text.lastIndexOf("\n", at - 1) + 1, end = text.indexOf("\n", at);
+    const picked = text.slice(start, end < 0 ? text.length : end);
+    if (!parseQcAttachmentLine(picked)) return;
+    line.value = picked;
+    readLine(picked);
+  };
   copyAll.onclick = () => void copy(list.value.trim());
   clear.onclick = () => { list.value = ""; keep(LINES_KEY, ""); };
   box.ontoggle = () => {
