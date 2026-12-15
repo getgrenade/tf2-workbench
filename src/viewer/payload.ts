@@ -333,6 +333,8 @@ export interface ItemInfo {
   festiveModels?: string[];
   /** How big the Strange counter (the Stat Clock's module) is on this weapon, for a weapon made to take one (weapon_stattrak_module_scale). */
   statClockScale?: number;
+  /** A canteen (the MvM canteens, a workshop item named one): its styles its looks used up (0) and charged; used in Play with the action key. */
+  canteen?: boolean;
   /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
   particleSuffix?: string;
   /** `anim_slot` (uppercase): the animation set a weapon uses (`MELEE_ALLCLASS`, `ITEM1`, ...); empty = by slot. */

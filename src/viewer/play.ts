@@ -117,6 +117,8 @@ export interface PlayHost {
   onViewmodel?: (action: "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspect" | "spinUp" | "spinDown" | "spinLoop" | "fireLoop" | "fireHold" | "idle" | "pullStart" | "pullEnd" | "charge" | "chargeStrain" | "dryfire") => void;
   /** A sound script entry the weapon's code plays (not its script's sounds: the Huntsman's Weapon_CompoundBow.SinglePull). */
   onGameSound?: (name: string) => void;
+  /** The action key when the action slot is no hook: a charged canteen the player wears is used (CTFPowerupBottle::Use). */
+  useCanteen?: () => void;
   /**
    * The Grappling Hook (see grapple.ts), on a map: the characters its hook can strike (view space) and where a struck one is (null: gone or
    * down); what happens to it (its sounds); where its hook is each frame (null: none), for its model and its cable. `actionIsGrapple`: the
@@ -772,7 +774,8 @@ export class PlayController {
   /** The action key (+use_action_slot_item): held, the hook out (from the weapon that was) and fired; let go, that weapon back. */
   private useActionSlot(down: boolean) {
     if (down) {
-      if (this.actionHeld || this.host.isDamaged?.() || !this.host.grapple?.actionIsGrapple?.()) return;
+      if (this.actionHeld || this.host.isDamaged?.()) return;
+      if (!this.host.grapple?.actionIsGrapple?.()) { if (!this.taunting) this.host.useCanteen?.(); return; }
       const before = this.host.heldSlot();
       if (before !== "action") { this.selectSlot("action"); this.slotBeforeAction = before; }
       this.actionHeld = true;

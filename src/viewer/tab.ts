@@ -8011,6 +8011,51 @@ export function createViewTab(els: Els) {
     }
     return r.duration;
   }
+  // --- the canteens in Play: charged at the start, used with the action key (CTFPowerupBottle::Use), as they were picked afterwards ---
+  /** The canteens the character wears (its cosmetics' and its worn weapons'), each with its style read and set. */
+  function wornCanteens(e: Entity): { item: ItemInfo; get: () => number; set: (n: number) => void }[] {
+    const out: { item: ItemInfo; get: () => number; set: (n: number) => void }[] = [];
+    for (const x of e.items.loadout) if (x.item.canteen && !x.hidden && x.item.styles.length > 1) {
+      out.push({ item: x.item, get: () => x.style, set: (n) => { x.style = n; for (const a of e.applied) if (a.item.id === x.item.id) a.style = n; } });
+    }
+    for (const w of e.wornWeapons) if (w.canteen && w.styles.length > 1) {
+      out.push({ item: w, get: () => e.weaponStyles?.get(w.id) ?? 0, set: (n) => { (e.weaponStyles ??= new Map()).set(w.id, n); } });
+    }
+    return out;
+  }
+  /** The styles the canteens had before Play charged them. */
+  let canteensBefore: { e: Entity; styles: { set: (n: number) => void; style: number }[] } | null = null;
+  /** Its look charged: the "Charged" style, or (the Power Up Canteen, a style for each power-up) the one picked, else the first filled. */
+  const chargedStyle = (item: ItemInfo, now: number) => {
+    const named = item.styles.findIndex((s) => /^charged$/i.test(s.name));
+    return named >= 0 ? named : now > 0 ? now : 1;
+  };
+  async function chargeCanteens(e: Entity) {
+    const list = wornCanteens(e);
+    if (!list.length) return;
+    canteensBefore = { e, styles: list.map((c) => ({ set: c.set, style: c.get() })) };
+    let changed = false;
+    for (const c of list) { const n = chargedStyle(c.item, c.get()); if (n !== c.get()) { c.set(n); changed = true; } }
+    if (changed) await applyLoadout(e, e.applied);
+  }
+  /** The action key: a charged canteen worn is drunk (MVM.PlayerUsedPowerup), its look used up until Play starts again. */
+  function useCanteen(e: Entity) {
+    const charged = wornCanteens(e).filter((c) => c.get() !== 0);
+    if (!charged.length) return;
+    // (one is used each time, as the game's action slot holds one)
+    charged[0].set(0);
+    void playSoundEntry("MVM.PlayerUsedPowerup", 1);
+    void applyLoadout(e, e.applied);
+  }
+  function restoreCanteens() {
+    const before = canteensBefore;
+    canteensBefore = null;
+    if (!before || !entities.includes(before.e)) return;
+    for (const s of before.styles) s.set(s.style);
+    void applyLoadout(before.e, before.e.applied);
+    if (before.e === selected) refreshUnusualCards();
+  }
+
   async function startPlay(opts: { tauntFromStart?: boolean } = {}) {
     const v = viewer;
     v?.setConditionsPaused(false);
@@ -8718,6 +8763,7 @@ export function createViewTab(els: Els) {
       ...(engy ? { pda: engy.host } : {}),
       grapple: grapple.host,
       onGameSound: (name) => void playSoundEntry(name, 1),
+      useCanteen: () => useCanteen(e),
       onViewmodel: (action) => {
         if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
         else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }
@@ -8904,6 +8950,8 @@ export function createViewTab(els: Els) {
     if (!held && available.length > 0) takeWeapon(available[0]);
     else if (e.held) takeWeapon(held!);
     play.start();
+    // (the canteens worn start charged, to be used: shown off, each play from the start)
+    void chargeCanteens(e);
     syncFollowChip();
     if (opts.tauntFromStart && heldSlotOf(e) === "taunt") void play.startTaunt(false);
     else if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
@@ -9146,6 +9194,8 @@ export function createViewTab(els: Els) {
     if(e) viewer?.freezeWeaponEffects(e.actor);
     lap("weapon effects");
     p.stop();
+    // (the canteens back as they were picked)
+    restoreCanteens();
     // (after the controller let go of its hook: its sounds, model and cable go)
     grappleStop?.();
     grappleStop = null;

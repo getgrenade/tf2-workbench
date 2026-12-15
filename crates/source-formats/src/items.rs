@@ -130,6 +130,9 @@ pub struct Item {
     /// `weapon_stattrak_module_scale`: the size of the Strange counter (the Stat Clock's StatTrak module, stattrack.mdl) on the weapon, for
     /// the weapons made to take one (CTFWeaponBase::AddStatTrakModel: it is merged to the weapon's `c_weapon_stattrack` bone).
     pub stat_clock_scale: Option<f32>,
+    /// A canteen (an MvM Power Up Canteen, or a workshop item with "canteen" in its name): its styles are its looks charged and used up,
+    /// and in Play it starts charged and is used with the action key (CTFPowerupBottle::Use).
+    pub canteen: bool,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
     pub halloween: bool,
     /// The seasonal events the item belongs to, as the game's data tells (lowercase: `halloween`, `smissmas`, `summer`, `birthday`): its
@@ -550,12 +553,21 @@ fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     }
     // the other canteens: their two skins are two of its looks (an imported item has two skins at most: they stand for its styles)
     if styles.is_empty() && class == "tf_powerup_bottle" && !model.is_empty() {
-        styles = ["Default", "Charged"].into_iter().enumerate().map(|(k, name)| ItemStyle { skin_red: Some(k as i32), skin_blu: Some(k as i32), ..plain(name) }).collect();
+        styles = canteen_styles();
     }
     if class == "tf_wearable_campaign_item" && styles.len() == 4 && styles.iter().all(|s| s.name.is_empty()) {
         for (s, name) in styles.iter_mut().zip(["Default", "Bronze", "Silver", "Gold"]) { s.name = name.to_string(); }
     }
     styles
+}
+
+/// A canteen's two looks: its skin 0 (used up) and its skin 1 (charged), whatever the team.
+fn canteen_styles() -> Vec<ItemStyle> {
+    ["Default", "Charged"]
+        .into_iter()
+        .enumerate()
+        .map(|(k, name)| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: Some(k as i32), skin_blu: Some(k as i32), image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false })
+        .collect()
 }
 
 /// An item's skin for a team (CEconItemView::GetSkin): its `visuals_red` / `visuals_blu` block's `skin`, else its `visuals` one.
@@ -762,6 +774,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         vm_extra_models: vm_extra_models(nodes),
         festive_models: festive_models(nodes),
         stat_clock_scale: attribute_number(nodes, "weapon_stattrak_module_scale").map(|s| s as f32).filter(|s| *s > 0.0),
+        canteen: get_str(nodes, "item_class") == Some("tf_powerup_bottle"),
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
         events: match get_str(nodes, "holiday_restriction").map(|h| h.trim().to_ascii_lowercase()).as_deref() {
@@ -1186,6 +1199,12 @@ fn workshop_item(zip_name: &str, manifest: &str, prefabs: &HashMap<String, Vec<N
         .join(" ");
     item.quality = "community".to_string();
     item.workshop = true;
+    // a workshop item named a canteen is one: its two team skins are its looks, its RED one used up and its BLU one charged (as the game's
+    // canteens show their charge by their skin, CTFPowerupBottle::GetSkin), styles as the other canteens have them
+    if import.to_ascii_lowercase().contains("canteen") || item.display_name.to_ascii_lowercase().contains("canteen") {
+        item.canteen = true;
+        if item.styles.is_empty() { item.styles = canteen_styles(); }
+    }
     // FNV-1a of the import name
     let mut h: u32 = 0x811c9dc5;
     for b in import.to_ascii_lowercase().bytes() {
