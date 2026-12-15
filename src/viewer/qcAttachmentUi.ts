@@ -1,5 +1,5 @@
 /**
- * The QC attachment finder of the Particles panel: finds where an attachment goes on a model (a cosmetic's `smoke` for the Genteel Smoke
+ * The QC attachment finder of the Particles panel: finds where an attachment goes on a model (a cosmetic's `cig_drg_smoke` for the Genteel Smoke
  * of a cigar or a pipe), shows it on the character with a particle at it, and writes the `$attachment` line to paste in the model's QC.
  *
  * Pick the model (the class's, or a worn item's), start from one of its attachments or a new one, choose its bone, and place it: in the
@@ -40,7 +40,6 @@ export interface QcHost {
   probe(probe: QcProbe | null): void;
 }
 
-const LINES_KEY = "tf2workbench.qcAttachmentLines";
 const OPEN_KEY = "tf2workbench.qcAttachmentOpen";
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & Record<string, unknown> = {}, ...children: (Node | string | null)[]): HTMLElementTagNameMap[K] {
@@ -69,7 +68,7 @@ export function createQcAttachmentFinder(host: QcHost) {
   const who = h("div", { className: "dim hint" });
   const modelSel = h("select", { title: "The model the attachment is for: the class's, or a worn item's" });
   const existing = h("select", { title: "Start from one of the model's own attachments, or a new one" });
-  const name = h("input", { className: "text", placeholder: "smoke", spellcheck: false, value: "smoke", title: "The attachment's name (an item's attached particle names it: the Genteel Smoke's is smoke)" });
+  const name = h("input", { className: "text", placeholder: "cig_drg_smoke", spellcheck: false, value: "cig_drg_smoke", title: "The attachment's name (an item's attached particle names it: the Genteel Smoke's is cig_drg_smoke)" });
   const boneSel = h("select", { title: "The bone it rides" });
   const fields = createTransformFields({
     position: (v) => { position = v; changed(); },
@@ -82,10 +81,6 @@ export function createQcAttachmentFinder(host: QcHost) {
   const show = h("input", { type: "checkbox", checked: showParticle });
   const line = h("textarea", { className: "text qcLine", spellcheck: false, rows: 3, title: "The line to put in the model's QC. Paste a $attachment line here (yours, or another tool's) to load it" });
   const copyLine = h("button", { type: "button", textContent: "Copy" });
-  const add = h("button", { type: "button", textContent: "Add to list" });
-  const list = h("textarea", { className: "text qcList", rows: 4, spellcheck: false, placeholder: "Lines added here, to copy together", value: load(LINES_KEY, ""), title: "Lines added here, to copy together. Double-click a line to load it into the finder (and see it on the character)" });
-  const copyAll = h("button", { type: "button", textContent: "Copy list" });
-  const clear = h("button", { type: "button", textContent: "Clear" });
   const status = h("div", { className: "dim hint", role: "status" });
 
   const row = (label: string, control: HTMLElement) => h("label", { className: "qcRow" }, h("span", { textContent: label }), control);
@@ -99,9 +94,6 @@ export function createQcAttachmentFinder(host: QcHost) {
     h("div", { className: "row2" }, move, reset),
     h("div", { className: "qcRow qcParticle" }, h("span", { textContent: "Particle" }), system, h("label", { className: "check", title: "Show the particle at the attachment" }, show, " Show")),
     h("div", { className: "qcRow qcOut" }, h("span", { textContent: "QC" }), line, copyLine),
-    h("div", { className: "row2" }, add, h("span")),
-    list,
-    h("div", { className: "row2" }, copyAll, clear),
     status));
 
   const say = (text: string) => { status.textContent = text; };
@@ -109,7 +101,7 @@ export function createQcAttachmentFinder(host: QcHost) {
   function writeLine() {
     const bone = boneName();
     line.value = name.value.trim() && bone ? qcAttachmentLine(name.value, bone, position, rotation) : "";
-    copyLine.disabled = add.disabled = !line.value;
+    copyLine.disabled = !line.value;
   }
   /** The attachment on the character now: shown, with its gizmo and particle (only while the box is open). */
   function probe() {
@@ -171,7 +163,7 @@ export function createQcAttachmentFinder(host: QcHost) {
     rotation = r;
     showFields();
     probe();
-    copyLine.disabled = add.disabled = false;
+    copyLine.disabled = false;
     say(parsed.absolute ? (bind ? "Loaded (absolute: its offset is now the bone's)." : "Loaded, but its absolute offset could not be put in the bone's space.")
       : parsed.worldAlign ? "Loaded (world_align is not shown: it is placed as a plain attachment)." : "Loaded.");
   }
@@ -192,23 +184,6 @@ export function createQcAttachmentFinder(host: QcHost) {
     try { await navigator.clipboard.writeText(text); say("Copied."); } catch { say("Could not copy: select the text and copy it."); }
   };
   copyLine.onclick = () => void copy(line.value);
-  add.onclick = () => {
-    if (!line.value) return;
-    list.value = list.value.trim() ? `${list.value.trimEnd()}\n${line.value}` : line.value;
-    keep(LINES_KEY, list.value);
-  };
-  list.oninput = () => keep(LINES_KEY, list.value);
-  // (a line of the list double-clicked is loaded: the finder shows what it says)
-  list.ondblclick = () => {
-    const at = list.selectionStart, text = list.value;
-    const start = text.lastIndexOf("\n", at - 1) + 1, end = text.indexOf("\n", at);
-    const picked = text.slice(start, end < 0 ? text.length : end);
-    if (!parseQcAttachmentLine(picked)) return;
-    line.value = picked;
-    readLine(picked);
-  };
-  copyAll.onclick = () => void copy(list.value.trim());
-  clear.onclick = () => { list.value = ""; keep(LINES_KEY, ""); };
   box.ontoggle = () => {
     keep(OPEN_KEY, box.open ? "1" : "0");
     if (box.open) { loadNames(); sync(); }
