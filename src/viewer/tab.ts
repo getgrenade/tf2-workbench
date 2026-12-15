@@ -1916,7 +1916,9 @@ export function createViewTab(els: Els) {
       list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}) });
     };
     let prop: { data: ModelData; skin: number; clip: ClipData | null } | null = null;
-    for (const { item: it, paint, style, skin: forced, pose } of everything) {
+    for (const { item: it, paint, style: picked, skin: forced, pose } of everything) {
+      // (a canteen in Play: charged until used, whatever style was picked; see chargeCanteens)
+      const style = canteenStyle(e, it, picked);
       // (a cosmetic can be worn in the other team's skin: its paint takes that team's colour too)
       const team = forced ?? e.team;
       if (imported && it === weapon) {
@@ -8062,37 +8064,39 @@ export function createViewTab(els: Els) {
     }
     return out;
   }
-  /** The styles the canteens had before Play charged them. */
-  let canteensBefore: { e: Entity; styles: { set: (n: number) => void; style: number }[] } | null = null;
+  /** Play's canteens: the character playing, each canteen's charged style (by item id) and the ones used since Play started. */
+  let canteenPlay: { e: Entity; charged: Map<number, number>; used: Set<number> } | null = null;
   /** Its look charged: the "Charged" style, or (the Power Up Canteen, a style for each power-up) the one picked, else the first filled. */
   const chargedStyle = (item: ItemInfo, now: number) => {
     const named = item.styles.findIndex((s) => /^charged$/i.test(s.name));
     return named >= 0 ? named : now > 0 ? now : 1;
   };
+  /** The style a worn item is drawn in: a canteen in Play its charged one until it is used, then its used-up one (0); else as picked. */
+  function canteenStyle(e: Entity, item: ItemInfo, picked: number): number {
+    const play = canteenPlay;
+    if (!play || play.e !== e || !item.canteen || !play.charged.has(item.id)) return picked;
+    return play.used.has(item.id) ? 0 : play.charged.get(item.id)!;
+  }
   async function chargeCanteens(e: Entity) {
     const list = wornCanteens(e);
-    if (!list.length) return;
-    canteensBefore = { e, styles: list.map((c) => ({ set: c.set, style: c.get() })) };
-    let changed = false;
-    for (const c of list) { const n = chargedStyle(c.item, c.get()); if (n !== c.get()) { c.set(n); changed = true; } }
-    if (changed) await applyLoadout(e, e.applied);
+    canteenPlay = { e, charged: new Map(list.map((c) => [c.item.id, chargedStyle(c.item, c.get())])), used: new Set() };
+    if (list.length) await applyLoadout(e, e.applied);
   }
   /** The action key: a charged canteen worn is drunk (MVM.PlayerUsedPowerup), its look used up until Play starts again. */
   function useCanteen(e: Entity) {
-    const charged = wornCanteens(e).filter((c) => c.get() !== 0);
-    if (!charged.length) return;
-    // (one is used each time, as the game's action slot holds one)
-    charged[0].set(0);
+    const play = canteenPlay;
+    if (!play || play.e !== e) return;
+    // (one is used each time, as the game's action slot holds one; a used one stays used: nothing happens)
+    const next = wornCanteens(e).find((c) => play.charged.has(c.item.id) && !play.used.has(c.item.id) && play.charged.get(c.item.id) !== 0);
+    if (!next) return;
+    play.used.add(next.item.id);
     void playSoundEntry("MVM.PlayerUsedPowerup", 1);
     void applyLoadout(e, e.applied);
   }
   function restoreCanteens() {
-    const before = canteensBefore;
-    canteensBefore = null;
-    if (!before || !entities.includes(before.e)) return;
-    for (const s of before.styles) s.set(s.style);
-    void applyLoadout(before.e, before.e.applied);
-    if (before.e === selected) refreshUnusualCards();
+    const play = canteenPlay;
+    canteenPlay = null;
+    if (play && entities.includes(play.e) && play.charged.size) void applyLoadout(play.e, play.e.applied);
   }
 
   async function startPlay(opts: { tauntFromStart?: boolean } = {}) {
