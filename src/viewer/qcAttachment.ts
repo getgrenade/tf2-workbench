@@ -23,6 +23,29 @@ export function qcAttachmentLine(name: string, bone: string, position: Vec3, rot
   return turn.every((n) => n === "0") ? line : `${line} rotate ${turn.join(" ")}`;
 }
 
+/**
+ * A `$attachment` line read back (pasted, or written by another tool): its name, bone, offset, `rotate` angles and whether it is
+ * `absolute` (its offset then in the model's space, not the bone's: studiomdl turns it into the bone's). Null when it is no such line.
+ * (`rigid` changes nothing of where it is; `world_align` is reported, as the finder does not place one.)
+ */
+export function parseQcAttachmentLine(text: string): { name: string; bone: string; position: Vec3; rotation: Vec3; absolute: boolean; worldAlign: boolean } | null {
+  const line = text.split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, "").trim()).find((l) => /^\$attachment\b/i.test(l));
+  if (!line) return null;
+  const words = [...line.slice("$attachment".length).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  if (words.length < 5) return null;
+  const nums = (from: number) => words.slice(from, from + 3).map(Number);
+  const position = nums(2);
+  if (position.length < 3 || position.some((n) => !Number.isFinite(n))) return null;
+  let rotation: number[] = [0, 0, 0];
+  const rest = words.slice(5).map((w) => w.toLowerCase());
+  const r = rest.indexOf("rotate");
+  if (r >= 0) {
+    rotation = words.slice(5 + r + 1, 5 + r + 4).map(Number);
+    if (rotation.length < 3 || rotation.some((n) => !Number.isFinite(n))) return null;
+  }
+  return { name: words[0], bone: words[1], position: position as Vec3, rotation: rotation as Vec3, absolute: rest.includes("absolute"), worldAlign: rest.includes("world_align") };
+}
+
 const euler = new THREE.Euler();
 /** The turn of a QAngle (pitch, yaw, roll in degrees), as AngleMatrix makes it. */
 export function qangleQuaternion(rotation: Vec3, out = new THREE.Quaternion()): THREE.Quaternion {

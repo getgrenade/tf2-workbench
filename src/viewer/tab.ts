@@ -1518,8 +1518,8 @@ export function createViewTab(els: Els) {
       const name = (id: number | null) => e.items.loadout.find((x) => x.item.id === id)?.item.name ?? (e.held?.id === id ? e.held.name : null);
       const own = e.actor.particleModel;
       const models: QcModel[] = [
-        ...(own ? [{ label: `${CLASSES.find((c) => c[1] === e.cls)?.[0] ?? e.cls} (${own.path.split("/").pop()})`, path: own.path, itemId: null, bones: own.bones.map((b) => b.name) }] : []),
-        ...e.actor.particleCosmetics().map((c) => ({ label: `${name(c.itemId) ?? "Item"} (${c.data.path.split("/").pop()})`, path: c.data.path, itemId: c.itemId, bones: c.data.bones.map((b) => b.name) })),
+        ...(own ? [{ label: `${CLASSES.find((c) => c[1] === e.cls)?.[0] ?? e.cls} (${own.path.split("/").pop()})`, path: own.path, itemId: null, bones: own.bones.map((b) => b.name), bind: () => new Rig(own.bones).bindWorld }] : []),
+        ...e.actor.particleCosmetics().map((c) => ({ label: `${name(c.itemId) ?? "Item"} (${c.data.path.split("/").pop()})`, path: c.data.path, itemId: c.itemId, bones: c.data.bones.map((b) => b.name), bind: () => new Rig(c.data.bones).bindWorld })),
       ];
       return { key: String(e.id), title: entityTitle(e), models };
     },
