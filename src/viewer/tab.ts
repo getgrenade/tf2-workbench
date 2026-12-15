@@ -8082,15 +8082,21 @@ export function createViewTab(els: Els) {
     canteenPlay = { e, charged: new Map(list.map((c) => [c.item.id, chargedStyle(c.item, c.get())])), used: new Set() };
     if (list.length) await applyLoadout(e, e.applied);
   }
-  /** The action key: a charged canteen worn is drunk (MVM.PlayerUsedPowerup), its look used up until Play starts again. */
+  /**
+   * The action key: a charged canteen worn is drunk (MVM.PlayerUsedPowerup) and its look is used up; pressed again on a used one, it is
+   * charged again (to show it off again without leaving Play).
+   */
   function useCanteen(e: Entity) {
     const play = canteenPlay;
     if (!play || play.e !== e) return;
-    // (one is used each time, as the game's action slot holds one; a used one stays used: nothing happens)
-    const next = wornCanteens(e).find((c) => play.charged.has(c.item.id) && !play.used.has(c.item.id) && play.charged.get(c.item.id) !== 0);
-    if (!next) return;
-    play.used.add(next.item.id);
-    void playSoundEntry("MVM.PlayerUsedPowerup", 1);
+    const mine = wornCanteens(e).filter((c) => play.charged.has(c.item.id) && play.charged.get(c.item.id) !== 0);
+    // (one is used each time, as the game's action slot holds one)
+    const next = mine.find((c) => !play.used.has(c.item.id));
+    if (next) {
+      play.used.add(next.item.id);
+      void playSoundEntry("MVM.PlayerUsedPowerup", 1);
+    } else if (mine.length) play.used.clear();
+    else return;
     void applyLoadout(e, e.applied);
   }
   function restoreCanteens() {
