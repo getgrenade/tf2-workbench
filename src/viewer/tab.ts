@@ -1530,9 +1530,16 @@ export function createViewTab(els: Els) {
       if (!viewer) return;
       if (!p || !e) { viewer.setAttachmentProbe(null); return; }
       const local = attachmentLocal(p.position, p.rotation);
+      // (an item's bone that the class has, bip_head, is bonemerged: the class's own bone, as it moves; the item's own bones its own)
+      const boneName = p.model.bones[p.bone]?.toLowerCase() ?? "";
+      const classBone = () => e.actor.particleModel?.bones.findIndex((b) => b.name.toLowerCase() === boneName) ?? -1;
       viewer.setAttachmentProbe({
         actor: e.actor,
-        frame: () => p.model.itemId === null && p.model.path === e.actor.particleModel?.path ? e.actor.particleBoneFrame(p.bone) : e.actor.particleCosmeticBoneFrame(p.model.itemId, p.model.path, p.bone),
+        frame: () => {
+          const merged = classBone();
+          if (merged >= 0) return e.actor.particleBoneFrame(merged);
+          return p.model.itemId === null && p.model.path === e.actor.particleModel?.path ? e.actor.particleBoneFrame(p.bone) : e.actor.particleCosmeticBoneFrame(p.model.itemId, p.model.path, p.bone);
+        },
         local: () => local,
         gizmo: p.gizmo,
         system: p.system,
