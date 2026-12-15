@@ -8099,6 +8099,23 @@ export function createViewTab(els: Els) {
     else return;
     void applyLoadout(e, e.applied);
   }
+  /** When a noise maker can be used again (performance.now() ms), by character. */
+  const noiseReady = new WeakMap<Entity, number>();
+  /**
+   * The action key with a noise maker worn (the Duck Badge): one of its sounds at random, then not again until it has played and its
+   * delay has passed (CTFPlayer::DoNoiseMaker; the sound's own length taken as a second here). False: none is worn.
+   */
+  function useNoiseMaker(e: Entity): boolean {
+    const cls = gameClassOf(e.cls);
+    const maker = e.wornWeapons.find((w) => w.noiseSounds?.length && itemUsableBy(w, cls));
+    if (!maker) return false;
+    const now = performance.now();
+    if (now < (noiseReady.get(e) ?? 0)) return true;
+    const sounds = maker.noiseSounds!;
+    void playSoundEntry(sounds[Math.floor(Math.random() * sounds.length)], 1);
+    noiseReady.set(e, now + (1 + (maker.noiseDelay ?? 1)) * 1000);
+    return true;
+  }
   function restoreCanteens() {
     const play = canteenPlay;
     canteenPlay = null;
@@ -8814,7 +8831,7 @@ export function createViewTab(els: Els) {
       ...(engy ? { pda: engy.host } : {}),
       grapple: grapple.host,
       onGameSound: (name) => void playSoundEntry(name, 1),
-      useCanteen: () => useCanteen(e),
+      useCanteen: () => { if (!useNoiseMaker(e)) useCanteen(e); },
       onViewmodel: (action) => {
         if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
         else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }

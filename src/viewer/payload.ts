@@ -335,6 +335,10 @@ export interface ItemInfo {
   statClockScale?: number;
   /** A canteen (the MvM canteens, a workshop item named one): its styles its looks used up (0) and charged; used in Play with the action key. */
   canteen?: boolean;
+  /** A noise maker's sounds (the Duck Badge's quack): one at random with the action key in Play. */
+  noiseSounds?: string[];
+  /** Seconds after its sound before a noise maker can be used again. */
+  noiseDelay?: number;
   /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
   particleSuffix?: string;
   /** `anim_slot` (uppercase): the animation set a weapon uses (`MELEE_ALLCLASS`, `ITEM1`, ...); empty = by slot. */
