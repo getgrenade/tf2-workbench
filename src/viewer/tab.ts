@@ -628,6 +628,8 @@ const BALLS: Record<number, string> = {
   44: "models/weapons/v_models/v_baseball.mdl",
   648: "models/weapons/c_models/c_xms_festive_ornament.mdl",
 };
+/** For weapons made to take a Strange counter, whether their model has the bone it goes on (c_weapon_stattrack), once loaded. */
+const statClockModels = new Map<number, boolean>();
 /** The Stat Clock's module, the Strange counter put on a weapon made for one (weapon_uses_stattrak_module's model). */
 const STAT_CLOCK_MODEL = "models/weapons/c_models/stattrack.mdl";
 
@@ -2012,22 +2014,17 @@ export function createViewTab(els: Els) {
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
       // a Strange counter: the Stat Clock's module (stattrack.mdl) merged to the weapon's c_weapon_stattrack bone, at the weapon's size for
       // it (weapon_stattrak_module_scale), in its team's happy skin (CTFWeaponBase::AddStatTrakModel); its dials show the count
+      // (whether its model has the bone a Strange counter goes on: the option is offered only then)
+      if (held(it) && it.statClockScale && !statClockModels.has(it.id)) {
+        const weapon = models.get(path);
+        if (weapon) { statClockModels.set(it.id, !!statClockAt(weapon, e.actor.boneNames)); if (e === selected) try { refreshFestive(); } catch { /* (before the panel is made) */ } }
+      }
       if (held(it) && it.statClockScale && e.statClock?.has(it.id)) {
         const weapon = models.get(path);
-        const wb = weapon?.bones.findIndex((b) => b.name.toLowerCase() === "weapon_bone") ?? -1;
-        const st = weapon?.bones.findIndex((b) => b.name.toLowerCase() === "c_weapon_stattrack") ?? -1;
-        const classBone = e.actor.boneNames.findIndex((n) => n.toLowerCase() === "weapon_bone");
         const before = list.length;
-        if (weapon && wb >= 0 && st >= 0 && classBone >= 0) await add(STAT_CLOCK_MODEL, null, team, null, it.id);
-        if (weapon && list.length > before) {
-          const rig = new Rig(weapon.bones);
-          const module = list[list.length - 1].data;
-          const root = Math.max(0, module.bones.findIndex((b) => b.parent < 0));
-          const s = it.statClockScale;
-          // (its root where the weapon's bone is, scaled about it: the rest of it under its root as modelled)
-          const local = rig.bindWorld[wb].clone().invert().multiply(rig.bindWorld[st]).multiply(new THREE.Matrix4().makeScale(s, s, s)).multiply(new Rig(module.bones).bindWorld[root].clone().invert());
-          list[list.length - 1].followAttachment = { bone: classBone, local };
-        }
+        if (weapon && statClockAt(weapon, e.actor.boneNames)) await add(STAT_CLOCK_MODEL, null, team, null, it.id);
+        const at = weapon && list.length > before ? statClockAt(weapon, e.actor.boneNames, list[list.length - 1].data, it.statClockScale) : null;
+        if (at) list[list.length - 1].followAttachment = at;
       }
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
     }
@@ -2848,7 +2845,7 @@ export function createViewTab(els: Els) {
     if (!weaponPop) return;
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
-    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !weapon.statClockScale && !canWeaponUnusual(weapon) && weapon.styles.length < 2 && !settings().spellPaints) return closeWeaponPop();
+    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !(weapon.statClockScale && statClockModels.get(weapon.id)) && !canWeaponUnusual(weapon) && weapon.styles.length < 2 && !settings().spellPaints) return closeWeaponPop();
     if (weaponPopTitle) weaponPopTitle.textContent = weapon.displayName;
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
@@ -3158,10 +3155,11 @@ export function createViewTab(els: Els) {
     const k = held ? e.killstreaks?.get(held.id) : undefined;
     const effect = held ? e.weaponUnusuals?.get(held.id) : undefined;
     const festive = !!held && !!e.festive?.has(held.id);
+    const statClock = !!held?.statClockScale && !!e.statClock?.has(held.id);
     // (the ball, while the bat has one: CTFBat_Wood::AddBallChild, bonemerged on the arms, BLU's skin 1)
     const ballInfo = held ? (await getWeaponProfile(held.id, cls, e.team).catch(() => null))?.viewmodel?.ball ?? null : null;
     const ballShown = !!ballInfo && performance.now() >= vm.ballReadyAt;
-    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, statClock, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
     if (key === vm.extrasKey) return;
     vm.extrasKey = key;
     const load = async (path: string, skin: number) => {
@@ -3183,6 +3181,14 @@ export function createViewTab(els: Els) {
         list.push({ data: weaponData, paint: null, skin, clip: own, idle: !!own, itemId: held.id, weapon: true });
         for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
         if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
+        // its Strange counter, as on the character (the game puts one on the viewmodel's weapon too: CTFWeaponBase::AddStatTrakModel)
+        const hands = v.viewmodelActor().boneNames;
+        if (statClock && statClockAt(weaponData, hands)) {
+          const clockSkin = e.team === 1 ? 1 : 0;
+          const module = await load(STAT_CLOCK_MODEL, clockSkin);
+          const at = statClockAt(weaponData, hands, module, held.statClockScale);
+          if (at) list.push({ data: module, paint: null, skin: clockSkin, clip: null, itemId: held.id, followAttachment: at });
+        }
         if (ballInfo && ballShown) { const ballSkin = e.team === 1 ? 1 : 0; list.push({ data: await load(ballInfo.model, ballSkin), paint: null, skin: ballSkin, clip: null, itemId: held.id }); }
       }
     } catch (err) {
@@ -3191,6 +3197,7 @@ export function createViewTab(els: Els) {
     if (token !== vm.token) return;
     const actor = v.viewmodelActor();
     actor.setCosmetics(list);
+    if (statClock) showStatClockCounts(e);
     actor.setHeldSkin(held && e.warPaintSkin && e.warPaintSkin.key === warPaintKey(e) ? e.warPaintSkin.tex : null);
     const tint = k ? sheenTint(k.sheen, e.team) : null;
     actor.setSheen(tint && k && held ? { tint, index: /australium/i.test(held.name) ? 1 : 0, wait: sheenWait(k), ...(k.speed ? { speed: k.speed } : {}) } : null);
@@ -6028,7 +6035,7 @@ export function createViewTab(els: Els) {
     festiveRow.hidden = !can;
     festiveBox.checked = can && !!selected!.festive?.has(weapon!.id);
     // (a Stat Clock goes on what is made for one: weapon_stattrak_module_scale)
-    const clock = !!weapon && weapon.slot !== "taunt" && !!weapon.statClockScale;
+    const clock = !!weapon && weapon.slot !== "taunt" && !!weapon.statClockScale && statClockModels.get(weapon.id) === true;
     const count = clock ? selected!.statClock?.get(weapon!.id) : undefined;
     if (statClockRow) statClockRow.hidden = !clock;
     if (statClockBox) statClockBox.checked = count !== undefined;
@@ -7366,13 +7373,33 @@ export function createViewTab(els: Els) {
   }
 
   /**
-   * Shows each Strange counter's count on its dials (StatTrakDigit, see setStatTrakCount). A dial's material is made the character's own
-   * the first time, as it is otherwise shared by every model that uses it, and each counter shows its own count.
+   * Where a Strange counter goes on a weapon bonemerged to a model with the given bones: the module's root at the weapon's
+   * c_weapon_stattrack bone, scaled about it by the weapon's size for it, the rest under its root as modelled, held by the model's
+   * weapon_bone (as the weapon is). Null when either has no such bone. (Without the module: whether it can go on at all.)
+   */
+  function statClockAt(weapon: ModelData, boneNames: string[], module?: ModelData, scale = 1): { bone: number; local: THREE.Matrix4 } | null {
+    const wb = weapon.bones.findIndex((b) => b.name.toLowerCase() === "weapon_bone");
+    const st = weapon.bones.findIndex((b) => b.name.toLowerCase() === "c_weapon_stattrack");
+    const bone = boneNames.findIndex((n) => n.toLowerCase() === "weapon_bone");
+    if (wb < 0 || st < 0 || bone < 0) return null;
+    if (!module) return { bone, local: new THREE.Matrix4() };
+    const rig = new Rig(weapon.bones);
+    const root = Math.max(0, module.bones.findIndex((b) => b.parent < 0));
+    const local = rig.bindWorld[wb].clone().invert().multiply(rig.bindWorld[st]).multiply(new THREE.Matrix4().makeScale(scale, scale, scale)).multiply(new Rig(module.bones).bindWorld[root].clone().invert());
+    return { bone, local };
+  }
+
+  /**
+   * Shows each Strange counter's count on its dials (StatTrakDigit, see setStatTrakCount), on the character and on its first-person
+   * hands. A dial's material is made the model's own the first time, as it is otherwise shared by every model that uses it, and each
+   * counter shows its own count.
    */
   function showStatClockCounts(e: Entity) {
     if (!e.statClock?.size) return;
+    const actors = [e.actor];
+    if (viewer && vm.on && vmEntity() === e) actors.push(viewer.viewmodelActor());
     for (const [id, count] of e.statClock) {
-      for (const { mesh } of e.actor.cosmeticMeshes(id)) {
+      for (const { mesh } of actors.flatMap((a) => a.cosmeticMeshes(id))) {
         let m = mesh.material as THREE.ShaderMaterial;
         if (!m?.userData?.statDigit) continue;
         if (m.userData.shared) {
