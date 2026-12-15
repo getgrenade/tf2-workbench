@@ -3511,10 +3511,15 @@ export function createViewTab(els: Els) {
       e.autoWorn = undefined; // (worn weapons changed by hand stay as they are)
       e.wornWeapons = weapons.getWorn();
       void applyLoadout(e, e.applied);
+      // (a worn action item, a canteen or the Duck Badge, is the one action item: a hook held or a canteen worn as a cosmetic comes off)
+      const action = e.wornWeapons.find((w) => w.slot === "action");
+      if (action) oneActionItem(e, action);
     },
     changed: (weaponPicked = (weapon, picked) => {
       const e = selected;
       if (!picked || !e) return; // class switches reapply the loadout through the cosmetics browser
+      // (the hook is the one action item: a canteen or a badge on comes off, once the pick is done)
+      if (weapon && weapon.slot === "action" && !weapon.worn) setTimeout(() => { if (entities.includes(e)) oneActionItem(e, weapon); }, 0);
       e.autoHeld = false; // a weapon picked (or put away) by hand: the stock stand-in of a sequence is over
       const wasTaunt = e.held?.slot === "taunt";
       // a taunt is picked: what the character was playing is kept, to go back to when the taunt is put away
@@ -3614,7 +3619,11 @@ export function createViewTab(els: Els) {
         const cls = gameClassOf(e.cls);
         e.items = itemsUi.toggleFor(e.items, item, equip, cls);
         void applyLoadout(e, e.items.loadout.filter((x) => itemUsableBy(x.item, cls)));
+        if (equip && item.canteen) oneActionItem(e, item);
       }
+      // (a canteen put on is the action item: the one before comes off; after the panel has finished putting it on)
+      const e = selected;
+      if (equip && item.canteen && e) setTimeout(() => { if (entities.includes(e)) oneActionItem(e, item); }, 0);
     },
     apply: (loadout) => (selected ? applyLoadout(selected, loadout) : Promise.resolve()),
     inspect: (item) => void inspectItem(item, false),
@@ -5026,6 +5035,29 @@ export function createViewTab(els: Els) {
   }
 
   // --- the list of characters ----------------------------------------------------------------------------------
+
+  /**
+   * A character has one action item (the action slot holds one: a canteen, the Duck Badge, the Secret Diary, the ConTracker, or the
+   * Grappling Hook): `keep` is the one just put on; any other comes off (a worn one, a held one, a workshop canteen worn as a cosmetic).
+   */
+  function oneActionItem(e: Entity, keep: ItemInfo) {
+    const cls = gameClassOf(e.cls);
+    const shown = e === selected && !uiStale;
+    let items = shown ? itemsUi.getState() : e.items;
+    let worn = shown ? weapons.getWorn() : e.wornWeapons;
+    let held = shown ? weapons.getHeld() : e.held;
+    let changed = false;
+    for (const x of items.loadout) if (x.item.canteen && x.item.id !== keep.id) { items = itemsUi.toggleFor(items, x.item, false, cls); changed = true; }
+    const kept = worn.filter((w) => w.slot !== "action" || w.id === keep.id);
+    if (kept.length !== worn.length) { worn = kept; changed = true; }
+    if (held && held.slot === "action" && held.id !== keep.id) { held = null; changed = true; }
+    if (!changed) return;
+    e.items = items;
+    e.wornWeapons = worn;
+    e.held = held;
+    if (shown) { itemsUi.load(items); weapons.loadWorn(worn); weapons.load(held); }
+    void applyLoadout(e, items.loadout.filter((x) => itemUsableBy(x.item, cls)));
+  }
 
   /** Saves what the panels show into the character they were editing. */
   /**
