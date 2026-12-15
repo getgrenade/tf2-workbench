@@ -532,6 +532,9 @@ struct ItemJson<'a> {
     stat_clock_scale: Option<f32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     canteen: bool,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    noise_sounds: &'a [String],
+    noise_delay: f32,
     class_slots: &'a std::collections::BTreeMap<String, String>,
     styles: Vec<StyleJson<'a>>,
     id: u32,
@@ -704,6 +707,8 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         festive_models: &i.festive_models,
         stat_clock_scale: i.stat_clock_scale,
         canteen: i.canteen,
+        noise_sounds: &i.noise_sounds,
+        noise_delay: i.noise_delay,
         class_slots: &i.class_slots,
         classes: &i.classes,
         model: i.model.as_deref(),

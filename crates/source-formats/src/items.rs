@@ -133,6 +133,11 @@ pub struct Item {
     /// A canteen (an MvM Power Up Canteen, or a workshop item with "canteen" in its name): its styles are its looks charged and used up,
     /// and in Play it starts charged and is used with the action key (CTFPowerupBottle::Use).
     pub canteen: bool,
+    /// A noise maker's sounds (enable_misc2_noisemaker: its visuals' `custom_sound0`..., the Duck Badge's Duck.Quack): one at random is
+    /// played with the action key (CTFPlayer::DoNoiseMaker). Empty for anything else.
+    pub noise_sounds: Vec<String>,
+    /// How long after its sound a noise maker can be used again (DoNoiseMaker: 5 s for the Duck Badge, its "duck badge level", else 1 s).
+    pub noise_delay: f32,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
     pub halloween: bool,
     /// The seasonal events the item belongs to, as the game's data tells (lowercase: `halloween`, `smissmas`, `summer`, `birthday`): its
@@ -775,6 +780,9 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         festive_models: festive_models(nodes),
         stat_clock_scale: attribute_number(nodes, "weapon_stattrak_module_scale").map(|s| s as f32).filter(|s| *s > 0.0),
         canteen: get_str(nodes, "item_class") == Some("tf_powerup_bottle"),
+        noise_sounds: noise_sounds(nodes),
+        // (a badge's level is on each one owned, not its definition: a duck-upgradable item is a badge that has one)
+        noise_delay: if attribute_number(nodes, "duck badge level").is_some() || get_block(nodes, "capabilities").and_then(|c| get_str(c, "duck_upgradable")).is_some_and(|v| v.trim() == "1") { 5.0 } else { 1.0 },
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
         events: match get_str(nodes, "holiday_restriction").map(|h| h.trim().to_ascii_lowercase()).as_deref() {
@@ -871,6 +879,13 @@ fn localized(nodes: &[Node], field: &str, names: &HashMap<String, String>) -> St
         Some(key) => names.get(&key.to_ascii_lowercase()).cloned().unwrap_or_default(),
         None => t.to_string(),
     }
+}
+
+/// A noise maker's sounds: its visuals' `custom_sound0`, `custom_sound1`, ... (only when it is one: enable_misc2_noisemaker).
+fn noise_sounds(nodes: &[Node]) -> Vec<String> {
+    if !has_attribute_class(nodes, "enable_misc2_noisemaker") { return Vec::new(); }
+    let Some(visuals) = get_block(nodes, "visuals") else { return Vec::new() };
+    (0..10).filter_map(|i| get_str(visuals, &format!("custom_sound{i}")).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect()
 }
 
 /// Whether an item's `attributes` / `static_attrs` block has an attribute of this class that is not zero.
