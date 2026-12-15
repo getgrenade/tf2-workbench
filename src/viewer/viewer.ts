@@ -2328,7 +2328,18 @@ void main() {
         if(hit && hurt?.kind==="blast")this.directHits.set(actor,{victim:hit.actor,at:performance.now()});
         else if(hit && hurt && hurt.kind!=="none" && profile.projectile?.kind!=="jar" && this.hitReactionsEnabled){
           const dir=end.clone().sub(start).normalize(),from=this.centreOf(actor).distanceTo(this.centreOf(hit.actor));
-          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt),{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,group:this.reactionSystem().hitGroup(hit.actor,hit.box),attacker:actor});
+          // a flare sets him alight (DMG_IGNITE: 7.5 s more afterburn, up to 10; a Pyro's only a moment), and one that hits someone already
+          // burning crits, but the Detonator's and the Scorch Shot's mini-crit and the Manmelter's never (CTFProjectile_Flare::Explode)
+          let flareHit=1;
+          if(profile.projectile?.kind==="flare"){
+            const type=profile.projectile.flareType ?? 0,burning=!!hit.actor.conditions.burning;
+            if(burning) flareHit=type===0 ? 3 : type===1 || type===3 ? 1.35 : 1;
+            if(!hit.actor.conditions.uber){
+              const pyro=/pyro/i.test(hit.actor.particleModel?.path ?? ""),left=this.conditionTimers.get(hit.actor)?.get("burning") ?? 0;
+              this.addTimedCondition(hit.actor,"burning",pyro ? 0.25 : Math.min(10,left+7.5));
+            }
+          }
+          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt)*flareHit,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,group:this.reactionSystem().hitGroup(hit.actor,hit.box),attacker:actor});
         }
         return hit?.point ?? null;
       },
@@ -2344,6 +2355,7 @@ void main() {
       explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.blast(actor,position,radius,profile,floor,loadShell);},
       world:()=>this.projectileWorld(),
       scorch:(point,normal)=>this.scorch(point,normal),
+      flare:(position,character)=>this.onFlareImpact(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile,character),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     },stage);
     if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else {entry.effect=effect;this.bindViewmodel(actor,effect);stage("ready");}
@@ -2687,6 +2699,8 @@ void main() {
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
   /** A projectile bursts: the character that fired it, where, and the weapon it came from (still in the air after it was put away). */
   onWeaponExplosion: (actor: Actor, position: THREE.Vector3, profile: WeaponProfile) => void = () => {};
+  /** A flare went out: on the world (its weapon's ExplosionSound, with its impact effect) or on a character (TFPlayer.FlareImpact). */
+  onFlareImpact: (actor: Actor, position: THREE.Vector3, profile: WeaponProfile, character: boolean) => void = () => {};
   private readonly healingTargets=new Map<Actor,Actor>();
   healWeapon(actor:Actor,direction:THREE.Vector3,attack:boolean) {
     const effect=this.weaponEffects.get(actor)?.effect,profile=effect?.profile?.healing;

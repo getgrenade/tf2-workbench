@@ -208,6 +208,14 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         "tf_weapon_compound_bow" => Some(("arrow",if id==1005 {"models/weapons/w_models/w_arrow_xmas.mdl"} else {"models/weapons/w_models/w_arrow.mdl"},"",1800.,400.,10.,false)),
         "tf_weapon_particle_cannon" => Some(("energy", "models/weapons/w_models/w_drg_ball.mdl", if team==1 {"drg_cow_rockettrail_normal_blue"} else {"drg_cow_rockettrail_normal"}, 1100., 0., 8., false)),
         "tf_weapon_raygun" => Some(("energy", "", "drg_bison_projectile", 1200., 0., 8., false)),
+        // CTFProjectile_Flare: w_flaregun_shell at 2000 units/s (FLARE_SPEED), falling at 0.3 of gravity (FLARE_GRAVITY; the game scales that
+        // by mult_projectile_speed too, as CTFProjectile_Flare::Create does), its trail by the flare gun's kind (set_weapon_mode: the
+        // Manmelter's own, the Scorch Shot's, the others' flaregun_trail; GetFlareTrailParticleName). It flies until it hits something.
+        "tf_weapon_flaregun" | "tf_weapon_flaregun_revenge" => {
+            let mode = attribute("set_weapon_mode",0.) as i32;
+            let trail = match mode { 2 => "drg_manmelter_projectile", 3 => if team==1 {"scorchshot_trail_blue"} else {"scorchshot_trail_red"}, _ => if team==1 {"flaregun_trail_blue"} else {"flaregun_trail_red"} };
+            Some(("flare", "models/weapons/w_models/w_flaregun_shell.mdl", trail, 2000.*attribute("mult_projectile_speed",1.), 800.*0.3*attribute("mult_projectile_speed",1.), 20., false))
+        },
         "tf_weapon_syringegun_medic" => Some(("syringe", "models/weapons/w_models/w_syringe_proj.mdl", if team==1 {"nailtrails_medic_blue"} else {"nailtrails_medic_red"}, 1000., 240., 3., false)),
         _ => None,
     }.map(|(kind,model,trail,speed,gravity,lifetime,spin)| {
@@ -219,9 +227,9 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         })));
         let impact=if weapon_class=="tf_weapon_particle_cannon" {if team==1 {"drg_cow_explosioncore_normal_blue"} else {"drg_cow_explosioncore_normal"}.to_owned()}
             else if weapon_class=="tf_weapon_raygun" {"drg_pomson_impact".to_owned()} else if kind=="jar" {if weapon_class=="tf_weapon_jar_milk" {"peejar_impact_milk"} else {"peejar_impact"}.to_owned()}
-            else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky") {value(&script,"ExplosionEffect")} else {String::new()};
+            else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky"|"flare") {value(&script,"ExplosionEffect")} else {String::new()};
         let impact_air=if weapon_class=="tf_weapon_particle_cannon" || kind=="jar" {impact.clone()} else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky") {value(&script,"ExplosionPlayerEffect")} else {String::new()};
-        serde_json::json!({"kind":kind,"model":custom_model.unwrap_or_else(||model.to_owned()),"trail":trail,"speed":speed,"gravity":gravity,"lifetime":lifetime,"spin":spin,"team":team,"impact":impact,"impactAir":impact_air,"speedMax":if kind=="sticky" {2400.} else if kind=="arrow" && !bolt {2600.} else {speed},"gravityMin":if kind=="arrow" && !bolt {80.} else {gravity},"scale":if bolt {3.} else {1.},"damageRadius":if attribute("mult_dmg",1.)<=0. {0.} else {num("DamageRadius",146.)},"damage":num("Damage",90.),"armTime":attribute("sticky_arm_time",0.8).max(0.),"maxActive":8.+attribute("add_max_pipebombs",0.),"detonateMode":attribute("set_detonate_mode",0.),"spriteTrail":if kind=="arrow" && !bolt {if team==1 {"effects/arrowtrail_blu.vmt"} else {"effects/arrowtrail_red.vmt"}} else {""}})
+        serde_json::json!({"kind":kind,"model":custom_model.unwrap_or_else(||model.to_owned()),"trail":trail,"speed":speed,"gravity":gravity,"lifetime":lifetime,"spin":spin,"team":team,"impact":impact,"impactAir":impact_air,"speedMax":if kind=="sticky" {2400.} else if kind=="arrow" && !bolt {2600.} else {speed},"gravityMin":if kind=="arrow" && !bolt {80.} else {gravity},"scale":if bolt {3.} else {1.},"damageRadius":if attribute("mult_dmg",1.)<=0. || kind=="flare" {0.} else {num("DamageRadius",146.)},"damage":num("Damage",90.),"armTime":attribute("sticky_arm_time",0.8).max(0.),"maxActive":8.+attribute("add_max_pipebombs",0.),"detonateMode":attribute("set_detonate_mode",0.),"flareType":if kind=="flare" {attribute("set_weapon_mode",0.)} else {0.},"spriteTrail":if kind=="arrow" && !bolt {if team==1 {"effects/arrowtrail_blu.vmt"} else {"effects/arrowtrail_red.vmt"}} else {""}})
     });
     let colors = if matches!(weapon_class,"tf_weapon_particle_cannon"|"tf_weapon_raygun") {
         if team==1 {vec![0.345,0.52,0.635,0.145,0.427,0.55]} else {vec![0.72,0.22,0.23,0.5,0.18,0.125]}
@@ -437,7 +445,7 @@ mod weapon_tests {
     #[ignore = "requires installed TF2 VPK assets"]
     fn interaction_profile_audit() {
         let vpk=VpkSet::open_folder(&source_formats::steam::find_tf2().unwrap()).unwrap();
-        for (id,cls,kind) in [(1104,"soldier","rocket"),(996,"demoman","cannon"),(20,"demoman","sticky"),(130,"demoman","sticky"),(1150,"demoman","sticky"),(265,"demoman","sticky"),(56,"sniper","arrow")] {
+        for (id,cls,kind) in [(1104,"soldier","rocket"),(996,"demoman","cannon"),(20,"demoman","sticky"),(130,"demoman","sticky"),(1150,"demoman","sticky"),(265,"demoman","sticky"),(56,"sniper","arrow"),(39,"pyro","flare"),(351,"pyro","flare"),(595,"pyro","flare"),(740,"pyro","flare")] {
             let p=weapon_profile(&vpk,id,cls,0).unwrap();
             assert_eq!(p["projectile"]["kind"],kind);
             let model=p["projectile"]["model"].as_str().unwrap();

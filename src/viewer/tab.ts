@@ -8065,6 +8065,14 @@ export function createViewTab(els: Els) {
     window.addEventListener("tf2wb-projectile",onProjectile);
     // (each weapon's burst sound, kept apart from the held weapon's sounds: a rocket fired before switching still bursts with its own)
     const burstSounds=new Map<number,WeaponSounds>();
+    const flareHitSound=new WeaponSounds({ explode: "TFPlayer.FlareImpact" });
+    // a flare's: on the world its weapon's ExplosionSound (Default.FlareImpact), on a character TFPlayer.FlareImpact (CTFProjectile_Flare)
+    v.onFlareImpact=(actor,position,prof,character)=>{
+      if(actor!==e.actor) return;
+      if(!character) return v.onWeaponExplosion(actor,position,prof);
+      const d=position.distanceTo(v.camera.position),volume=Math.max(0,Math.min(1,1-(d-1500)/4500));
+      void flareHitSound.load().then(()=>flareHitSound.play("explode",volume));
+    };
     v.onWeaponExplosion=(actor,position,prof)=>{
       if(actor!==e.actor) return;
       // its own blast pushes the player (a rocket or sticky jump), as the weapon that fired it has it
