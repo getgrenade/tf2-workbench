@@ -12,7 +12,7 @@ import { NativeSimulation, NativeRenderNode, nativeControlPoint } from "./native
 import { ParticleRopeDraw } from "./rope";
 import type { WeaponParticleSnapshot } from "./weaponSnapshot";
 
-export interface ProjectileMotion { position: THREE.Vector3; velocity: THREE.Vector3; rotation: THREE.Quaternion; angular: THREE.Vector3; age: number; active: boolean; settled?:boolean; impactNormal?:THREE.Vector3; /** It burst on a character (who takes no scorch mark). */ hitCharacter?:boolean }
+export interface ProjectileMotion { position: THREE.Vector3; velocity: THREE.Vector3; rotation: THREE.Quaternion; angular: THREE.Vector3; age: number; active: boolean; settled?:boolean; impactNormal?:THREE.Vector3; /** It burst on a character (who takes no scorch mark). */ hitCharacter?:boolean; /** (a flare) when it struck the world: it sits there burning a moment, then goes out */ impactAge?:number }
 /** Source VectorAngles with zero roll, including vertical aim. */
 export function projectileRotation(direction:THREE.Vector3) {
   const yaw=Math.atan2(direction.y,direction.x), pitch=-Math.atan2(direction.z,Math.hypot(direction.x,direction.y));
@@ -56,6 +56,7 @@ export function stepProjectile(m: ProjectileMotion, profile: ProjectileProfile, 
       m.position[axis]=sign===1 ? min : max;
       m.impactNormal=new THREE.Vector3();m.impactNormal[axis]=sign;
       if(profile.kind==="sticky" || profile.kind==="arrow" || profile.kind==="cleaver") {m.settled=true;m.velocity.set(0,0,0);m.angular.set(0,0,0);}
+      else if(profile.kind==="flare") settleFlare(m);
       else if(["grenade","cannon","plate"].includes(profile.kind)) {
         m.velocity.multiplyScalar(.45);m.velocity[axis]=Math.abs(m.velocity[axis])*sign;
         if(m.velocity.lengthSq()<900 && axis==="z" && sign===1) {m.settled=true;m.velocity.set(0,0,0);m.angular.set(0,0,0);}
@@ -63,10 +64,16 @@ export function stepProjectile(m: ProjectileMotion, profile: ProjectileProfile, 
       break;
     }
   }
+  // a flare that struck the world goes out (with its impact) at the think after its impact time, 0.1 s on (CTFProjectile_Flare::ImpactThink)
+  if (m.impactAge !== undefined && m.age >= m.impactAge + .2) m.active = false;
   if (m.age >= profile.lifetime) m.active = false;
 }
+/** A flare striking the world stops there (CTFProjectile_Flare::Explode: MOVETYPE_FLY, no velocity) and burns a moment before it goes. */
+function settleFlare(m: ProjectileMotion) {
+  m.settled = true; m.velocity.set(0, 0, 0); m.angular.set(0, 0, 0); m.impactAge = m.age;
+}
 
-export interface ProjectileInteractions {hit:(start:THREE.Vector3,end:THREE.Vector3)=>THREE.Vector3|null;/** An arrow's own test: it also leaves the arrow in whatever it strikes (given the flying arrow, to copy). */arrow?:(start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D)=>THREE.Vector3|null;explosion:(position:THREE.Vector3,radius:number)=>void;/** A scorch mark where it burst (UTIL_DecalTrace "Scorch"): the point and the surface's normal. */scorch?:(point:THREE.Vector3,normal:THREE.Vector3)=>void;/** The map's solid world, when one is in the scene: where a box (half-size `radius`) swept from start to end first meets it, with the surface's normal (null: it does not). Its floor and walls are then the projectile's, in place of the scene's floor and bounds. */world?:()=>((start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{point:THREE.Vector3;normal:THREE.Vector3}|null)|null;/** A jar burst at this point; everything within the radius gets wet. */splash?:(position:THREE.Vector3,radius:number)=>void}
+export interface ProjectileInteractions {hit:(start:THREE.Vector3,end:THREE.Vector3)=>THREE.Vector3|null;/** An arrow's own test: it also leaves the arrow in whatever it strikes (given the flying arrow, to copy). */arrow?:(start:THREE.Vector3,end:THREE.Vector3,direction:THREE.Vector3,model:THREE.Object3D)=>THREE.Vector3|null;explosion:(position:THREE.Vector3,radius:number)=>void;/** A scorch mark where it burst (UTIL_DecalTrace "Scorch"): the point and the surface's normal. */scorch?:(point:THREE.Vector3,normal:THREE.Vector3)=>void;/** The map's solid world, when one is in the scene: where a box (half-size `radius`) swept from start to end first meets it, with the surface's normal (null: it does not). Its floor and walls are then the projectile's, in place of the scene's floor and bounds. */world?:()=>((start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{point:THREE.Vector3;normal:THREE.Vector3}|null)|null;/** A jar burst at this point; everything within the radius gets wet. */splash?:(position:THREE.Vector3,radius:number)=>void;/** A flare went out where it struck the world, or on a character (for its sound). */flare?:(position:THREE.Vector3,character:boolean)=>void}
 interface Slot { group: THREE.Group; matrix: THREE.Matrix4; motion: ProjectileMotion | null; action: number; stopped: number; model: string; team: number; profile?:ProjectileProfile; /** a critical shot's: its crit trail's start (1) and end (2), as action is the trail's */ critAction?:number; crit?:boolean; pulseAction?:number; pulsed?:boolean; trailStopped?:boolean; /** why it ended (for the report) */ ended?: string }
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 /** No floor or walls of the scene's own (a map's world takes their place). */
@@ -87,6 +94,8 @@ export function critTrail(profile: { weaponClass: string; projectile?: Projectil
     case "grenade": case "cannon": return { system: blue ? "critical_grenade_blue" : "critical_grenade_red", replaces: false };
     case "sticky": return { system: blue ? "critical_pipe_blue" : "critical_pipe_red", replaces: false };
     case "syringe": return { system: blue ? "nailtrails_medic_blue_crit" : "nailtrails_medic_red_crit", replaces: true };
+    // the flares' crit trail in place of theirs (GetFlareTrailParticleName; the Manmelter's has none of its own)
+    case "flare": return /_(red|blue)$/.test(p.trail) ? { system: p.trail.replace(/_(red|blue)$/, "_crit_$1"), replaces: true } : null;
     case "energy":
       if (profile.weaponClass === "tf_weapon_raygun") return { system: "drg_bison_projectile_crit", replaces: true };
       if (profile.weaponClass === "tf_weapon_drg_pomson") return { system: "drg_pomson_projectile_crit", replaces: true };
@@ -151,6 +160,7 @@ export class WeaponProjectiles {
     if(!hit) return false;
     m.position.copy(hit.point);m.impactNormal=hit.normal.clone();
     if(["sticky","arrow","cleaver"].includes(profile.kind)) {m.settled=true;m.velocity.set(0,0,0);m.angular.set(0,0,0);}
+    else if(profile.kind==="flare") settleFlare(m);
     else if(bouncy) {
       const into=m.velocity.dot(hit.normal);
       m.velocity.addScaledVector(hit.normal,-2*into).multiplyScalar(.45);
@@ -321,8 +331,10 @@ export class WeaponProjectiles {
         if(mark)this.interactions?.scorch?.(mark.point,mark.normal);
       }
       else if(this.profile.kind==="jar")this.interactions?.splash?.(motion.position.clone(),this.profile.damageRadius ?? 200);
+      else if(this.profile.kind==="flare" && slot.ended!=="its lifetime ran out")this.interactions?.flare?.(motion.position.clone(),!!motion.hitCharacter);
       const name=motion.impactNormal ? this.profile.impact : this.profile.impactAir;
-      const impacts=(name && this.impacts.get(name)) || (this.profile.impact && this.impacts.get(this.profile.impact));
+      // (a flare that hits a character is just gone: its impact effect is the world's only, CTFProjectile_Flare::Explode)
+      const impacts=this.profile.kind==="flare" && motion.hitCharacter ? null : (name && this.impacts.get(name)) || (this.profile.impact && this.impacts.get(this.profile.impact));
       if(impacts) {
         const impact=impacts.shift()!;impacts.push(impact);
         impact.matrix.makeRotationFromQuaternion(projectileRotation(motion.impactNormal ?? new THREE.Vector3(1,0,0))).setPosition(motion.position);impact.action=1;
