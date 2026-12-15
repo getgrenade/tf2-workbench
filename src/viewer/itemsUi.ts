@@ -1,7 +1,7 @@
 import { openMenu, type MenuItem } from "./popMenu";
 import { spinWhile } from "../loadingSpinner";
 import { editedItems, EDITED_TITLE } from "./editedItems";
-import { isRobotOnlyItem } from "./robotItems";
+import { isRobotOnlyItem, isUnobtainableItem } from "./robotItems";
 import { loadItemDb, reloadItemDb } from "./itemCatalog";
 import { itemMatches } from "./itemSearch";
 import { attachItemTooltip, itemColor, itemTooltipLines } from "./itemTooltip";
@@ -573,6 +573,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
         edited: editedItems.has(it.id),
         halloween: it.halloween,
         pyroland: it.pyroland,
+        unobtainable: isUnobtainableItem(it),
       });
       if (picking) {
         const ok = picking.accept(it);

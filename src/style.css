@@ -2041,6 +2041,7 @@ select optgroup { color: var(--fg); font-style: normal; }
 /* an item's restriction marks (browserView.ts makeTile): Halloween / Full Moon, Pyroland only (the Mann-ual's icons) */
 .tileMarks { position: absolute; top: 2px; left: 2px; display: flex; gap: 1px; pointer-events: auto; }
 .tileMarks img { width: 15px; height: 15px; object-fit: contain; filter: drop-shadow(0 1px 0 #000); }
+.tileMarks .tileUnobtainable { width: 15px; height: 15px; border-radius: 50%; background: #c8a03c; color: #1a1a1a; font: 700 11px/15px system-ui, sans-serif; text-align: center; box-shadow: 0 1px 0 #000; cursor: help; }
 .itemlist[data-view="list"] .tileMarks { top: 50%; transform: translateY(-50%); left: auto; right: 36px; }
 select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the first-person settings over the Animation panel's list */

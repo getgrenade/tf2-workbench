@@ -1,6 +1,6 @@
 import { editedItems } from "./editedItems";
 import { spinWhile } from "../loadingSpinner";
-import { isRobotOnlyItem } from "./robotItems";
+import { isRobotOnlyItem, isUnobtainableItem } from "./robotItems";
 import { onSettingsChange, settings } from "../settingsStore";
 import { showContextMenu } from "./contextMenu";
 import { itemIcon, trimmedItemIcon } from "./itemIcons";
@@ -170,6 +170,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
         edited: editedItems.has(w.id),
         halloween: w.halloween,
         pyroland: w.pyroland,
+        unobtainable: isUnobtainableItem(w),
       });
       if (category === "taunt") tile.classList.add("tauntTile");
       tile.onclick = () => pick(w);

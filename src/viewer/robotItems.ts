@@ -10,3 +10,22 @@ import type { ItemInfo } from "./payload";
 export function isRobotOnlyItem(item: Pick<ItemInfo, "name">): boolean {
   return /^tw_/i.test(item.name) || /^mvm gatebot/i.test(item.name) || /^deflector$/i.test(item.name) || / mvm$/i.test(item.name);
 }
+
+/**
+ * Hats in the game's item list that no one can have: the Mercenary Park, Mannanas and Never Forget caps and the Yeti Park Hardhat (made
+ * for Jungle Inferno's contracts and never given out).
+ */
+const NEVER_GIVEN = new Set(["mercenary park cap", "mannanas cap", "never forget cap", "yeti park hardhat"]);
+
+/** An item that can't be had in game (the robots' own items, the hats never given out): its tile is marked with a "!". */
+export function isUnobtainableItem(item: Pick<ItemInfo, "name">): boolean {
+  return isRobotOnlyItem(item) || NEVER_GIVEN.has(item.name.toLowerCase());
+}
+
+/**
+ * The cosmetics made to take a war paint: the Yeti Park Hardhat, the only one (its material has the WeaponSkin proxy). It is painted as
+ * the paint's War Paint item is (its paintkit_tool).
+ */
+export function isWarPaintCosmetic(item: Pick<ItemInfo, "name">): boolean {
+  return item.name.toLowerCase() === "yeti park hardhat";
+}

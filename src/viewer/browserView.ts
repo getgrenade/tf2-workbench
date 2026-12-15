@@ -197,7 +197,7 @@ export function createRestrictedFilter(host: HTMLElement, changed: () => void) {
   return { shows: (item: { halloween?: boolean; pyroland?: boolean }) => select.value === "all" || (select.value === "only") === isRestricted(item) };
 }
 
-export function makeTile(opts: { title: string; quality: string; on: boolean; name: string; sub: string; paintable?: boolean; edited?: boolean; halloween?: boolean; pyroland?: boolean }): HTMLElement {
+export function makeTile(opts: { title: string; quality: string; on: boolean; name: string; sub: string; paintable?: boolean; edited?: boolean; halloween?: boolean; pyroland?: boolean; unobtainable?: boolean }): HTMLElement {
   const tile = document.createElement("div");
   tile.className = "tile" + (opts.on ? " on" : "");
   tile.style.setProperty("--q", opts.quality);
@@ -217,9 +217,17 @@ export function makeTile(opts: { title: string; quality: string; on: boolean; na
     paint.title = "Paintable";
     tile.append(paint);
   }
-  if (opts.halloween || opts.pyroland) {
+  if (opts.halloween || opts.pyroland || opts.unobtainable) {
     const marks = document.createElement("span");
     marks.className = "tileMarks";
+    // (where the restricted icons go: an item no one can have in game)
+    if (opts.unobtainable) {
+      const bang = document.createElement("span");
+      bang.className = "tileUnobtainable";
+      bang.textContent = "!";
+      bang.title = "Unobtainable: can't be had in game";
+      marks.append(bang);
+    }
     for (const [on, icon, title] of [[opts.halloween, HALLOWEEN_ICON, "Halloween / Full Moon restricted"], [opts.pyroland, PYROLAND_ICON, "Only seen in Pyroland"]] as const) {
       if (!on) continue;
       const img = document.createElement("img");
