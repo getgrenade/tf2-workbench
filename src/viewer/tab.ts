@@ -8118,6 +8118,8 @@ export function createViewTab(els: Els) {
     const defaults = playDefaults(db, cls);
     // (a Hale has his fists alone: TF_COND_CANNOT_SWITCH_FROM_MELEE)
     if (robotOf(e.cls)?.hale) for (const s of [...defaults.keys()]) if (s !== "melee") defaults.delete(s);
+    // (the action slot holds one item: a canteen or a badge worn is it, so the stock Grappling Hook is not there to take out)
+    if (e.wornWeapons.some((w) => w.slot === "action" && itemUsableBy(w, cls)) || e.items.loadout.some((x) => x.item.canteen && !x.hidden && itemUsableBy(x.item, cls))) { defaults.delete("action"); playPicks.delete("action"); }
     // the taunt the character has on stays: it is one more slot to scroll to (clicking in it plays the taunt, G from any)
     // (let: the taunt picker, G held, puts another on)
     let taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
