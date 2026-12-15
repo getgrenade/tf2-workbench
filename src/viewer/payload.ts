@@ -331,6 +331,8 @@ export interface ItemInfo {
   vmModel?: string;
   /** What a Festivizer adds to the weapon (its lights); absent when it can't be festivized. */
   festiveModels?: string[];
+  /** How big the Strange counter (the Stat Clock's module) is on this weapon, for a weapon made to take one (weapon_stattrak_module_scale). */
+  statClockScale?: number;
   /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
   particleSuffix?: string;
   /** `anim_slot` (uppercase): the animation set a weapon uses (`MELEE_ALLCLASS`, `ITEM1`, ...); empty = by slot. */

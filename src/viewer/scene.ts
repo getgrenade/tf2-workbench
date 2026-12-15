@@ -73,6 +73,8 @@ export interface SceneEntity {
   warPaint?: { kit: number; wear: number; seed: string };
   /** The weapons it has festivized (a Festivizer's lights on them). */
   festive?: number[];
+  /** The weapons with a Strange counter on them (by item id: the count it shows). */
+  statClock?: Record<string, number>;
   /** Its items' Halloween spells besides the paints (by item id; see halloweenSpells.ts). */
   spells?: Record<string, import("./halloweenSpells").ItemSpells>;
   /** The styles picked for weapons (by item id: the style's index). */
@@ -239,6 +241,7 @@ export function parseScene(text: string): SceneFile {
       ...(e.warPaints && typeof e.warPaints === "object" ? { warPaints: Object.fromEntries(Object.entries(e.warPaints).filter(([id]) => /^\d+$/.test(id)).flatMap(([id, p]) => (warPaintOf(p) ? [[id, warPaintOf(p)!]] : []))) } : {}),
       ...(e.heldByClass && typeof e.heldByClass === "object" ? { heldByClass: Object.fromEntries(Object.entries(e.heldByClass).filter(([, v]) => v === null || isNum(v))) as Record<string, number | null> } : {}),
       ...(Array.isArray(e.festive) && e.festive.every(isNum) && e.festive.length ? { festive: e.festive } : {}),
+      ...(e.statClock && typeof e.statClock === "object" ? { statClock: Object.fromEntries(Object.entries(e.statClock).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...((): { spells?: Record<string, ItemSpells> } => { const s = parseSpells(e.spells); return s ? { spells: Object.fromEntries(s) } : {}; })(),
       ...(e.weaponStyles && typeof e.weaponStyles === "object" ? { weaponStyles: Object.fromEntries(Object.entries(e.weaponStyles).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...(Array.isArray(e.packOnly) && e.packOnly.every(isNum) && e.packOnly.length ? { packOnly: e.packOnly } : {}),

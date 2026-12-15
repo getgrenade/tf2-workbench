@@ -127,6 +127,9 @@ pub struct Item {
     pub vm_extra_models: Vec<String>,
     /// `visuals/attached_models_festive`: what a Festivizer adds to the weapon (its string of lights), for the weapons that can be festivized.
     pub festive_models: Vec<String>,
+    /// `weapon_stattrak_module_scale`: the size of the Strange counter (the Stat Clock's StatTrak module, stattrack.mdl) on the weapon, for
+    /// the weapons made to take one (CTFWeaponBase::AddStatTrakModel: it is merged to the weapon's `c_weapon_stattrack` bone).
+    pub stat_clock_scale: Option<f32>,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
     pub halloween: bool,
     /// The seasonal events the item belongs to, as the game's data tells (lowercase: `halloween`, `smissmas`, `summer`, `birthday`): its
@@ -758,6 +761,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         extra_models: extra_models(nodes),
         vm_extra_models: vm_extra_models(nodes),
         festive_models: festive_models(nodes),
+        stat_clock_scale: attribute_number(nodes, "weapon_stattrak_module_scale").map(|s| s as f32).filter(|s| *s > 0.0),
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
         events: match get_str(nodes, "holiday_restriction").map(|h| h.trim().to_ascii_lowercase()).as_deref() {

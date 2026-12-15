@@ -1861,6 +1861,12 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 /* the Weapons panel's Festivized switch, under the slot buttons */
 #weaponFestive { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; cursor: pointer; }
 #weaponFestive[hidden] { display: none; }
+#weaponAttachSection #weaponFestive { margin: 0; }
+#weaponAttachSection { display: flex; flex-direction: column; gap: 6px; }
+#weaponAttachSection[hidden], #weaponStatClock[hidden] { display: none; }
+#weaponStatClock { display: flex; align-items: center; gap: 8px; }
+#weaponStatClock #statClockCount { width: 84px; min-width: 0; }
+#weaponStatClock #statClockCount:disabled { opacity: 0.5; }
 /* the held weapon's war paint, opened by a click on it in the view */
 /* the held weapon's options popup (tab.ts openWeaponOptions): war paint, killstreak, Festivizer, one section each */
 .weaponPop { width: 300px; padding: 10px 10px 8px; }
