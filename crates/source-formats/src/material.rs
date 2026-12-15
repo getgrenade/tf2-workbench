@@ -233,7 +233,8 @@ fn build(vpk: &VpkSet, vmt_path: &str, vmt: vmt::Vmt) -> Material {
     }
     // `AnimatedTexture` on $basetexture (the Festive lights blink this way): keep every frame as slot `base_f<N>`
     // (frame 0 stays `base`), up to a limit; the renderer picks the frame from the clock.
-    if vmt.proxies.iter().any(|p| p.name == "animatedtexture" && p.params.get("animatedtexturevar").is_some_and(|v| v.eq_ignore_ascii_case("$basetexture"))) {
+    // (and `StatTrakDigit`, which picks the frame of $basetexture that shows a digit of a Strange counter: the dial's ten digits)
+    if vmt.proxies.iter().any(|p| (p.name == "animatedtexture" && p.params.get("animatedtexturevar").is_some_and(|v| v.eq_ignore_ascii_case("$basetexture"))) || p.name == "stattrakdigit") {
         if let Some(name) = vmt.base_texture() {
             let path = vtf_path(name);
             if let Ok(bytes) = vpk.read(&path) {

@@ -463,6 +463,18 @@ export class SourceMaterials {
         frames.push(t);
       }
     }
+    // A Strange counter's dial (StatTrakDigit): its $basetexture's ten frames are the digits 0 to 9; the digit it shows (`displayDigit`,
+    // counted from the right) is set by setStatTrakCount, from the count the character's weapon has
+    const digit = m?.proxies.find((x) => x.name === "stattrakdigit");
+    if (m && digit) {
+      const digits: THREE.Texture[] = [];
+      for (let i = 0; i < 10; i++) {
+        const t = this.texture(m, i === 0 ? "base" : `base_f${i}`);
+        if (!t) break;
+        digits.push(t);
+      }
+      material.userData.statDigit = { place: Math.max(0, Math.floor(Number(digit.params["displaydigit"] ?? 0)) || 0), trimZeros: Number(digit.params["trimzeros"] ?? 0) !== 0, frames: digits };
+    }
     // The burn: $detail (an animated fire texture) added after lighting, its strength driven by BurnLevel (blend mode 6). The
     // frames are read only for a character that is on fire; everyone else's materials do not carry them.
     const detail = m && fx?.burn && num("$detailblendmode", 0) === 6 && p["$detail"] ? p["$detail"] : undefined;
@@ -567,4 +579,21 @@ function makeTexture(data: TextureData, kind: "srgb" | "linear" | "warp"): THREE
   }
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Shows a Strange counter's count on a dial material of the Stat Clock's module (see `statDigit` above): CStatTrakDigitProxy, its
+ * `displayDigit`-th digit from the right (a digit past the count's own is a 0, unless the dial trims zeros: then it shows nothing).
+ * True when the material is such a dial.
+ */
+export function setStatTrakCount(material: THREE.Material, count: number): boolean {
+  const d = material.userData.statDigit as { place: number; trimZeros: boolean; frames: THREE.Texture[] } | undefined;
+  const u = (material as THREE.ShaderMaterial).uniforms;
+  if (!d || !d.frames.length || !u?.tBase) return false;
+  const n = Math.max(0, Math.floor(count));
+  const value = Math.floor(n / 10 ** d.place) % 10;
+  const blank = d.trimZeros && d.place > 0 && n < 10 ** d.place;
+  u.tBase.value = d.frames[blank ? 0 : Math.min(value, d.frames.length - 1)];
+  material.visible = !blank;
+  return true;
 }

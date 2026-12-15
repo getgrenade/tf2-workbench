@@ -31,7 +31,7 @@ import { searchPaths, importSourceDir, readItemSession, readPropSession, saveIte
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
-import { parseTextureFrames } from "./sourceMaterials";
+import { parseTextureFrames, setStatTrakCount } from "./sourceMaterials";
 import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { buildCustomPaints, carrySwaps, compiledTextures, slotLabels, withStickerShine, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
@@ -144,7 +144,7 @@ import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, robotOf, sameKindAs } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
+import { deltaClip, Rig, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
@@ -478,6 +478,8 @@ interface Entity {
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
   festive?: Set<number>;
+  /** The weapons with a Strange counter on them (by item id: the count it shows), drawn on them while held. */
+  statClock?: Map<number, number>;
   /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
   packOnly?: Set<number>;
   /** Its items' Halloween spells besides the paints (by item id: a weapon's Pumpkin Bombs, a cosmetic's footprints; see halloweenSpells.ts). */
@@ -626,6 +628,8 @@ const BALLS: Record<number, string> = {
   44: "models/weapons/v_models/v_baseball.mdl",
   648: "models/weapons/c_models/c_xms_festive_ornament.mdl",
 };
+/** The Stat Clock's module, the Strange counter put on a weapon made for one (weapon_uses_stattrak_module's model). */
+const STAT_CLOCK_MODEL = "models/weapons/c_models/stattrack.mdl";
 
 export function createViewTab(els: Els) {
   let viewer: Viewer | null = null;
@@ -2006,6 +2010,25 @@ export function createViewTab(els: Els) {
       if (ball) await add(ball, rgb, skin, null, it.id, false, false, undefined, null, undefined, null, "weapon_bone_L");
       // a festivized weapon: the Festivizer's lights, on the weapon's bones (they are not painted)
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
+      // a Strange counter: the Stat Clock's module (stattrack.mdl) merged to the weapon's c_weapon_stattrack bone, at the weapon's size for
+      // it (weapon_stattrak_module_scale), in its team's happy skin (CTFWeaponBase::AddStatTrakModel); its dials show the count
+      if (held(it) && it.statClockScale && e.statClock?.has(it.id)) {
+        const weapon = models.get(path);
+        const wb = weapon?.bones.findIndex((b) => b.name.toLowerCase() === "weapon_bone") ?? -1;
+        const st = weapon?.bones.findIndex((b) => b.name.toLowerCase() === "c_weapon_stattrack") ?? -1;
+        const classBone = e.actor.boneNames.findIndex((n) => n.toLowerCase() === "weapon_bone");
+        const before = list.length;
+        if (weapon && wb >= 0 && st >= 0 && classBone >= 0) await add(STAT_CLOCK_MODEL, null, team, null, it.id);
+        if (weapon && list.length > before) {
+          const rig = new Rig(weapon.bones);
+          const module = list[list.length - 1].data;
+          const root = Math.max(0, module.bones.findIndex((b) => b.parent < 0));
+          const s = it.statClockScale;
+          // (its root where the weapon's bone is, scaled about it: the rest of it under its root as modelled)
+          const local = rig.bindWorld[wb].clone().invert().multiply(rig.bindWorld[st]).multiply(new THREE.Matrix4().makeScale(s, s, s)).multiply(new Rig(module.bones).bindWorld[root].clone().invert());
+          list[list.length - 1].followAttachment = { bone: classBone, local };
+        }
+      }
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
     }
     // the item being built hides what its Hides chips say, as an item of the game does
@@ -2049,6 +2072,7 @@ export function createViewTab(els: Els) {
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
     e.actor.setHeldBodyState(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
     e.actor.setCosmetics(list);
+    showStatClockCounts(e);
     // (their keyvalues' particles with the body's, and those of what his kind always wears: a Hale's auras)
     void viewer?.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []);
     e.actor.setProp(prop);
@@ -2824,7 +2848,7 @@ export function createViewTab(els: Els) {
     if (!weaponPop) return;
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
-    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon) && weapon.styles.length < 2 && !settings().spellPaints) return closeWeaponPop();
+    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !weapon.statClockScale && !canWeaponUnusual(weapon) && weapon.styles.length < 2 && !settings().spellPaints) return closeWeaponPop();
     if (weaponPopTitle) weaponPopTitle.textContent = weapon.displayName;
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
@@ -5990,16 +6014,50 @@ export function createViewTab(els: Els) {
     }
   };
 
-  // --- the Festivized switch of the Weapons panel: shown while the held weapon can take a Festivizer ---
+  // --- the Attachment section of the weapon's options: the Festivizer and the Strange counter, each while the held weapon can take it ---
+  const attachSection = document.getElementById("weaponAttachSection");
   const festiveRow = document.getElementById("weaponFestive");
   const festiveBox = festiveRow?.querySelector("input") ?? null;
+  const statClockRow = document.getElementById("weaponStatClock");
+  const statClockBox = statClockRow?.querySelector<HTMLInputElement>("input[type=checkbox]") ?? null;
+  const statClockCount = document.getElementById("statClockCount") as HTMLInputElement | null;
   function refreshFestive() {
     if (!festiveRow || !festiveBox) return;
     const weapon = optionsHeld();
     const can = !!weapon && weapon.slot !== "taunt" && !!weapon.festiveModels?.length;
     festiveRow.hidden = !can;
     festiveBox.checked = can && !!selected!.festive?.has(weapon!.id);
+    // (a Stat Clock goes on what is made for one: weapon_stattrak_module_scale)
+    const clock = !!weapon && weapon.slot !== "taunt" && !!weapon.statClockScale;
+    const count = clock ? selected!.statClock?.get(weapon!.id) : undefined;
+    if (statClockRow) statClockRow.hidden = !clock;
+    if (statClockBox) statClockBox.checked = count !== undefined;
+    if (statClockCount) { statClockCount.disabled = count === undefined; if (count !== undefined && document.activeElement !== statClockCount) statClockCount.value = String(count); }
+    if (attachSection) attachSection.hidden = !can && !clock;
   }
+  /** The weapon's count, as typed (whole, 0 to 999999). */
+  const typedCount = () => Math.max(0, Math.min(999999, Math.floor(Number(statClockCount?.value) || 0)));
+  if (statClockBox) statClockBox.onchange = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const on = statClockBox.checked;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      t.statClock ??= new Map();
+      if (on) t.statClock.set(weapon.id, typedCount()); else t.statClock.delete(weapon.id);
+      void applyLoadout(t, t.applied);
+    }
+    refreshFestive();
+  };
+  if (statClockCount) statClockCount.oninput = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const count = typedCount();
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      if (!t.statClock?.has(weapon.id)) continue;
+      t.statClock.set(weapon.id, count);
+      showStatClockCounts(t);
+    }
+  };
   if (festiveBox) festiveBox.onchange = () => {
     const e = selected, weapon = e?.held;
     if (!e || !weapon) return;
@@ -7157,6 +7215,7 @@ export function createViewTab(els: Els) {
       e.held = source.held;
       e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
+      if (source.statClock) e.statClock = new Map(source.statClock);
       if (source.spells) e.spells = new Map([...source.spells].map(([id, sp]) => [id, { ...sp }]));
       if (source.weaponStyles) e.weaponStyles = new Map(source.weaponStyles);
       if (source.packOnly) e.packOnly = new Set(source.packOnly);
@@ -7304,6 +7363,31 @@ export function createViewTab(els: Els) {
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     if (!v.cameras.active) v.focusAll(true);
     else v.charactersChanged();
+  }
+
+  /**
+   * Shows each Strange counter's count on its dials (StatTrakDigit, see setStatTrakCount). A dial's material is made the character's own
+   * the first time, as it is otherwise shared by every model that uses it, and each counter shows its own count.
+   */
+  function showStatClockCounts(e: Entity) {
+    if (!e.statClock?.size) return;
+    for (const [id, count] of e.statClock) {
+      for (const { mesh } of e.actor.cosmeticMeshes(id)) {
+        let m = mesh.material as THREE.ShaderMaterial;
+        if (!m?.userData?.statDigit) continue;
+        if (m.userData.shared) {
+          // (its digits' textures are not copied: they stay the shared material's)
+          const digit = m.userData.statDigit;
+          delete m.userData.statDigit;
+          const own = m.clone();
+          m.userData.statDigit = digit;
+          own.userData = { ...own.userData, statDigit: digit, shared: false };
+          mesh.material = own;
+          m = own;
+        }
+        setStatTrakCount(m, count);
+      }
+    }
   }
 
   /** A new folder in the outliner for what one command adds (inside the folder being worked in, if any); its id. */
@@ -12989,6 +13073,7 @@ export function createViewTab(els: Els) {
         ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
+        ...(e.statClock?.size ? { statClock: Object.fromEntries(e.statClock) } : {}),
         ...(e.spells?.size ? { spells: Object.fromEntries(e.spells) } : {}),
         ...(e.weaponStyles?.size ? { weaponStyles: Object.fromEntries(e.weaponStyles) } : {}),
         ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
@@ -13090,6 +13175,7 @@ export function createViewTab(els: Els) {
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
+      e.statClock = s.statClock ? new Map(Object.entries(s.statClock).map(([id, v]) => [Number(id), v])) : undefined;
       e.spells = parseSpells(s.spells);
       e.weaponStyles = s.weaponStyles ? new Map(Object.entries(s.weaponStyles).map(([id, v]) => [Number(id), v])) : undefined;
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
