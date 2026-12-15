@@ -32,7 +32,8 @@ import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { parseTextureFrames, setStatTrakCount } from "./sourceMaterials";
-import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
+import { collectionOf, gradeOf, parseLocalization, parsePaintKits, randomSeed, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
+import { isWarPaintCosmetic } from "./robotItems";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { buildCustomPaints, carrySwaps, compiledTextures, slotLabels, withStickerShine, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
 import { readBlocks } from "./paintKitProto";
@@ -420,6 +421,8 @@ interface SavedAnimation {
 interface Entity {
   /** The war paint of each weapon the character has held, by item id: each weapon keeps its own, whatever the others have. */
   warPaints?: Map<number, WarPaint>;
+  /** The skins made for the worn cosmetics made to take a war paint (the Yeti Park Hardhat), by item id, with what each was made from. */
+  cosmeticWarPaints?: Map<number, { key: string; tex: THREE.Texture }>;
   /** Each weapon's unusual effect (item id: effect id), shown while it is held. */
   weaponUnusuals?: Map<number, number>;
   /** The weapon held as each class (by game class; null: empty hands), so switching class and back brings the weapon back. */
@@ -2079,6 +2082,7 @@ export function createViewTab(els: Els) {
     e.actor.setHeldBodyState(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
     e.actor.setCosmetics(list);
     showStatClockCounts(e);
+    void refreshCosmeticWarPaints(e);
     // (their keyvalues' particles with the body's, and those of what his kind always wears: a Hale's auras)
     void viewer?.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []);
     e.actor.setProp(prop);
@@ -2772,6 +2776,89 @@ export function createViewTab(els: Els) {
       return URL.createObjectURL(await to.convertToBlob({ type: "image/png" }));
     },
   }; }
+  /**
+   * Gives each worn cosmetic made to take a war paint (the Yeti Park Hardhat) its war paint's skin, painted as the paint's War Paint item
+   * is (paintkit_tool), made again only when what it is made from changed; or takes it off.
+   */
+  async function refreshCosmeticWarPaints(e: Entity) {
+    const worn = e.applied.map((x) => x.item).filter(isWarPaintCosmetic);
+    const made = (e.cosmeticWarPaints ??= new Map());
+    for (const [id, old] of [...made]) {
+      if (worn.some((w) => w.id === id) && e.warPaints?.has(id)) continue;
+      made.delete(id);
+      e.actor.setCosmeticSkin(id, null);
+      viewer?.mats.forgetSkin(old.tex);
+      (old.tex.userData.dispose as (() => void) | undefined)?.();
+    }
+    for (const item of worn) {
+      const paint = e.warPaints?.get(item.id);
+      if (!paint) continue;
+      const team = e.team === 1 ? "BLU" : "RED";
+      const key = `${paint.kit}|${paint.wear}|${team}|${paint.seed}`;
+      const had = made.get(item.id);
+      if (had?.key === key) { e.actor.setCosmeticSkin(item.id, had.tex); continue; }
+      let tex: THREE.Texture | null = null;
+      try {
+        tex = await (await warPaintCompositor()).composite("paintkit_tool", paint, team, seedOf(paint.seed));
+      } catch (err) {
+        console.warn("could not paint the cosmetic:", err);
+      }
+      // (asked again meanwhile: that one is the one kept)
+      if (e.warPaints?.get(item.id) !== paint || !entities.includes(e)) { (tex?.userData.dispose as (() => void) | undefined)?.(); continue; }
+      const before = made.get(item.id);
+      if (tex) made.set(item.id, { key, tex }); else made.delete(item.id);
+      e.actor.setCosmeticSkin(item.id, tex);
+      if (before) { viewer?.mats.forgetSkin(before.tex); (before.tex.userData.dispose as (() => void) | undefined)?.(); }
+    }
+  }
+  /** The war paint picker in the popup of a worn cosmetic made to take one: its paint, its wear and a new seed. */
+  function cosmeticWarPaintSection(e: Entity, item: ItemInfo): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "weaponPopSection cosmeticWarPaint";
+    const head = document.createElement("div");
+    head.className = "weaponPopHead";
+    head.textContent = "War Paint";
+    const kitSel = document.createElement("select");
+    kitSel.title = "The war paint on it (painted as the War Paint item is)";
+    kitSel.add(new Option("None", ""));
+    const wearSel = document.createElement("select");
+    wearSel.title = "Its wear";
+    ["Factory New", "Minimal Wear", "Field-Tested", "Well-Worn", "Battle Scarred"].forEach((name, i) => wearSel.add(new Option(name, String(i + 1))));
+    const seed = document.createElement("button");
+    seed.type = "button";
+    seed.textContent = "New seed";
+    seed.title = "Another seed: the paint's pattern placed differently";
+    const row = document.createElement("div");
+    row.className = "row2";
+    row.append(wearSel, seed);
+    box.append(head, kitSel, row);
+    const now = () => e.warPaints?.get(item.id);
+    const show = () => {
+      const p = now();
+      kitSel.value = p ? String(p.kit) : "";
+      wearSel.value = String(p?.wear ?? 1);
+      wearSel.disabled = seed.disabled = !p;
+    };
+    const set = (paint: WarPaint | null) => {
+      e.warPaints ??= new Map();
+      if (paint) e.warPaints.set(item.id, paint); else e.warPaints.delete(item.id);
+      show();
+      void refreshCosmeticWarPaints(e);
+    };
+    kitSel.onchange = () => {
+      const kit = Number(kitSel.value);
+      set(kitSel.value ? { kit, wear: now()?.wear ?? 1, seed: now()?.seed ?? randomSeed() } : null);
+    };
+    wearSel.onchange = () => { const p = now(); if (p) set({ ...p, wear: Number(wearSel.value) }); };
+    seed.onclick = () => { const p = now(); if (p) set({ ...p, seed: randomSeed() }); };
+    void warPaintDefs().then((defs) => {
+      const kits = [...defs.kits.values()].filter((k) => k.toolEntry && k.id !== PREVIEW_KIT).sort((a, b) => a.name.localeCompare(b.name));
+      kitSel.append(...kits.map((k) => new Option(k.name, String(k.id))));
+      show();
+    });
+    show();
+    return box;
+  }
   /** What the held weapon's skin is made from now (null: none to show). */
   function warPaintKey(e: Entity): string | null {
     const weapon = e.held ? warPaintWeaponOf(e.held) : null;
@@ -3569,6 +3656,7 @@ export function createViewTab(els: Els) {
       const worn = selected?.applied.find((x) => x.item.id === item)?.item;
       if (!selected || !worn) return null;
       const parts: HTMLElement[] = [];
+      if (isWarPaintCosmetic(worn)) parts.push(cosmeticWarPaintSection(selected, worn));
       if (hatUnusualSection && isHat(worn)) {
         unusualHatFor = item;
         hatUnusualSection.hidden = false;

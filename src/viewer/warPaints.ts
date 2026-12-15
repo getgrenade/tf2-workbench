@@ -46,6 +46,8 @@ export interface PaintKit {
    * skin only one weapon item has, such as the Night Owl Sniper Rifle).
    */
   tool?: boolean;
+  /** Its War Paint item's own entry (paintkit_tool): what a cosmetic made to take a war paint is painted with (see WAR_PAINT_COSMETIC). */
+  toolEntry?: [itemDef: number, vars: Assignment[]];
 }
 
 export interface PaintKitItemDef {
@@ -227,16 +229,18 @@ export function parsePaintKits(
     const weapons: PaintKit["weapons"] = {};
     const listed: (number | Uint8Array)[] = [];
     let tool = false;
+    let toolEntry: [number, Assignment[]] | undefined;
     for (const [f, , v] of F) {
       if (f === 6) tool = true;
       if (f === 5) { listed.push(v); continue; }
       const key = f >= 6 ? PAINTKIT_WEAPON_FIELDS[f - 6] : undefined;
-      if (!key || key === "paintkit_tool" || weapons[key]) continue;
+      if (!key || weapons[key] || (key === "paintkit_tool" && toolEntry)) continue;
       const X = fields(bytes(v)), data = one<Uint8Array>(X, 5);
-      weapons[key] = [Number(one(fields(bytes(one(X, 1))), 1) ?? 0), data ? assignments(all(fields(data), 4)) : []];
+      const entry: [number, Assignment[]] = [Number(one(fields(bytes(one(X, 1))), 1) ?? 0), data ? assignments(all(fields(data), 4)) : []];
+      if (key === "paintkit_tool") toolEntry = entry; else weapons[key] = entry;
     }
     const op = one<Uint8Array>(F, 3);
-    kits.set(h.id, { id: h.id, name, vars: h.vars, op: op ? Number(one(fields(op), 1) ?? 0) : null, weapons, team: !!one(F, 4), tool });
+    kits.set(h.id, { id: h.id, name, vars: h.vars, op: op ? Number(one(fields(op), 1) ?? 0) : null, weapons, team: !!one(F, 4), tool, ...(toolEntry ? { toolEntry } : {}) });
     if (listed.length) fromItems.set(h.id, listed);
   }
   // the collections' paint kits list their weapons as items ("item", field 5), each a paint kit item definition whose item is the weapon
@@ -261,7 +265,8 @@ export function parsePaintKits(
  */
 export function resolvePaintKit(d: PaintKitDefs, kitId: number, weapon: string, wear: number): { op: number; vars: Record<string, string> } | null {
   const kit = d.kits.get(kitId);
-  const entry = kit?.weapons[weapon];
+  // (a cosmetic made to take a war paint is painted as the paint's War Paint item is)
+  const entry = weapon === "paintkit_tool" ? kit?.toolEntry : kit?.weapons[weapon];
   if (!kit || !entry) return null;
   const [defId, forWeapon] = entry;
   const def = d.itemDefs.get(defId);

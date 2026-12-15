@@ -1,3 +1,4 @@
+import { isUnobtainableItem } from "./robotItems";
 import type { ItemInfo } from "./payload";
 import { GRADES } from "./warPaints";
 
@@ -90,6 +91,17 @@ export const THEMES: Theme[] = [
     words: ["restricted", "full moon"],
     // (worn only at Halloween or a full moon, or seen only in Pyroland: the items the game shows only now and then)
     test: (item) => !!(item.halloween || item.pyroland),
+  },
+  // (the items no one can have: the robots' own and the hats never given out, marked "!" on their tiles; see isUnobtainableItem)
+  {
+    label: "Unreleased",
+    words: ["unreleased", "unobtainable"],
+    test: (item) => isUnobtainableItem(item),
+  },
+  {
+    label: "Unused",
+    words: ["unused", "cut"],
+    test: (item) => isUnobtainableItem(item),
   },
   {
     label: "Quickswitch",

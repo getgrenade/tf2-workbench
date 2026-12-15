@@ -1226,7 +1226,9 @@ export class Actor {
           const spell = list[index].spell;
           const spellFx = spell ? { spell: [spell.index, spell.blu ? 1 : 0] as [number, number] } : undefined;
           // (the held weapon in a war paint has its skin for a base texture)
-          const warPaint = list[index].weapon ? this.heldSkin : null;
+          // (and a cosmetic made to take one, the Yeti Park Hardhat, its own; see setCosmeticSkin)
+          const own = list[index].itemId;
+          const warPaint = list[index].weapon ? this.heldSkin : own !== undefined && own !== null ? this.cosmeticSkins.get(own) ?? null : null;
           const material = this.ctx.mats.material(this.materials.get(path) ?? null, undefined, paint, spellFx, warPaint);
           const mesh = this.makeSkinnedMesh(m, material, skeleton, data, this.flexCosmetic);
           mesh.userData.source = { data: this.materials.get(path) ?? null, paint, skins: override ? [override] : m.materials, base: override ?? m.material, spell: spellFx?.spell, warPaint };
@@ -2447,6 +2449,20 @@ export class Actor {
 
   /** The held weapon's war paint skin (its base texture), or null for its own. */
   private heldSkin: THREE.Texture | null = null;
+  /** The war paints' skins of the worn cosmetics made to take one (by item id). */
+  private readonly cosmeticSkins = new Map<number, THREE.Texture>();
+  /** Paints a worn cosmetic made to take a war paint (the Yeti Park Hardhat) with its skin, or takes it off with null. */
+  setCosmeticSkin(itemId: number, skin: THREE.Texture | null) {
+    if ((this.cosmeticSkins.get(itemId) ?? null) === skin) return;
+    if (skin) this.cosmeticSkins.set(itemId, skin); else this.cosmeticSkins.delete(itemId);
+    this.cosmeticGroup?.traverse((o) => {
+      if (!(o instanceof THREE.SkinnedMesh) || this.isHeldMesh(o)) return;
+      if (this.cosmeticList[(o.userData.cosmeticSlot ?? 0) - 1]?.itemId !== itemId) return;
+      const source = o.userData.source as { warPaint?: THREE.Texture | null } | undefined;
+      if (source) source.warPaint = skin;
+    });
+    this.applyConditions();
+  }
   /**
    * Paints the held weapon with a war paint's skin (see warPaintCompositor.ts), or takes it off with null. It stays on through the
    * conditions and is given to the held weapon when the worn items are made again (the caller drops it when the weapon changes).
