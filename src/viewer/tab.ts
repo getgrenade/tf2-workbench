@@ -4006,8 +4006,9 @@ export function createViewTab(els: Els) {
   /** Loads the materials the model uses in the given team skin (families a model lacks fall back to RED). */
   async function ensureMaterials(data: ModelData, skin: number) {
     const wanted = new Set<string>();
+    // (every bodygroup's choices, not only the first: one switched on later, as the flare gun's loaded flare is, has its materials too)
     for (const bp of data.bodyParts)
-      for (const m of bp.models[0]?.meshes ?? []) if (m.indices.length) wanted.add(m.materials[skin] ?? m.material);
+      for (const model of bp.models) for (const m of model.meshes) if (m.indices.length) wanted.add(m.materials[skin] ?? m.material);
     await loadMaterials(wanted);
     return wanted;
   }
