@@ -5,9 +5,9 @@
  * Pick the model (the class's, or a worn item's), start from one of its attachments or a new one, choose its bone, and place it: in the
  * Location and Rotation fields (the offset in the bone's space and rotate's pitch, yaw and roll), or with a gizmo in the view.
  */
-import type * as THREE from "three";
+import * as THREE from "three";
 import { createTransformFields } from "./transformFields";
-import { attachmentPlace, qcAttachmentLine, type Vec3 } from "./qcAttachment";
+import { attachmentLocal, attachmentPlace, parseQcAttachmentLine, qcAttachmentLine, type Vec3 } from "./qcAttachment";
 
 /** A model the finder can place an attachment on: the class's, or a worn item's (its item id). */
 export interface QcModel {
@@ -15,6 +15,8 @@ export interface QcModel {
   path: string;
   itemId: number | null;
   bones: string[];
+  /** Its bones' bind pose in the model's own space (Source axes): for a pasted line's `absolute` offset. */
+  bind?: () => THREE.Matrix4[];
 }
 
 /** Where the attachment is, and what to show there (see Viewer.setAttachmentProbe). */
@@ -78,7 +80,7 @@ export function createQcAttachmentFinder(host: QcHost) {
   const system = h("input", { className: "text", value: "drg_pipe_smoke", spellcheck: false, placeholder: "Particle system", title: "The particle shown at it (drg_pipe_smoke: the Genteel Smoke)" });
   system.setAttribute("list", "qcParticleNames");
   const show = h("input", { type: "checkbox", checked: showParticle });
-  const line = h("textarea", { className: "text qcLine", readOnly: true, spellcheck: false, rows: 2, title: "The line to put in the model's QC" });
+  const line = h("textarea", { className: "text qcLine", spellcheck: false, rows: 2, title: "The line to put in the model's QC. Paste a $attachment line here (yours, or another tool's) to load it" });
   const copyLine = h("button", { type: "button", textContent: "Copy" });
   const add = h("button", { type: "button", textContent: "Add to list" });
   const list = h("textarea", { className: "text qcList", rows: 4, spellcheck: false, placeholder: "Lines added here, to copy together", value: load(LINES_KEY, "") });
@@ -147,6 +149,35 @@ export function createQcAttachmentFinder(host: QcHost) {
     showFields();
     changed();
   }
+
+  /** A `$attachment` line pasted or typed in the QC box: its name, bone, offset and rotation loaded (the box keeps the text as typed). */
+  function readLine() {
+    const parsed = parseQcAttachmentLine(line.value);
+    if (!parsed) { if (line.value.trim()) say("Not a $attachment line: $attachment \"name\" \"bone\" x y z [rotate pitch yaw roll]"); return; }
+    if (!model) return;
+    const bone = model.bones.findIndex((b) => b.toLowerCase() === parsed.bone.toLowerCase());
+    if (bone < 0) { say(`This model has no bone "${parsed.bone}".`); return; }
+    name.value = parsed.name;
+    boneSel.value = String(bone);
+    let p = parsed.position, r = parsed.rotation;
+    // (absolute: the offset and turn are in the model's space; studiomdl puts them in the bone's, from its bind pose)
+    const bind = parsed.absolute ? model.bind?.()[bone] : undefined;
+    if (bind) {
+      const place = attachmentPlace(bind.clone().invert().multiply(attachmentLocal(p, r)));
+      p = place.position.map((n) => +n.toFixed(2)) as Vec3;
+      r = place.rotation.map((n) => +n.toFixed(2)) as Vec3;
+    }
+    position = p;
+    rotation = r;
+    showFields();
+    probe();
+    copyLine.disabled = add.disabled = false;
+    say(parsed.absolute ? (bind ? "Loaded (absolute: its offset is now the bone's)." : "Loaded, but its absolute offset could not be put in the bone's space.")
+      : parsed.worldAlign ? "Loaded (world_align is not shown: it is placed as a plain attachment)." : "Loaded.");
+  }
+  line.oninput = readLine;
+  // (once left, the box shows the line as the finder writes it)
+  line.onblur = () => { if (parseQcAttachmentLine(line.value)) writeLine(); };
 
   modelSel.onchange = () => void pickModel();
   existing.onchange = pickExisting;

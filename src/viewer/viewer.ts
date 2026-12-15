@@ -2196,6 +2196,10 @@ void main() {
     this.probeMarker.visible = !!world;
     if (world) { this.probeMarker.position.copy(this.probePivot.position); this.probeMarker.quaternion.copy(this.probePivot.quaternion); }
     const on = !!world && !!p?.gizmo;
+    // (its axes only while it is being moved; the dot where there is no particle to show it)
+    const [dot, axes] = this.probeMarker.children;
+    axes.visible = on;
+    dot.visible = on || !p?.system;
     this.probeGizmos?.show("move", on, this.probePivot);
     this.probeGizmos?.show("rotate", on, this.probePivot);
   }
