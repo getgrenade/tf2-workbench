@@ -4716,6 +4716,37 @@ export function createViewTab(els: Els) {
       viewer = new Viewer(els.wrap, () => [models, materials]);
       // (the hat or taunt effect dragged with its gizmo: its place kept, the panel's fields following)
       viewer.onEffectPlaced = (actor, kind, offset, rotation) => { const t = entities.find((x) => x.actor === actor); if (t) setEffectPlace(t, kind, offset, rotation, false); };
+      // a particle gizmo's drag is one step of Ctrl+Z (an effect's place, the QC attachment finder's attachment)
+      let dragFrom: { which: "effect"; e: Entity; kind: "hat" | "taunt"; offset: [number, number, number]; rotation: [number, number, number] } | { which: "probe"; position: [number, number, number]; rotation: [number, number, number] } | null = null;
+      const effectPlace = (e: Entity, kind: "hat" | "taunt") => {
+        const [ko, kr] = placeKeys(kind);
+        return { offset: [...(e.unusuals[ko] ?? [0, 0, 0])] as [number, number, number], rotation: [...(e.unusuals[kr] ?? [0, 0, 0])] as [number, number, number] };
+      };
+      const same = (a: number[], b: number[]) => a.every((n, i) => n === b[i]);
+      viewer.onGizmoDrag = (which, dragging) => {
+        if (dragging) {
+          const e = effectGizmoOn ? entities.find((x) => x.id === effectGizmoOn!.id) : undefined;
+          if (which === "effect" && e && effectGizmoOn) dragFrom = { which, e, kind: effectGizmoOn.kind, ...effectPlace(e, effectGizmoOn.kind) };
+          else if (which === "probe") dragFrom = { which, ...qcFinder.place() };
+          return;
+        }
+        const from = dragFrom;
+        dragFrom = null;
+        if (!from || from.which !== which) return;
+        if (from.which === "effect") {
+          const { e, kind } = from, to = effectPlace(e, kind);
+          if (same(from.offset, to.offset) && same(from.rotation, to.rotation)) return;
+          editHistory.push({
+            label: kind === "hat" ? "Move the unusual effect" : "Move the taunt effect",
+            undo: () => { if (entities.includes(e)) setEffectPlace(e, kind, from.offset, from.rotation); },
+            redo: () => { if (entities.includes(e)) setEffectPlace(e, kind, to.offset, to.rotation); },
+          });
+        } else {
+          const to = qcFinder.place();
+          if (same(from.position, to.position) && same(from.rotation, to.rotation)) return;
+          editHistory.push({ label: "Move the attachment", undo: () => qcFinder.restore(from.position, from.rotation), redo: () => qcFinder.restore(to.position, to.rotation) });
+        }
+      };
       // (only the other team is hurt, as mp_friendlyfire 0 has it; Play mode's Friendly fire setting lets teammates be hurt too)
       viewer.canHurt = (attacker, victim) => {
         if (settings().playFriendlyFire) return true;

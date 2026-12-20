@@ -231,5 +231,8 @@ export function createQcAttachmentFinder(host: QcHost) {
   showMove();
   writeLine();
   if (box.open) loadNames();
-  return { element: box, sync, moved };
+  /** Where it is now, and back to a place (an undone or redone drag): its fields, line and the view follow. */
+  const place = () => ({ position: [...position] as Vec3, rotation: [...rotation] as Vec3 });
+  function restore(p: Vec3, r: Vec3) { moved(p, r); probe(); }
+  return { element: box, sync, moved, place, restore };
 }
