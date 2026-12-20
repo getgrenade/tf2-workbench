@@ -305,7 +305,9 @@ export class SourceMaterials {
     // The proxies (ItemTintColor -> SelectFirstIfNonZero -> ... -> $color2) decide the tint: an item's paint,
     // else its $colortint_base. The shader gets $color * $color2 in linear space.
     const now = performance.now() / 1000;
-    const vars = evaluateMaterialVars(p, m?.proxies ?? [], { paint, time: now, fx });
+    // (a model's own $color is not drawn: studiorender sets the material's colour modulation to the entity's render colour before each draw,
+    // over it (IMaterial::ColorModulate); only a proxy writing $color as it binds changes it. The Spirit of Giving's screen stays green)
+    const vars = evaluateMaterialVars(withoutStaticColor(p), m?.proxies ?? [], { paint, time: now, fx });
     const modulation = modulationColor(vars);
     if (refract && p["$refracttint"]) {
       const t = parseColor(p["$refracttint"], [1, 1, 1]);
@@ -522,7 +524,7 @@ export class SourceMaterials {
       if (bumpAnim && bumpFrames && bumpFrames.length > 1) material.uniforms.tBump.value = bumpFrames[animationFrame(bumpAnim, time, bumpFrames.length)];
       // a spell paint moves through its colour cycle (RemapOverridePaintIndexToRGB)
       const painted = fx?.spell ? spellColor(fx.spell[0], fx.spell[1] === 1, time) : paint;
-      const vars = evaluateMaterialVars(data.params, data.proxies, { paint: painted, time, fx });
+      const vars = evaluateMaterialVars(withoutStaticColor(data.params), data.proxies, { paint: painted, time, fx });
       const u = material.uniforms;
       const mod = modulationColor(vars);
       u.uModulation.value.set(mod[0], mod[1], mod[2]);
@@ -596,4 +598,10 @@ export function setStatTrakCount(material: THREE.Material, count: number): boole
   u.tBase.value = d.frames[blank ? 0 : Math.min(value, d.frames.length - 1)];
   material.visible = !blank;
   return true;
+}
+
+/** A model material's parameters without its own $color (see makeMaterial: the render colour, white, stands in its place). */
+function withoutStaticColor(params: Record<string, string>): Record<string, string> {
+  if (!Object.keys(params).some((k) => k.toLowerCase() === "$color")) return params;
+  return Object.fromEntries(Object.entries(params).filter(([k]) => k.toLowerCase() !== "$color"));
 }
