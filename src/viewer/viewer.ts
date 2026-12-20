@@ -2127,6 +2127,8 @@ void main() {
   private effectGizmos: GizmoSet | null = null;
   /** The effect was moved or turned with its gizmo: its offset and turn as they now are (for the panel and the scene to keep). */
   onEffectPlaced: (actor: Actor, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number]) => void = () => {};
+  /** A drag of a particle gizmo (a hat or taunt effect's, the QC attachment finder's) starts or ends: one undo step for each. */
+  onGizmoDrag: (which: "effect" | "probe", dragging: boolean) => void = () => {};
   /**
    * The QC attachment finder's attachment on a character (null: none): a marker where it is, a particle there if asked, and a move and
    * rotate gizmo to place it. `frame` is its bone's frame in the character's particle space (null: not there now); the attachment's own
@@ -2145,12 +2147,13 @@ void main() {
       const set = this.probeGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.probePivot, space: { move: "world", rotate: "local" } });
       set.on("dragging-changed", (_role, _control, e) => {
         this.controls.enabled = !e.value;
+        if (this.probeDragging !== !!e.value) this.onGizmoDrag("probe", !!e.value);
         this.probeDragging = !!e.value;
         if (e.value && this.probe && !this.probeHeld) { this.probeHeld = { actor: this.probe.actor, playing: this.probe.actor.playback.playing }; this.probe.actor.playback.playing = false; }
         else if (!e.value) this.endProbeDrag();
       });
       // (a drag ends with the button let go wherever it is: the marker goes back to following the bone even if the gizmo missed it)
-      window.addEventListener("pointerup", () => { if (this.probeDragging) { this.probeDragging = false; this.controls.enabled = true; this.endProbeDrag(); } });
+      window.addEventListener("pointerup", () => { if (this.probeDragging) { this.probeDragging = false; this.onGizmoDrag("probe", false); this.controls.enabled = true; this.endProbeDrag(); } });
       set.on("objectChange", () => this.probeMoved());
       set.exclusiveDrag(() => this.placeProbe());
     }
@@ -2198,13 +2201,10 @@ void main() {
       this.probePivot.updateMatrixWorld(true);
     }
     if (!this.probeMarker.parent) this.scene.add(this.probeMarker);
-    this.probeMarker.visible = !!world;
-    if (world) { this.probeMarker.position.copy(this.probePivot.position); this.probeMarker.quaternion.copy(this.probePivot.quaternion); }
     const on = !!world && !!p?.gizmo;
-    // (its axes only while it is being moved; the dot where there is no particle to show it)
-    const [dot, axes] = this.probeMarker.children;
-    axes.visible = on;
-    dot.visible = on || !p?.system;
+    // (the marker, its dot and axes, only while it is being moved: otherwise the particle shows where it is, or nothing does)
+    this.probeMarker.visible = on;
+    if (world) { this.probeMarker.position.copy(this.probePivot.position); this.probeMarker.quaternion.copy(this.probePivot.quaternion); }
     this.probeGizmos?.show("move", on, this.probePivot);
     this.probeGizmos?.show("rotate", on, this.probePivot);
   }
@@ -2228,7 +2228,7 @@ void main() {
     if (actor && !this.effectGizmos) {
       if (!this.effectPivot.parent) this.scene.add(this.effectPivot);
       const set = this.effectGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.effectPivot, space: { move: "world", rotate: "local" } });
-      set.on("dragging-changed", (_role, _control, e) => { this.controls.enabled = !e.value; });
+      set.on("dragging-changed", (_role, _control, e) => { this.controls.enabled = !e.value; this.onGizmoDrag("effect", !!e.value); });
       set.on("objectChange", (role) => this.effectGizmoMoved(role));
       set.exclusiveDrag(() => this.showEffectGizmo());
     }
