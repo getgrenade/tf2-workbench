@@ -483,6 +483,8 @@ interface Entity {
   festive?: Set<number>;
   /** The weapons with a Strange counter on them (by item id: the count it shows), drawn on them while held. */
   statClock?: Map<number, number>;
+  /** The Spirit of Giving's gifts given (its strange count): how big its heart beats (unset: SPIRIT_OF_GIVING_GIFTS). */
+  giftsGiven?: number;
   /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
   packOnly?: Set<number>;
   /** Its items' Halloween spells besides the paints (by item id: a weapon's Pumpkin Bombs, a cosmetic's footprints; see halloweenSpells.ts). */
@@ -633,6 +635,9 @@ const BALLS: Record<number, string> = {
 };
 /** For weapons made to take a Strange counter, whether their model has the bone it goes on (c_weapon_stattrack), once loaded. */
 const statClockModels = new Map<number, boolean>();
+/** The Spirit of Giving (its heart grows with the gifts given: the BenefactorLevel proxy), and the count it shows unless set: the whole heart. */
+const SPIRIT_OF_GIVING = 655;
+const SPIRIT_OF_GIVING_GIFTS = 250;
 /** The Stat Clock's module, the Strange counter put on a weapon made for one (weapon_uses_stattrak_module's model). */
 const STAT_CLOCK_MODEL = "models/weapons/c_models/stattrack.mdl";
 
@@ -1916,7 +1921,7 @@ export function createViewTab(els: Els) {
       if (skin >= data!.skinCount) skin = team < data!.skinCount ? team : 0;
       if (material) await loadMaterials([material]);
       else await ensureMaterials(data!, skin);
-      list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}) });
+      list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}), ...(itemId === SPIRIT_OF_GIVING ? { gifts: e.giftsGiven ?? SPIRIT_OF_GIVING_GIFTS } : {}) });
     };
     let prop: { data: ModelData; skin: number; clip: ClipData | null } | null = null;
     for (const { item: it, paint, style: picked, skin: forced, pose } of everything) {
@@ -2811,6 +2816,47 @@ export function createViewTab(els: Els) {
       if (before) { viewer?.mats.forgetSkin(before.tex); (before.tex.userData.dispose as (() => void) | undefined)?.(); }
     }
   }
+  /**
+   * The Spirit of Giving's popup: its gifts given (its strange count), as a number and a slider. The heart beats bigger the more were
+   * given, at its whole size from 250 (CProxyBenefactorLevel); none given, no heart.
+   */
+  function giftsGivenSection(e: Entity): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "weaponPopSection giftsGiven";
+    const head = document.createElement("div");
+    head.className = "weaponPopHead";
+    head.textContent = "Gifts given";
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = "250";
+    slider.step = "1";
+    slider.title = "How many gifts it counts: its heart grows with them, the whole heart from 250 (none: no heart)";
+    const count = document.createElement("input");
+    count.type = "number";
+    count.className = "text";
+    count.min = "0";
+    count.max = "999999";
+    count.step = "1";
+    count.title = slider.title;
+    const row = document.createElement("div");
+    row.className = "row2";
+    row.append(slider, count);
+    box.append(head, row);
+    const now = e.giftsGiven ?? SPIRIT_OF_GIVING_GIFTS;
+    slider.value = String(Math.min(250, now));
+    count.value = String(now);
+    let timer = 0;
+    const set = (n: number) => {
+      e.giftsGiven = Math.max(0, Math.min(999999, Math.floor(n) || 0));
+      // (the heart redrawn once the slider rests a moment: its material is made again for the count)
+      clearTimeout(timer);
+      timer = window.setTimeout(() => { if (entities.includes(e)) void applyLoadout(e, e.applied); }, 120);
+    };
+    slider.oninput = () => { count.value = slider.value; set(Number(slider.value)); };
+    count.oninput = () => { slider.value = String(Math.min(250, Number(count.value) || 0)); set(Number(count.value)); };
+    return box;
+  }
   /** The war paint picker in the popup of a worn cosmetic made to take one: its paint, its wear and a new seed. */
   function cosmeticWarPaintSection(e: Entity, item: ItemInfo): HTMLElement {
     const box = document.createElement("div");
@@ -3657,6 +3703,7 @@ export function createViewTab(els: Els) {
       if (!selected || !worn) return null;
       const parts: HTMLElement[] = [];
       if (isWarPaintCosmetic(worn)) parts.push(cosmeticWarPaintSection(selected, worn));
+      if (worn.id === SPIRIT_OF_GIVING) parts.push(giftsGivenSection(selected));
       if (hatUnusualSection && isHat(worn)) {
         unusualHatFor = item;
         hatUnusualSection.hidden = false;
@@ -7384,6 +7431,7 @@ export function createViewTab(els: Els) {
       e.wornWeapons = source.wornWeapons.slice();
       if (source.festive) e.festive = new Set(source.festive);
       if (source.statClock) e.statClock = new Map(source.statClock);
+      if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
       if (source.spells) e.spells = new Map([...source.spells].map(([id, sp]) => [id, { ...sp }]));
       if (source.weaponStyles) e.weaponStyles = new Map(source.weaponStyles);
       if (source.packOnly) e.packOnly = new Set(source.packOnly);
@@ -13347,6 +13395,7 @@ export function createViewTab(els: Els) {
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
         ...(e.statClock?.size ? { statClock: Object.fromEntries(e.statClock) } : {}),
+        ...(e.giftsGiven !== undefined ? { giftsGiven: e.giftsGiven } : {}),
         ...(e.spells?.size ? { spells: Object.fromEntries(e.spells) } : {}),
         ...(e.weaponStyles?.size ? { weaponStyles: Object.fromEntries(e.weaponStyles) } : {}),
         ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
@@ -13449,6 +13498,7 @@ export function createViewTab(els: Els) {
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
       e.statClock = s.statClock ? new Map(Object.entries(s.statClock).map(([id, v]) => [Number(id), v])) : undefined;
+      e.giftsGiven = s.giftsGiven;
       e.spells = parseSpells(s.spells);
       e.weaponStyles = s.weaponStyles ? new Map(Object.entries(s.weaponStyles).map(([id, v]) => [Number(id), v])) : undefined;
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;

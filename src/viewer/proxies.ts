@@ -46,6 +46,8 @@ export interface MaterialEffects {
   grayBump?: boolean;
   /** A Halloween spell paint (its index, and whether the BLU cycle): the paint follows its colour cycle on the clock (see spellPaints.ts). */
   spell?: [number, number];
+  /** The Spirit of Giving's count of gifts given (its "kill eater"): how big its beating heart is (the BenefactorLevel proxy). */
+  gifts?: number;
 }
 
 export interface TintContext {
@@ -207,7 +209,7 @@ function resultShape(vars: Vars, resultRef: string, ...sources: (string | undefi
 }
 
 /** The proxies that make a material change with time; everything else only needs evaluating once. */
-const TIME_PROXIES = new Set(["sine", "linearramp", "uniformnoise", "texturescroll"]);
+const TIME_PROXIES = new Set(["sine", "linearramp", "uniformnoise", "texturescroll", "heartbeatscale"]);
 
 /** How a material animates the frames of its base texture (`AnimatedTexture` with `animatedtexturevar $basetexture`). */
 export interface FrameAnimation {
@@ -233,6 +235,26 @@ export function animationFrame(anim: FrameAnimation, time: number, frames: numbe
 }
 
 /** Whether any proxy of the material depends on the clock (so the viewer must re-evaluate it each frame). */
+/** CProxyBenefactorLevel: the heart's texture scale for a count of gifts given (bigger is a smaller heart; 1000 for none). */
+export function benefactorLevel(gifts: number): number {
+  if (gifts <= 0) return 1000;
+  let value = Math.min(1, Math.max(0, gifts / 250));
+  value = Math.sin(value * 1.57);
+  value = Math.sin(value * 1.57);
+  return 5 + (1 - 5) * value;
+}
+
+/** CProxyHeartbeatScale: the heart's beat at a time (seconds). */
+export function heartbeatScale(time: number): number {
+  const thump = (t: number) => {
+    let s = Math.min(1, Math.max(0, Math.sin(t * 2 * Math.PI)));
+    s = s ** 4;
+    return (Math.min(1, Math.max(0.5, s)) - 0.5) * 2;
+  };
+  const beat = Math.max(thump(time), thump(time + 0.25));
+  return 0.6 + (0.48 - 0.6) * beat;
+}
+
 export function hasTimeProxies(proxies: ProxyDef[]): boolean {
   return proxies.some((p) => TIME_PROXIES.has(p.name));
 }
@@ -330,13 +352,18 @@ function runProxy(vars: Vars, proxy: ProxyDef, ctx: TintContext, time: number) {
     case "invulnlevel":
       if (result) vars.setFloat(result, ctx.fx?.invuln ?? 0);
       break;
-    // State proxies read their idle values: not burning, not invulnerable, no gifter, ...
+    // The Spirit of Giving's heart, by the gifts given (CProxyBenefactorLevel): none given, no heart (1000: tiled too small to see); up
+    // to 250, from 5 (small) to 1 (the whole screen), eased; with no count the material's own value stays (as an item without one)
     case "benefactorlevel":
+      if (result && ctx.fx?.gifts !== undefined) vars.setFloat(result, benefactorLevel(ctx.fx.gifts));
+      break;
+    // State proxies read their idle values: not a community weapon, ...
     case "communityweapon":
       if (result) vars.setFloat(result, 0);
       break;
+    // its beat (CProxyHeartbeatScale): two thumps a second apart by a quarter, 0.6 at rest and 0.48 at the beat
     case "heartbeatscale":
-      if (result) vars.setFloat(result, 1);
+      if (result) vars.setFloat(result, heartbeatScale(time));
       break;
 
     // --- math ---

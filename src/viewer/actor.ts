@@ -108,6 +108,8 @@ export interface CosmeticSpec {
   material?: string;
   /** A Halloween spell paint: the paint follows its colour cycle (`paint` is where it starts). */
   spell?: { index: number; blu: boolean };
+  /** The Spirit of Giving's gifts given: the size of its heart (see benefactorLevel). */
+  gifts?: number;
 }
 
 /** What an entity needs from the viewer it lives in. */
@@ -1044,7 +1046,7 @@ export class Actor {
     for (const group of [this.classGroup, this.cosmeticGroup]) {
       group?.traverse((o) => {
         if (!(o instanceof THREE.SkinnedMesh)) return;
-        const source = o.userData.source as { data: MaterialData | null; paint: Rgb | null; spell?: [number, number]; warPaint?: THREE.Texture | null } | undefined;
+        const source = o.userData.source as { data: MaterialData | null; paint: Rgb | null; spell?: [number, number]; gifts?: number; warPaint?: THREE.Texture | null } | undefined;
         if (!source) {
           // the eyes and the parts of the body under a mask keep materials of their own: a cloak takes them too (the eyes go with his face)
           if (o.userData.eye) o.visible = !(fx?.cloak && fx.cloak >= 0.4);
@@ -1063,7 +1065,7 @@ export class Actor {
         // (a soul's parts are drawn in the class's zombie materials, `medic_red_zombie`; its invulnerable one alpha-tests what the soul
         // covers away, so the soul is not given it: it takes the invulnerability overlay as any other cosmetic does)
         const next = zombieUber ? this.ctx.mats.material(zombieUber, undefined, source.paint, { ...fx, invuln: 1 })
-          : uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell ? { ...fx, spell: source.spell } : fx, source.warPaint);
+          : uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell || source.gifts !== undefined ? { ...fx, ...(source.spell ? { spell: source.spell } : {}), ...(source.gifts !== undefined ? { gifts: source.gifts } : {}) } : fx, source.warPaint);
         // a body in grey stays grey: what the conditions make of it shows when the grey is taken off
         if (this.gray && o.userData.ownMaterial) { o.userData.ownMaterial = next; return; }
         if (o.material !== next) o.material = next;
@@ -1223,15 +1225,15 @@ export class Actor {
           if (m.indices.length === 0) continue;
           const override = list[index].material;
           const path = override ?? m.materials[skin] ?? m.material;
-          const spell = list[index].spell;
-          const spellFx = spell ? { spell: [spell.index, spell.blu ? 1 : 0] as [number, number] } : undefined;
+          const spell = list[index].spell, gifts = list[index].gifts;
+          const spellFx = spell || gifts !== undefined ? { ...(spell ? { spell: [spell.index, spell.blu ? 1 : 0] as [number, number] } : {}), ...(gifts !== undefined ? { gifts } : {}) } : undefined;
           // (the held weapon in a war paint has its skin for a base texture)
           // (and a cosmetic made to take one, the Yeti Park Hardhat, its own; see setCosmeticSkin)
           const own = list[index].itemId;
           const warPaint = list[index].weapon ? this.heldSkin : own !== undefined && own !== null ? this.cosmeticSkins.get(own) ?? null : null;
           const material = this.ctx.mats.material(this.materials.get(path) ?? null, undefined, paint, spellFx, warPaint);
           const mesh = this.makeSkinnedMesh(m, material, skeleton, data, this.flexCosmetic);
-          mesh.userData.source = { data: this.materials.get(path) ?? null, paint, skins: override ? [override] : m.materials, base: override ?? m.material, spell: spellFx?.spell, warPaint };
+          mesh.userData.source = { data: this.materials.get(path) ?? null, paint, skins: override ? [override] : m.materials, base: override ?? m.material, spell: spellFx?.spell, gifts: spellFx?.gifts, warPaint };
           // (the held weapon's meshes: a killstreak's sheen sweeps along its length, see setSheen)
           if (list[index].weapon) mesh.userData.sheenFrame = weaponFrame ??= sheenFrame(data);
           mesh.userData.cosmeticSlot = index + 1; // 1.. in the order of the list; 0 / unset is the class's own mesh
