@@ -445,3 +445,13 @@ test("a phong tint in braces is 0-255, as the engine reads it (the Blast Bowl's 
   const [r, g, b] = resolvePhongTint({ "$phongtint": "{255 24 20}" }, false);
   assert.ok(Math.abs(r - 1) < 1e-9 && Math.abs(g - 24 / 255) < 1e-9 && Math.abs(b - 20 / 255) < 1e-9);
 });
+
+test("the Spirit of Giving's heart: its size by the gifts given and its beat (CProxyBenefactorLevel, CProxyHeartbeatScale)", async () => {
+  const { benefactorLevel, heartbeatScale } = await import("../src/viewer/proxies.ts");
+  assert.equal(benefactorLevel(0), 1000);
+  assert.ok(Math.abs(benefactorLevel(1) - 4.96) < 0.01);
+  assert.equal(benefactorLevel(250), benefactorLevel(1000));
+  assert.ok(Math.abs(benefactorLevel(250) - 1) < 1e-3);
+  assert.ok(Math.abs(heartbeatScale(0.5) - 0.6) < 1e-6);
+  assert.ok(Math.abs(heartbeatScale(0.25) - 0.48) < 1e-6);
+});
