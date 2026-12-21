@@ -1,7 +1,7 @@
 import { bakeSequence, listSequences } from "../api";
 import { setPlayButton, setTransportButton } from "./playButton";
 import type { Actor } from "./actor";
-import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
+import { parseAnimInfo, parseClip, type AnimInfo, type ClipData, type SequenceInfo } from "./payload";
 import type { Viewer } from "./viewer";
 import { isJunkSequence, isTauntOnlySequence } from "./sequenceFilter";
 import { poseToClip, sampleClip } from "./poseRig";
@@ -93,6 +93,18 @@ export function removeFavorite(f: FavoriteSequence) {
 
 /** First match wins; classes differ in which weapon slot they idle with (the Spy has no primary). */
 const DEFAULT_SEQUENCES = ["stand_primary", "stand_secondary", "stand_melee"];
+
+/**
+ * The standing idle of a model of another game (a Left 4 Dead survivor's Idle_Standing_*, a Garry's Mod player model's idle_all_01, a
+ * Half-Life 2 citizen's idle): a looping animation of more than one frame whose activity is an idle (ACT_IDLE, ACT_MP_STAND_IDLE...), or
+ * else whose name is; none (the model's reference pose) when it has none.
+ */
+export function idleSequence(sequences: SequenceInfo[]): SequenceInfo | undefined {
+  const moving = sequences.filter((s) => s.looping && s.frames > 1 && !s.hidden);
+  const byActivity = (re: RegExp) => moving.find((s) => re.test(s.activity ?? ""));
+  const byName = (re: RegExp) => moving.find((s) => re.test(s.name));
+  return byActivity(/^ACT_IDLE$/i) ?? byActivity(/^ACT_(MP_STAND_IDLE|IDLE_STANDING|IDLE_RELAXED|IDLE_ANGRY|IDLE)/i) ?? byName(/^idle_standing/i) ?? byName(/^idle(_all)?(_0?1)?$/i) ?? byName(/^idle/i);
+}
 
 /** The animation selection of one character (its playback clock lives in the actor). */
 export interface AnimState {
@@ -401,7 +413,10 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     state.encoded = info.poseParams.map((p) => p.default);
     const lower = info.sequences.map((s) => s.name.toLowerCase());
     const wanted = DEFAULT_SEQUENCES.find((n) => lower.includes(n)) ?? lower.find((n) => n.startsWith("stand_"));
-    const def = wanted ? info.sequences[lower.indexOf(wanted)] : undefined;
+    // (another game's character, a Left 4 Dead survivor, a Garry's Mod player model: its standing idle, an animation of more than one
+    // frame that loops, by its activity (ACT_IDLE...) or its name)
+    const idle = wanted ? undefined : idleSequence(info.sequences);
+    const def = wanted ? info.sequences[lower.indexOf(wanted)] : idle;
     state.seq = def ? def.index : BIND_POSE;
     if (keep) {
       // a copy of another character, or a restored scene: play what was playing

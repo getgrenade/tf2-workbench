@@ -477,6 +477,9 @@ interface Entity {
    * (as a worn item's do), and its own copy is hidden.
    */
   attachedTo?: number;
+  /** Held on this bone of what it is attached to (its place on the bone in `attachLocal`), not bonemerged (it shares no bones with it). */
+  attachBone?: string;
+  attachLocal?: THREE.Matrix4;
   /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
   tag?: string;
   /** Team skin family: 0 RED, 1 BLU. */
@@ -4154,6 +4157,23 @@ export function createViewTab(els: Els) {
     return a.bones.filter((x) => names.has(x.name.toLowerCase()) && x.name.toLowerCase() !== "static_prop").length;
   }
   const hostOf = (e: Entity) => (e.attachedTo === undefined ? undefined : entities.find((x) => x.id === e.attachedTo));
+  /** The model a character or prop is drawn with (its skeleton). */
+  const modelOfEntity = (h: Entity) => models.get(isPropEntity(h) ? classPath(h.cls) : modelPath(h));
+  /**
+   * What a prop can be attached to: anything else with an armature (a character, another game's player model, a prop with bones). One it
+   * shares bones with (a character) takes it bonemerged, as a worn item; any other holds it on one of its bones.
+   */
+  function attachHosts(prop: Entity): { host: Entity; merge: boolean; shared: number }[] {
+    const data = models.get(classPath(prop.cls));
+    return entities
+      .filter((h) => h !== prop && h.attachedTo === undefined && (modelOfEntity(h)?.bones.length ?? 0) > 1)
+      .map((h) => { const shared = isPropEntity(h) ? 0 : sharedBones(data, modelOfEntity(h)); return { host: h, merge: shared > 0, shared }; });
+  }
+  /** The bone a prop goes on by default: the head (Source's bip_head, ValveBiped.Bip01_Head1...), or the first. */
+  function defaultAttachBone(h: Entity): string {
+    const bones = modelOfEntity(h)?.bones ?? [];
+    return (bones.find((b) => /^(bip_head|valvebiped\.bip01_head1)$/i.test(b.name)) ?? bones.find((b) => /head/i.test(b.name)) ?? bones[0])?.name ?? "";
+  }
 
   const paintRow = document.createElement("div");
   paintRow.className = "propExtra";
@@ -4172,7 +4192,10 @@ export function createViewTab(els: Els) {
   const attachSelect = document.createElement("select");
   const detachButton = document.createElement("button");
   detachButton.textContent = "Detach";
-  attachRow.append("Attach to ", attachSelect, detachButton);
+  // (held on a bone, not bonemerged: which bone)
+  const attachBoneSelect = document.createElement("select");
+  attachBoneSelect.title = "The bone it is held on (it keeps its place on it)";
+  attachRow.append("Attach to ", attachSelect, attachBoneSelect, detachButton);
   const propSkinsBox = document.getElementById("propSkins");
   propSkinsBox?.after(paintRow, attachRow);
   let paintNames: { name: string; rgb: number }[] = [];
@@ -4199,14 +4222,19 @@ export function createViewTab(els: Els) {
       paintColor.value = hex(prop.tint ?? base ?? 0x7d4071);
       paintReset.disabled = prop.tint === undefined;
     }
-    // the characters it can go on: those that share bones with it (none: the row says so)
-    const hosts = prop ? entities.filter((h) => h !== prop && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0) : [];
+    // what it can go on: anything with an armature (bonemerged on a character it shares bones with, else held on a bone)
+    const hosts = prop ? attachHosts(prop) : [];
     attachRow.hidden = !prop || (!hosts.length && prop.attachedTo === undefined);
     if (prop && !attachRow.hidden) {
       const host = hostOf(prop);
-      attachSelect.replaceChildren(new Option(host ? entityTitle(host) : "— a character —", host ? String(host.id) : ""), ...hosts.filter((h) => h !== host).map((h) => new Option(`${entityTitle(h)} (${sharedBones(data, models.get(modelPath(h)))} bones)`, String(h.id))));
+      attachSelect.replaceChildren(new Option(host ? entityTitle(host) : "— something with bones —", host ? String(host.id) : ""), ...hosts.filter((h) => h.host !== host).map((h) => new Option(`${entityTitle(h.host)} (${h.merge ? `${h.shared} bones shared` : "on a bone"})`, String(h.host.id))));
       attachSelect.value = host ? String(host.id) : "";
       detachButton.hidden = !host;
+      attachBoneSelect.hidden = !host || !prop.attachBone;
+      if (host && prop.attachBone) {
+        attachBoneSelect.replaceChildren(...(modelOfEntity(host)?.bones ?? []).map((b) => new Option(b.name, b.name)));
+        attachBoneSelect.value = prop.attachBone;
+      }
     }
   }
   const setPropTint = (e: Entity, tint: number | undefined) => {
@@ -4234,23 +4262,69 @@ export function createViewTab(els: Els) {
     setPropTint(e, parseInt(paintColor.value.slice(1), 16));
     syncPropExtras();
   };
+  attachBoneSelect.onchange = () => {
+    const e = selected, host = e ? hostOf(e) : undefined;
+    if (e && host && e.attachBone && attachBoneSelect.value !== e.attachBone) attachProp(e, host, attachBoneSelect.value);
+  };
   attachSelect.onchange = () => {
     const e = selected;
     const host = entities.find((h) => String(h.id) === attachSelect.value);
     if (!e || !isPropEntity(e) || !host || host.id === e.attachedTo) return;
+    // (one it shares no bones with holds it on a bone: its head by default)
+    const merge = attachHosts(e).find((h) => h.host === host)?.merge ?? false;
+    if (!merge) { attachProp(e, host, defaultAttachBone(host)); return; }
     attachProp(e, host);
   };
   detachButton.onclick = () => { if (selected && isPropEntity(selected)) attachProp(selected, null); };
 
   /** Attaches a prop to a character (or takes it off, with null): it is drawn on the character, its own copy hidden. */
-  function attachProp(prop: Entity, host: Entity | null) {
+  function attachProp(prop: Entity, host: Entity | null, bone?: string) {
     const before = hostOf(prop);
+    const wasRigid = !!prop.attachBone;
     prop.attachedTo = host?.id;
+    prop.attachBone = undefined;
+    prop.attachLocal = undefined;
+    // (on one bone: where it is now, it does not jump; it follows the bone from now)
+    if (host && bone) {
+      const frame = attachFrame({ to: host.id, bone });
+      if (frame) {
+        prop.attachBone = bone;
+        prop.attachLocal = frame.invert().multiply(placementMatrix(prop.actor));
+        startBoneAttachments();
+      } else prop.attachedTo = undefined;
+    }
     applyListVisibility();
-    if (before) refreshAttachments(before);
-    if (host) refreshAttachments(host);
+    if (before && !wasRigid) refreshAttachments(before);
+    if (host && !prop.attachBone) refreshAttachments(host);
     renderEntities();
     syncPropExtras();
+  }
+  /** Where a character or prop is: its place and turn (yaw, then pitch, then roll) as one matrix in the view. */
+  function placementMatrix(a: Actor): THREE.Matrix4 {
+    return new THREE.Matrix4().compose(a.offset.clone(), new THREE.Quaternion().setFromEuler(new THREE.Euler(a.pitch, a.yaw, a.roll, "YXZ")), new THREE.Vector3(1, 1, 1));
+  }
+  /** The props held on a bone follow it, every frame, while there are any. */
+  let boneAttachLoop = 0;
+  function startBoneAttachments() {
+    if (boneAttachLoop) return;
+    const step = () => {
+      const held = entities.filter((p) => p.attachBone && p.attachLocal && p.attachedTo !== undefined);
+      if (!held.length) { boneAttachLoop = 0; return; }
+      const p3 = new THREE.Vector3(), q = new THREE.Quaternion(), s3 = new THREE.Vector3(), eul = new THREE.Euler();
+      for (const p of held) {
+        const frame = attachFrame({ to: p.attachedTo!, bone: p.attachBone! });
+        if (!frame) continue;
+        frame.multiply(p.attachLocal!).decompose(p3, q, s3);
+        eul.setFromQuaternion(q, "YXZ");
+        const a = p.actor;
+        const near = (x: number, y: number) => Math.abs(x - y) < 1e-4;
+        if (near(a.offset.x, p3.x) && near(a.offset.y, p3.y) && near(a.offset.z, p3.z) && near(a.yaw, eul.y) && near(a.pitch, eul.x) && near(a.roll, eul.z)) continue;
+        a.setPlacement(p3.x, p3.y, p3.z, eul.y);
+        a.setTilt(eul.x, eul.z);
+      }
+      boneAttachLoop = requestAnimationFrame(step);
+    };
+    boneAttachLoop = requestAnimationFrame(step);
   }
   /** Puts a character's attached props on it again (with its worn items, or a boss's own attached models). */
   function refreshAttachments(host: Entity) {
@@ -4259,7 +4333,7 @@ export function createViewTab(els: Els) {
   /** The models of the props attached to a character, bonemerged onto it like worn items, each in its skin and paint. */
   async function attachedSpecs(host: Entity): Promise<CosmeticSpec[]> {
     const out: CosmeticSpec[] = [];
-    for (const p of entities.filter((x) => x.attachedTo === host.id && isPropEntity(x))) {
+    for (const p of entities.filter((x) => x.attachedTo === host.id && isPropEntity(x) && !x.attachBone)) {
       const path = classPath(p.cls);
       let data = models.get(path);
       if (!data) {
@@ -7622,12 +7696,12 @@ export function createViewTab(els: Els) {
       const e = entityById(id);
       if (!e || !isPropEntity(e)) return [];
       const host = hostOf(e);
-      const data = models.get(classPath(e.cls));
-      const hosts = entities.filter((h) => h !== e && h !== host && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0);
+      const hosts = attachHosts(e).filter((h) => h.host !== host);
       return [
-        ...hosts.map((h) => ({ label: `Attach to ${entityTitle(h)}`, run: () => attachProp(e, h) })),
+        // (bonemerged on one it shares bones with; held on the head (or first) bone of any other with an armature)
+        ...hosts.map((h) => ({ label: h.merge ? `Attach to ${entityTitle(h.host)}` : `Attach to ${entityTitle(h.host)} (${defaultAttachBone(h.host)})`, run: () => (h.merge ? attachProp(e, h.host) : attachProp(e, h.host, defaultAttachBone(h.host))) })),
         ...(host ? [{ label: `Detach from ${entityTitle(host)}`, run: () => attachProp(e, null) }] : []),
-        ...(!host && !hosts.length ? [{ label: "Attach to (no character shares its bones)", run: () => {}, disabled: true }] : []),
+        ...(!host && !hosts.length ? [{ label: "Attach to (nothing with bones in the scene)", run: () => {}, disabled: true }] : []),
       ];
     },
     clearParticles: (id) => {
@@ -7946,7 +8020,7 @@ export function createViewTab(els: Els) {
   /** Shows or hides each character in the view, as its eye and its groups say. */
   function applyListVisibility() {
     // (a prop attached to a character is drawn on it: its own copy is hidden)
-    for (const e of entities) e.actor.setListHidden(entityHidden(groups, { group: e.group, hidden: e.hidden }) || !!hostOf(e));
+    for (const e of entities) e.actor.setListHidden(entityHidden(groups, { group: e.group, hidden: e.hidden }) || (!!hostOf(e) && !e.attachBone));
   }
 
   /** The lights as the lighting tab lists them (the fixed ones in Simple mode, the added ones in Advanced). */
@@ -8501,7 +8575,7 @@ export function createViewTab(els: Els) {
     const host = hostOf(e);
     if (host) refreshAttachments(host);
     const dropped = entities.filter((p) => p.attachedTo === e.id);
-    for (const p of dropped) p.attachedTo = undefined;
+    for (const p of dropped) { p.attachedTo = undefined; p.attachBone = undefined; p.attachLocal = undefined; }
     if (dropped.length) applyListVisibility();
     if (gizmoEntity === e) {
       gizmoEntity = null;
@@ -14110,6 +14184,7 @@ export function createViewTab(els: Els) {
         ...(e.body ? { body: e.body } : {}),
         ...(e.tint !== undefined ? { tint: e.tint } : {}),
         ...(e.attachedTo !== undefined ? { attachedTo: e.attachedTo } : {}),
+        ...(e.attachedTo !== undefined && e.attachBone && e.attachLocal ? { attachBone: e.attachBone, attachLocal: e.attachLocal.toArray().map((v) => +v.toFixed(5)) } : {}),
         ...(e.tag ? { tag: e.tag } : {}),
         team: e.team,
         ...(e.name ? { name: e.name } : {}),
@@ -14201,6 +14276,10 @@ export function createViewTab(els: Els) {
       e.body = typeof s.body === "string" && /^models\/[^\\:]+\.mdl$/i.test(s.body) && !s.body.split("/").includes("..") ? s.body.toLowerCase() : undefined;
       e.tint = typeof s.tint === "number" && Number.isInteger(s.tint) && s.tint >= 0 && s.tint <= 0xffffff ? s.tint : undefined;
       e.attachedTo = typeof s.attachedTo === "number" ? s.attachedTo : undefined;
+      if (typeof s.attachBone === "string" && Array.isArray(s.attachLocal) && s.attachLocal.length === 16 && s.attachLocal.every((v) => typeof v === "number")) {
+        e.attachBone = s.attachBone;
+        e.attachLocal = new THREE.Matrix4().fromArray(s.attachLocal);
+      }
       e.tag = typeof s.tag === "string" && /^#[0-9a-f]{6}$/i.test(s.tag) ? s.tag.toLowerCase() : undefined;
       e.name = s.name;
       e.group = s.group;
@@ -14350,7 +14429,8 @@ export function createViewTab(els: Els) {
     await Promise.all(entities.map((e, i) => showSaved(e, scene.entities[i])));
     // the attached props go on their characters once everything is there
     applyListVisibility();
-    for (const host of entities) if (entities.some((p) => p.attachedTo === host.id)) refreshAttachments(host);
+    for (const host of entities) if (entities.some((p) => p.attachedTo === host.id && !p.attachBone)) refreshAttachments(host);
+    if (entities.some((p) => p.attachBone)) startBoneAttachments();
     renderEntities();
   }
 
