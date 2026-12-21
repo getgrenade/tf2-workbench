@@ -333,6 +333,7 @@ function parseEffects(raw: unknown): import("./particles/placedEffects").PlacedE
       speed: isNum(f.speed) && f.speed >= 0 ? f.speed : 1,
       loop: f.loop !== false,
       ...(f.paused === true ? { paused: true } : {}),
+      ...(isNum(f.holdAt) && f.holdAt >= 0 ? { holdAt: Math.min(600, f.holdAt) } : {}),
       ...(f.hidden === true ? { hidden: true } : {}),
       ...(typeof f.group === "string" ? { group: f.group } : {}),
       ...(f.attach && Number.isInteger(f.attach.to) && f.attach.to >= 0 && typeof f.attach.bone === "string" ? { attach: { to: f.attach.to, bone: f.attach.bone } } : {}),

@@ -2269,6 +2269,11 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .placedEffectProps .peRow { display: grid; grid-template-columns: 64px 1fr 64px; gap: var(--ui-3); align-items: center; }
 .placedEffectProps .peRow input.text { width: 100%; }
 .placedEffectProps .peButtons { display: flex; gap: var(--ui-3); flex-wrap: wrap; }
+.placedEffectProps .peTimeline { display: flex; flex-direction: column; gap: var(--ui-2, 6px); padding: 8px; border: 1px solid var(--ui-line, var(--line)); border-radius: var(--ui-radius-l, 6px); background: var(--ui-shade-1, transparent); }
+.placedEffectProps .peTimeHead { display: flex; justify-content: space-between; gap: var(--ui-3); font-size: var(--ui-fs-small, 11px); }
+.placedEffectProps .peTimeText { font-variant-numeric: tabular-nums; white-space: pre; }
+.placedEffectProps .peTimeline input[type=range] { width: 100%; }
+.placedEffectProps .peTimeline [data-act="pause"] { min-width: 76px; }
 .placedEffectProps .peProblem { color: var(--ui-danger, #e0645c); }
 .effectGridMore { grid-column: 1 / -1; height: 1px; }
 .effectGridWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--ui-3); }

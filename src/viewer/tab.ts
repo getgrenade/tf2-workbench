@@ -6669,7 +6669,11 @@ export function createViewTab(els: Els) {
       <div class="peRow" title="How big it is drawn (1: as made)"><span>Size</span><input type="range" min="0.1" max="5" step="0.05" data-f="scale-range" /><input type="number" class="text" min="0.01" max="50" step="0.05" data-f="scale" /></div>
       <div class="peRow" title="How fast it runs (1: as made)"><span>Speed</span><input type="range" min="0" max="4" step="0.05" data-f="speed-range" /><input type="number" class="text" min="0" max="10" step="0.05" data-f="speed" /></div>
       <label class="check" title="Starts again once it has died out (a one-shot effect played over and over)"><input type="checkbox" data-f="loop" /> Loop</label>
-      <div class="peButtons"><button type="button" data-act="pause"></button><button type="button" data-act="restart" title="Starts it again from nothing">Restart</button></div>
+      <div class="peTimeline" title="Its run from its start: drag to pick the moment it is held at (it pauses there)">
+        <div class="peTimeHead"><span>Timeline</span><span class="peTimeText dim"></span></div>
+        <input type="range" min="0" max="4" step="0.001" value="0" data-f="time" aria-label="Moment of the effect" />
+        <div class="peButtons"><button type="button" data-act="back" title="One frame back (1/30 s)" aria-label="One frame back">◀|</button><button type="button" data-act="pause"></button><button type="button" data-act="fwd" title="One frame on (1/30 s)" aria-label="One frame on">|▶</button><button type="button" data-act="restart" title="Starts it again from nothing">Restart</button></div>
+      </div>
       <div class="peProblem hint" hidden></div>`;
     const q = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
     const transform = createTransformFields({
@@ -6685,7 +6689,42 @@ export function createViewTab(els: Els) {
     q<HTMLInputElement>('[data-f="speed-range"]').onchange = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, "Change the effect's speed");
     q<HTMLInputElement>('[data-f="speed"]').onchange = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, "Change the effect's speed");
     q<HTMLInputElement>('[data-f="loop"]').onchange = (ev) => editFx(propsFx, { loop: (ev.target as HTMLInputElement).checked }, "Loop the effect");
-    q<HTMLButtonElement>('[data-act="pause"]').onclick = () => { const f = fxById(propsFx); if (f) editFx(f.id, { paused: !f.paused }, null); };
+    // (the timeline: paused, it holds at the moment picked; played, it goes on from there)
+    const fxNow = (id: string) => viewer?.placedEffects.time(id) ?? null;
+    q<HTMLButtonElement>('[data-act="pause"]').onclick = () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      if (f.paused) editFx(f.id, { paused: false }, "Play the effect");
+      else editFx(f.id, { paused: true, holdAt: +(fxNow(f.id)?.now ?? 0).toFixed(3) }, "Pause the effect");
+      show();
+    };
+    const stepFrame = (by: number) => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      const now = f.paused && f.holdAt !== undefined ? f.holdAt : fxNow(f.id)?.now ?? 0;
+      editFx(f.id, { paused: true, holdAt: +Math.max(0, now + by).toFixed(3) }, "Step the effect");
+      show();
+    };
+    q<HTMLButtonElement>('[data-act="back"]').onclick = () => stepFrame(-1 / 30);
+    q<HTMLButtonElement>('[data-act="fwd"]').onclick = () => stepFrame(1 / 30);
+    const timeRange = q<HTMLInputElement>('[data-f="time"]');
+    let scrubFrom: { id: string; paused?: boolean; holdAt?: number } | null = null;
+    timeRange.oninput = () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      scrubFrom ??= { id: f.id, paused: f.paused, holdAt: f.holdAt };
+      editFx(f.id, { paused: true, holdAt: +Number(timeRange.value).toFixed(3) }, null);
+      show();
+    };
+    timeRange.onchange = () => {
+      const from = scrubFrom, f = from ? fxById(from.id) : undefined;
+      scrubFrom = null;
+      if (!from || !f) return;
+      const to = { paused: f.paused, holdAt: f.holdAt }, back = { paused: from.paused, holdAt: from.holdAt };
+      editHistory.push({ label: "Pick the effect's frame", undo: () => editFx(from.id, back, null), redo: () => editFx(from.id, to, null) });
+    };
+    // (while it plays the timeline follows it)
+    window.setInterval(() => { if (!el.hidden && el.isConnected && propsFx && !scrubFrom) showTime(); }, 100);
     q<HTMLButtonElement>('[data-act="restart"]').onclick = () => viewer?.placedEffects.restart(propsFx);
     q<HTMLButtonElement>('[data-act="detach"]').onclick = () => attachEffect(propsFx, null);
     q<HTMLButtonElement>('[data-act="change"]').onclick = async () => {
@@ -6709,11 +6748,26 @@ export function createViewTab(els: Els) {
       const host = f.attach ? entityById(f.attach.to) : undefined;
       q(".peAttach").hidden = !f.attach;
       q(".peAttach span").textContent = f.attach ? `On ${host ? entityTitle(host) : "something gone"} (${f.attach.bone}): its place and turn are the bone's own` : "";
-      q<HTMLButtonElement>('[data-act="pause"]').textContent = f.paused ? "Play" : "Pause";
+      q<HTMLButtonElement>('[data-act="pause"]').textContent = f.paused ? "▶ Play" : "❚❚ Pause";
+      showTime();
       const problem = viewer?.placedEffects.problem(f.id);
       q(".peProblem").hidden = !problem;
       q(".peProblem").textContent = problem ?? "";
     };
+    function showTime() {
+      const f = fxById(propsFx);
+      if (!f) return;
+      const t = fxNow(f.id);
+      const now = f.paused && f.holdAt !== undefined ? f.holdAt : t?.now ?? 0;
+      // (its length once a run of it has ended; before that, room past where it is)
+      const length = t?.length ?? Math.max(4, Math.ceil(now + 1));
+      timeRange.max = String(Math.max(length, now));
+      if (document.activeElement !== timeRange || !scrubFrom) timeRange.value = String(now);
+      q(".peTimeText").textContent = `${now.toFixed(2)} s / ${t?.length != null ? `${t.length.toFixed(2)} s` : "…"}  ·  frame ${Math.round(now * 30)}`;
+      const pause = q<HTMLButtonElement>('[data-act="pause"]');
+      const label = f.paused ? "▶ Play" : "❚❚ Pause";
+      if (pause.textContent !== label) pause.textContent = label;
+    }
     return { el, show };
   })();
   /** The camera whose settings the panel shows. */
