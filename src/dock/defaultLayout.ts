@@ -23,7 +23,7 @@ export function defaultLayout({ props = true }: { props?: boolean } = {}): DockL
   const l = emptyLayout();
   l.docks.left.groups = [
     { tabs: ["outliner"], active: "outliner", weight: 0.73 },
-    { tabs: ["properties", "textures"], active: "properties", weight: 1.33 },
+    { tabs: ["properties", "textures", "particles"], active: "properties", weight: 1.33 },
     { tabs: ["lighting", "lightsetups", "post"], active: "lighting", weight: 0.94 },
   ];
   l.docks.right.groups = [
@@ -33,8 +33,7 @@ export function defaultLayout({ props = true }: { props?: boolean } = {}): DockL
   // (the browsers of what is put in the scene, the particles and the props, next to the animation)
   l.docks.bottom.groups = [
     { tabs: ["animation", "flex", "poses"], active: "flex", weight: 1.8 },
-    { tabs: props ? ["effects", "props"] : ["effects"], active: "effects", weight: 0.9 },
-    { tabs: ["particles"], active: "particles", weight: 0.72 },
+    { tabs: props ? ["effects", "props"] : ["effects"], active: "effects", weight: 1.2 },
   ];
   for (const dock of ["left", "right", "bottom"] as const) for (const g of l.docks[dock].groups) for (const id of g.tabs) l.lastDock[id] = dock;
   return l;
