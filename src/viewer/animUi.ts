@@ -119,6 +119,8 @@ export const newAnimState = (): AnimState => ({ modelPath: "", info: null, seq: 
 /** Baked clips are immutable, so characters playing the same sequence (and a re-picked one) share them. */
 const CLIP_CACHE_SIZE = 64;
 const clipCache = new Map<string, ClipData>();
+/** The animations baked so far forgotten (Reload models: baked again from the files as they are now). */
+export function forgetClips() { clipCache.clear(); }
 
 /** Whether taunts are baked over the weapon pose (as the game plays them) or alone. Remembered. */
 let blendTaunts = true;
