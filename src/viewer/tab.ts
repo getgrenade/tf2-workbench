@@ -1544,15 +1544,15 @@ export function createViewTab(els: Els) {
   if (genteelOff) genteelOff.onchange = () => {
     const e = selected;
     if (!e) return;
-    const { noGenteel: _, genteel: __, ...rest } = e.unusuals;
-    e.unusuals = genteelOff.checked ? { ...rest, genteel: true } : rest;
+    const { noGenteel: _, ...rest } = e.unusuals;
+    e.unusuals = genteelOff.checked ? { ...rest, noGenteel: true } : rest;
     void applyUnusuals(e);
   };
   function syncGenteel() {
     const e = selected;
     const smokes = !!e && [...e.applied.map((x) => x.item), ...(e.held ? [e.held] : [])].some((item) => (item.particles ?? []).some(isGenteelSmoke));
     if (genteelRow) genteelRow.hidden = !smokes;
-    if (genteelOff) genteelOff.checked = !!e?.unusuals.genteel;
+    if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
   }
   /**
    * The hat and taunt effects moved and turned by hand (not the game's): Location (forward, left, up from where the game puts it, in the
@@ -1807,8 +1807,7 @@ export function createViewTab(els: Els) {
     // the effects the worn items always show (a halo, a pipe's smoke) play with the ones chosen, each on its own item
     // (the pipe smoke, Genteel Smoke: not shown on a style that puts it out (use_smoke_particle_effect 0, as CEconEntity::SetParticleSystemsVisible),
     // nor on any item when the Particles panel's switch has it off)
-    // (out by default: shown only when Show Genteel Smoke is ticked)
-    const smokeOut = (x: Equipped) => !e.unusuals.genteel || !!x.item.styles[x.style]?.noSmoke;
+    const smokeOut = (x: Equipped) => !!e.unusuals.noGenteel || !!x.item.styles[x.style]?.noSmoke;
     const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
     // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
     const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }).map((x) => ({ ...x, held: true })) : [];
@@ -3079,14 +3078,29 @@ export function createViewTab(els: Els) {
     if (!weaponPop || weaponPop.hidden) return;
     weaponPop.hidden = true;
     weaponPopFor = null;
+    undockWeaponPop();
   };
+  /** The weapon's options are in the Properties panel (the weapon picked in the outliner or the view), not a popup. */
+  let weaponPopDocked = false;
+  function undockWeaponPop() {
+    if (!weaponPop || !weaponPopDocked) return;
+    weaponPopDocked = false;
+    weaponPop.classList.remove("docked");
+    document.body.append(weaponPop);
+  }
   /**
    * The held weapon whose options (killstreak, Festivizer, backpack, unusual) the panel shows: none while the popup is open for another
    * weapon (a worn one, the Cozy Camper: it must not show the held SMG's Festivizer as its own).
    */
   const optionsHeld = (): ItemInfo | null => { const h = selected?.held ?? null; return h && (weaponPopFor === null || weaponPopFor === h.id) ? h : null; };
-  function openWeaponOptions(weapon: ItemInfo, at: { under: DOMRect } | { corner: DOMRect }) {
+  function openWeaponOptions(weapon: ItemInfo, at: { under: DOMRect } | { corner: DOMRect } | { dock: HTMLElement }) {
     if (!weaponPop) return;
+    // (in the Properties panel, or a popup again)
+    if ("dock" in at) {
+      if (weaponPop.parentElement !== at.dock) at.dock.append(weaponPop);
+      weaponPop.classList.add("docked");
+      weaponPopDocked = true;
+    } else undockWeaponPop();
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
     if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !(weapon.statClockScale && statClockModels.get(weapon.id)) && !canWeaponUnusual(weapon) && weapon.styles.length < 2 && !settings().spellPaints) return closeWeaponPop();
@@ -3103,6 +3117,7 @@ export function createViewTab(els: Els) {
     refreshWeaponSpells();
     refreshWeaponStyle(weapon);
     weaponPop.hidden = false;
+    if ("dock" in at) { weaponPop.style.left = weaponPop.style.top = ""; void warPaintUi.refresh(); return; }
     const place = () => {
       if (weaponPop.hidden) return;
       const w = weaponPop.offsetWidth, h = weaponPop.offsetHeight;
@@ -3123,13 +3138,13 @@ export function createViewTab(els: Els) {
   }
   // a click outside it (but not the click that opens it again) or Escape closes it
   window.addEventListener("pointerdown", (ev) => {
-    if (!weaponPop || weaponPop.hidden) return;
+    if (!weaponPop || weaponPop.hidden || weaponPopDocked) return;
     const t = ev.target as HTMLElement;
     if (weaponPop.contains(t) || t.closest?.("#weaponEquipped .equip") || t.closest?.("select")) return;
     // (a click in the view may be on the weapon again: the pick decides, a moment later)
     closeWeaponPop();
   }, true);
-  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeWeaponPop(); }, true);
+  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !weaponPopDocked) closeWeaponPop(); }, true);
 
   const clockClips = new Map<string, Promise<ClipData | null>>();
   /**
@@ -6565,7 +6580,8 @@ export function createViewTab(els: Els) {
     const el = document.createElement("div");
     el.className = "itemProps";
     el.hidden = true;
-    el.innerHTML = `<div class="itemPropsHead"><span class="itemPropsIcon"></span><div><div class="itemPropsName"></div><div class="itemPropsOn dim"></div></div></div><div class="itemPropsHint dim hint" hidden></div>`;
+    el.innerHTML = `<div class="itemPropsHead"><span class="itemPropsIcon"></span><div><div class="itemPropsName"></div><div class="itemPropsOn dim"></div></div></div><div class="itemPropsOptions"></div><div class="itemPropsHint dim hint" hidden></div>`;
+    const options = el.querySelector<HTMLElement>(".itemPropsOptions")!;
     const pane = document.getElementById("particlesPane");
     if (pane) {
       pane.hidden = false;
@@ -6587,8 +6603,24 @@ export function createViewTab(els: Els) {
       hint.hidden = usable;
       hint.textContent = usable ? "" : "It is hidden: show it (its eye) to set its effects and attributes.";
       if (pane) pane.hidden = !usable;
+      // its own options, the same ones as its popup (not copies): a cosmetic's paint chart (paint, team skin, style, war paint ...), a
+      // weapon's options (war paint, killstreak, unusual effect, Festivizer, spells); the hat and taunt effect pickers are a cosmetic's
+      const weapon = !!e && !!worn && (worn === e.held || e.wornWeapons.includes(worn));
+      document.getElementById("attrUnusualSection")?.toggleAttribute("hidden", weapon);
+      if (weapon && worn) {
+        itemsUi.dockPaint(null, options);
+        if (!weaponPopDocked || weaponPopFor !== worn.id || weaponPop?.hidden) openWeaponOptions(worn, { dock: options });
+      } else {
+        if (weaponPopDocked) closeWeaponPop();
+        if (worn && id !== null && usable) itemsUi.dockPaint(id, options); else itemsUi.dockPaint(null, options);
+        // (its chart has the hat's unusual effect picker when it is a hat: the section's own one is not shown twice)
+        const hatRow = document.getElementById("unusualHatPane")?.closest(".particlePickers > div") as HTMLElement | null;
+        if (hatRow) hatRow.hidden = !!worn && usable && isHat(worn);
+      }
     };
-    return { el, show };
+    /** Its options go back to being popups (the properties show something else). */
+    const hide = () => { if (weaponPopDocked) closeWeaponPop(); itemsUi.dockPaint(null, options); };
+    return { el, show, hide };
   })();
   /** Who the cosmetic picks go to, and their classes, as last shown by the browser. */
   let lastTargetKey = "";
@@ -7100,7 +7132,7 @@ export function createViewTab(els: Els) {
     if (!fxPanel.el.parentElement) propsEl("propEmpty").parentElement?.append(fxPanel.el);
     if (!itemProps.el.parentElement) propsEl("propEmpty").parentElement?.append(itemProps.el);
     itemProps.el.hidden = nothingSelected || propsKind !== "item" || propsItem === null;
-    if (!itemProps.el.hidden) itemProps.show();
+    if (!itemProps.el.hidden) itemProps.show(); else itemProps.hide();
     // (the QC finder's attachment and particle are in the view only while it is shown)
     qcFinder.setActive(!itemProps.el.hidden && !document.getElementById("particlesPane")?.hidden);
     fxPanel.el.hidden = nothingSelected || propsKind !== "particle";

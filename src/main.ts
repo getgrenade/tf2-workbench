@@ -285,7 +285,7 @@ app.innerHTML = `
             <div><label for="unusualHatPane">Hat effect <span class="dim">(on the item picked above)</span></label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
             <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
           </div>
-          <label id="unusualNoGenteelRow" class="check particleGenteel" title="Shows the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears; it is out unless this is ticked" hidden><input type="checkbox" id="unusualNoGenteel" /> Show Genteel Smoke</label>
+          <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
           <div class="row2"><button id="unusualRestart" title="Starts every effect on this character again">Restart effects</button></div>
         </section>
         <section class="attrSection perItem">
