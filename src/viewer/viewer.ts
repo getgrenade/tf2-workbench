@@ -1749,7 +1749,7 @@ void main() {
     const slot = freeSlot(this.slots.values());
     this.slots.set(actor, slot);
     this.actorList.push(actor);
-    actor.setPlacement(this.slotX(slot), 0, 0, 0);
+    actor.setPlacement(this.slotX(slot), this.rowY(this.slotX(slot)), 0, 0);
     this.select(actor);
     return actor;
   }
@@ -2828,8 +2828,21 @@ void main() {
   /** Distance between neighbouring characters; repositions all of them. */
   setSpacing(units: number) {
     this.spacing = units;
-    for (const [actor, slot] of this.slots) if (!this.placed.has(actor)) actor.setPlacement(this.slotX(slot), 0, 0, actor.yaw);
+    for (const [actor, slot] of this.slots) if (!this.placed.has(actor)) actor.setPlacement(this.slotX(slot), this.rowY(this.slotX(slot)), 0, actor.yaw);
     this.frame(false);
+  }
+
+  /**
+   * How high a character of the row stands at `x`: on the scene's floor (0), or with a map on the map's floor there (a player stands on
+   * the ground, he does not float over a floor lower than the scene's).
+   */
+  private rowY(x: number): number {
+    return this.mapShown ? this.groundUnder(x, 0, 0) : 0;
+  }
+
+  /** The characters of the row stand on the ground again (a map came or went). */
+  groundRow() {
+    for (const [actor, slot] of this.slots) if (!this.placed.has(actor)) actor.setPlacement(actor.offset.x, this.rowY(this.slotX(slot)), actor.offset.z, actor.yaw);
   }
 
   /** The character gizmo is a move gizmo with a rotation ring (about the vertical axis) around the same pivot. */
@@ -3266,7 +3279,7 @@ void main() {
             if(tool==="scale") a.setScale(new THREE.Vector3(1,1,1));
             else if(tool==="rotate") {a.setPlacement(a.offset.x,a.offset.y,a.offset.z,0);a.setTilt(0,0);}
             else {
-              a.setPlacement(this.slotX(this.slotOf(a)),0,0,a.yaw);
+              a.setPlacement(this.slotX(this.slotOf(a)),this.rowY(this.slotX(this.slotOf(a))),0,a.yaw);
               this.placed.delete(a);
             }
           }
@@ -4864,6 +4877,8 @@ void main() {
     if (world && world.parent !== this.scene) this.scene.add(world);
     this.skybox = world ? skybox : null;
     if (this.skybox && this.skybox.object.parent !== this.skyboxScene) this.skyboxScene.add(this.skybox.object);
+    // (the characters of the row on the new ground: the map's floor, or the scene's again)
+    this.groundRow();
   }
 
   /** Pyrovision's look over the view (Pyroland: see PyroPost), and whether its depth of field is drawn (pyro_dof). */

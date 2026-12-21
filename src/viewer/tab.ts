@@ -4940,6 +4940,8 @@ export function createViewTab(els: Els) {
         ev.dataTransfer!.dropEffect = "copy";
         const point = viewer?.floorPointAt(ev.clientX, ev.clientY) ?? null;
         if (draggedFx) {
+          // (a marker on the ground where it goes, and the effect itself playing there)
+          ghost.showMarker(point);
           if (!point || sceneFx.length >= MAX_PLACED_EFFECTS) { hideFxGhost(); return; }
           const position: [number, number, number] = [+point.x.toFixed(2), +point.y.toFixed(2), +point.z.toFixed(2)];
           const same = fxGhost?.system === draggedFx;
@@ -14175,21 +14177,6 @@ export function createViewTab(els: Els) {
     await show(e, e.cls);
     v.focusBody();
     giveIdleWeapon(e);
-    // (he stands on the floor: once his idle is on him, his feet are put down on it, wherever the pose holds them)
-    void groundWhenPosed(e);
-  }
-
-  /** Puts a character's lowest posed point on the floor once his animation has posed him (a few frames after he is shown). */
-  async function groundWhenPosed(e: Entity) {
-    const v = ensureViewer();
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(() => r(null)));
-    if (!entities.includes(e) || v.mapShown) return;
-    const box = e.actor.computeBounds(new THREE.Box3());
-    if (box.isEmpty()) return;
-    const off = e.actor.floorY - box.min.y;
-    // (only a small slip: a pose that lifts him on purpose, a jump, is left as it is)
-    if (Math.abs(off) < 0.05 || Math.abs(off) > 40) return;
-    v.placeActorAt(e.actor, e.actor.offset.x, e.actor.offset.y + off, e.actor.offset.z);
   }
 
   /**
