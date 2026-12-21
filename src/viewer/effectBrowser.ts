@@ -1,14 +1,172 @@
 /**
- * The effect browser (Add → Effect…): every particle system of the game's particles/*.pcf, as tiles that each play a short loop of the
- * effect while they are on screen (made a few at a time, see ParticleThumbs), with a search and the file they are in. Picking one (double
- * click, or Add) gives its name back.
+ * The effect browser: every particle system of the game's particles/*.pcf, as tiles that each play a short loop of the effect while they
+ * are on screen (made a few at a time, see ParticleThumbs), with a search and the file they are in; more tiles come as it is scrolled.
+ * It is the Particles panel (createEffectPanel) and the window of Add → Effect… and Change… (openEffectBrowser).
  */
 import { modal } from "../dock/layoutDialogs";
 import type { ParticleLoop, ParticleThumbs } from "./particles/particleThumbs";
 
-/** Tiles shown at first, and how many more each "Show more" adds. */
+/** Tiles shown at first, and how many more come each time the end is scrolled to. */
 const PAGE = 96;
 
+export interface EffectGridOptions {
+  systems: () => Promise<[string, string][]>;
+  thumbs: () => ParticleThumbs | null;
+  /** The system picked before (selected at first). */
+  current?: string;
+  /** A tile was clicked (picked). */
+  onPick?: (system: string) => void;
+  /** A tile was double-clicked (or Enter on it). */
+  onActivate?: (system: string) => void;
+}
+
+/** The search, the file filter and the grid of moving tiles. */
+export function createEffectGrid(opts: EffectGridOptions) {
+  const el = document.createElement("div");
+  el.className = "effectGridWrap";
+  const head = document.createElement("div");
+  head.className = "effectBrowserHead";
+  const search = document.createElement("input");
+  search.type = "search";
+  search.className = "text";
+  search.placeholder = "Search the effects by name…";
+  search.spellcheck = false;
+  const fileSel = document.createElement("select");
+  fileSel.title = "Only the effects of one particle file";
+  fileSel.add(new Option("All files", ""));
+  head.append(search, fileSel);
+  const grid = document.createElement("div");
+  grid.className = "effectGrid";
+  const status = document.createElement("span");
+  status.className = "dim hint effectStatus";
+  // (scrolled near the end: the next page of tiles comes)
+  const more = document.createElement("div");
+  more.className = "effectGridMore";
+  el.append(head, grid);
+
+  let all: [string, string][] = [];
+  let loaded = false;
+  let shown = PAGE;
+  let picked: string | null = opts.current ?? null;
+  /** The tiles on screen now, with their loop once it is made. */
+  const visible = new Map<HTMLCanvasElement, { system: string; loop?: ParticleLoop }>();
+  let closed = false;
+
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const canvas = entry.target as HTMLCanvasElement;
+      const system = canvas.dataset.system!;
+      if (!entry.isIntersecting) { visible.delete(canvas); continue; }
+      const slot: { system: string; loop?: ParticleLoop } = { system };
+      visible.set(canvas, slot);
+      const thumbs = opts.thumbs();
+      if (!thumbs) continue;
+      void thumbs.get(system, () => !closed && visible.get(canvas) === slot).then((loop) => {
+        if (loop instanceof Error) {
+          if (loop.message !== "skipped") { canvas.classList.add("failed"); canvas.title = `${system}: ${loop.message}`; }
+          return;
+        }
+        slot.loop = loop;
+      });
+    }
+  }, { root: grid, rootMargin: "80px" });
+
+  // one clock for all the tiles: each draws the frame of its loop for the time now
+  const tick = (now: number) => {
+    if (closed) return;
+    for (const [canvas, slot] of visible) {
+      const loop = slot.loop;
+      if (!loop?.frames.length) continue;
+      const frame = loop.frames[Math.floor((now / 1000) * loop.fps) % loop.frames.length];
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+
+  const choose = (system: string) => {
+    picked = system;
+    for (const t of grid.querySelectorAll<HTMLElement>(".effectTile")) t.classList.toggle("on", t.dataset.system === system);
+    opts.onPick?.(system);
+  };
+
+  const tile = (name: string, f: string) => {
+    const t = document.createElement("button");
+    t.type = "button";
+    t.className = "effectTile" + (name === picked ? " on" : "");
+    t.dataset.system = name;
+    t.title = `${name}\n${f}`;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 112;
+    canvas.dataset.system = name;
+    const label = document.createElement("span");
+    label.textContent = name;
+    t.append(canvas, label);
+    t.onclick = () => choose(name);
+    t.ondblclick = () => opts.onActivate?.(name);
+    t.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); opts.onActivate?.(name); } };
+    observer.observe(canvas);
+    return t;
+  };
+
+  const matching = () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const file = fileSel.value;
+    return all.filter(([name, f]) => (!file || f === file) && words.every((w) => name.toLowerCase().includes(w)));
+  };
+  const moreObserver = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && !more.hidden) { shown += PAGE; render(true); }
+  }, { root: grid, rootMargin: "300px" });
+  const render = (append = false) => {
+    moreObserver.disconnect();
+    const list = matching();
+    if (append) {
+      // (only the new tiles: the ones there keep their pictures)
+      const have = grid.querySelectorAll(".effectTile").length;
+      more.remove();
+      for (const [name, f] of list.slice(have, shown)) grid.append(tile(name, f));
+    } else {
+      observer.disconnect();
+      visible.clear();
+      grid.replaceChildren();
+      for (const [name, f] of list.slice(0, shown)) grid.append(tile(name, f));
+      grid.scrollTop = 0;
+    }
+    more.hidden = list.length <= shown;
+    grid.append(more);
+    if (!more.hidden) moreObserver.observe(more);
+    status.textContent = `${list.length} effect${list.length === 1 ? "" : "s"}`;
+  };
+
+  search.oninput = () => { shown = PAGE; render(); };
+  fileSel.onchange = () => { shown = PAGE; render(); };
+
+  /** Lists the effects (once). */
+  const load = () => {
+    if (loaded) return;
+    loaded = true;
+    status.textContent = "Loading the game's effects…";
+    void opts.systems().then((list) => {
+      all = list;
+      const files = [...new Set(list.map(([, f]) => f))].sort();
+      fileSel.length = 1;
+      for (const f of files) fileSel.add(new Option(f.replace(/^particles\//i, ""), f));
+      render();
+    }).catch((err) => { loaded = false; status.textContent = `Could not list the effects: ${err instanceof Error ? err.message : String(err)}`; });
+  };
+
+  return {
+    el,
+    search,
+    status,
+    load,
+    picked: () => picked,
+    dispose: () => { closed = true; observer.disconnect(); moreObserver.disconnect(); },
+  };
+}
+
+/** The browser as a window (Add → Effect…, Change…): resolves with the effect picked, or null. */
 export function openEffectBrowser(opts: {
   systems: () => Promise<[string, string][]>;
   thumbs: ParticleThumbs;
@@ -19,28 +177,10 @@ export function openEffectBrowser(opts: {
 }): Promise<string | null> {
   return modal((card, done) => {
     card.classList.add("effectBrowser");
-    const head = document.createElement("div");
-    head.className = "effectBrowserHead";
     const title = document.createElement("h3");
     title.textContent = opts.title ?? "Add an effect";
-    const search = document.createElement("input");
-    search.type = "search";
-    search.className = "text";
-    search.placeholder = "Search the effects by name…";
-    search.spellcheck = false;
-    const fileSel = document.createElement("select");
-    fileSel.title = "Only the effects of one particle file";
-    fileSel.add(new Option("All files", ""));
-    head.append(title, search, fileSel);
-    const grid = document.createElement("div");
-    grid.className = "effectGrid";
     const foot = document.createElement("div");
     foot.className = "effectBrowserFoot";
-    const status = document.createElement("span");
-    status.className = "dim hint";
-    const more = document.createElement("button");
-    more.type = "button";
-    more.textContent = "Show more";
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.textContent = "Cancel";
@@ -48,97 +188,45 @@ export function openEffectBrowser(opts: {
     add.type = "button";
     add.className = "primary";
     add.textContent = opts.ok ?? "Add";
-    add.disabled = true;
-    foot.append(status, more, cancel, add);
-    card.append(head, grid, foot);
-
-    let all: [string, string][] = [];
-    let shown = PAGE;
-    let picked: string | null = opts.current ?? null;
-    /** The tiles on screen now, with their loop once it is made. */
-    const visible = new Map<HTMLCanvasElement, { system: string; loop?: ParticleLoop }>();
-    let closed = false;
-    const finish = (value: string | null) => { closed = true; observer.disconnect(); done(value); };
-
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const canvas = entry.target as HTMLCanvasElement;
-        const system = canvas.dataset.system!;
-        if (!entry.isIntersecting) { visible.delete(canvas); continue; }
-        const slot: { system: string; loop?: ParticleLoop } = { system };
-        visible.set(canvas, slot);
-        void opts.thumbs.get(system, () => !closed && visible.get(canvas) === slot).then((loop) => {
-          if (loop instanceof Error) {
-            if (loop.message !== "skipped") { canvas.classList.add("failed"); canvas.title = `${system}: ${loop.message}`; }
-            return;
-          }
-          slot.loop = loop;
-        });
-      }
-    }, { root: grid, rootMargin: "80px" });
-
-    // one clock for all the tiles: each draws the frame of its loop for the time now
-    const tick = (now: number) => {
-      if (closed) return;
-      for (const [canvas, slot] of visible) {
-        const loop = slot.loop;
-        if (!loop?.frames.length) continue;
-        const frame = loop.frames[Math.floor((now / 1000) * loop.fps) % loop.frames.length];
-        const ctx = canvas.getContext("2d");
-        if (ctx) ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-
-    const choose = (system: string) => {
-      picked = system;
-      for (const t of grid.querySelectorAll<HTMLElement>(".effectTile")) t.classList.toggle("on", t.dataset.system === system);
-      add.disabled = false;
-      status.textContent = system;
-    };
-
-    const render = () => {
-      observer.disconnect();
-      visible.clear();
-      grid.replaceChildren();
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const file = fileSel.value;
-      const list = all.filter(([name, f]) => (!file || f === file) && words.every((w) => name.toLowerCase().includes(w)));
-      for (const [name, f] of list.slice(0, shown)) {
-        const tile = document.createElement("button");
-        tile.type = "button";
-        tile.className = "effectTile" + (name === picked ? " on" : "");
-        tile.dataset.system = name;
-        tile.title = `${name}\n${f}`;
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 112;
-        canvas.dataset.system = name;
-        const label = document.createElement("span");
-        label.textContent = name;
-        tile.append(canvas, label);
-        tile.onclick = () => choose(name);
-        tile.ondblclick = () => finish(name);
-        grid.append(tile);
-        observer.observe(canvas);
-      }
-      more.hidden = list.length <= shown;
-      if (!picked) status.textContent = `${list.length} effect${list.length === 1 ? "" : "s"}`;
-    };
-
-    search.oninput = () => { shown = PAGE; render(); };
-    fileSel.onchange = () => { shown = PAGE; render(); };
-    more.onclick = () => { shown += PAGE; render(); };
+    add.disabled = !opts.current;
+    const finish = (value: string | null) => { grid.dispose(); done(value); };
+    const grid = createEffectGrid({
+      systems: opts.systems,
+      thumbs: () => opts.thumbs,
+      ...(opts.current ? { current: opts.current } : {}),
+      onPick: () => { add.disabled = false; },
+      onActivate: (system) => finish(system),
+    });
+    foot.append(grid.status, cancel, add);
+    card.append(title, grid.el, foot);
     cancel.onclick = () => finish(null);
-    add.onclick = () => { if (picked) finish(picked); };
-    status.textContent = "Loading the game's effects…";
-    void opts.systems().then((list) => {
-      all = list;
-      const files = [...new Set(list.map(([, f]) => f))].sort();
-      for (const f of files) fileSel.add(new Option(f.replace(/^particles\//i, ""), f));
-      if (picked) { search.value = ""; status.textContent = picked; add.disabled = false; }
-      render();
-    }).catch((err) => { status.textContent = `Could not list the effects: ${err instanceof Error ? err.message : String(err)}`; });
-    return search;
+    add.onclick = () => { const p = grid.picked(); if (p) finish(p); };
+    grid.load();
+    return grid.search;
   }) as Promise<string | null>;
+}
+
+/** The Particles panel: the same browser, docked; Add (or a double click) puts the effect in the scene. */
+export function createEffectPanel(root: HTMLElement, host: { systems: () => Promise<[string, string][]>; thumbs: () => ParticleThumbs | null; add: (system: string) => void }) {
+  root.classList.add("effectPanel");
+  const bar = document.createElement("div");
+  bar.className = "effectPanelBar";
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "primary";
+  add.textContent = "Add";
+  add.title = "Put the picked effect in the scene where the view looks (or double-click it)";
+  add.disabled = true;
+  const grid = createEffectGrid({
+    systems: host.systems,
+    thumbs: host.thumbs,
+    onPick: () => { add.disabled = false; },
+    onActivate: (system) => host.add(system),
+  });
+  add.onclick = () => { const p = grid.picked(); if (p) host.add(p); };
+  bar.append(grid.status, add);
+  root.append(grid.el, bar);
+  // (listed when the panel is first seen: the list is not wanted before)
+  const seen = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { grid.load(); seen.disconnect(); } });
+  seen.observe(root);
 }

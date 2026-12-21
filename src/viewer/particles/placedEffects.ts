@@ -34,6 +34,8 @@ export interface PlacedEffect {
   hidden?: boolean;
   /** The outliner folder it is in. */
   group?: string;
+  /** Carried by a character or prop (by its id), on one of its bones: its place and turn are then the bone's own (see attachedFrame). */
+  attach?: { to: number; bone: string };
 }
 
 /** At most this many effects run at a time (each takes a particle helper; the helpers are shared with the characters' effects). */
@@ -71,6 +73,19 @@ export class PlacedEffects {
   private makes = 0;
   /** Something went wrong with an effect (its system missing, no helper left). */
   onError: (id: string, error: string) => void = () => {};
+  /** Where an attached effect's bone is in the view now (null: what it is on is gone). */
+  frameOf: (effect: PlacedEffect) => THREE.Matrix4 | null = () => null;
+
+  /** Where an effect is in the view now (its place and turn, no size): its own, or its bone's times its own. */
+  worldOf(id: string): THREE.Matrix4 | null {
+    const r = this.running.get(id);
+    const e = r?.effect;
+    if (!e) return null;
+    const own = new THREE.Matrix4().compose(new THREE.Vector3().fromArray(e.position), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(e.rotation.map((d) => (d * Math.PI) / 180) as [number, number, number]))), new THREE.Vector3(1, 1, 1));
+    if (!e.attach) return own;
+    const frame = this.frameOf(e);
+    return frame ? frame.multiply(own) : null;
+  }
 
   constructor() {
     this.group.name = "Placed effects";
@@ -118,8 +133,14 @@ export class PlacedEffects {
 
   private place(r: Running) {
     effectMatrix(r.effect, r.group.matrix);
+    let on = true;
+    if (r.effect.attach) {
+      // (on what carries it, as that moves; hidden while that is gone)
+      const frame = this.frameOf(r.effect);
+      if (frame) r.group.matrix.premultiply(frame); else on = false;
+    }
     r.group.matrixWorldNeedsUpdate = true;
-    r.group.visible = !r.effect.hidden;
+    r.group.visible = !r.effect.hidden && on;
   }
 
   /** (Re)makes an effect's simulation and draws. */
@@ -165,6 +186,7 @@ export class PlacedEffects {
 
   step(dt: number, camera: THREE.Camera) {
     for (const r of this.running.values()) {
+      if (r.effect.attach) this.place(r);
       if (!r.sim || r.effect.hidden) continue;
       if (!r.effect.paused) {
         r.accumulated += Math.min(dt, 0.1) * Math.max(0, r.effect.speed);

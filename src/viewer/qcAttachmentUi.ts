@@ -233,6 +233,14 @@ export function createQcAttachmentFinder(host: QcHost) {
   if (box.open) loadNames();
   /** Where it is now, and back to a place (an undone or redone drag): its fields, line and the view follow. */
   const place = () => ({ position: [...position] as Vec3, rotation: [...rotation] as Vec3 });
+  /** Works on this item's model (the Attributes panel's item), when the character wears it. */
+  function focusItem(itemId: number | null) {
+    sync();
+    const at = models.findIndex((m) => m.itemId === itemId);
+    if (at < 0 || modelSel.value === String(at)) return;
+    modelSel.value = String(at);
+    void pickModel();
+  }
   function restore(p: Vec3, r: Vec3) { moved(p, r); probe(); }
-  return { element: box, sync, moved, place, restore };
+  return { element: box, sync, moved, place, restore, focusItem };
 }
