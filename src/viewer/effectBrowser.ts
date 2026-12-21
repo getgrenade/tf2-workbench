@@ -4,7 +4,11 @@
  * It is the Particles panel (createEffectPanel) and the window of Add → Effect… and Change… (openEffectBrowser).
  */
 import { modal } from "../dock/layoutDialogs";
+import { spinWhile } from "../loadingSpinner";
 import type { ParticleLoop, ParticleThumbs } from "./particles/particleThumbs";
+
+/** What a tile dragged out of the browser carries: its system's name (dropped on the view, the effect is put there). */
+export const EFFECT_DRAG_TYPE = "application/x-workbench-effect";
 
 /** Tiles shown at first, and how many more come each time the end is scrolled to. */
 const PAGE = 96;
@@ -61,7 +65,9 @@ export function createEffectGrid(opts: EffectGridOptions) {
       visible.set(canvas, slot);
       const thumbs = opts.thumbs();
       if (!thumbs) continue;
-      void thumbs.get(system, () => !closed && visible.get(canvas) === slot).then((loop) => {
+      // (the TF logo turns over the tile until its loop is made, as over a prop's picture)
+      const pic = canvas.parentElement ?? canvas;
+      void spinWhile(pic, thumbs.get(system, () => !closed && visible.get(canvas) === slot)).then((loop) => {
         if (loop instanceof Error) {
           if (loop.message !== "skipped") { canvas.classList.add("failed"); canvas.title = `${system}: ${loop.message}`; }
           return;
@@ -100,9 +106,20 @@ export function createEffectGrid(opts: EffectGridOptions) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 112;
     canvas.dataset.system = name;
+    const pic = document.createElement("span");
+    pic.className = "effectPic";
+    pic.append(canvas);
     const label = document.createElement("span");
     label.textContent = name;
-    t.append(canvas, label);
+    t.append(pic, label);
+    // (dragged onto the view: put there, with the effect itself playing where it will be while it is dragged)
+    t.draggable = true;
+    t.ondragstart = (e) => {
+      choose(name);
+      e.dataTransfer?.setData(EFFECT_DRAG_TYPE, name);
+      e.dataTransfer?.setData("text/plain", name);
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setDragImage(canvas, canvas.clientWidth / 2, canvas.clientHeight / 2); }
+    };
     t.onclick = () => choose(name);
     t.ondblclick = () => opts.onActivate?.(name);
     t.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); opts.onActivate?.(name); } };
