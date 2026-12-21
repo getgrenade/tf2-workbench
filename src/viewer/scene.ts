@@ -63,6 +63,8 @@ export interface SceneEntity {
   wornWeapons?: number[];
   /** The arm weapon equipped in his melee slot (the Gunslinger), kept while another weapon is out. */
   arm?: number;
+  /** The weapon last held in each of his slots (his loadout: a taunt that takes out a slot's weapon takes out this one). */
+  slotWeapons?: number[];
   /** The killstreaks of its weapons, by item id (see killstreak.ts). */
   killstreaks?: Record<string, Killstreak>;
   /** The war paint of each weapon the character has held, by item id. */
@@ -238,6 +240,7 @@ export function parseScene(text: string): SceneFile {
       held: isNum(e.held) ? e.held : null,
       ...(Array.isArray(e.wornWeapons) && e.wornWeapons.length && e.wornWeapons.every(isNum) ? { wornWeapons: e.wornWeapons } : {}),
       ...(isNum(e.arm) ? { arm: e.arm } : {}),
+      ...(Array.isArray(e.slotWeapons) && e.slotWeapons.length && e.slotWeapons.every(isNum) ? { slotWeapons: e.slotWeapons } : {}),
       ...(() => {
         const out: Record<string, Killstreak> = {};
         if (e.killstreaks && typeof e.killstreaks === "object") for (const [id, k] of Object.entries(e.killstreaks as object)) { const v = parseKillstreak(k); if (v && /^\d+$/.test(id)) out[id] = v; }
