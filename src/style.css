@@ -2314,3 +2314,14 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .attrSection > .accBody { display: flex; flex-direction: column; gap: 12px; padding-top: 0; }
 .attrSection:has(> h3.acc.closed) { gap: 0; padding-bottom: 14px; }
 .attrSection > h3 { border-bottom: 0; min-height: 22px; }
+/* the outliner's rows of what a character wears and holds, under it (folded with the arrow before its icon) */
+.hierEntity:has(> .hierItemsChevron) { padding-left: calc(var(--depth, 0) * 14px + 4px); }
+.hierItemsChevron { width: 14px; margin-right: -2px; cursor: pointer; }
+.hierItemsChevron.empty { cursor: default; }
+.hierItemsChevron:hover:not(.empty) { color: var(--fg); }
+.hierItem { height: 22px; }
+.hierItem .hierLabel { font-size: var(--ui-fs-small, 11px); }
+.hierItem .hierItemIcon { width: 18px; height: 18px; border-radius: var(--ui-radius-s, 3px); background: var(--ui-raised) no-repeat center / contain; }
+.hierItem.held .hierLabel { color: var(--fg); }
+.equip.flash { animation: equipFlash .9s ease-out; }
+@keyframes equipFlash { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }

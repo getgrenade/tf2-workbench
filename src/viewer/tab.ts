@@ -86,7 +86,7 @@ import { addGrouped, createBrowserView, createSortSelect, makeTile, setTileImage
 import { createCameraUi } from "./cameraUi";
 import { createSceneTabs } from "./sceneTabs";
 import { gizmoKey } from "./gizmos";
-import { createHierarchy, type HierarchyHooks, type OutlinerNode, type Pick } from "./hierarchy";
+import { createHierarchy, type HierarchyHooks, type OutlinerItem, type OutlinerNode, type Pick } from "./hierarchy";
 import { editHistory } from "./editHistory";
 import { PARTNER_PLACES, PARTNER_POSES, POSE_PROPS, partnerPose, posePropPose, type PoseProp } from "./partnerPoses";
 import type { PlacementHistory } from "./placementHistory";
@@ -1946,6 +1946,8 @@ export function createViewTab(els: Els) {
     }
     loadout = loadout.filter((x) => !x.hidden); // an item hidden with its eye stays in the loadout but is not worn
     e.applied = loadout;
+    // (the outliner's rows of what he wears and holds follow)
+    queueOutliner();
     const team = e.team;
     const cls = gameClassOf(e.cls);
     const list: CosmeticSpec[] = [];
@@ -7444,6 +7446,9 @@ export function createViewTab(els: Els) {
       renderEntities();
     },
     effectMenu: (id) => effectMenu(id),
+    selectItem: (character, item) => selectOutlinerItem(character, item),
+    setItemOff: (character, item, off) => setOutlinerItemOff(character, item, off),
+    removeItem: (character, item) => removeOutlinerItem(character, item),
     attachMenu: (id) => {
       const e = entityById(id);
       if (!e || !isPropEntity(e)) return [];
@@ -7813,7 +7818,8 @@ export function createViewTab(els: Els) {
         kind: "character",
         id: String(e.id),
         label: entityLabel(e),
-        keywords: [classLabelOf(e.cls), e.held?.displayName].filter(Boolean).join(" · "),
+        keywords: [classLabelOf(e.cls), e.held?.displayName, ...e.items.loadout.map((x) => x.item.displayName), ...e.wornWeapons.map((w) => w.displayName)].filter(Boolean).join(" · "),
+        items: outlinerItems(e),
         group: e.group,
         selected: multi.has(e.id),
         off: e.hidden,
@@ -7834,6 +7840,75 @@ export function createViewTab(els: Els) {
     const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" ? null : propsKind === "particle" ? { kind: "particle", id: propsFx } : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
     hierarchy().render(nodes, groups, primary, !nothingSelected && propsKind === "rig" ? propsRig : undefined);
     syncMapRow();
+  }
+
+  /** The pictures of the items the outliner shows under the characters (by image path; null: none), read once each. */
+  const outlinerIcons = new Map<string, string | null>();
+  const outlinerIcon = (item: ItemInfo, style = 0): string | undefined => {
+    const image = itemImageFor(item, style);
+    if (!image) return undefined;
+    if (!outlinerIcons.has(image)) {
+      outlinerIcons.set(image, null);
+      void itemIcon(image).then((url) => { outlinerIcons.set(image, url); if (url) renderEntities(); }).catch(() => undefined);
+    }
+    return outlinerIcons.get(image) ?? undefined;
+  };
+  /** The outliner drawn again at the next frame (what a character wears changed: once for many changes). */
+  let outlinerQueued = false;
+  function queueOutliner() {
+    if (outlinerQueued) return;
+    outlinerQueued = true;
+    requestAnimationFrame(() => { outlinerQueued = false; if (hierarchyView) renderEntities(); });
+  }
+  /** What a character wears and holds, as the outliner's rows under it: the cosmetics (in loadout order), then the weapons. */
+  function outlinerItems(e: Entity): OutlinerItem[] {
+    if (isPropEntity(e) || isBuildingCls(e.cls)) return [];
+    const cls = gameClassOf(e.cls);
+    // (the selected character's loadout is the Cosmetics panel's, kept in it until another is selected)
+    let loadout = e.items.loadout;
+    if (e === selected) { try { loadout = itemsUi.getState().loadout; } catch { /* the panel is not made yet */ } }
+    const cosmetics = loadout.filter((x) => itemUsableBy(x.item, cls)).map((x): OutlinerItem => ({
+      id: String(x.item.id), label: x.item.displayName, kind: "cosmetic", sub: x.item.slot && x.item.slot !== "misc" ? x.item.slot : "cosmetic",
+      icon: outlinerIcon(x.item, x.style), off: !!x.hidden, hideable: true, removable: true,
+    }));
+    const weapons: OutlinerItem[] = [
+      ...(e.held ? [{ id: String(e.held.id), label: e.held.displayName, kind: "weapon" as const, sub: e.held.slot, icon: outlinerIcon(e.held), off: !!e.weaponHidden, hideable: e.held.slot !== "taunt", removable: false, held: true }] : []),
+      ...e.wornWeapons.filter((w) => w !== e.held && itemUsableBy(w, cls)).map((w): OutlinerItem => ({ id: String(w.id), label: w.displayName, kind: "weapon", sub: w.slot, icon: outlinerIcon(w), off: false, hideable: false, removable: false })),
+    ];
+    return [...cosmetics, ...weapons];
+  }
+  /** An item row of the outliner picked: its character selected, its card (Cosmetics or Weapons) shown, the Attributes on it. */
+  function selectOutlinerItem(character: number, item: OutlinerItem) {
+    const e = entityById(character);
+    if (!e) return;
+    const pick: Pick = { kind: "character", id: String(character) };
+    if (selected !== e || propsKind !== "character") selectPicks([pick], pick);
+    const id = Number(item.id);
+    document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: item.kind === "weapon" ? "weapons" : "cosmetics" }));
+    if (item.kind === "cosmetic") requestAnimationFrame(() => itemsUi.reveal(id));
+    if (attrItems(e).some((it) => it.id === id) && attrItem !== id) { attrItem = id; qcFinder.focusItem(id); syncPanePickers(); }
+  }
+  function setOutlinerItemOff(character: number, item: OutlinerItem, off: boolean) {
+    const e = entityById(character);
+    if (!e) return;
+    if (item.kind === "weapon") {
+      if (!item.held) return;
+      e.weaponHidden = off || undefined;
+      void applyLoadout(e, e.applied);
+      renderEntities();
+      return;
+    }
+    // (a cosmetic: as its card's eye, on the character it is on)
+    if (selected !== e) { const pick: Pick = { kind: "character", id: String(character) }; selectPicks([pick], pick); }
+    itemsUi.setHidden(Number(item.id), off);
+    renderEntities();
+  }
+  function removeOutlinerItem(character: number, item: OutlinerItem) {
+    const e = entityById(character);
+    if (!e || item.kind !== "cosmetic") return;
+    if (selected !== e) { const pick: Pick = { kind: "character", id: String(character) }; selectPicks([pick], pick); }
+    itemsUi.remove(Number(item.id));
+    renderEntities();
   }
 
   /** Turns a character's gizmo on, or off when it is already on; only one gizmo shows at a time. */

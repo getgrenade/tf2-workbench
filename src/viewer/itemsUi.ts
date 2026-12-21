@@ -204,6 +204,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     for (const e of shown) {
       const card = document.createElement("div");
       card.className = "equip" + (selection.has(e.item.id) ? " active" : "") + (e.hidden ? " off" : "");
+      card.dataset.item = String(e.item.id);
       const dot = e.paint ? `<i class="dot" style="background:${paintFill(e.paint)}" title="${escapeHtml(e.paint.displayName)}"></i>` : "";
       // the eye: the item is taken off for the moment and stays in the loadout (the ✕ takes it out)
       const eye = `<b class="eye" title="${e.hidden ? "Show it again" : "Hide it (it stays in the loadout)"}">${e.hidden ? "◌" : "●"}</b>`;
@@ -705,6 +706,30 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     /** What a character wears: the loadout and the item the palette paints. */
     /** Redraws the equipped list (the temporary item came or went). */
     refreshEquipped: renderEquipped,
+    /** An equipped item hidden or shown, as its card's eye does (the outliner's eye on its row). */
+    setHidden(id: number, hidden: boolean) {
+      if (!loadout.some((x) => x.item.id === id)) return;
+      loadout = loadout.map((x) => (x.item.id === id ? { ...x, hidden } : x));
+      changed();
+      hooks.restyled?.([{ item: id, hidden }]);
+    },
+    /** An equipped item taken off, as its card's × does (the outliner's × on its row). */
+    remove(id: number) {
+      if (!loadout.some((x) => x.item.id === id)) return;
+      loadout = loadout.filter((x) => x.item.id !== id);
+      selection.delete(id);
+      if (activeId === id) activeId = visible().at(-1)?.item.id ?? null;
+      changed();
+    },
+    /** An equipped item's card scrolled to and flashed (picked in the outliner). */
+    reveal(id: number) {
+      const card = els.equipped.querySelector<HTMLElement>(`.equip[data-item="${id}"]`);
+      if (!card) return;
+      card.scrollIntoView({ block: "nearest" });
+      card.classList.remove("flash");
+      void card.offsetWidth;
+      card.classList.add("flash");
+    },
     getState: () => ({ loadout, activeId }),
     /** Opens the paint chart for an equipped item at a screen position, or in a box's bottom left corner (a click on the model). */
     openPaint: openPaintMenu,

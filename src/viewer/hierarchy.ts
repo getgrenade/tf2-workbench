@@ -37,6 +37,27 @@ export interface OutlinerNode extends Pick {
   viewing?: boolean;
   /** Characters: how the view follows it (null: it does not). */
   follow?: "static" | "behind" | "first" | null;
+  /** Characters: what it wears and holds, as rows under it (folded with its arrow). */
+  items?: OutlinerItem[];
+}
+
+/** A cosmetic or weapon of a character, as a row under it. */
+export interface OutlinerItem {
+  /** The item's definition index, as text. */
+  id: string;
+  label: string;
+  kind: "cosmetic" | "weapon";
+  /** Its slot or what it is (head, misc, primary ...): dim text after the name. */
+  sub?: string;
+  /** Its backpack icon (a picture URL). */
+  icon?: string;
+  /** Not drawn (a cosmetic's eye shut, the held weapon hidden). */
+  off: boolean;
+  /** It can be hidden (has an eye) / taken off (has a ×). */
+  hideable: boolean;
+  removable: boolean;
+  /** The weapon in the hand (the others are worn: a shield, a backpack). */
+  held?: boolean;
 }
 
 export interface HierarchyHooks {
@@ -86,6 +107,12 @@ export interface HierarchyHooks {
   /** The map's row was clicked: the properties show the map's settings. */
   selectMap?: () => void;
   mapRemove?: () => void;
+  /** A character's item row was clicked: the character is selected and its item shown (its card, its attributes). */
+  selectItem?: (character: number, item: OutlinerItem) => void;
+  /** A character's item hidden or shown (its eye). */
+  setItemOff?: (character: number, item: OutlinerItem, off: boolean) => void;
+  /** A character's item taken off (its ×). */
+  removeItem?: (character: number, item: OutlinerItem) => void;
 }
 
 /** The map in the scene, as its row at the top of the outliner shows it. */
@@ -146,6 +173,8 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
   /** The folder that new characters, lights and cameras go into. */
   let active: string | undefined;
   const collapsed = new Set<string>();
+  /** The characters whose items are folded away (by id). */
+  const itemsFolded = new Set<string>();
   let renaming = false;
   let lastSignature = "";
   /** The things drawn, in order (what a Shift + click range runs over). */
@@ -437,6 +466,23 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     row.setAttribute("aria-selected", String(n.selected));
     row.tabIndex = -1;
 
+    // (a character with items: an arrow that folds them away under it, or shows them)
+    if (n.kind === "character") {
+      const has = !!n.items?.length;
+      const open = has && (!itemsFolded.has(n.id) || !!search.value.trim());
+      const chevron = span("hierChevron hierItemsChevron" + (has ? "" : " empty"), has ? (open ? "▾" : "▸") : "");
+      if (has) {
+        chevron.title = open ? "Fold its cosmetics and weapons away" : "Show its cosmetics and weapons";
+        chevron.onclick = (e) => {
+          e.stopPropagation();
+          if (itemsFolded.has(n.id)) itemsFolded.delete(n.id); else itemsFolded.add(n.id);
+          redraw();
+        };
+        chevron.ondblclick = (e) => e.stopPropagation();
+      }
+      row.setAttribute("aria-expanded", String(open));
+      row.append(chevron);
+    }
     const glyph = span(n.kind === "character" ? "hierIcon portrait" : "hierIcon");
     if (n.kind === "character") {
       // its class's icon, or its model's picture (a prop, an NPC, a building); a colour it is marked with in their place
@@ -519,6 +565,33 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     return row;
   }
 
+  /** The row of a character's cosmetic or weapon, under it. */
+  function itemRow(owner: OutlinerNode, item: OutlinerItem, depth: number, dimmed: boolean): HTMLElement {
+    const row = document.createElement("div");
+    row.setAttribute("role", "treeitem");
+    row.style.setProperty("--depth", String(depth));
+    row.className = "hierRow hierEntity hierObject hierItem" + (dimmed || item.off ? " dimmed" : "") + (item.held ? " held" : "");
+    row.dataset.item = `${owner.id}:${item.kind}:${item.id}`;
+    const glyph = span("hierIcon hierItemIcon");
+    if (item.icon) glyph.style.backgroundImage = `url("${item.icon}")`;
+    const label = span("hierLabel", item.label);
+    label.title = `${item.label}${item.sub ? ` (${item.sub})` : ""}`;
+    row.append(glyph, label, span("hierCount", item.held ? "held" : item.sub ?? ""));
+    const character = Number(owner.id);
+    if (item.removable && hooks.removeItem) row.append(button("hierTool hierRemove", "Take it off", icon("cross"), () => hooks.removeItem!(character, item)));
+    if (item.hideable && hooks.setItemOff) row.append(button("hierEye", item.off ? "Show it" : "Hide it", icon(item.off ? "hidden" : "eye"), () => hooks.setItemOff!(character, item, !item.off), item.off));
+    row.onclick = () => hooks.selectItem?.(character, item);
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      showContextMenu(e.clientX, e.clientY, [
+        { label: "Show its card", run: () => hooks.selectItem?.(character, item) },
+        ...(item.hideable && hooks.setItemOff ? [{ label: item.off ? "Show" : "Hide", run: () => hooks.setItemOff!(character, item, !item.off) }] : []),
+        ...(item.removable && hooks.removeItem ? [{ label: "Take off", run: () => hooks.removeItem!(character, item) }] : []),
+      ]);
+    };
+    return row;
+  }
+
   /** The map's row: at the top, with its eye and its ×. */
   function mapRow(m: OutlinerMap): HTMLElement {
     const row = document.createElement("div");
@@ -573,6 +646,13 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
         if (!n) continue;
         visible.push(pickOf(n));
         tree.append(nodeRow(n, item.depth, item.dimmed));
+        // (its cosmetics and weapons under it, unless folded away; a search shows the ones that match, or all when the character does)
+        if (n.kind === "character" && n.items?.length) {
+          const q = search.value.trim().toLowerCase();
+          if (!q && itemsFolded.has(n.id)) continue;
+          const own = !q || n.label.toLowerCase().includes(q);
+          for (const it of n.items) if (own || it.label.toLowerCase().includes(q)) tree.append(itemRow(n, it, item.depth + 1, item.dimmed));
+        }
       }
     }
     if (!items.length && !world) {
