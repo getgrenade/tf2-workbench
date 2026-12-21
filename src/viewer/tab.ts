@@ -6730,6 +6730,7 @@ export function createViewTab(els: Els) {
   let nextFx = 1;
   /** The game's particle systems (asked for once, by the effect browser). */
   let fxNames: Promise<[string, string][]> | null = null;
+  window.addEventListener("tf2wb-content-changed", () => { fxNames = null; }, { capture: true });
   const fxById = (id: string) => sceneFx.find((f) => f.id === id);
   /** The effect being dragged in from the Particles panel, played where it would be dropped (not in the scene yet). */
   const FX_GHOST = "fxGhost";

@@ -25,6 +25,18 @@ export interface EffectGridOptions {
 }
 
 /** The search, the file filter and the grid of moving tiles. */
+const TF2 = "Team Fortress 2";
+/** The game a particle file is of: a mounted Source game's (`particles/@<game>/<its path>`), else Team Fortress 2's. */
+function gameOf(file: string): string {
+  const m = /^particles\/@([^/]+)\//i.exec(file);
+  return m ? m[1] : TF2;
+}
+/** A particle file as the file list shows it: its name, and its game's when it is another game's. */
+function fileLabel(file: string): string {
+  const m = /^particles\/@([^/]+)\/particles\/(.*)$/i.exec(file);
+  return m ? `${m[2]} (${m[1]})` : file.replace(/^particles\//i, "");
+}
+
 export function createEffectGrid(opts: EffectGridOptions) {
   const el = document.createElement("div");
   el.className = "effectGridWrap";
@@ -38,7 +50,11 @@ export function createEffectGrid(opts: EffectGridOptions) {
   const fileSel = document.createElement("select");
   fileSel.title = "Only the effects of one particle file";
   fileSel.add(new Option("All files", ""));
-  head.append(search, fileSel);
+  // (the game an effect is of: Team Fortress 2's, or a mounted Source game's, `particles/@<game>/...`)
+  const gameSel = document.createElement("select");
+  gameSel.title = "Only the effects of one game (Team Fortress 2, or a Source game mounted in Content sources)";
+  gameSel.hidden = true;
+  head.append(search, gameSel, fileSel);
   const grid = document.createElement("div");
   grid.className = "effectGrid";
   const status = document.createElement("span");
@@ -102,7 +118,7 @@ export function createEffectGrid(opts: EffectGridOptions) {
     t.type = "button";
     t.className = "effectTile" + (name === picked ? " on" : "");
     t.dataset.system = name;
-    t.title = `${name}\n${f}`;
+    t.title = `${name}\n${fileLabel(f)}`;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 112;
     canvas.dataset.system = name;
@@ -129,8 +145,16 @@ export function createEffectGrid(opts: EffectGridOptions) {
 
   const matching = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const file = fileSel.value;
-    return all.filter(([name, f]) => (!file || f === file) && words.every((w) => name.toLowerCase().includes(w)));
+    const file = fileSel.value, game = gameSel.value;
+    return all.filter(([name, f]) => (!file || f === file) && (!game || gameOf(f) === game) && words.every((w) => name.toLowerCase().includes(w)));
+  };
+  /** The files of the game picked (all of them when none is). */
+  const fillFiles = () => {
+    const keep = fileSel.value;
+    const files = [...new Set(all.map(([, f]) => f).filter((f) => !gameSel.value || gameOf(f) === gameSel.value))].sort();
+    fileSel.length = 1;
+    for (const f of files) fileSel.add(new Option(fileLabel(f), f, false, f === keep));
+    if (!files.includes(keep)) fileSel.value = "";
   };
   const moreObserver = new IntersectionObserver((entries) => {
     if (entries.some((e) => e.isIntersecting) && !more.hidden) { shown += PAGE; render(true); }
@@ -158,6 +182,7 @@ export function createEffectGrid(opts: EffectGridOptions) {
 
   search.oninput = () => { shown = PAGE; render(); };
   fileSel.onchange = () => { shown = PAGE; render(); };
+  gameSel.onchange = () => { shown = PAGE; fillFiles(); render(); };
 
   /** Lists the effects (once). */
   const load = () => {
@@ -166,9 +191,13 @@ export function createEffectGrid(opts: EffectGridOptions) {
     status.textContent = "Loading the game's effects…";
     void opts.systems().then((list) => {
       all = list;
-      const files = [...new Set(list.map(([, f]) => f))].sort();
-      fileSel.length = 1;
-      for (const f of files) fileSel.add(new Option(f.replace(/^particles\//i, ""), f));
+      const games = [...new Set(list.map(([, f]) => gameOf(f)).filter((g) => g !== TF2))].sort();
+      gameSel.length = 0;
+      gameSel.add(new Option("All games", ""));
+      gameSel.add(new Option(TF2, TF2));
+      for (const g of games) gameSel.add(new Option(g, g));
+      gameSel.hidden = !games.length;
+      fillFiles();
       render();
     }).catch((err) => {
       loaded = false;
@@ -188,6 +217,8 @@ export function createEffectGrid(opts: EffectGridOptions) {
     search,
     status,
     load,
+    /** Lists them again, when they were listed (a game's content switched on or off). */
+    reload: () => { if (!loaded) return; loaded = false; load(); },
     picked: () => picked,
     dispose: () => { closed = true; observer.disconnect(); moreObserver.disconnect(); },
   };
@@ -253,6 +284,8 @@ export function createEffectPanel(root: HTMLElement, host: { systems: () => Prom
   add.onclick = () => { const p = grid.picked(); if (p) host.add(p); };
   bar.append(grid.status, add);
   root.append(grid.el, bar);
+  // (a Source game's content switched on or off in Content sources: its particles come or go)
+  window.addEventListener("tf2wb-content-changed", () => grid.reload());
   // (listed when the panel is first seen: the list is not wanted before)
   const seen = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { grid.load(); seen.disconnect(); } });
   seen.observe(root);
