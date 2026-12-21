@@ -60,6 +60,8 @@ export interface HierarchyHooks {
   canPaste: () => boolean;
   /** A prop's attach entries for its menu (attach to a character of the scene, or detach); none for others. */
   attachMenu?: (id: number) => { label: string; run: () => void; disabled?: boolean }[];
+  /** A placed effect's right-click: attach it to a character or prop (one of its bones), or let it go. */
+  effectMenu?: (id: string) => { label: string; run: () => void; disabled?: boolean }[];
   frame: (id: number) => void;
   /** A character's row was double-clicked: the view frames it and follows it, as a double click on it in the view does. */
   focus: (id: number) => void;
@@ -493,6 +495,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       showContextMenu(e.clientX, e.clientY, [
         ...(n.kind === "character" ? [{ label: "Frame", run: () => hooks.frame(Number(n.id)) }] : []),
         ...(n.kind === "character" ? hooks.attachMenu?.(Number(n.id)) ?? [] : []),
+        ...(n.kind === "particle" ? hooks.effectMenu?.(n.id) ?? [] : []),
         ...(n.kind === "camera" ? [{ label: n.viewing ? "Leave the view" : "Look through", run: () => hooks.lookThrough(n.id) }] : []),
         { label: "Rename", run: rename },
         ...(n.kind !== "camera" ? [{ label: n.off ? "Show" : n.kind === "light" ? "Turn off" : "Hide", run: () => hooks.setOff(mine, !n.off) }] : []),

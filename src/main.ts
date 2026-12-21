@@ -276,9 +276,14 @@ app.innerHTML = `
     <aside id="dockBottom" class="panel dock" data-dock="bottom">
       <section id="lightSetupsPane" class="lightPane lightSetupsPane" hidden><section id="lightSetupsBody" class="lightCol lightSetups"></section></section>
       <div id="particlesPane" class="particlesPane" hidden>
+        <div class="attrItemRow" title="The item the attributes below are set on (the unusual effect, the QC attachment, its jingle, a canteen): pick one, or open a cosmetic's card"><label for="attrItem">Item</label><select id="attrItem" aria-label="Item the attributes are set on"></select></div>
+        <div class="attrRows">
+          <label class="attrRow" title="Bells with every step it takes (add jingle to footsteps), as the Jingle Belt's"><span>Jingle when walking</span><select id="attrJingle"><option value="">As in game</option><option value="0">None</option><option value="1">Jingle</option><option value="2">Higher jingle</option></select></label>
+          <label class="check attrRow" title="It works as a canteen: charged when Play starts, used with the action key (H); its looks are its styles, or else its BLU (charged) and RED (used) skins"><input type="checkbox" id="attrCanteen" /> Works as a canteen</label>
+        </div>
         <div id="unusualBar" class="particleFind"><input id="unusualSearch" class="text" placeholder="Filter unusual effects by name or ID…" aria-label="Filter unusual effects" /></div>
         <div class="particlePickers">
-          <div><label for="unusualHatPane">Hat effect</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
+          <div><label for="unusualHatPane">Unusual effect</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
           <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
         </div>
         <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
@@ -319,6 +324,7 @@ app.innerHTML = `
         <div class="itemFoot" id="poseFoot"><span id="poseCount" class="dim hint"></span></div>
       </div>
       <div id="propsPane" class="propPane" hidden></div>
+      <div id="effectsPane" class="effectsPane" hidden></div>
       <div id="lightPane" class="lightPane" hidden>
         <section class="lightCol worldView" id="worldView">
           <h3>Scene</h3>

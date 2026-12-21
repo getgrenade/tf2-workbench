@@ -39,7 +39,7 @@ import { buildCustomPaints, carrySwaps, compiledTextures, slotLabels, withSticke
 import { readBlocks } from "./paintKitProto";
 import { packReadme, slugOf } from "./warPaintPack";
 import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
-import { askConfirm } from "../dock/layoutDialogs";
+import { askConfirm, modal } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
@@ -181,7 +181,7 @@ import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
 import { FOOTPRINTS, footprintColor, footprintSystem, parseSpells, weaponSpellsFor, withSpells, wornSpells, type ItemSpells } from "./halloweenSpells";
 import { MAX_PLACED_EFFECTS, type PlacedEffect } from "./particles/placedEffects";
-import { openEffectBrowser } from "./effectBrowser";
+import { createEffectPanel, openEffectBrowser } from "./effectBrowser";
 
 /** A line shown over the view for a few seconds (Play mode's reports: why a weapon does not fire, what its projectiles did). */
 let playNoticeTimer = 0;
@@ -483,6 +483,8 @@ interface Entity {
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
   festive?: Set<number>;
+  /** What an item does set by hand in the Attributes panel (by item id), over what it does in the game: its jingle with each step, a canteen. */
+  itemAttrs?: Map<number, { jingle?: number; canteen?: boolean }>;
   /** The weapons with a Strange counter on them (by item id: the count it shows), drawn on them while held. */
   statClock?: Map<number, number>;
   /** The Spirit of Giving's gifts given (its strange count): how big its heart beats (unset: SPIRIT_OF_GIVING_GIFTS). */
@@ -1423,6 +1425,69 @@ export function createViewTab(els: Els) {
     return e;
   }
 
+  // --- the Attributes panel (the panel that was Particles): what one item does, the item picked at its top -------------------------
+  /** The item the Attributes panel sets things on (its unusual effect, its QC attachment, its jingle, a canteen). */
+  let attrItem: number | null = null;
+  const attrEls = {
+    item: document.getElementById("attrItem") as HTMLSelectElement | null,
+    jingle: document.getElementById("attrJingle") as HTMLSelectElement | null,
+    canteen: document.getElementById("attrCanteen") as HTMLInputElement | null,
+  };
+  /** What the selected character wears and holds that attributes can be set on. */
+  function attrItems(e: Entity | null): ItemInfo[] {
+    if (!e) return [];
+    const out = [...e.applied.filter((x) => !x.hidden).map((x) => x.item), ...e.wornWeapons, ...(e.held && e.held.slot !== "taunt" ? [e.held] : [])];
+    return out.filter((it, i) => out.findIndex((x) => x.id === it.id) === i);
+  }
+  /** Shows the panel's item (kept while worn; else the hat with the effect, else the first hat, else the first item) and its attributes. */
+  function syncAttributes() {
+    const e = selected, list = attrItems(e);
+    if (attrItem === null || !list.some((it) => it.id === attrItem)) {
+      attrItem = (e && list.find((it) => it.id === e.unusuals.hatItem)?.id) ?? list.find(isHat)?.id ?? list[0]?.id ?? null;
+    }
+    const sel = attrEls.item;
+    if (sel) {
+      const key = list.map((it) => it.id).join();
+      if (sel.dataset.key !== key) {
+        sel.dataset.key = key;
+        sel.replaceChildren(...list.map((it) => new Option(it.displayName, String(it.id))));
+      }
+      sel.value = attrItem === null ? "" : String(attrItem);
+      sel.disabled = !list.length;
+    }
+    const it = list.find((x) => x.id === attrItem);
+    const own = e && it ? e.itemAttrs?.get(it.id) : undefined;
+    if (attrEls.jingle) {
+      attrEls.jingle.value = own?.jingle === undefined ? "" : String(own.jingle);
+      attrEls.jingle.options[0].text = it ? `As in game (${["none", "jingle", "higher jingle"][Math.min(2, it.jingle ?? 0)]})` : "As in game";
+      attrEls.jingle.disabled = !it;
+    }
+    if (attrEls.canteen) {
+      attrEls.canteen.checked = !!(e && it && isCanteen(e, it));
+      attrEls.canteen.disabled = !it;
+    }
+  }
+  /** Sets an attribute of the panel's item (undefined: back to what it does in the game). */
+  function setItemAttr(patch: { jingle?: number | undefined; canteen?: boolean | undefined }) {
+    const e = selected, it = attrItems(e).find((x) => x.id === attrItem);
+    if (!e || !it) return;
+    const map = (e.itemAttrs ??= new Map());
+    const next = { ...(map.get(it.id) ?? {}), ...patch };
+    for (const k of Object.keys(next) as (keyof typeof next)[]) if (next[k] === undefined) delete next[k];
+    if (next.canteen !== undefined && next.canteen === !!it.canteen) delete next.canteen;
+    if (Object.keys(next).length) map.set(it.id, next); else map.delete(it.id);
+    // (a canteen is the one action item: the others come off)
+    if (patch.canteen) oneActionItem(e, it);
+    syncAttributes();
+  }
+  if (attrEls.item) attrEls.item.onchange = () => {
+    attrItem = attrEls.item!.value ? Number(attrEls.item!.value) : null;
+    qcFinder.focusItem(attrItem);
+    syncPanePickers();
+  };
+  if (attrEls.jingle) attrEls.jingle.onchange = () => setItemAttr({ jingle: attrEls.jingle!.value === "" ? undefined : Number(attrEls.jingle!.value) });
+  if (attrEls.canteen) attrEls.canteen.onchange = () => setItemAttr({ canteen: attrEls.canteen!.checked });
+
   /** The cosmetic whose popup shows the hat effect picker: it shows the effect only when the effect is over that cosmetic. */
   let unusualHatFor: number | null = null;
   const hatUnusualSection = document.getElementById("hatUnusualSection");
@@ -1560,6 +1625,7 @@ export function createViewTab(els: Els) {
   });
   document.getElementById("particlesPane")?.append(qcFinder.element);
   function syncPanePickers() {
+    syncAttributes();
     syncGenteel();
     syncOffsets();
     qcFinder.sync();
@@ -1568,8 +1634,9 @@ export function createViewTab(els: Els) {
       const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
       if (!pane) continue;
       if (pane.innerHTML !== els.unusual[kind].innerHTML) pane.innerHTML = els.unusual[kind].innerHTML;
-      pane.value = kind === "hat" ? hatValue(e, true) : tauntValue(e);
-      pane.disabled = !e;
+      // (the hat effect of the Attributes panel's item: none while the effect is over another)
+      pane.value = kind === "hat" ? (e && attrItem !== null && e.unusuals.hatItem === attrItem ? hatValue(e, true) : "") : tauntValue(e);
+      pane.disabled = !e || (kind === "hat" && attrItem === null);
       if (clear) clear.disabled = !e || !pane.value;
     }
   }
@@ -1755,8 +1822,8 @@ export function createViewTab(els: Els) {
   for (const kind of ["hat", "taunt"] as const) {
     // (the Particles panel's: the hat's effect stays over the hat it is over, else goes on the first hat worn)
     const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
-    if (pane) pane.onchange = () => changeUnusuals(kind, pane.value, null);
-    if (clear) clear.onclick = () => changeUnusuals(kind, "", null);
+    if (pane) pane.onchange = () => changeUnusuals(kind, pane.value, kind === "hat" ? attrItem : null);
+    if (clear) clear.onclick = () => { if (kind === "hat" && selected?.unusuals.hatItem !== attrItem) return syncPanePickers(); changeUnusuals(kind, "", null); };
     els.unusual[kind].onchange = () => changeUnusuals(kind);
     els.unusual[`${kind}Clear`].onclick = () => {
       els.unusual[kind].value = "";
@@ -1930,7 +1997,7 @@ export function createViewTab(els: Els) {
       // (a canteen in Play: charged until used, whatever style was picked; see chargeCanteens)
       const style = canteenStyle(e, it, picked);
       // (a cosmetic can be worn in the other team's skin: its paint takes that team's colour too)
-      const team = forced ?? e.team;
+      const team = canteenSkin(e, it) ?? forced ?? e.team;
       if (imported && it === weapon) {
         if (imported.prop) await add(imported.prop, null, team, importedPropClip, it.id);
         continue;
@@ -2090,6 +2157,7 @@ export function createViewTab(els: Els) {
     e.actor.setCosmetics(list);
     showStatClockCounts(e);
     void refreshCosmeticWarPaints(e);
+    if (e === selected) syncAttributes();
     // (their keyvalues' particles with the body's, and those of what his kind always wears: a Hale's auras)
     void viewer?.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []);
     e.actor.setProp(prop);
@@ -3703,6 +3771,8 @@ export function createViewTab(els: Els) {
     itemSection: (item) => {
       const worn = selected?.applied.find((x) => x.item.id === item)?.item;
       if (!selected || !worn) return null;
+      // (the item whose card is open is the Attributes panel's too)
+      if (attrItem !== item) { attrItem = item; qcFinder.focusItem(item); syncPanePickers(); }
       const parts: HTMLElement[] = [];
       if (isWarPaintCosmetic(worn)) parts.push(cosmeticWarPaintSection(selected, worn));
       if (worn.id === SPIRIT_OF_GIVING) parts.push(giftsGivenSection(selected));
@@ -3765,11 +3835,11 @@ export function createViewTab(els: Els) {
         const cls = gameClassOf(e.cls);
         e.items = itemsUi.toggleFor(e.items, item, equip, cls);
         void applyLoadout(e, e.items.loadout.filter((x) => itemUsableBy(x.item, cls)));
-        if (equip && item.canteen) oneActionItem(e, item);
+        if (equip && isCanteen(e, item)) oneActionItem(e, item);
       }
       // (a canteen put on is the action item: the one before comes off; after the panel has finished putting it on)
       const e = selected;
-      if (equip && item.canteen && e) setTimeout(() => { if (entities.includes(e)) oneActionItem(e, item); }, 0);
+      if (equip && e && isCanteen(e, item)) setTimeout(() => { if (entities.includes(e)) oneActionItem(e, item); }, 0);
     },
     apply: (loadout) => (selected ? applyLoadout(selected, loadout) : Promise.resolve()),
     inspect: (item) => void inspectItem(item, false),
@@ -4768,11 +4838,11 @@ export function createViewTab(els: Els) {
       // a particle gizmo's drag is one step of Ctrl+Z (an effect's place, the QC attachment finder's attachment)
       let dragFrom: { which: "effect"; e: Entity; kind: "hat" | "taunt"; offset: [number, number, number]; rotation: [number, number, number] } | { which: "probe"; position: [number, number, number]; rotation: [number, number, number] } | { which: "placed"; id: string; position: [number, number, number]; rotation: [number, number, number] } | null = null;
       // a placed effect moved with its gizmo: it follows at once (one undo step for the drag, below)
+      viewer.placedEffects.frameOf = (f) => (f.attach ? attachFrame(f.attach) : null);
       viewer.onPlacedEffectMoved = (id, position, rotation) => {
         const f = fxById(id);
         if (!f) return;
-        f.position = position;
-        f.rotation = rotation;
+        Object.assign(f, fxLocal(f.attach, position, rotation));
         viewer?.placedEffects.sync(sceneFx);
       };
       const effectPlace = (e: Entity, kind: "hat" | "taunt") => {
@@ -5240,7 +5310,7 @@ export function createViewTab(els: Els) {
     let worn = shown ? weapons.getWorn() : e.wornWeapons;
     let held = shown ? weapons.getHeld() : e.held;
     let changed = false;
-    for (const x of items.loadout) if (x.item.canteen && x.item.id !== keep.id) { items = itemsUi.toggleFor(items, x.item, false, cls); changed = true; }
+    for (const x of items.loadout) if (isCanteen(e, x.item) && x.item.id !== keep.id) { items = itemsUi.toggleFor(items, x.item, false, cls); changed = true; }
     const kept = worn.filter((w) => w.slot !== "action" || w.id === keep.id);
     if (kept.length !== worn.length) { worn = kept; changed = true; }
     if (held && held.slot === "action" && held.id !== keep.id) { held = null; changed = true; }
@@ -6461,6 +6531,60 @@ export function createViewTab(els: Els) {
     renderEntities();
     if (label) editHistory.push({ label, undo: () => editFx(id, before, null), redo: () => editFx(id, patch, null) });
   }
+  /** Where the bone a placed effect is on is in the view now (its character's or prop's), or null when that is gone. */
+  function attachFrame(a: { to: number; bone: string }): THREE.Matrix4 | null {
+    const host = entityById(a.to);
+    const bones = host?.actor.particleModel?.bones;
+    if (!host || !bones) return null;
+    const bone = Math.max(0, bones.findIndex((b) => b.name.toLowerCase() === a.bone.toLowerCase()));
+    const frame = host.actor.particleBoneFrame(bone);
+    return frame ? host.actor.particleRootFrame().multiply(frame) : null;
+  }
+  /** A place and turn in the view as an effect keeps them: its bone's own when it is on one. */
+  function fxLocal(attach: PlacedEffect["attach"], position: [number, number, number], rotation: [number, number, number]): { position: [number, number, number]; rotation: [number, number, number] } {
+    if (!attach) return { position, rotation };
+    const frame = attachFrame(attach);
+    if (!frame) return { position, rotation };
+    const world = new THREE.Matrix4().compose(new THREE.Vector3().fromArray(position), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(rotation.map((d) => (d * Math.PI) / 180) as [number, number, number]))), new THREE.Vector3(1, 1, 1));
+    const local = frame.invert().multiply(world);
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    local.decompose(p, q, sc);
+    const e = new THREE.Euler().setFromQuaternion(q);
+    const deg = (v: number) => +((v * 180) / Math.PI).toFixed(2);
+    return { position: p.toArray().map((v) => +v.toFixed(2)) as [number, number, number], rotation: [deg(e.x), deg(e.y), deg(e.z)] };
+  }
+  /** Puts a placed effect on a character's or prop's bone (where it is now: it does not jump), or takes it off (null). */
+  function attachEffect(id: string, to: { host: number; bone: string } | null) {
+    const f = fxById(id), world = viewer?.placedEffects.worldOf(id);
+    if (!f || !world) return;
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    world.decompose(p, q, sc);
+    const e = new THREE.Euler().setFromQuaternion(q);
+    const deg = (v: number) => +((v * 180) / Math.PI).toFixed(2);
+    const position = p.toArray().map((v) => +v.toFixed(2)) as [number, number, number], rotation: [number, number, number] = [deg(e.x), deg(e.y), deg(e.z)];
+    const attach = to ? { to: to.host, bone: to.bone } : undefined;
+    const host = to ? entityById(to.host) : undefined;
+    editFx(id, { attach, ...fxLocal(attach, position, rotation) }, to ? `Attach the effect to ${host ? entityTitle(host) : "it"}` : "Detach the effect");
+  }
+  /** The right-click of a placed effect in the outliner: on a character or prop (its body, or its head), or off what it is on. */
+  function effectMenu(id: string): { label: string; run: () => void; disabled?: boolean }[] {
+    const f = fxById(id);
+    if (!f) return [];
+    const on = f.attach ? entityById(f.attach.to) : undefined;
+    const items: { label: string; run: () => void; disabled?: boolean }[] = [];
+    for (const h of entities) {
+      const bones = h.actor.particleModel?.bones ?? [];
+      if (!bones.length) continue;
+      const root = bones.find((b) => b.parent < 0)?.name ?? bones[0].name;
+      const head = bones.find((b) => /^bip_head$/i.test(b.name))?.name;
+      const isOn = (bone: string) => f.attach?.to === h.id && f.attach.bone.toLowerCase() === bone.toLowerCase();
+      items.push({ label: `Attach to ${entityTitle(h)}`, run: () => attachEffect(id, { host: h.id, bone: root }), disabled: isOn(root) });
+      if (head) items.push({ label: `Attach to ${entityTitle(h)}'s head`, run: () => attachEffect(id, { host: h.id, bone: head }), disabled: isOn(head) });
+    }
+    if (!items.length) items.push({ label: "Attach to (nothing in the scene)", run: () => {}, disabled: true });
+    if (on) items.push({ label: `Detach from ${entityTitle(on)}`, run: () => attachEffect(id, null) });
+    return items;
+  }
   /** Asks for an effect in the browser (`current`: the one it has now). */
   function browseEffects(current?: string, ok?: string, title?: string) {
     return openEffectBrowser({
@@ -6475,7 +6599,11 @@ export function createViewTab(els: Els) {
   async function addEffectFromMenu() {
     if (sceneFx.length >= MAX_PLACED_EFFECTS) { els.info.textContent = `At most ${MAX_PLACED_EFFECTS} placed effects run at a time: delete one to add another.`; return; }
     const system = await browseEffects();
-    if (!system) return;
+    if (system) placeEffect(system);
+  }
+  /** Puts an effect in the scene where the view looks, selected. */
+  function placeEffect(system: string) {
+    if (sceneFx.length >= MAX_PLACED_EFFECTS) { els.info.textContent = `At most ${MAX_PLACED_EFFECTS} placed effects run at a time: delete one to add another.`; return; }
     const v = ensureViewer();
     const at = v.controls.target.clone();
     const id = `fx${nextFx++}`;
@@ -6496,6 +6624,7 @@ export function createViewTab(els: Els) {
     el.className = "placedEffectProps";
     el.hidden = true;
     el.innerHTML = `<div class="peSystem"><code></code><button type="button" data-act="change" title="Pick another effect in the browser">Change…</button></div>
+      <div class="peAttach hint" hidden><span></span> <button type="button" data-act="detach" title="Let it go: it stays where it is, on nothing">Detach</button></div>
       <div class="peRow" title="How big it is drawn (1: as made)"><span>Size</span><input type="range" min="0.1" max="5" step="0.05" data-f="scale-range" /><input type="number" class="text" min="0.01" max="50" step="0.05" data-f="scale" /></div>
       <div class="peRow" title="How fast it runs (1: as made)"><span>Speed</span><input type="range" min="0" max="4" step="0.05" data-f="speed-range" /><input type="number" class="text" min="0" max="10" step="0.05" data-f="speed" /></div>
       <label class="check" title="Starts again once it has died out (a one-shot effect played over and over)"><input type="checkbox" data-f="loop" /> Loop</label>
@@ -6517,6 +6646,7 @@ export function createViewTab(els: Els) {
     q<HTMLInputElement>('[data-f="loop"]').onchange = (ev) => editFx(propsFx, { loop: (ev.target as HTMLInputElement).checked }, "Loop the effect");
     q<HTMLButtonElement>('[data-act="pause"]').onclick = () => { const f = fxById(propsFx); if (f) editFx(f.id, { paused: !f.paused }, null); };
     q<HTMLButtonElement>('[data-act="restart"]').onclick = () => viewer?.placedEffects.restart(propsFx);
+    q<HTMLButtonElement>('[data-act="detach"]').onclick = () => attachEffect(propsFx, null);
     q<HTMLButtonElement>('[data-act="change"]').onclick = async () => {
       const f = fxById(propsFx);
       if (!f) return;
@@ -6535,6 +6665,9 @@ export function createViewTab(els: Els) {
         if (document.activeElement !== range) range.value = String(v);
       }
       q<HTMLInputElement>('[data-f="loop"]').checked = f.loop;
+      const host = f.attach ? entityById(f.attach.to) : undefined;
+      q(".peAttach").hidden = !f.attach;
+      q(".peAttach span").textContent = f.attach ? `On ${host ? entityTitle(host) : "something gone"} (${f.attach.bone}): its place and turn are the bone's own` : "";
       q<HTMLButtonElement>('[data-act="pause"]').textContent = f.paused ? "Play" : "Pause";
       const problem = viewer?.placedEffects.problem(f.id);
       q(".peProblem").hidden = !problem;
@@ -7191,6 +7324,7 @@ export function createViewTab(els: Els) {
       if (e) e.actor.fogged = !e.actor.fogged;
       renderEntities();
     },
+    effectMenu: (id) => effectMenu(id),
     attachMenu: (id) => {
       const e = entityById(id);
       if (!e || !isPropEntity(e)) return [];
@@ -7632,6 +7766,7 @@ export function createViewTab(els: Els) {
       if (source.festive) e.festive = new Set(source.festive);
       if (source.statClock) e.statClock = new Map(source.statClock);
       if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
+      if (source.itemAttrs) e.itemAttrs = new Map([...source.itemAttrs].map(([id, a]) => [id, { ...a }]));
       if (source.spells) e.spells = new Map([...source.spells].map(([id, sp]) => [id, { ...sp }]));
       if (source.weaponStyles) e.weaponStyles = new Map(source.weaponStyles);
       if (source.packOnly) e.packOnly = new Set(source.packOnly);
@@ -8423,10 +8558,11 @@ export function createViewTab(els: Els) {
   /** The canteens the character wears (its cosmetics' and its worn weapons'), each with its style read and set. */
   function wornCanteens(e: Entity): { item: ItemInfo; get: () => number; set: (n: number) => void }[] {
     const out: { item: ItemInfo; get: () => number; set: (n: number) => void }[] = [];
-    for (const x of e.items.loadout) if (x.item.canteen && !x.hidden && x.item.styles.length > 1) {
+    // (one made a canteen by hand with no looks of its own shows its charge by its skin, see canteenSkin)
+    for (const x of e.items.loadout) if (isCanteen(e, x.item) && !x.hidden) {
       out.push({ item: x.item, get: () => x.style, set: (n) => { x.style = n; for (const a of e.applied) if (a.item.id === x.item.id) a.style = n; } });
     }
-    for (const w of e.wornWeapons) if (w.canteen && w.styles.length > 1) {
+    for (const w of e.wornWeapons) if (isCanteen(e, w)) {
       out.push({ item: w, get: () => e.weaponStyles?.get(w.id) ?? 0, set: (n) => { (e.weaponStyles ??= new Map()).set(w.id, n); } });
     }
     return out;
@@ -8441,8 +8577,18 @@ export function createViewTab(els: Els) {
   /** The style a worn item is drawn in: a canteen in Play its charged one until it is used, then its used-up one (0); else as picked. */
   function canteenStyle(e: Entity, item: ItemInfo, picked: number): number {
     const play = canteenPlay;
-    if (!play || play.e !== e || !item.canteen || !play.charged.has(item.id)) return picked;
+    if (!play || play.e !== e || item.styles.length < 2 || !play.charged.has(item.id)) return picked;
     return play.used.has(item.id) ? 0 : play.charged.get(item.id)!;
+  }
+  /** The skin a canteen with no looks of its own is drawn in, in Play: BLU's charged, RED's used (undefined: as it would be). */
+  function canteenSkin(e: Entity, item: ItemInfo): number | undefined {
+    const play = canteenPlay;
+    if (!play || play.e !== e || item.styles.length >= 2 || !play.charged.has(item.id)) return undefined;
+    return play.used.has(item.id) ? 0 : 1;
+  }
+  /** Whether an item works as a canteen: as set in the Attributes panel, else as it is (the canteens, a workshop item named one). */
+  function isCanteen(e: Entity, item: ItemInfo): boolean {
+    return e.itemAttrs?.get(item.id)?.canteen ?? !!item.canteen;
   }
   async function chargeCanteens(e: Entity) {
     const list = wornCanteens(e);
@@ -8513,7 +8659,7 @@ export function createViewTab(els: Els) {
     // (a Hale has his fists alone: TF_COND_CANNOT_SWITCH_FROM_MELEE)
     if (robotOf(e.cls)?.hale) for (const s of [...defaults.keys()]) if (s !== "melee") defaults.delete(s);
     // (the action slot holds one item: a canteen or a badge worn is it, so the stock Grappling Hook is not there to take out)
-    if (e.wornWeapons.some((w) => w.slot === "action" && itemUsableBy(w, cls)) || e.items.loadout.some((x) => x.item.canteen && !x.hidden && itemUsableBy(x.item, cls))) { defaults.delete("action"); playPicks.delete("action"); }
+    if (e.wornWeapons.some((w) => w.slot === "action" && itemUsableBy(w, cls)) || e.items.loadout.some((x) => isCanteen(e, x.item) && !x.hidden && itemUsableBy(x.item, cls))) { defaults.delete("action"); playPicks.delete("action"); }
     // the taunt the character has on stays: it is one more slot to scroll to (clicking in it plays the taunt, G from any)
     // (let: the taunt picker, G held, puts another on)
     let taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
@@ -9246,7 +9392,7 @@ export function createViewTab(els: Els) {
         // (OnEmitFootstepSound: the bells, 0.3 as loud for the player himself, none while cloaked)
         const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item), ...e.wornWeapons, ...(e.held && !e.weaponHidden ? [e.held] : [])];
         const set = worn.reduce((n, it) => it.footsteps || n, 0);
-        const jingle = worn.reduce((n, it) => n + (it.jingle ?? 0), 0);
+        const jingle = worn.reduce((n, it) => n + (e.itemAttrs?.get(it.id)?.jingle ?? it.jingle ?? 0), 0);
         const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
         // (a footprints spell: each step leaves its prints where he stands, in its colour, not while he is cloaked: SpawnHalloweenSpellFootsteps)
         const prints = wornSpells(e.spells, worn.map((it) => it.id)).footsteps;
@@ -13551,7 +13697,12 @@ export function createViewTab(els: Els) {
       ...(els.worldHoliday.value !== "none" ? { holiday: els.worldHoliday.value as Holiday } : {}),
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
-      ...(sceneFx.length ? { effects: sceneFx.map((f) => structuredClone(f)) } : {}),
+      ...(sceneFx.length ? { effects: sceneFx.map((f) => {
+        const copy = structuredClone(f);
+        // (what it is on: by its place in the list, as the file keeps the characters)
+        if (copy.attach) { const at = savable.findIndex((x) => x.id === copy.attach!.to); if (at < 0) delete copy.attach; else copy.attach = { to: at, bone: copy.attach.bone }; }
+        return copy;
+      }) } : {}),
       // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
       entities: savable.map(serializeEntity).map(({ attachedTo, ...s }, i) => {
         const at = attachedTo === undefined ? -1 : savable.findIndex((x) => x.id === attachedTo);
@@ -13597,6 +13748,7 @@ export function createViewTab(els: Els) {
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
         ...(e.statClock?.size ? { statClock: Object.fromEntries(e.statClock) } : {}),
         ...(e.giftsGiven !== undefined ? { giftsGiven: e.giftsGiven } : {}),
+        ...(e.itemAttrs?.size ? { itemAttrs: Object.fromEntries(e.itemAttrs) } : {}),
         ...(e.spells?.size ? { spells: Object.fromEntries(e.spells) } : {}),
         ...(e.weaponStyles?.size ? { weaponStyles: Object.fromEntries(e.weaponStyles) } : {}),
         ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
@@ -13700,6 +13852,7 @@ export function createViewTab(els: Els) {
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
       e.statClock = s.statClock ? new Map(Object.entries(s.statClock).map(([id, v]) => [Number(id), v])) : undefined;
       e.giftsGiven = s.giftsGiven;
+      e.itemAttrs = s.itemAttrs ? new Map(Object.entries(s.itemAttrs).map(([id, a]) => [Number(id), { ...a }])) : undefined;
       e.spells = parseSpells(s.spells);
       e.weaponStyles = s.weaponStyles ? new Map(Object.entries(s.weaponStyles).map(([id, v]) => [Number(id), v])) : undefined;
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
@@ -13778,6 +13931,9 @@ export function createViewTab(els: Els) {
     v.setJiggle(scene.jiggle);
 
     for (const s of scene.entities) entities.push(buildEntity(s, byId, paints));
+    // (a placed effect on a character or prop: by its place in the file's list, now by its id)
+    for (const f of sceneFx) if (f.attach) { const host = entities[f.attach.to]; if (host) f.attach = { to: host.id, bone: f.attach.bone }; else delete f.attach; }
+    syncFx();
     scene.entities.forEach((s, i) => {
       const host = typeof s.attachIndex === "number" ? entities[s.attachIndex] : undefined;
       if (host && host !== entities[i]) entities[i].attachedTo = host.id;
@@ -14864,6 +15020,46 @@ export function createViewTab(els: Els) {
     characters: () => entities.filter((h) => !isPropEntity(h) && h.attachedTo === undefined && !isBuildingCls(h.cls)).map((h) => ({ id: h.id, name: entityTitle(h) })),
     attach: (path, id) => void addAttachedProp(path, id),
   });
+  /** The props browser as a window (Add → Prop…): the Props panel's, made once and kept; a prop picked closes it. */
+  let propWindow: HTMLElement | null = null;
+  let closePropWindow: (() => void) | null = null;
+  function openPropBrowser() {
+    if (!propWindow) {
+      propWindow = document.createElement("div");
+      propWindow.className = "propPane propWindow";
+      createPropPanel(propWindow, {
+        add: (path) => { closePropWindow?.(); void addProp(path); },
+        characters: () => entities.filter((h) => !isPropEntity(h) && h.attachedTo === undefined && !isBuildingCls(h.cls)).map((h) => ({ id: h.id, name: entityTitle(h) })),
+        attach: (path, id) => { closePropWindow?.(); void addAttachedProp(path, id); },
+      });
+    }
+    const pane = propWindow;
+    void modal((card, done) => {
+      closePropWindow = () => done(null);
+      card.classList.add("effectBrowser", "propBrowser");
+      const title = document.createElement("h3");
+      title.textContent = "Add a prop";
+      const foot = document.createElement("div");
+      foot.className = "effectBrowserFoot";
+      const hint = document.createElement("span");
+      hint.className = "dim hint effectStatus";
+      hint.textContent = "Double-click a prop (or pick it and press Add) to put it where the view looks";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close";
+      close.onclick = () => done(null);
+      foot.append(hint, close);
+      pane.hidden = false;
+      card.append(title, pane, foot);
+      return pane.querySelector<HTMLInputElement>(".propSearch");
+    }).then(() => { closePropWindow = null; pane.remove(); });
+  }
+  const effectsRoot = document.getElementById("effectsPane");
+  if (effectsRoot) createEffectPanel(effectsRoot, {
+    systems: () => (fxNames ??= particleSystemNames().catch((err) => { fxNames = null; throw err; })),
+    thumbs: () => ensureViewer().particleThumbs,
+    add: (system) => placeEffect(system),
+  });
   /** A prop put on a character at once (the props panel's right-click): added, then attached, as the Properties panel's Attach to does. */
   async function addAttachedProp(path: string, hostId: number) {
     const host = entities.find((h) => h.id === hostId);
@@ -15395,7 +15591,7 @@ export function createViewTab(els: Els) {
           },
         ],
       },
-      { label: "Prop…", icon: ICON.prop, run: () => document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: "props" })) },
+      { label: "Prop…", icon: ICON.prop, run: () => openPropBrowser() },
       {
         label: "Light",
         icon: ICON.light,

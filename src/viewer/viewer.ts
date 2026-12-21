@@ -2160,11 +2160,10 @@ void main() {
       set.on("objectChange", () => {
         const on = this.placedGizmoOn;
         if (!on) return;
+        // (the place and turn in the view: an attached effect's are made its bone's own by the one who hears it)
         const r = new THREE.Euler().setFromQuaternion(this.placedPivot.quaternion);
         const deg = (v: number) => +THREE.MathUtils.radToDeg(v).toFixed(2);
-        on.position = this.placedPivot.position.toArray().map((v) => +v.toFixed(2)) as [number, number, number];
-        on.rotation = [deg(r.x), deg(r.y), deg(r.z)];
-        this.onPlacedEffectMoved(on.id, on.position, on.rotation);
+        this.onPlacedEffectMoved(on.id, this.placedPivot.position.toArray().map((v) => +v.toFixed(2)) as [number, number, number], [deg(r.x), deg(r.y), deg(r.z)]);
       });
       set.exclusiveDrag(() => this.placePlacedGizmo());
     }
@@ -2173,9 +2172,10 @@ void main() {
   private placePlacedGizmo(force = false) {
     const on = this.placedGizmoOn;
     if (!this.placedGizmos) return;
-    if (on && (force || !this.placedDragging)) {
-      this.placedPivot.position.fromArray(on.position);
-      this.placedPivot.quaternion.setFromEuler(new THREE.Euler(...(on.rotation.map((d) => THREE.MathUtils.degToRad(d)) as [number, number, number])));
+    const world = on ? this.placedEffects.worldOf(on.id) : null;
+    if (on && world && (force || !this.placedDragging)) {
+      const scale = new THREE.Vector3();
+      world.decompose(this.placedPivot.position, this.placedPivot.quaternion, scale);
       this.placedPivot.updateMatrixWorld(true);
     }
     this.placedGizmos.show("move", !!on && !on.hidden, this.placedPivot);
