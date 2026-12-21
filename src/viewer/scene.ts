@@ -35,6 +35,12 @@ export interface SceneEntity {
   attachedTo?: number;
   /** In a scene file: the place in the list of the character a prop is attached to. */
   attachIndex?: number;
+  /**
+   * A prop held on one bone of what it is attached to (any model with an armature: another game's player model), not bonemerged: the
+   * bone's name and the prop's place on it (a 4×4 matrix, column-major, in the bone's frame).
+   */
+  attachBone?: string;
+  attachLocal?: number[];
   /** In a scene file: the place in the list of the character whose pose brought this one (a pose's other character or prop), while it is
    * still the pose's (not selected since): it goes with the pose. */
   poseOfIndex?: number;
