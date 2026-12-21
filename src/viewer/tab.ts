@@ -491,6 +491,8 @@ interface Entity {
   wornWeapons: ItemInfo[];
   /** Play mode: the arm weapon equipped in his melee slot (the Gunslinger), shown as it is while another weapon is out (not saved). */
   equippedArm?: ItemInfo | null;
+  /** The arm weapon he had before Play mode (which equips its own melee): put back when it ends. */
+  armOutsidePlay?: ItemInfo | null;
   /** The style picked for a weapon or a worn weapon (item id: its index in the item's styles): the broken Neon Annihilator, a canteen's power-up. */
   weaponStyles?: Map<number, number>;
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
@@ -3786,6 +3788,10 @@ export function createViewTab(els: Els) {
       // (and the weapon it held: a taunt that takes out a weapon of that slot takes out this one, see tauntWeaponFor)
       if (weapon?.slot === "taunt" && !wasTaunt) e.weaponBeforeTaunt = e.held;
       e.held = weapons.getHeld();
+      // (the Gunslinger is his arm in the loadout, as in the game: equipped, it stays while the pistol or another weapon is out; another
+      // melee picked takes it off)
+      if (weapon && isArmWeapon(weapon)) e.equippedArm = weapon;
+      else if (weapon && e.equippedArm && slotForClass(weapon, gameClassOf(e.cls)) === "melee") e.equippedArm = null;
       if (e.held?.id !== weaponPopFor) closeWeaponPop();
       const loaded = applyLoadout(e, e.applied);
       void warPaintUi.refresh();
@@ -6582,7 +6588,7 @@ export function createViewTab(els: Els) {
     const el = document.createElement("div");
     el.className = "itemProps";
     el.hidden = true;
-    el.innerHTML = `<div class="itemPropsHead"><span class="itemPropsIcon"></span><div><div class="itemPropsName"></div><div class="itemPropsOn dim"></div></div></div><div class="itemPropsOptions"></div><div class="itemPropsHint dim hint" hidden></div>`;
+    el.innerHTML = `<div class="itemPropsHead"><span class="itemPropsIcon"></span><div><div class="itemPropsName"></div><div class="itemPropsOn dim"></div></div></div><div class="itemPropsOptions"></div>`;
     const options = el.querySelector<HTMLElement>(".itemPropsOptions")!;
     const pane = document.getElementById("particlesPane");
     if (pane) {
@@ -6601,9 +6607,6 @@ export function createViewTab(els: Els) {
       if (image) void itemIcon(image).then((url) => { if (url && propsItem === id) icon.style.backgroundImage = `url("${url}")`; });
       // (a hidden one is not worn: it has no effects or attachment to set until it is shown)
       const usable = !!e && id !== null && attrItems(e).some((it) => it.id === id);
-      const hint = el.querySelector<HTMLElement>(".itemPropsHint")!;
-      hint.hidden = usable;
-      hint.textContent = usable ? "" : "It is hidden: show it (its eye) to set its effects and attributes.";
       if (pane) pane.hidden = !usable;
       // its own options, the same ones as its popup (not copies): a cosmetic's paint chart (paint, team skin, style, war paint ...), a
       // weapon's options (war paint, killstreak, unusual effect, Festivizer, spells); the hat and taunt effect pickers are a cosmetic's
@@ -7957,6 +7960,8 @@ export function createViewTab(els: Els) {
     }));
     const weapons: OutlinerItem[] = [
       ...(e.held ? [{ id: String(e.held.id), label: e.held.displayName, kind: "weapon" as const, sub: e.held.slot, icon: outlinerIcon(e.held), off: !!e.weaponHidden, hideable: e.held.slot !== "taunt", removable: false, held: true, ...(isPropsItem(e, e.held.id) ? { selected: true } : {}) }] : []),
+      // (the Gunslinger equipped while another weapon is out: his arm, taken off with its ×)
+      ...(e.equippedArm && e.equippedArm !== e.held && itemUsableBy(e.equippedArm, cls) ? [{ id: String(e.equippedArm.id), label: e.equippedArm.displayName, kind: "weapon" as const, sub: "arm", icon: outlinerIcon(e.equippedArm), off: false, hideable: false, removable: true, ...(isPropsItem(e, e.equippedArm.id) ? { selected: true } : {}) }] : []),
       ...e.wornWeapons.filter((w) => w !== e.held && itemUsableBy(w, cls)).map((w): OutlinerItem => ({ id: String(w.id), label: w.displayName, kind: "weapon", sub: w.slot, icon: outlinerIcon(w), off: false, hideable: false, removable: false, ...(isPropsItem(e, w.id) ? { selected: true } : {}) })),
     ];
     return [...cosmetics, ...weapons];
@@ -7994,7 +7999,11 @@ export function createViewTab(els: Els) {
   }
   function removeOutlinerItem(character: number, item: OutlinerItem) {
     const e = entityById(character);
-    if (!e || item.kind !== "cosmetic") return;
+    if (!e) return;
+    if (item.kind === "weapon") {
+      if (e.equippedArm && String(e.equippedArm.id) === item.id && e.held?.id !== e.equippedArm.id) { e.equippedArm = null; void applyLoadout(e, e.applied); renderEntities(); }
+      return;
+    }
     if (selected !== e) { const pick: Pick = { kind: "character", id: String(character) }; selectPicks([pick], pick); }
     itemsUi.remove(Number(item.id));
     renderEntities();
@@ -8046,6 +8055,7 @@ export function createViewTab(els: Els) {
       e.items = { loadout: source.items.loadout.map((x) => ({ ...x })), activeId: source.items.activeId };
       e.held = source.held;
       e.wornWeapons = source.wornWeapons.slice();
+      e.equippedArm = source.equippedArm ?? null;
       if (source.festive) e.festive = new Set(source.festive);
       if (source.statClock) e.statClock = new Map(source.statClock);
       if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
@@ -9126,6 +9136,7 @@ export function createViewTab(els: Els) {
       void deathSoundsOf(gameClassOf(other.cls)).then(s=>{ if(s) void startSoundEntry(s[how],(lvl)=>soundGain(lvl,v.camera.position.distanceTo(at))); });
     };
     let floor=e.actor.offset.y;
+    e.armOutsidePlay = e.equippedArm ?? null;
     const takeWeapon = (slot: PlaySlot, item?: ItemInfo) => {
       const w = item ?? playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
@@ -10075,8 +10086,12 @@ export function createViewTab(els: Els) {
     lap("taunt");
     e?.actor.clearPropTime();
     lap("prop time");
-    // (Play mode's equipped Gunslinger: outside it, the arm goes with the weapon held)
-    if (e?.equippedArm) { e.equippedArm = null; void applyLoadout(e, e.applied); }
+    // (Play mode's equipped melee: outside it, the arm he had before is his again)
+    if (e) {
+      const arm = e.armOutsidePlay ?? null;
+      e.armOutsidePlay = undefined;
+      if ((e.equippedArm ?? null) !== arm) { e.equippedArm = arm; void applyLoadout(e, e.applied); }
+    }
     lap("Gunslinger");
     ammoLabel.textContent="";
     if (e && viewer) {
@@ -14021,6 +14036,7 @@ export function createViewTab(els: Els) {
         activeItem: e.items.activeId,
         held: e.held?.id ?? null,
         ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
+        ...(e.equippedArm ? { arm: e.equippedArm.id } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
         // (a weapon showing the compiler's preview is kept with the paint it had)
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].flatMap(([id, p]) => {
@@ -14128,6 +14144,7 @@ export function createViewTab(els: Els) {
       e.items = { loadout, activeId: loadout.some((x) => x.item.id === s.activeItem) ? s.activeItem : loadout.at(-1)?.item.id ?? null };
       e.held = s.held !== null ? byId.get(s.held) ?? null : null;
       e.wornWeapons = (s.wornWeapons ?? []).map((id) => byId.get(id)).filter((w): w is ItemInfo => !!w);
+      e.equippedArm = s.arm !== undefined ? byId.get(s.arm) ?? null : null;
       e.killstreaks = s.killstreaks ? new Map(Object.entries(s.killstreaks).map(([id, k]) => [Number(id), k])) : undefined;
       e.spyMask = s.spyMask ?? null;
       e.warPaints = new Map(Object.entries(s.warPaints ?? {}).map(([id, p]) => [Number(id), { ...p }]));
