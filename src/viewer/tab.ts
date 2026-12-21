@@ -5205,7 +5205,9 @@ export function createViewTab(els: Els) {
           texPreview?.focus(hit?.item != null ? `item:${hit.item}` : "character");
           // a click on a cosmetic opens its paint chart, in the view's bottom left corner (out of the way of the model and its menus)
           // (the held weapon: its options, its war paint, killstreak and Festivizer)
-          if (hit?.item != null && hit.item === e.held?.id) openWeaponOptions(e.held, { corner: els.wrap.getBoundingClientRect() });
+          // (one that is now selected has them in its properties instead)
+          if (clicked) { /* its options are in the Properties panel */ }
+          else if (hit?.item != null && hit.item === e.held?.id) openWeaponOptions(e.held, { corner: els.wrap.getBoundingClientRect() });
           else if (hit?.item != null) itemsUi.openPaint(hit.item, hit.x + 10, hit.y + 10, false, els.wrap.getBoundingClientRect());
         }
       };
@@ -6609,7 +6611,9 @@ export function createViewTab(els: Els) {
       document.getElementById("attrUnusualSection")?.toggleAttribute("hidden", weapon);
       if (weapon && worn) {
         itemsUi.dockPaint(null, options);
-        if (!weaponPopDocked || weaponPopFor !== worn.id || weaponPop?.hidden) openWeaponOptions(worn, { dock: options });
+        // (open as a popup, from its card: it stays one until it is closed)
+        const popup = !!weaponPop && !weaponPop.hidden && !weaponPopDocked;
+        if (!popup && (!weaponPopDocked || weaponPopFor !== worn.id || weaponPop?.hidden)) openWeaponOptions(worn, { dock: options });
       } else {
         if (weaponPopDocked) closeWeaponPop();
         if (worn && id !== null && usable) itemsUi.dockPaint(id, options); else itemsUi.dockPaint(null, options);

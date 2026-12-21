@@ -382,6 +382,8 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
   /** The chart of one item put in `host` (the Properties panel), with everything its popup has: its paint, team skin, style, war paint ... */
   function dockPaintMenu(itemId: number, host: HTMLElement) {
     if (paintDocked === itemId && paintMenu?.parentElement === host) return;
+    // (a chart open as a popup, from a card, stays: the panel has it again once it is closed)
+    if (paintMenu && paintDocked === null) return;
     closeStyleMenu();
     closePaintMenu();
     if (!paintTargets().some((e) => e.item.id === itemId)) return;
