@@ -1,4 +1,5 @@
 import { visionParticle } from "./vision";
+import { setPlayButton } from "./playButton";
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
@@ -278,6 +279,19 @@ const CLASSES: [label: string, mdl: string, gameClass: string][] = [
 /** The class a new character starts as (a new scene's single Soldier). */
 const DEFAULT_CLASS = "soldier";
 
+/**
+ * The Attributes panel's footsteps: a jingle added to each step (add_jingle_to_footsteps: the Jingle Belt's bells, 2 the higher ones) or
+ * a footstep sound set in their place (override_footstep_sound_set: 1 the Ball-Kicking Boots' soccer cleats, 9 the Sprinting
+ * Cephalopod's tentacles; GetOverrideStepSound).
+ */
+const FOOTSTEPS = [
+  { value: "normal", label: "Normal", jingle: 0, footsteps: 0 },
+  { value: "jingle", label: "Jingle bells", jingle: 1, footsteps: 0 },
+  { value: "jingle2", label: "Higher jingle bells", jingle: 2, footsteps: 0 },
+  { value: "cleats", label: "Soccer cleats", jingle: 0, footsteps: 1 },
+  { value: "octopus", label: "Tentacles", jingle: 0, footsteps: 9 },
+] as const;
+
 interface Els {
   wrap: HTMLElement;
   /** Container the class icon buttons are built into. */
@@ -484,7 +498,7 @@ interface Entity {
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
   festive?: Set<number>;
   /** What an item does set by hand in the Attributes panel (by item id), over what it does in the game: its jingle with each step, a canteen. */
-  itemAttrs?: Map<number, { jingle?: number; canteen?: boolean }>;
+  itemAttrs?: Map<number, { jingle?: number; footsteps?: number; canteen?: boolean }>;
   /** The weapons with a Strange counter on them (by item id: the count it shows), drawn on them while held. */
   statClock?: Map<number, number>;
   /** The Spirit of Giving's gifts given (its strange count): how big its heart beats (unset: SPIRIT_OF_GIVING_GIFTS). */
@@ -1463,8 +1477,11 @@ export function createViewTab(els: Els) {
     const it = list.find((x) => x.id === attrItem);
     const own = e && it ? e.itemAttrs?.get(it.id) : undefined;
     if (attrEls.jingle) {
-      attrEls.jingle.value = own?.jingle === undefined ? "" : String(own.jingle);
-      attrEls.jingle.options[0].text = it ? `As in game (${["none", "jingle", "higher jingle"][Math.min(2, it.jingle ?? 0)]})` : "As in game";
+      // (one choice of how its steps sound: a jingle added to them (add_jingle_to_footsteps), or a set in their place (override_footstep_sound_set))
+      const kind = (j: number, f: number) => FOOTSTEPS.find((x) => x.jingle === Math.min(2, j) && x.footsteps === f)?.value ?? "normal";
+      attrEls.jingle.value = own?.jingle === undefined && own?.footsteps === undefined ? "" : kind(own?.jingle ?? it?.jingle ?? 0, own?.footsteps ?? it?.footsteps ?? 0);
+      const game = FOOTSTEPS.find((x) => x.value === kind(it?.jingle ?? 0, it?.footsteps ?? 0));
+      attrEls.jingle.options[0].text = it ? `As in game (${game?.label.toLowerCase() ?? "normal"})` : "As in game";
       attrEls.jingle.disabled = !it;
     }
     if (attrEls.canteen) {
@@ -1473,7 +1490,7 @@ export function createViewTab(els: Els) {
     }
   }
   /** Sets an attribute of the panel's item (undefined: back to what it does in the game). */
-  function setItemAttr(patch: { jingle?: number | undefined; canteen?: boolean | undefined }) {
+  function setItemAttr(patch: { jingle?: number | undefined; footsteps?: number | undefined; canteen?: boolean | undefined }) {
     const e = selected, it = attrItems(e).find((x) => x.id === attrItem);
     if (!e || !it) return;
     const map = (e.itemAttrs ??= new Map());
@@ -1490,7 +1507,10 @@ export function createViewTab(els: Els) {
     qcFinder.focusItem(attrItem);
     syncPanePickers();
   };
-  if (attrEls.jingle) attrEls.jingle.onchange = () => setItemAttr({ jingle: attrEls.jingle!.value === "" ? undefined : Number(attrEls.jingle!.value) });
+  if (attrEls.jingle) attrEls.jingle.onchange = () => {
+    const pick = FOOTSTEPS.find((x) => x.value === attrEls.jingle!.value);
+    setItemAttr(pick ? { jingle: pick.jingle, footsteps: pick.footsteps } : { jingle: undefined, footsteps: undefined });
+  };
   if (attrEls.canteen) attrEls.canteen.onchange = () => setItemAttr({ canteen: attrEls.canteen!.checked });
 
   /** The cosmetic whose popup shows the hat effect picker: it shows the effect only when the effect is over that cosmetic. */
@@ -2727,7 +2747,7 @@ export function createViewTab(els: Els) {
         const e = await equip(id, cls);
         // (played where it is, in the compiler: the compiler holds the characters still, but not the one a taunt is previewed on)
         e.actor.playback.playing = true;
-        if (e === selected) els.anim.play.textContent = "Pause";
+        if (e === selected) setPlayButton(els.anim.play, true);
       },
       refresh: () => { const e = selected; if (e?.held?.slot === "taunt" && e.held.workshop) void applyLoadout(e, e.applied ?? []); },
       // (the particles it had are put out at once: an edited or removed one must not linger, nor keep a lane busy)
@@ -6672,7 +6692,7 @@ export function createViewTab(els: Els) {
       <div class="peTimeline" title="Its run from its start: drag to pick the moment it is held at (it pauses there)">
         <div class="peTimeHead"><span>Timeline</span><span class="peTimeText dim"></span></div>
         <input type="range" min="0" max="4" step="0.001" value="0" data-f="time" aria-label="Moment of the effect" />
-        <div class="peButtons"><button type="button" data-act="back" title="One frame back (1/30 s)" aria-label="One frame back">◀|</button><button type="button" data-act="pause"></button><button type="button" data-act="fwd" title="One frame on (1/30 s)" aria-label="One frame on">|▶</button><button type="button" data-act="restart" title="Starts it again from nothing">Restart</button></div>
+        <div class="peButtons"><button type="button" data-act="back" class="playIconBtn" title="One frame back (1/30 s)" aria-label="One frame back">${svgIcon("stepBack")}</button><button type="button" data-act="pause"></button><button type="button" data-act="fwd" class="playIconBtn" title="One frame on (1/30 s)" aria-label="One frame on">${svgIcon("stepForward")}</button><button type="button" data-act="restart" title="Starts it again from nothing">Restart</button></div>
       </div>
       <div class="peProblem hint" hidden></div>`;
     const q = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
@@ -6748,7 +6768,6 @@ export function createViewTab(els: Els) {
       const host = f.attach ? entityById(f.attach.to) : undefined;
       q(".peAttach").hidden = !f.attach;
       q(".peAttach span").textContent = f.attach ? `On ${host ? entityTitle(host) : "something gone"} (${f.attach.bone}): its place and turn are the bone's own` : "";
-      q<HTMLButtonElement>('[data-act="pause"]').textContent = f.paused ? "▶ Play" : "❚❚ Pause";
       showTime();
       const problem = viewer?.placedEffects.problem(f.id);
       q(".peProblem").hidden = !problem;
@@ -6764,9 +6783,7 @@ export function createViewTab(els: Els) {
       timeRange.max = String(Math.max(length, now));
       if (document.activeElement !== timeRange || !scrubFrom) timeRange.value = String(now);
       q(".peTimeText").textContent = `${now.toFixed(2)} s / ${t?.length != null ? `${t.length.toFixed(2)} s` : "…"}  ·  frame ${Math.round(now * 30)}`;
-      const pause = q<HTMLButtonElement>('[data-act="pause"]');
-      const label = f.paused ? "▶ Play" : "❚❚ Pause";
-      if (pause.textContent !== label) pause.textContent = label;
+      setPlayButton(q<HTMLButtonElement>('[data-act="pause"]'), !f.paused);
     }
     return { el, show };
   })();
@@ -9486,7 +9503,7 @@ export function createViewTab(els: Els) {
         // (GetOverrideStepSound: the Ball-Kicking Boots' cleats, the Sprinting Cephalopod's squelch), and jingles are added to it
         // (OnEmitFootstepSound: the bells, 0.3 as loud for the player himself, none while cloaked)
         const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item), ...e.wornWeapons, ...(e.held && !e.weaponHidden ? [e.held] : [])];
-        const set = worn.reduce((n, it) => it.footsteps || n, 0);
+        const set = worn.reduce((n, it) => (e.itemAttrs?.get(it.id)?.footsteps ?? it.footsteps) || n, 0);
         const jingle = worn.reduce((n, it) => n + (e.itemAttrs?.get(it.id)?.jingle ?? it.jingle ?? 0), 0);
         const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
         // (a footprints spell: each step leaves its prints where he stands, in its colour, not while he is cloaked: SpawnHalloweenSpellFootsteps)
@@ -16877,7 +16894,7 @@ export function createViewTab(els: Els) {
         playingBeforeCompiler = null;
       }
       if (playingBeforeCompiler || !on) {
-        if (selected) els.anim.play.textContent = selected.actor.playback.playing ? "Pause" : "Play";
+        if (selected) setPlayButton(els.anim.play, selected.actor.playback.playing);
         syncHud();
       }
       if (on) {

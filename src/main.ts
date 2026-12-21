@@ -278,28 +278,26 @@ app.innerHTML = `
       <div id="particlesPane" class="particlesPane" hidden>
         <div class="attrItemRow" title="The item the settings below are set on: pick one, or open a cosmetic's card"><label for="attrItem">Item</label><select id="attrItem" aria-label="Item the attributes are set on"></select></div>
         <div id="attrEmpty" class="dim hint attrEmpty" hidden>This character wears no items. Add a cosmetic to give it an unusual effect, a jingle or a canteen.</div>
-        <section class="attrSection perItem" id="attrItemSection">
-          <h3>Unusual effect</h3>
+        <section class="attrSection" id="attrUnusualSection">
+          <h3>Unusual effects</h3>
           <div id="unusualBar" class="particleFind"><input id="unusualSearch" class="text" placeholder="Filter the effects by name or ID…" aria-label="Filter unusual effects" /></div>
           <div class="particlePickers">
-            <div><label for="unusualHatPane">Effect on this item</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
+            <div><label for="unusualHatPane">Hat effect <span class="dim">(on the item picked above)</span></label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
+            <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
           </div>
+          <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
+          <div class="row2"><button id="unusualRestart" title="Starts every effect on this character again">Restart effects</button></div>
+        </section>
+        <section class="attrSection perItem">
+          <h3>QC editor</h3>
           <div id="attrQc" class="attrQc"></div>
         </section>
         <section class="attrSection perItem">
           <h3>Item behavior</h3>
           <div class="attrRows">
-            <label class="attrRow" title="Bells with every step it takes (add jingle to footsteps), as the Jingle Belt's"><span>Jingle when walking</span><select id="attrJingle"><option value="">As in game</option><option value="0">None</option><option value="1">Jingle</option><option value="2">Higher jingle</option></select></label>
+            <label class="attrRow" title="How its wearer's steps sound: the Jingle Belt's bells added to them, or the Ball-Kicking Boots' cleats or the Sprinting Cephalopod's tentacles in their place"><span>Footsteps</span><select id="attrJingle"><option value="">As in game</option><option value="normal">Normal</option><option value="jingle">Jingle bells</option><option value="jingle2">Higher jingle bells</option><option value="cleats">Soccer cleats</option><option value="octopus">Tentacles</option></select></label>
             <label class="check attrRow" title="It works as a canteen: charged when Play starts, used with the action key (H); its looks are its styles, or else its BLU (charged) and RED (used) skins"><input type="checkbox" id="attrCanteen" /> Works as a canteen</label>
           </div>
-        </section>
-        <section class="attrSection">
-          <h3>Character</h3>
-          <div class="particlePickers">
-            <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
-          </div>
-          <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
-          <div class="row2"><button id="unusualRestart" title="Starts every effect on this character again">Restart effects</button></div>
         </section>
         <section class="attrSection">
           <h3>Custom effects</h3>
@@ -315,7 +313,7 @@ app.innerHTML = `
         <select id="seqList" size="6"></select>
       </div>
       <div class="animCol">
-        <div class="row2"><button id="play">Pause</button> <button id="rewind" title="Back to frame 0 (Ctrl+click: every character)" aria-label="Back to frame 0">⏮</button> <select id="speed"><option value="0.1">0.1x</option><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select> <label class="inline"><input type="checkbox" id="loopAll" checked /> Loop</label> <label class="inline" title="Play taunts over the weapon pose, as the game does, so they blend in and out. Off: the animation exactly as its file holds it."><input type="checkbox" id="blendTaunts" checked /> Blend taunts</label><div id="frameLabel" class="dim hint"></div></div>
+        <div class="row2"><button id="play" class="playIconBtn" title="Play or pause the animation (Space). Ctrl+click: every character" aria-label="Pause"><svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg></button> <button id="rewind" title="Back to frame 0 (Ctrl+click: every character)" aria-label="Back to frame 0">⏮</button> <select id="speed"><option value="0.1">0.1x</option><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select> <label class="inline"><input type="checkbox" id="loopAll" checked /> Loop</label> <label class="inline" title="Play taunts over the weapon pose, as the game does, so they blend in and out. Off: the animation exactly as its file holds it."><input type="checkbox" id="blendTaunts" checked /> Blend taunts</label><div id="frameLabel" class="dim hint"></div></div>
         <input type="range" id="scrub" min="0" max="1" step="0.01" value="0" />
         <div class="row2 faceRow"><label class="inline" title="The face of the scene that goes with the animation (a taunt's expressions, as the game plays them)"><input type="checkbox" id="sceneFaces" checked /> Scene face</label> <button id="voiceMute" title="Hear the lines the taunt's scene says (the selected character's)">🔊 Sound on</button> <select id="voicePick" title="Which line plays, for a sound the game picks at random from several" hidden></select> <button id="voiceLines" title="Voice lines: the class's lines, played on the selected character with their face and lip sync; scrub one for a face">Voice lines…</button> <button id="faceKeep" title="Put the face of this moment on the flex sliders, where it stays when the animation changes" disabled>Keep face</button> <span id="faceInfo" class="dim hint"></span></div>
         <h3>Pose parameters <span><button id="paramsReset" title="Engine defaults: zero state where the range spans zero, else the middle">Defaults</button> <button id="paramsZero" title="All parameters at the low end of their range, which is how hlmv starts">hlmv 0</button></span></h3>

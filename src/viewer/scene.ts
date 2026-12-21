@@ -78,7 +78,7 @@ export interface SceneEntity {
   /** The Spirit of Giving's gifts given (the size of its heart). */
   giftsGiven?: number;
   /** What items do set by hand in the Attributes panel (by item id): their jingle with each step, a canteen. */
-  itemAttrs?: Record<string, { jingle?: number; canteen?: boolean }>;
+  itemAttrs?: Record<string, { jingle?: number; footsteps?: number; canteen?: boolean }>;
   /** Its items' Halloween spells besides the paints (by item id; see halloweenSpells.ts). */
   spells?: Record<string, import("./halloweenSpells").ItemSpells>;
   /** The styles picked for weapons (by item id: the style's index). */
@@ -248,7 +248,7 @@ export function parseScene(text: string): SceneFile {
       ...(e.heldByClass && typeof e.heldByClass === "object" ? { heldByClass: Object.fromEntries(Object.entries(e.heldByClass).filter(([, v]) => v === null || isNum(v))) as Record<string, number | null> } : {}),
       ...(Array.isArray(e.festive) && e.festive.every(isNum) && e.festive.length ? { festive: e.festive } : {}),
       ...(isNum(e.giftsGiven) ? { giftsGiven: e.giftsGiven } : {}),
-      ...(e.itemAttrs && typeof e.itemAttrs === "object" ? { itemAttrs: Object.fromEntries(Object.entries(e.itemAttrs).filter(([id, a]) => /^\d+$/.test(id) && a && typeof a === "object").map(([id, a]: [string, any]) => [id, { ...(isNum(a.jingle) ? { jingle: a.jingle } : {}), ...(typeof a.canteen === "boolean" ? { canteen: a.canteen } : {}) }])) } : {}),
+      ...(e.itemAttrs && typeof e.itemAttrs === "object" ? { itemAttrs: Object.fromEntries(Object.entries(e.itemAttrs).filter(([id, a]) => /^\d+$/.test(id) && a && typeof a === "object").map(([id, a]: [string, any]) => [id, { ...(isNum(a.jingle) ? { jingle: a.jingle } : {}), ...(isNum(a.footsteps) ? { footsteps: a.footsteps } : {}), ...(typeof a.canteen === "boolean" ? { canteen: a.canteen } : {}) }])) } : {}),
       ...(e.statClock && typeof e.statClock === "object" ? { statClock: Object.fromEntries(Object.entries(e.statClock).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...((): { spells?: Record<string, ItemSpells> } => { const s = parseSpells(e.spells); return s ? { spells: Object.fromEntries(s) } : {}; })(),
       ...(e.weaponStyles && typeof e.weaponStyles === "object" ? { weaponStyles: Object.fromEntries(Object.entries(e.weaponStyles).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),

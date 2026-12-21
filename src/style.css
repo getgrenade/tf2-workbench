@@ -2273,7 +2273,6 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .placedEffectProps .peTimeHead { display: flex; justify-content: space-between; gap: var(--ui-3); font-size: var(--ui-fs-small, 11px); }
 .placedEffectProps .peTimeText { font-variant-numeric: tabular-nums; white-space: pre; }
 .placedEffectProps .peTimeline input[type=range] { width: 100%; }
-.placedEffectProps .peTimeline [data-act="pause"] { min-width: 76px; }
 .placedEffectProps .peProblem { color: var(--ui-danger, #e0645c); }
 .effectGridMore { grid-column: 1 / -1; height: 1px; }
 .effectGridWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--ui-3); }
@@ -2289,16 +2288,25 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .attrItemRow select, .attrRow select { flex: 1; min-width: 0; }
 .attrRows { display: flex; flex-direction: column; gap: var(--ui-2); margin-bottom: var(--ui-3); }
 
-/* the Attributes panel: the item picked at the top, then its sections (its effect, its behavior), the character's, custom effects */
-.particlesPane .attrItemRow { position: sticky; top: -4px; z-index: 2; padding: 6px 0 8px; background: var(--ui-panel, var(--panel, #1d1f23)); border-bottom: 1px solid var(--ui-line); }
+/* the Attributes panel: the item picked at the top, then its sections (unusual effects, the QC editor, the item's behavior, custom effects) */
+.particlesPane { padding: 6px 10px 12px; }
+.particlesPane .attrItemRow { position: sticky; top: -6px; z-index: 2; padding: 8px 0 12px; margin-bottom: 4px; background: var(--ui-panel, var(--panel, #1d1f23)); border-bottom: 1px solid var(--ui-line); }
 .particlesPane .attrItemRow[hidden], .attrSection[hidden] { display: none; }
-.attrEmpty { padding: 10px 2px; }
+.attrEmpty { padding: 12px 2px; line-height: 1.5; }
 .attrEmpty[hidden] { display: none; }
-.attrSection { display: flex; flex-direction: column; gap: var(--ui-2, 6px); padding: 8px 0 10px; border-bottom: 1px solid var(--ui-line); }
+.attrSection { display: flex; flex-direction: column; gap: 12px; padding: 16px 0 18px; border-bottom: 1px solid var(--ui-line); }
 .attrSection:last-of-type { border-bottom: 0; }
-.attrSection > h3 { margin: 0 0 2px; font-size: var(--ui-fs-small, 11px); text-transform: uppercase; letter-spacing: .06em; color: var(--dim); font-weight: 600; }
-.attrSection .particlePickers { margin: 0; }
-.attrSection .particlePickers > div { padding: 2px 0; border-bottom: 0; }
-.attrSection .attrRows { margin-bottom: 0; }
+.attrSection > h3 { margin: 0; font-size: var(--ui-fs-small, 11px); text-transform: uppercase; letter-spacing: .07em; color: var(--dim); font-weight: 600; }
+.attrSection .particlePickers { margin: 0; gap: 14px; }
+.attrSection .particlePickers > div { padding: 0; border-bottom: 0; gap: 8px; }
+.attrSection .particlePickers label .dim { font-weight: normal; }
+.attrSection .attrRows { margin-bottom: 0; gap: 12px; }
+.attrSection .attrRow { min-height: 28px; }
 .attrSection > .row2, .attrSection > .particleGenteel { padding: 0; border-bottom: 0; }
 .attrQc:empty { display: none; }
+
+/* a play / pause button is its icon only */
+.playIconBtn { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; padding-left: 6px; padding-right: 6px; }
+.playIconBtn svg { width: 14px; height: 14px; }
+.playIconBtn svg polygon { fill: currentColor; }
+.playIconBtn svg rect { fill: currentColor; stroke: none; }

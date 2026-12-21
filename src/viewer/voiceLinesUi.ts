@@ -3,6 +3,7 @@
  * character with its scene's face and its lip sync, on a timeline of its own to scrub for a good face, which can be kept on the flex
  * sliders.
  */
+import { setPlayButton } from "./playButton";
 import type { VoiceLine } from "../api";
 
 export interface VoiceLinesHost {
@@ -41,7 +42,7 @@ export function openVoiceLines(host: VoiceLinesHost) {
       <div class="voiceNow">
         <div class="voiceTitle dim">Pick a line to play it on the selected character.</div>
         <input type="range" class="voiceScrub" min="0" max="1" step="0.001" value="0" disabled aria-label="Where in the line" />
-        <div class="btns"><button class="voicePlay" disabled>Play</button><label class="inline"><input type="checkbox" class="voiceLoop" /> Loop</label><button class="voiceKeep" disabled title="Put the face of this moment on the flex sliders (it stays when the line is let go)">Keep this face</button><button class="voiceRelease" disabled title="Take the line off: the animation's own face comes back">Let go</button></div>
+        <div class="btns"><button class="voicePlay playIconBtn" disabled title="Play" aria-label="Play"><svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg></button><label class="inline"><input type="checkbox" class="voiceLoop" /> Loop</label><button class="voiceKeep" disabled title="Put the face of this moment on the flex sliders (it stays when the line is let go)">Keep this face</button><button class="voiceRelease" disabled title="Take the line off: the animation's own face comes back">Let go</button></div>
       </div>
       <p class="chartInfo" role="status"></p>
     </div>`;
@@ -124,7 +125,7 @@ export function openVoiceLines(host: VoiceLinesHost) {
       else host.seek((t = length), false);
     }
     if (document.activeElement !== scrub) scrub.value = String(t);
-    playBtn.textContent = host.position().playing ? "Pause" : "Play";
+    setPlayButton(playBtn, host.position().playing);
   }
 
   search.oninput = render;
