@@ -101,7 +101,7 @@ export interface OutlinerMap {
 
 const ICONS = {
   folder: "folder", eye: "eye", hidden: "eyeOff", plus: "plus", fog: "cloudFog", reset: "rotateCcw", cross: "x", search: "search", bulb: "lightbulb",
-  camera: "video", viewfinder: "focus", map: "map", bulbOff: "lightbulbOff",
+  camera: "video", viewfinder: "focus", map: "map", bulbOff: "lightbulbOff", particle: "sparkles",
 } as const satisfies Record<string, IconName>;
 const icon = (name: keyof typeof ICONS) => svgIcon(ICONS[name]);
 
@@ -447,7 +447,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       glyph.title = "Click: mark with a colour";
       glyph.onclick = (e) => { e.stopPropagation(); openTagMenu(glyph, Number(n.id), n.tag); };
       glyph.ondblclick = (e) => e.stopPropagation();
-    } else glyph.innerHTML = icon(n.kind === "light" ? "bulb" : "camera");
+    } else glyph.innerHTML = icon(n.kind === "light" ? "bulb" : n.kind === "particle" ? "particle" : "camera");
     const label = span("hierLabel", n.label);
     label.title = n.keywords && n.kind === "character" ? `${n.label}\n${n.keywords}` : n.label;
     row.append(glyph, label);
@@ -477,7 +477,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     if (n.kind === "camera") row.append(button("hierTool hierLook" + (n.viewing ? " on" : ""), n.viewing ? "Leave this camera's view" : "Look through this camera", icon("viewfinder"), () => hooks.lookThrough(n.id), !!n.viewing));
     if (n.removable) row.append(button("hierTool hierRemove", `Delete the ${n.kind}`, icon("cross"), () => hooks.remove(targets(n))));
     if (n.kind !== "camera") {
-      const title = n.off ? `Show the ${n.kind}` : n.kind === "light" ? "Turn the light off" : "Hide the character in the view";
+      const title = n.off ? `Show the ${n.kind === "particle" ? "effect" : n.kind}` : n.kind === "light" ? "Turn the light off" : n.kind === "particle" ? "Hide the effect" : "Hide the character in the view";
       row.append(button("hierEye", title, icon(n.off ? "hidden" : "eye"), () => hooks.setOff(targets(n), !n.off), n.off));
     }
 
@@ -582,7 +582,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       const c = nodes.filter((n) => n.kind === kind).length;
       return `${c} ${kind}${c === 1 ? "" : "s"}`;
     };
-    foot.textContent = [count("character"), count("light"), count("camera"), groups.length ? `${groups.length} folder${groups.length === 1 ? "" : "s"}` : "", active ? `new things go in ${groups.find((g) => g.id === active)?.name}` : ""].filter(Boolean).join(" · ");
+    foot.textContent = [count("character"), count("light"), count("camera"), ...(nodes.some((n) => n.kind === "particle") ? [(() => { const c = nodes.filter((n) => n.kind === "particle").length; return `${c} effect${c === 1 ? "" : "s"}`; })()] : []), groups.length ? `${groups.length} folder${groups.length === 1 ? "" : "s"}` : "", active ? `new things go in ${groups.find((g) => g.id === active)?.name}` : ""].filter(Boolean).join(" · ");
     if (hadFocus) tree.querySelector<HTMLElement>(".selected")?.focus({ preventScroll: true });
     tree.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
   }

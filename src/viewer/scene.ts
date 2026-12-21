@@ -176,6 +176,8 @@ export interface SceneFile {
   selected: number;
   /** The groups of the characters hierarchy. */
   groups?: HierarchyGroup[];
+  /** The particle effects placed by hand (Add → Effect…). */
+  effects?: import("./particles/placedEffects").PlacedEffect[];
   entities: SceneEntity[];
 }
 
@@ -308,6 +310,29 @@ export function parseScene(text: string): SceneFile {
     lods: raw.lods === true,
     selected: isNum(raw.selected) ? Math.min(Math.max(Math.floor(raw.selected), 0), entities.length - 1) : 0,
     groups: parseGroups(raw.groups),
+    effects: parseEffects(raw.effects),
     entities,
   };
+}
+
+/** The placed effects of a scene file (any that do not read as one left out). */
+function parseEffects(raw: unknown): import("./particles/placedEffects").PlacedEffect[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw.flatMap((f: any) => {
+    if (!f || typeof f !== "object" || typeof f.id !== "string" || typeof f.system !== "string" || !isVec3(f.position)) return [];
+    return [{
+      id: f.id,
+      name: typeof f.name === "string" && f.name ? f.name : f.system,
+      system: f.system,
+      position: f.position,
+      rotation: isVec3(f.rotation) ? f.rotation : [0, 0, 0] as [number, number, number],
+      scale: isNum(f.scale) && f.scale > 0 ? f.scale : 1,
+      speed: isNum(f.speed) && f.speed >= 0 ? f.speed : 1,
+      loop: f.loop !== false,
+      ...(f.paused === true ? { paused: true } : {}),
+      ...(f.hidden === true ? { hidden: true } : {}),
+      ...(typeof f.group === "string" ? { group: f.group } : {}),
+    }];
+  });
+  return out.length ? out : undefined;
 }

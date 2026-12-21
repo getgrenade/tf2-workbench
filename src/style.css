@@ -2243,3 +2243,28 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* a menu entry's picture while the pointer rests on it (popMenu.ts: preview, the map list's thumbnails) */
 .popPreview { position: fixed; z-index: 2001; pointer-events: none; padding: 4px; background: var(--panel); border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius-l); box-shadow: 0 8px 22px var(--ui-shade-3); }
 .popPreview img { display: block; width: 256px; height: auto; border-radius: var(--ui-radius); }
+
+/* The effect browser (Add → Effect…): a grid of tiles that each play a short loop of their particle system */
+.uiModal.effectBrowser { width: min(900px, calc(100vw - 48px)); height: min(680px, calc(100vh - 64px)); }
+.effectBrowserHead { display: flex; align-items: center; gap: var(--ui-3); }
+.effectBrowserHead h3 { flex: none; margin-right: var(--ui-3); }
+.effectBrowserHead input.text { flex: 1; width: auto; }
+.effectBrowserHead select { max-width: 220px; }
+.effectGrid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--ui-3); align-content: start; padding: 2px; }
+.effectTile { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px; height: auto; background: var(--ui-shade-1, transparent); border: 1px solid var(--ui-line, var(--line)); border-radius: var(--ui-radius-l, 6px); text-align: left; }
+.effectTile.on { border-color: var(--ui-accent-line, var(--accent)); background: var(--ui-accent-soft, transparent); }
+.effectTile canvas { width: 100%; aspect-ratio: 1; border-radius: 4px; background: #15171b; }
+.effectTile canvas.failed { opacity: 0.35; }
+.effectTile span { font-size: var(--ui-fs-small, 11px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.effectBrowserFoot { display: flex; align-items: center; gap: var(--ui-3); }
+.effectBrowserFoot .hint { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.effectBrowserFoot button { min-width: 76px; height: var(--ui-h-l); }
+.effectBrowserFoot button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); color: var(--fg); }
+/* A placed effect's properties */
+.placedEffectProps { display: flex; flex-direction: column; gap: var(--ui-3); }
+.placedEffectProps .peSystem { display: flex; gap: var(--ui-3); align-items: center; }
+.placedEffectProps .peSystem code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.placedEffectProps .peRow { display: grid; grid-template-columns: 64px 1fr 64px; gap: var(--ui-3); align-items: center; }
+.placedEffectProps .peRow input.text { width: 100%; }
+.placedEffectProps .peButtons { display: flex; gap: var(--ui-3); flex-wrap: wrap; }
+.placedEffectProps .peProblem { color: var(--ui-danger, #e0645c); }
