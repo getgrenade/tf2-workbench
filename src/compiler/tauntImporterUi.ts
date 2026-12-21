@@ -7,7 +7,7 @@
  */
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import type { TauntOwnParticle } from "../viewer/tauntSegments";
-import { editsOf, loadBehavior, loadSegments, restoreEdits, sameEdits, saveBehavior, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntBehavior, type TauntEdits, type TauntSegments, type TauntWeapon } from "../viewer/tauntSegments";
+import { editsOf, loadBehavior, loadSegments, restoreEdits, sameEdits, saveBehavior, saveSegments, SEGMENT_LABELS, SEGMENT_NAMES, type TauntBehavior, type TauntEdits, type TauntPartner, type TauntSegments, type TauntWeapon } from "../viewer/tauntSegments";
 
 /** Sent when the workshop zips (tf/workshop/import_source) have been read again. */
 export const WORKSHOP_RELOADED_EVENT = "tf2workbench:workshopReloaded";
@@ -326,10 +326,48 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     const revert = h("button", { textContent: "Revert changes", title: "Undo changes since Edit", disabled: !start || sameEdits(start, editsOf(t.name)) });
     revert.onclick = () => { if (!start) return; const weaponBefore = loadBehavior(t.name)?.weapon; restoreEdits(t.name, start); if (weaponBefore !== start.behavior?.weapon) host.refresh?.(); render(); };
     const row = (label: string, ...c: Child[]) => h("div", { className: "cmpRow" }, h("label", { textContent: label }), ...c);
+    const className = (c: string) => c.charAt(0).toUpperCase() + c.slice(1);
+    // its prop on each class that has one: off on a class, that class plays it with no prop (as the game does a taunt with none)
+    const propClasses = t.classes.filter((c) => c.prop).map((c) => c.cls);
+    const propChecks = hands === "prop" && propClasses.length > 1 ? h("div", { className: "tiPropClasses" }, ...propClasses.map((c) => {
+      const box = h("input", { type: "checkbox", checked: !(b.noProp ?? []).includes(c) });
+      box.onchange = () => {
+        set((x) => {
+          const off = new Set(x.noProp ?? []);
+          if (box.checked) off.delete(c); else off.add(c);
+          if (off.size) x.noProp = [...off]; else delete x.noProp;
+        });
+        host.refresh?.();
+      };
+      return h("label", { className: "cmpCheck", title: `Its prop in the ${className(c)}'s hands (off: he plays it with no prop, the weapon held instead)` }, box, ` ${className(c)}`);
+    })) : null;
+    // a partner taunt: another character next to the one taunting joins in
+    const partner: TauntPartner | undefined = b.partner;
+    const isPartner = h("input", { type: "checkbox", checked: !!partner });
+    isPartner.onchange = () => set((x) => { if (isPartner.checked) x.partner = { forward: 60, right: 0 }; else delete x.partner; });
+    const setPartner = (change: (p: TauntPartner) => void) => set((x) => { const p = { ...(x.partner ?? { forward: 60, right: 0 }) }; change(p); x.partner = p; });
+    const sep = (key: "forward" | "right", title: string) => {
+      const i = h("input", { className: "text tiFrame", type: "number", step: "1", value: String(partner?.[key] ?? 0), title });
+      i.onchange = () => { const v = Number(i.value); if (Number.isFinite(v)) setPartner((p) => { p[key] = v; }); };
+      return i;
+    };
+    const receiverRows = partner ? t.classes.filter((c) => c.found).map((c) => {
+      const i = h("input", { className: "text", value: partner.receiver?.[c.cls] ?? "", placeholder: c.sequence ? `${c.sequence} (the same)` : "the same sequence", spellcheck: false, title: `The sequence the ${className(c.cls)} plays as the partner (empty: the same one as the one taunting)` });
+      i.onchange = () => setPartner((p) => {
+        const r = { ...(p.receiver ?? {}) };
+        if (i.value.trim()) r[c.cls] = i.value.trim(); else delete r[c.cls];
+        if (Object.keys(r).length) p.receiver = r; else delete p.receiver;
+      });
+      return row(`Partner ${className(c.cls)}`, i);
+    }) : [];
     return h("div", { className: "cmpSection tiSegs" },
       h("div", { className: "cmpHead", textContent: "Behavior" }),
       row("Kind", kind),
       row("In the hands", weapon),
+      propChecks ? row("Prop on", propChecks) : null,
+      h("label", { className: "cmpCheck", title: "Played next to another character (within 150 units), that one joins in: put in front of him, facing him, playing it too" }, isPartner, " Partner taunt (another character next to him joins in)"),
+      partner ? row("Partner at", sep("forward", "Units in front of the one taunting (taunt_separation_forward_distance)"), h("span", { className: "dim", textContent: " ahead " }), sep("right", "Units to his right (taunt_separation_right_distance)"), h("span", { className: "dim", textContent: " right" })) : null,
+      ...receiverRows,
       long ? row("Lasts at least", minTime, h("span", { className: "dim", textContent: " s" })) : null,
       h("label", { className: "cmpCheck" }, moves, " Moves while taunting (W/S move, A/D turn)"),
       move ? row("Speed", field("speed", "5", "Units per second (taunt_move_speed)"), h("span", { className: "dim", textContent: " u/s" })) : null,
