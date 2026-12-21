@@ -54,6 +54,8 @@ impl AppState {
 
     /// Forgets the models and materials that were read (a folder of loose files was mounted or built into: what it has may be newer).
     pub fn forget_read_files(&self) {
+        // (and which file each particle system is in: a mounted game brings its own, see particle_files)
+        *self.particles.lock().unwrap() = None;
         self.models.lock().unwrap().clear();
         self.materials.lock().unwrap().clear();
         self.anims.lock().unwrap().clear();
@@ -110,6 +112,14 @@ impl AppState {
                 for name in names { files.insert(name,path.to_owned()); }
             }}
         }
+        // (and the mounted Source games' own, as `particles/@<game>/<its path>`: Half-Life 2's, Garry's Mod's; read from that game, see
+        // read_particle_file; a name TF2 has stays TF2's)
+        for (game, path) in vpk.game_particle_files() {
+            if let Ok(bytes) = vpk.read_from_game(&game, &path) { if let Some(names) = crate::game::pcf_system_names(&bytes) {
+                let tagged = format!("particles/@{}/{}", game, path);
+                for name in names { files.entry(name).or_insert_with(|| tagged.clone()); }
+            }}
+        }
         // (and those the mounted maps pack: a zi_ map's Zombie Infection effects; the game's own come first)
         for path in vpk.map_packed_paths("particles/").into_iter().filter(|p| p.ends_with(".pcf")) {
             if let Some(bytes) = vpk.map_packed(&path) { if let Some(names) = crate::game::pcf_system_names(&bytes) {
@@ -117,6 +127,16 @@ impl AppState {
             }}
         }
         let files = Arc::new(files); *cache = Some(files.clone()); Ok(files)
+    }
+
+    /// A particle file as `particle_files` names it: one of a mounted Source game's (`particles/@<game>/<path>`) read from that game.
+    pub fn read_particle_file(&self, path: &str) -> Result<Vec<u8>, String> {
+        let vpk = self.vpk()?;
+        if let Some(rest) = path.strip_prefix("particles/@") {
+            let (game, inner) = rest.split_once('/').ok_or_else(|| format!("bad particle file {path}"))?;
+            return vpk.read_from_game(game, inner).map_err(|e| e.to_string());
+        }
+        vpk.read(path).map_err(|e| e.to_string())
     }
 
     /// Returns the cached model, parsing it on first use.

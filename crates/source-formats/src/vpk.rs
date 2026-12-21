@@ -719,7 +719,8 @@ impl VpkSet {
         let mut files = HashMap::new();
         for dir in loose {
             let mut own = HashMap::new();
-            for sub in ["models", "materials"] {
+            // (and its particles: its effects are listed with the game's, see game_particle_files)
+            for sub in ["models", "materials", "particles"] {
                 let d = dir.join(sub);
                 if d.is_dir() { walk_custom(&d, dir, 0, &mut own); }
             }
@@ -945,6 +946,28 @@ impl VpkSet {
 
     fn map_size(&self, key: &str) -> Option<u64> {
         self.maps.read().unwrap().iter().find_map(|(_, z)| z.size_of(key))
+    }
+
+    /// The particle files (`particles/*.pcf`) of the mounted Source games (Half-Life 2, Garry's Mod...): their game's name and each
+    /// file's path in it, read from its archives (the low-end `_dx80` ones left out, as the game's own are).
+    pub fn game_particle_files(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for m in self.custom.read().unwrap().iter().filter(|m| m.game) {
+            let keys = m.files.keys().chain(m.set.iter().flat_map(|s| s.files.keys()));
+            let mut paths: Vec<String> = keys.filter(|k| k.starts_with("particles/") && k.ends_with(".pcf") && !k.contains("_dx80")).cloned().collect();
+            paths.sort();
+            paths.dedup();
+            out.extend(paths.into_iter().map(|p| (m.name.clone(), p)));
+        }
+        out
+    }
+
+    /// A file of one mounted Source game, by its name (as [`Self::game_particle_files`] gives it; case ignored): its own, not the
+    /// game's or another mount's of the same path.
+    pub fn read_from_game(&self, game: &str, path: &str) -> Result<Vec<u8>, VpkError> {
+        let key = Self::norm(path);
+        let file = self.custom.read().unwrap().iter().filter(|m| m.game && m.name.eq_ignore_ascii_case(game)).find_map(|m| m.get(&key));
+        match file { Some(f) => f.read(usize::MAX), None => Err(VpkError::NotFound(path.to_string())) }
     }
 
     fn custom_path(&self, key: &str) -> Option<CustomFile> {

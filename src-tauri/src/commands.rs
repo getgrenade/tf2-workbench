@@ -906,6 +906,11 @@ pub async fn load_particle_asset(state: State<'_, AppState>, path: String) -> Re
     if !allowed || path.split('/').any(|part| part == "..") {
         return Err("Not a particle preview asset".into());
     }
+    // (a mounted Source game's particle file, `particles/@<game>/<path>`: read from that game)
+    if path.starts_with("particles/@") {
+        let bytes = state.read_particle_file(&path)?;
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
     let vpk = state.vpk()?;
     let bytes = tauri::async_runtime::spawn_blocking(move || vpk.read(&path).map_err(|e| e.to_string()))
         .await.map_err(|e| e.to_string())??;
