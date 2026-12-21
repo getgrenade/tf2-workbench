@@ -15489,7 +15489,9 @@ export function createViewTab(els: Els) {
     const official = new Map<string, string[]>(), custom = new Map<string, string[]>(), workshop = new Map<string, string[]>(), sfm = new Map<string, string[]>();
     // the other Source games' maps, by game (its install folder, and its content folder when the install has several: hl2, episodic, ...)
     const games = new Map<string, Map<string, string[]>>();
-    const gameKey = (name: string) => {
+    const gameKey = (name: string): string => {
+      // (a Garry's Mod addon's map goes with Garry's Mod's own, under its game)
+      if (name.startsWith("gmod/")) { const own = (mapNames ?? []).find((n) => /^game\/GarrysMod\//i.test(n)); return own ? gameKey(own) : "GarrysMod"; }
       const [, install, dir] = name.split("/");
       const dirs = new Set((mapNames ?? []).filter((n) => n.startsWith(`game/${install}/`)).map((n) => n.split("/")[2]));
       return dirs.size > 1 ? `${install} · ${dir}` : install;
@@ -15586,6 +15588,7 @@ export function createViewTab(els: Els) {
   }
   /** The app icon of the game a map of another game is of (by its name, `game/<install>/<content folder>/<map>`). */
   function mapGameIcon(name: string | undefined): () => Promise<string | null> {
+    if (name?.startsWith("gmod/")) return mapIcon("maps:GarrysMod/garrysmod");
     const [, install, dir] = name?.split("/") ?? [];
     return install && dir ? mapIcon(`maps:${install}/${dir}`) : async () => null;
   }
@@ -15644,7 +15647,8 @@ export function createViewTab(els: Els) {
   function mapLabel(name: string): string { return name.split("/").pop() ?? name; }
   /** Where a map comes from: the game's, a custom one (a server's download, a custom folder's) or the workshop's. */
   function mapKind(name: string): "game" | "custom" | "workshop" | "sfm" | "other" {
-    if (name.startsWith("game/")) return "other";
+    // (another game's, and a Garry's Mod addon's: listed with Garry's Mod's own maps)
+    if (name.startsWith("game/") || name.startsWith("gmod/")) return "other";
     if (name.startsWith("sfm/") || name.startsWith("sfm-workshop/")) return "sfm";
     return name.startsWith("maps/workshop/") || name.startsWith("steam-workshop/") ? "workshop" : name.includes("/") ? "custom" : "game";
   }
@@ -15653,6 +15657,7 @@ export function createViewTab(els: Els) {
     const p = name.split("/");
     if (p[0] === "download") return "download";
     if (p[0] === "game") return p[1];
+    if (p[0] === "gmod") return "workshop";
     if (p[0] === "sfm-workshop") return p[1];
     if (p[0] === "custom") return p[1];
     if (p[0] === "steam-workshop" || (p[0] === "maps" && p.length > 3)) return p[p.length - 2];
