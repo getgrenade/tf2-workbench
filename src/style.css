@@ -2335,3 +2335,8 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .particlesPane.inProps { flex: none; max-width: none; overflow: visible; padding: 0; }
 .particlesPane.inProps[hidden] { display: none; }
 .particlesPane.inProps .attrItemRow, .particlesPane.inProps #attrEmpty { display: none; }
+/* an item's own options in its properties: its paint chart or its weapon options, in place (not popups) */
+.itemPropsOptions:empty { display: none; }
+.paintMenu.docked, .weaponPop.docked { position: static; z-index: auto; width: auto; min-width: 0; box-shadow: none; border: 0; border-radius: 0; padding: 4px 0 8px; background: transparent; border-bottom: 1px solid var(--ui-line); }
+.weaponPop.docked .paintTitle { display: none; }
+.particlePickers > div[hidden] { display: none; }

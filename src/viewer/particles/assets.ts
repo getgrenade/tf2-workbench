@@ -38,10 +38,8 @@ export interface UnusualSettings {
   /** ... and turned about where they are (degrees about the character's X, Y and Z). */
   hatRotation?: [number, number, number];
   tauntRotation?: [number, number, number];
-  /** The Genteel Smoke (`drg_pipe_smoke`, effect 28) of the pipes, cigars and cigarettes worn is put out (older scenes; it is out by default now). */
+  /** The Genteel Smoke (`drg_pipe_smoke`, effect 28) of the pipes, cigars and cigarettes worn is put out. */
   noGenteel?: boolean;
-  /** The Genteel Smoke of the pipes, cigars and cigarettes worn is shown: it is out unless this is set. */
-  genteel?: boolean;
 }
 /** The pipe smoke the game's styles can put out (CEconEntity::SetParticleSystemsVisible names it): attached particle effect 28, Genteel Smoke. */
 export const isGenteelSmoke = (p: { effect?: number; system?: string }) => p.effect === 28 || p.system === "drg_pipe_smoke";
@@ -52,7 +50,6 @@ export function parseUnusualSettings(value: unknown): UnusualSettings {
     ...(Number.isInteger(v?.hatEffect) && v!.hatEffect! > 0 ? { hatEffect: v!.hatEffect } : {}),
     ...(Number.isInteger(v?.tauntEffect) && v!.tauntEffect! > 0 ? { tauntEffect: v!.tauntEffect } : {}),
     ...(v?.noGenteel === true ? { noGenteel: true } : {}),
-    ...(v?.genteel === true ? { genteel: true } : {}),
     ...(offsetOf(v?.hatOffset) ? { hatOffset: offsetOf(v?.hatOffset)! } : {}),
     ...(offsetOf(v?.tauntOffset) ? { tauntOffset: offsetOf(v?.tauntOffset)! } : {}),
     ...(offsetOf(v?.hatRotation) ? { hatRotation: offsetOf(v?.hatRotation)! } : {}),

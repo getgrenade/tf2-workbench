@@ -361,21 +361,39 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
   let paintMenu: HTMLElement | null = null;
   const selection = new Set<number>();
   let paintOpenedAt = 0;
+  /** The chart is in the Properties panel (the item picked in the outliner or the view), not a popup: a click elsewhere leaves it. */
+  let paintDocked: number | null = null;
 
   function closePaintMenu() {
     const had = paintMenu !== null || selection.size > 0;
     paintMenu?.remove();
     paintMenu = null;
+    paintDocked = null;
     selection.clear();
     if (had) renderEquipped();
   }
   window.addEventListener("click", (ev) => {
-    if (!paintMenu || performance.now() - paintOpenedAt < 80 || paintMenu.contains(ev.target as Node)) return;
+    if (!paintMenu || paintDocked !== null || performance.now() - paintOpenedAt < 80 || paintMenu.contains(ev.target as Node)) return;
     closePaintMenu();
   });
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") closePaintMenu();
+    if (ev.key === "Escape" && paintDocked === null) closePaintMenu();
   });
+  /** The chart of one item put in `host` (the Properties panel), with everything its popup has: its paint, team skin, style, war paint ... */
+  function dockPaintMenu(itemId: number, host: HTMLElement) {
+    if (paintDocked === itemId && paintMenu?.parentElement === host) return;
+    closeStyleMenu();
+    closePaintMenu();
+    if (!paintTargets().some((e) => e.item.id === itemId)) return;
+    const menu = document.createElement("div");
+    menu.className = "paintMenu docked";
+    host.appendChild(menu);
+    paintMenu = menu;
+    paintDocked = itemId;
+    selection.add(itemId);
+    renderPaintMenu();
+    renderEquipped();
+  }
 
   /**
    * Opens the paint chart for an equipped item near a screen position (nothing when the item is not equipped). With `extend` the item
@@ -706,6 +724,11 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     /** What a character wears: the loadout and the item the palette paints. */
     /** Redraws the equipped list (the temporary item came or went). */
     refreshEquipped: renderEquipped,
+    /** The item's chart in the Properties panel (null: taken away when it is the one there). */
+    dockPaint(itemId: number | null, host: HTMLElement) {
+      if (itemId === null) { if (paintDocked !== null) closePaintMenu(); return; }
+      dockPaintMenu(itemId, host);
+    },
     /** An equipped item hidden or shown, as its card's eye does (the outliner's eye on its row). */
     setHidden(id: number, hidden: boolean) {
       if (!loadout.some((x) => x.item.id === id)) return;
