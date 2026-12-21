@@ -115,7 +115,19 @@ export interface TauntBehavior {
   weapon?: TauntWeapon;
   /** Particle systems of its own, started at frames of its animation (the Taunt importer's Particles). */
   particles?: TauntOwnParticle[];
+  /** The classes its prop is not put in the hands of (a prop made for one class only): as a taunt with no prop, there. */
+  noProp?: string[];
+  /**
+   * A partner taunt (`is_partner_taunt`): played next to another character, that one joins in, put where the game puts a partner (in
+   * front of the one taunting, `taunt_separation_forward_distance` ahead and `taunt_separation_right_distance` to the right, facing him)
+   * and playing the same taunt, or for its class the sequence given in `receiver` (the partner's part).
+   */
+  partner?: TauntPartner;
 }
+
+export interface TauntPartner { forward: number; right: number; receiver?: Record<string, string> }
+/** How far a character may be to join a partner taunt (the game's tf_highfive_max_range). */
+export const PARTNER_RANGE = 150;
 
 /**
  * A particle system a taunt's maker says goes with it: started `frame` frames into its animation, running `timeScale` times as fast, at

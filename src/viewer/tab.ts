@@ -52,7 +52,7 @@ import { SniperScope } from "./sniperScope";
 import { createQcAttachmentFinder, type QcModel } from "./qcAttachmentUi";
 import { attachmentLocal, attachmentPlace } from "./qcAttachment";
 import { setCrosshair } from "./screenOverlay";
-import { behaviorPlan, loadBehavior, loadSegments, segmentPlan } from "./tauntSegments";
+import { behaviorPlan, loadBehavior, loadSegments, PARTNER_RANGE, segmentPlan } from "./tauntSegments";
 import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
@@ -583,6 +583,9 @@ interface Entity {
   heldSwapped?: boolean;
   /** The weapon held before a taunt was picked (the one a taunt that takes out a weapon of its slot uses: tauntWeaponFor). */
   weaponBeforeTaunt?: ItemInfo | null;
+  /** A partner taunt: the character that joined his (he is the one taunting), or the one whose he joined (he is the partner). */
+  tauntPartner?: Entity;
+  partnerOf?: Entity;
   /**
    * His loadout: the weapon last held in each slot (by slot, for his class). A taunt that takes out a slot's weapon (The Punchline the
    * Spy's revolver, `taunt force weapon slot`) takes out this one, as the game takes out the one equipped, whatever is in his hands.
@@ -1903,6 +1906,58 @@ export function createViewTab(els: Els) {
    * The weapon a taunt takes out (its `taunt force weapon slot`): the one the character held before the taunt when it is of that slot, else
    * the class's stock weapon of the slot (as the game switches to whatever the player has equipped there).
    */
+  /**
+   * A partner taunt played by `e`: the nearest character within reach (PARTNER_RANGE) that can play it and is not taunting with another
+   * joins in, as the game's partner does: put in front of him at the taunt's separation, facing him, playing it (or its partner's part),
+   * both from the start. Nothing when no one is near.
+   */
+  async function startPartnerTaunt(e: Entity) {
+    const taunt = e.held;
+    if (!taunt || taunt.slot !== "taunt" || !taunt.workshop || e.partnerOf || !entities.includes(e)) return;
+    const made = loadBehavior(taunt.name)?.partner;
+    if (!made) return;
+    if (e.tauntPartner && entities.includes(e.tauntPartner)) return;
+    const v = viewer;
+    if (!v) return;
+    const near = entities
+      .filter((x) => x !== e && !isPropEntity(x) && !isBuildingCls(x.cls) && CLASSES.some(([, , g]) => g === gameClassOf(x.cls)) && itemUsableBy(taunt, gameClassOf(x.cls)))
+      .filter((x) => !x.partnerOf && !x.tauntPartner && x.held?.slot !== "taunt")
+      .map((x) => ({ x, d: Math.hypot(x.actor.offset.x - e.actor.offset.x, x.actor.offset.z - e.actor.offset.z) }))
+      .filter((c) => c.d <= PARTNER_RANGE * (e.actor.scale.x || 1))
+      .sort((a, b) => a.d - b.d)[0]?.x;
+    if (!near) return;
+    // his part of it: what he held and played before, for when it ends
+    near.weaponBeforeTaunt = near.held;
+    if (!near.actor.isPosing && !near.actor.holdsPose) near.beforeTaunt = animationOf(near);
+    near.held = taunt;
+    near.partnerOf = e;
+    e.tauntPartner = near;
+    // in front of him (his forward is +z in his frame), to his right by the taunt's, facing him
+    const scale = e.actor.scale.x || 1;
+    const d = new THREE.Vector3(-made.right, 0, made.forward).multiplyScalar(scale).applyAxisAngle(new THREE.Vector3(0, 1, 0), e.actor.yaw);
+    const at = e.actor.offset.clone().add(d);
+    v.placeActorAt(near.actor, at.x, near.actor.offset.y, at.z);
+    near.actor.setPlacement(at.x, near.actor.offset.y, at.z, e.actor.yaw + Math.PI);
+    await applyLoadout(near, near.applied);
+    if (!entities.includes(near) || near.partnerOf !== e) return;
+    // (both from the start of it, together)
+    for (const x of [e, near]) { x.actor.playback.setFrame(0); x.actor.playback.playing = true; }
+    renderEntities();
+  }
+  /** A partner taunt over: his partner goes back to what it held and played before joining. */
+  function endPartnerTaunt(e: Entity) {
+    const p = e.tauntPartner;
+    e.tauntPartner = undefined;
+    if (!p || p.partnerOf !== e || !entities.includes(p)) return;
+    p.partnerOf = undefined;
+    p.held = p.weaponBeforeTaunt ?? null;
+    p.weaponBeforeTaunt = undefined;
+    const before = p.beforeTaunt;
+    p.beforeTaunt = undefined;
+    void applyLoadout(p, p.applied).then(() => { if (before && entities.includes(p)) return restoreAnimation(p, before); if (p.held) playWeaponAnimation(p, p.held); });
+    renderEntities();
+  }
+
   /** A weapon held goes in his loadout's slot for it (not a taunt, an action item or a building's). */
   function rememberSlotWeapon(e: Entity, w: ItemInfo | null | undefined) {
     if (!w || w.slot === "taunt" || w.slot === "action" || !itemUsableBy(w, gameClassOf(e.cls))) return;
@@ -1987,6 +2042,12 @@ export function createViewTab(els: Els) {
       try {
         imported = await prepareTaunt(weapon, cls);
         if (token !== e.loadoutToken || !entities.includes(e)) return;
+        // (its maker left its prop off this class: played with none here, as the game plays a taunt that has none)
+        const made = loadBehavior(weapon.name);
+        if (imported.prop && made?.noProp?.includes(cls)) imported = { ...imported, prop: null };
+        // (the partner of a partner taunt plays the partner's part when its maker gave one for this class)
+        const part = e.partnerOf ? made?.partner?.receiver?.[cls] : undefined;
+        if (part) imported = { ...imported, sequence: part };
         // a weapon taunt (no prop: the weapon out instead, as the game has it when a taunt has none; or its maker made it one)
         const choice = loadBehavior(weapon.name)?.weapon;
         if (!forced && !choice && !imported.prop) forced = await tauntWeaponFor(e, "held", cls);
@@ -3804,6 +3865,9 @@ export function createViewTab(els: Els) {
       if (weapon?.slot === "taunt" && !wasTaunt) e.weaponBeforeTaunt = e.held;
       e.held = weapons.getHeld();
       rememberSlotWeapon(e, e.held);
+      // (a partner taunt put away: its partner stops too; a partner that picks something else is on his own again)
+      if (e.tauntPartner && e.tauntPartner.held?.id !== e.held?.id) endPartnerTaunt(e);
+      if (e.partnerOf) { if (e.partnerOf.tauntPartner === e) e.partnerOf.tauntPartner = undefined; e.partnerOf = undefined; }
       // (the Gunslinger is his arm in the loadout, as in the game: equipped, it stays while the pistol or another weapon is out; another
       // melee picked takes it off)
       if (weapon && isArmWeapon(weapon)) e.equippedArm = weapon;
@@ -3825,6 +3889,8 @@ export function createViewTab(els: Els) {
         // the taunt was put away (not swapped for a weapon, which plays its own idle): the animation from before it comes back
         if (wasTaunt && !weapon && before) void loaded.then(() => restoreAnimation(e, before));
       }
+      // (a partner taunt: the character next to him joins in)
+      if (weapon?.slot === "taunt") void loaded.then(() => startPartnerTaunt(e));
       return loaded;
     }),
   });
