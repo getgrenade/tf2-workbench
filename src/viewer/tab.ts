@@ -4169,6 +4169,11 @@ export function createViewTab(els: Els) {
       .filter((h) => h !== prop && h.attachedTo === undefined && (modelOfEntity(h)?.bones.length ?? 0) > 1)
       .map((h) => { const shared = isPropEntity(h) ? 0 : sharedBones(data, modelOfEntity(h)); return { host: h, merge: shared > 0, shared }; });
   }
+  /** What a prop can be put on before it exists (the props panel's right-click): anything in the scene with an armature that is not itself
+   * attached: characters, buildings, and imported models with bones (another game's player model, an NPC...). */
+  function attachableHosts(): Entity[] {
+    return entities.filter((h) => h.attachedTo === undefined && ((!isPropEntity(h) && !isBuildingCls(h.cls)) || (modelOfEntity(h)?.bones.length ?? 0) > 1));
+  }
   /** The bone a prop goes on by default: the head (Source's bip_head, ValveBiped.Bip01_Head1...), or the first. */
   function defaultAttachBone(h: Entity): string {
     const bones = modelOfEntity(h)?.bones ?? [];
@@ -15526,7 +15531,7 @@ export function createViewTab(els: Els) {
   const propsRoot = document.getElementById("propsPane");
   if (propsRoot) createPropPanel(propsRoot, {
     add: (path, at) => void addProp(path, at),
-    characters: () => entities.filter((h) => !isPropEntity(h) && h.attachedTo === undefined && !isBuildingCls(h.cls)).map((h) => ({ id: h.id, name: entityTitle(h) })),
+    characters: () => attachableHosts().map((h) => ({ id: h.id, name: entityTitle(h) })),
     attach: (path, id) => void addAttachedProp(path, id),
   });
   /** The props browser as a window (Add → Prop…): the Props panel's, made once and kept; a prop picked closes it. */
@@ -15538,7 +15543,7 @@ export function createViewTab(els: Els) {
       propWindow.className = "propPane propWindow";
       createPropPanel(propWindow, {
         add: (path) => { closePropWindow?.(); void addProp(path); },
-        characters: () => entities.filter((h) => !isPropEntity(h) && h.attachedTo === undefined && !isBuildingCls(h.cls)).map((h) => ({ id: h.id, name: entityTitle(h) })),
+        characters: () => attachableHosts().map((h) => ({ id: h.id, name: entityTitle(h) })),
         attach: (path, id) => { closePropWindow?.(); void addAttachedProp(path, id); },
       });
     }
@@ -15577,11 +15582,9 @@ export function createViewTab(els: Els) {
     const prop = selected;
     if (!prop || !isPropEntity(prop) || !entities.includes(host)) return;
     const data = models.get(classPath(prop.cls));
-    if (sharedBones(data, models.get(modelPath(host))) === 0) {
-      els.info.textContent = `${entityTitle(prop)} has no bones in common with ${entityTitle(host)}: it was added to the scene but cannot go on that character`;
-      return;
-    }
-    attachProp(prop, host);
+    // bones in common: bonemerged, as a worn item; none: held on the host's head bone (the Properties panel's bone list changes it)
+    if (!isPropEntity(host) && sharedBones(data, modelOfEntity(host)) > 0) attachProp(prop, host);
+    else attachProp(prop, host, defaultAttachBone(host));
   }
   // the view's right-click menu: on a right click (a right-drag that moves the camera opens nothing), in a scene of the user's own (not
   // a promo's scene, nor a shot being edited in 3D)
