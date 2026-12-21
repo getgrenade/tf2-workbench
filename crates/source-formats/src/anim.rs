@@ -22,6 +22,7 @@ const BONE_FIXED_ALIGNMENT: i32 = 0x0010_0000;
 pub const STUDIO_LOOPING: i32 = 0x0001;
 pub const STUDIO_SNAP: i32 = 0x0002;
 pub const STUDIO_DELTA: i32 = 0x0004;
+const STUDIO_FRAMEANIM: i32 = 0x0040;
 pub const STUDIO_POST: i32 = 0x0010;
 pub const STUDIO_ALLZEROS: i32 = 0x0020;
 pub const STUDIO_CYCLEPOSE: i32 = 0x0080;
@@ -231,6 +232,26 @@ fn quat48(d: &[u8], o: usize) -> Quat {
     let (qx, qy, qz) = ((x - 32768) as f32 * (1.0 / 32768.0), (y - 32768) as f32 * (1.0 / 32768.0), (z - 16384) as f32 * (1.0 / 16384.0));
     let w = (1.0 - qx * qx - qy * qy - qz * qz).max(0.0).sqrt();
     [qx, qy, qz, if wneg { -w } else { w }]
+}
+
+/// `Quaternion48S`: the three smallest components in 15 bits each (scaled by 23168 about 16384), which one is left out (two bits, the
+/// top bits of the first two shorts) and its sign (the top bit of the third): the largest, rebuilt as the square root.
+fn quat48s(d: &[u8], o: usize) -> Quat {
+    let (u0, u1, u2) = (u16at(d, o), u16at(d, o + 2), u16at(d, o + 4));
+    let ia = (((u0 >> 15) & 1) * 2 + ((u1 >> 15) & 1)) as usize;
+    let v = |u: u16| ((u & 0x7fff) as i32 - 16384) as f32 * (1.0 / 23168.0);
+    let mut q = [0.0f32; 4];
+    q[ia] = v(u0);
+    q[(ia + 1) % 4] = v(u1);
+    q[(ia + 2) % 4] = v(u2);
+    let id = (ia + 3) % 4;
+    let w = (1.0 - q[ia] * q[ia] - q[(ia + 1) % 4] * q[(ia + 1) % 4] - q[(ia + 2) % 4] * q[(ia + 2) % 4]).max(0.0).sqrt();
+    q[id] = if u2 & 0x8000 != 0 { -w } else { w };
+    q
+}
+
+fn vec3at(d: &[u8], o: usize) -> Vec3 {
+    [f32at(d, o), f32at(d, o + 4), f32at(d, o + 8)]
 }
 
 fn quat64(d: &[u8], o: usize) -> Quat {
@@ -1381,6 +1402,12 @@ impl AnimSet {
 
         let Some(mut p) = anim.panim(&mut local_frame) else { return };
         let d = &anim_group.data;
+        // (Left 4 Dead 2's and later games' animations, STUDIO_FRAMEANIM: frame by bone, not RLE bone by frame)
+        if anim.flags() & STUDIO_FRAMEANIM != 0 {
+            self.calc_frame_animation(pose, anim_group, seq_group, &sv, d, p, local_frame, s, delta);
+            self.calc_local_hierarchy(pose, &anim, cycle, i_frame, s);
+            return;
+        }
         let mut guard = 0;
         loop {
             let bone_id = u8at(d, p);
@@ -1405,6 +1432,61 @@ impl AnimSet {
             p = rel(p, next as i32);
         }
         self.calc_local_hierarchy(pose, &anim, cycle, i_frame, s);
+    }
+
+    /// `CalcBoneQuaternion` / `CalcBonePosition` of a frame animation (`mstudio_frame_anim_t`, STUDIO_FRAMEANIM, model version 49: Left 4
+    /// Dead 2, Portal 2): a flag a bone after the header, then each bone's constant rotation and position (`constantsoffset`), then the
+    /// frames, `framelength` bytes each, each bone's animated rotation and position in turn. Quaternion48 / Quaternion48S, Vector48 /
+    /// Vector; the values are the bone's own (not added to its rest pose), a delta animation's its delta. A bone with neither keeps its
+    /// rest (or, delta, nothing).
+    #[allow(clippy::too_many_arguments)]
+    fn calc_frame_animation(&self, pose: &mut Pose, anim_group: &Group, seq_group: &Group, sv: &Seq, d: &[u8], p: usize, frame: i32, s: f32, delta: bool) {
+        const CONST_POS: u8 = 0x01;
+        const CONST_ROT: u8 = 0x02;
+        const ANIM_POS: u8 = 0x04;
+        const ANIM_ROT: u8 = 0x08;
+        const ANIM_POS2: u8 = 0x10;
+        const CONST_POS2: u8 = 0x20;
+        const CONST_ROT2: u8 = 0x40;
+        const ANIM_ROT2: u8 = 0x80;
+        let constants = i32at(d, p);
+        let frames_at = i32at(d, p + 4);
+        let length = i32at(d, p + 8).max(0) as usize;
+        if constants <= 0 || frames_at <= 0 { return; }
+        let n = anim_group.bones.len();
+        let mut cp = p + constants as usize;
+        let frame = frame.max(0) as usize;
+        let mut fp = p + frames_at as usize + frame * length;
+        let next = if s > 0.001 && fp + 2 * length <= d.len() { length } else { 0 };
+        for b in 0..n {
+            let flags = u8at(d, p + 24 + b);
+            let mut q: Option<Quat> = None;
+            let mut v: Option<Vec3> = None;
+            if flags & CONST_ROT != 0 { q = Some(quat48(d, cp)); cp += 6; } else if flags & CONST_ROT2 != 0 { q = Some(quat48s(d, cp)); cp += 6; }
+            if flags & CONST_POS != 0 { v = Some(vec48(d, cp)); cp += 6; } else if flags & CONST_POS2 != 0 { v = Some(vec3at(d, cp)); cp += 12; }
+            if flags & (ANIM_ROT | ANIM_ROT2) != 0 {
+                let read = |o: usize| if flags & ANIM_ROT != 0 { quat48(d, o) } else { quat48s(d, o) };
+                let q1 = read(fp);
+                q = Some(if next > 0 { q_blend(q1, read(fp + next), s) } else { q1 });
+                fp += 6;
+            }
+            if flags & ANIM_POS != 0 {
+                let (a, c) = (vec48(d, fp), if next > 0 { vec48(d, fp + next) } else { vec48(d, fp) });
+                v = Some([a[0] + (c[0] - a[0]) * s, a[1] + (c[1] - a[1]) * s, a[2] + (c[2] - a[2]) * s]);
+                fp += 6;
+            } else if flags & ANIM_POS2 != 0 {
+                let (a, c) = (vec3at(d, fp), if next > 0 { vec3at(d, fp + next) } else { vec3at(d, fp) });
+                v = Some([a[0] + (c[0] - a[0]) * s, a[1] + (c[1] - a[1]) * s, a[2] + (c[2] - a[2]) * s]);
+                fp += 12;
+            }
+            let j = anim_group.master_bone.get(b).copied().unwrap_or(-1);
+            if j < 0 { continue; }
+            let k = seq_group.bone_map.get(j as usize).copied().unwrap_or(-1);
+            if k < 0 || sv.weight(k as usize) <= 0.0 { continue; }
+            let ab = &anim_group.bones[b];
+            pose.quat[j as usize] = q.unwrap_or(if delta { [0.0, 0.0, 0.0, 1.0] } else { ab.quat });
+            pose.pos[j as usize] = v.unwrap_or(if delta { [0.0; 3] } else { ab.pos });
+        }
     }
 
     /// `CalcLocalHierarchyAnimation`: an animation done with a bone under another parent than its own (`$localhierarchy`, kept in the
