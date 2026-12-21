@@ -60,7 +60,10 @@ export function createQcAttachmentFinder(host: QcHost) {
   let position: Vec3 = [0, 0, 0];
   let rotation: Vec3 = [0, 0, 0];
   let gizmo = false;
-  let showParticle = true;
+  // (its particle, the Genteel Smoke by default, shows only when asked for: none comes out of a character by itself)
+  let showParticle = false;
+  /** Whether the finder is on screen (its item's properties shown): its attachment, gizmo and particle are in the view only then. */
+  let active = false;
   let token = 0;
 
   const box = h("details", { className: "particleSection qcFinder", open: load(OPEN_KEY, "0") === "1" });
@@ -106,7 +109,7 @@ export function createQcAttachmentFinder(host: QcHost) {
   /** The attachment on the character now: shown, with its gizmo and particle (only while the box is open). */
   function probe() {
     const bone = boneSel.value === "" ? -1 : Number(boneSel.value);
-    if (!box.open || !model || bone < 0) { host.probe(null); return; }
+    if (!active || !box.open || !model || bone < 0) { host.probe(null); return; }
     host.probe({ model, bone, position, rotation, gizmo, system: showParticle && system.value.trim() ? system.value.trim() : null });
   }
   function changed() { writeLine(); probe(); }
@@ -242,5 +245,12 @@ export function createQcAttachmentFinder(host: QcHost) {
     void pickModel();
   }
   function restore(p: Vec3, r: Vec3) { moved(p, r); probe(); }
-  return { element: box, sync, moved, place, restore, focusItem };
+  /** The finder is on screen or not (the properties of an item shown or not): off, nothing of it is in the view. */
+  function setActive(on: boolean) {
+    if (active === on) return;
+    active = on;
+    if (!on && gizmo) { gizmo = false; showMove(); }
+    probe();
+  }
+  return { element: box, sync, moved, place, restore, focusItem, setActive };
 }
