@@ -1,5 +1,5 @@
 import { bakeSequence, listSequences } from "../api";
-import { setPlayButton } from "./playButton";
+import { setPlayButton, setTransportButton } from "./playButton";
 import type { Actor } from "./actor";
 import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
 import type { Viewer } from "./viewer";
@@ -485,6 +485,29 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       els.frameLabel.textContent = `${cur.seqName}  ·  frame 0.0 / ${pb.clip.frames - 1}`;
     }
   };
+  // the timeline's buttons, as every timeline has them: to the start, a frame back, play / pause, a frame on
+  setTransportButton(els.rewind, "start");
+  const frameStep = (by: number, title: string, kind: "back" | "forward") => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    setTransportButton(b, kind);
+    b.onclick = () => {
+      const pb = getActor()?.playback;
+      if (!pb?.clip) return;
+      pb.playing = false;
+      setPlayButton(els.play, false);
+      const f = Math.max(0, Math.min(pb.clip.frames - 1, Math.round(pb.frame()) + by));
+      pb.setFrame(f);
+      els.scrub.value = String(f);
+      els.frameLabel.textContent = `${cur.seqName}  ·  frame ${f.toFixed(1)} / ${pb.clip.frames - 1}`;
+    };
+    return b;
+  };
+  const back = frameStep(-1, "One frame back", "back"), forward = frameStep(1, "One frame on", "forward");
+  els.play.before(els.rewind, back);
+  els.play.after(forward);
   els.blend.checked = blendTaunts;
   els.blend.onchange = () => {
     blendTaunts = els.blend.checked;

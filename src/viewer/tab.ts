@@ -6692,7 +6692,7 @@ export function createViewTab(els: Els) {
       <div class="peTimeline" title="Its run from its start: drag to pick the moment it is held at (it pauses there)">
         <div class="peTimeHead"><span>Timeline</span><span class="peTimeText dim"></span></div>
         <input type="range" min="0" max="4" step="0.001" value="0" data-f="time" aria-label="Moment of the effect" />
-        <div class="peButtons"><button type="button" data-act="back" class="playIconBtn" title="One frame back (1/30 s)" aria-label="One frame back">${svgIcon("stepBack")}</button><button type="button" data-act="pause"></button><button type="button" data-act="fwd" class="playIconBtn" title="One frame on (1/30 s)" aria-label="One frame on">${svgIcon("stepForward")}</button><button type="button" data-act="restart" title="Starts it again from nothing">Restart</button></div>
+        <div class="peButtons"><button type="button" data-act="restart" class="playIconBtn" title="Back to its start: it starts again from nothing" aria-label="Back to its start">${svgIcon("skipBack")}</button><button type="button" data-act="back" class="playIconBtn" title="One frame back (1/30 s)" aria-label="One frame back">${svgIcon("frameBack")}</button><button type="button" data-act="pause"></button><button type="button" data-act="fwd" class="playIconBtn" title="One frame on (1/30 s)" aria-label="One frame on">${svgIcon("frameForward")}</button></div>
       </div>
       <div class="peProblem hint" hidden></div>`;
     const q = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
@@ -6745,7 +6745,12 @@ export function createViewTab(els: Els) {
     };
     // (while it plays the timeline follows it)
     window.setInterval(() => { if (!el.hidden && el.isConnected && propsFx && !scrubFrom) showTime(); }, 100);
-    q<HTMLButtonElement>('[data-act="restart"]').onclick = () => viewer?.placedEffects.restart(propsFx);
+    // (back to its start: held there when it is paused, started again from nothing when it plays)
+    q<HTMLButtonElement>('[data-act="restart"]').onclick = () => {
+      const f = fxById(propsFx);
+      if (f?.paused) { editFx(f.id, { holdAt: 0 }, "Back to the effect's start"); show(); }
+      else viewer?.placedEffects.restart(propsFx);
+    };
     q<HTMLButtonElement>('[data-act="detach"]').onclick = () => attachEffect(propsFx, null);
     q<HTMLButtonElement>('[data-act="change"]').onclick = async () => {
       const f = fxById(propsFx);

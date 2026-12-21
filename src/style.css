@@ -2310,3 +2310,7 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .playIconBtn svg { width: 14px; height: 14px; }
 .playIconBtn svg polygon { fill: currentColor; }
 .playIconBtn svg rect { fill: currentColor; stroke: none; }
+.attrSection > h3.acc { display: flex; align-items: center; gap: 4px; }
+.attrSection > .accBody { display: flex; flex-direction: column; gap: 12px; padding-top: 0; }
+.attrSection:has(> h3.acc.closed) { gap: 0; padding-bottom: 14px; }
+.attrSection > h3 { border-bottom: 0; min-height: 22px; }
