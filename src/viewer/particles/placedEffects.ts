@@ -30,6 +30,8 @@ export interface PlacedEffect {
   loop: boolean;
   /** Held still where it is. */
   paused?: boolean;
+  /** Held still at this moment of its run (seconds from its start, its own time): the frame picked on its timeline. */
+  holdAt?: number;
   /** Not drawn (and not run). */
   hidden?: boolean;
   /** The outliner folder it is in. */
@@ -54,6 +56,11 @@ interface Running {
   empty: number;
   /** Made anew (its system changed, or Restart): the one being made, so an older making that ends late is dropped. */
   making: number;
+  /** A making is under way (a moment picked while one runs waits for it, then the last one picked is made). */
+  busy?: boolean;
+  again?: boolean;
+  /** How long one run of it lasted before it started again (seconds of its own time): its timeline's length. */
+  length?: number;
   error?: string;
 }
 
@@ -101,8 +108,23 @@ export class PlacedEffects {
       const systemChanged = r.effect.system !== effect.system;
       r.effect = { ...effect };
       this.place(r);
-      if (systemChanged) void this.make(r);
+      if (systemChanged) { r.length = undefined; void this.make(r); }
+      // (held at another moment of its timeline: run again from its start up to it)
+      else if (this.wantsSeek(r)) void this.make(r);
     }
+  }
+
+  /** Held at a moment it is not at now. */
+  private wantsSeek(r: Running): boolean {
+    const t = r.effect.holdAt;
+    return !!r.effect.paused && t !== undefined && Math.abs(t - r.age) > 0.5 / 60;
+  }
+
+  /** How far into its run an effect is (seconds), and how long a run of it is (null until it has died out once). */
+  time(id: string): { now: number; length: number | null } | null {
+    const r = this.running.get(id);
+    if (!r) return null;
+    return { now: r.effect.paused && r.effect.holdAt !== undefined ? r.effect.holdAt : r.age, length: r.length ?? null };
   }
 
   /** Starts an effect again from nothing. */
@@ -145,8 +167,16 @@ export class PlacedEffects {
 
   /** (Re)makes an effect's simulation and draws. */
   private async make(r: Running) {
+    // (one at a time: scrubbing its timeline asks for many; the last one asked for is made after the one running)
+    if (r.busy) { r.again = true; return; }
+    r.busy = true;
+    try { await this.makeOnce(r); }
+    finally { r.busy = false; }
+    if (r.again && this.running.get(r.effect.id) === r) { r.again = false; void this.make(r); }
+  }
+  private async makeOnce(r: Running) {
     const ticket = (r.making = ++this.makes);
-    this.clear(r);
+    // (the one shown stays until the new one is ready: no blink while a timeline is scrubbed)
     r.error = undefined;
     try {
       const system = r.effect.system;
@@ -158,13 +188,20 @@ export class PlacedEffects {
       if (r.making !== ticket || !this.running.has(r.effect.id)) { sim.dispose(); return; }
       const draws = await buildDraws(sim);
       if (r.making !== ticket || !this.running.has(r.effect.id)) { sim.dispose(); for (const d of draws) d.dispose(); return; }
-      for (const d of draws) r.group.add(d.mesh);
       sim.emission(3);
+      // (held at a moment of its run: run up to it before it is shown)
+      const hold = r.effect.paused ? r.effect.holdAt ?? 0 : 0;
+      if (hold > 0) await sim.advance(hold);
+      if (r.making !== ticket || !this.running.has(r.effect.id)) { sim.dispose(); for (const d of draws) d.dispose(); return; }
+      this.clear(r);
+      for (const d of draws) r.group.add(d.mesh);
       r.sim = sim;
       r.draws = draws;
-      r.age = r.empty = r.accumulated = 0;
+      r.age = hold;
+      r.empty = r.accumulated = 0;
     } catch (err) {
       if (r.making !== ticket) return;
+      this.clear(r);
       r.error = err instanceof Error ? err.message : String(err);
       this.onError(r.effect.id, r.error);
     }
@@ -199,7 +236,8 @@ export class PlacedEffects {
         let alive = false;
         for (const node of r.sim.walk()) if (node.particles.length) { alive = true; break; }
         r.empty = alive ? 0 : r.empty + Math.min(dt, 0.1) * Math.max(0, r.effect.speed);
-        if (r.effect.loop && r.age > 0.5 && r.empty > 0.4) { r.sim.emission(1); r.sim.emission(3); r.empty = 0; r.age = 0; }
+        if (r.effect.loop && r.age > 0.5 && r.empty > 0.4) { r.length = r.age; r.sim.emission(1); r.sim.emission(3); r.empty = 0; r.age = 0; }
+        else if (!r.effect.loop && r.age > 0.5 && r.empty > 0.4 && r.length === undefined) r.length = r.age;
       }
       for (const d of r.draws) d.update(camera);
     }
