@@ -1,4 +1,5 @@
 import { bakeSequence, listSequences } from "../api";
+import { setPlayButton } from "./playButton";
 import type { Actor } from "./actor";
 import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
 import type { Viewer } from "./viewer";
@@ -353,7 +354,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   function syncPlayback(actor: Actor | null) {
     const pb = actor?.playback;
     if (!pb) return;
-    els.play.textContent = pb.playing ? "Pause" : "Play";
+    setPlayButton(els.play, pb.playing);
     els.speed.value = String(pb.speed);
     els.loop.checked = pb.loopAll;
     const frames = pb.clip?.frames ?? 1;
@@ -413,7 +414,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       els.search.value = "";
       fillList();
       buildParams();
-      els.play.textContent = "Pause";
+      setPlayButton(els.play, true);
     }
     await bake(actor, state, false);
   }
@@ -442,7 +443,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     if (seq?.note) {
       actor.playback.playing = false;
       actor.playback.time = 0;
-      if (state === cur) els.play.textContent = "Play";
+      if (state === cur) setPlayButton(els.play, false);
     }
     if (seq) rememberSequence(seq.name);
     onPicked(actor, seq?.name ?? "");
@@ -467,13 +468,13 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       // the whole scene follows the shown character: playing ones pause everyone, a paused one starts everyone
       const play = !getActor()?.playback.playing;
       for (const actor of getAllActors()) if (actor.playback.clip) actor.playback.playing = play;
-      els.play.textContent = play ? "Pause" : "Play";
+      setPlayButton(els.play, !!play);
       return;
     }
     const pb = getActor()?.playback;
     if (!pb) return;
     pb.playing = !pb.playing;
-    els.play.textContent = pb.playing ? "Pause" : "Play";
+    setPlayButton(els.play, pb.playing);
   };
   els.rewind.onclick = (event) => {
     const actors = event.ctrlKey || event.metaKey ? getAllActors() : [getActor()];
@@ -503,7 +504,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     if (!pb) return;
     scrubbing = true;
     pb.playing = false;
-    els.play.textContent = "Play";
+    setPlayButton(els.play, false);
     pb.setFrame(Number(els.scrub.value));
     els.frameLabel.textContent = `frame ${Number(els.scrub.value).toFixed(1)}`;
   };
@@ -530,7 +531,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   /** Plays the selected sequence again (after posing, which replaced it with a frozen pose). */
   function refresh(actor: Actor, state: AnimState) {
     actor.playback.playing = true;
-    if (state === cur) els.play.textContent = "Pause";
+    if (state === cur) setPlayButton(els.play, true);
     void bake(actor, state, false);
   }
 
