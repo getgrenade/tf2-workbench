@@ -170,7 +170,17 @@ export function createEffectGrid(opts: EffectGridOptions) {
       fileSel.length = 1;
       for (const f of files) fileSel.add(new Option(f.replace(/^particles\//i, ""), f));
       render();
-    }).catch((err) => { loaded = false; status.textContent = `Could not list the effects: ${err instanceof Error ? err.message : String(err)}`; });
+    }).catch((err) => {
+      loaded = false;
+      const text = err instanceof Error ? err.message : String(err);
+      // (asked for before the game's files are read, at the start: asked again once they are, a moment later)
+      if (/not been indexed/i.test(text) && !closed) {
+        status.textContent = "Reading the game's files… the effects are listed once that is done.";
+        setTimeout(() => { if (!closed) load(); }, 1500);
+        return;
+      }
+      status.textContent = `Could not list the effects: ${text}`;
+    });
   };
 
   return {
