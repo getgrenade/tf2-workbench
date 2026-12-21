@@ -1222,33 +1222,35 @@ void main() {
         }
       }
       if (!moved && this.reactions?.animating) moved = true;
-      for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) entry.effect?.step(dt, this.camera);
+      // (the particles stop with the scene: while every character's animation is paused they hold where they are, as a frame does)
+      const pdt = this.particlesPausedNow() ? 0 : dt;
+      for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) entry.effect?.step(pdt, this.camera);
       this.placeEffectGizmo();
       this.placeProbe();
-      if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
+      if (this.world?.visible) this.mapParticles?.step(pdt, this.camera);
       if (!this.placedEffects.group.parent) this.scene.add(this.placedEffects.group);
-      this.placedEffects.step(dt, this.camera);
+      this.placedEffects.step(pdt, this.camera);
       this.placePlacedGizmo();
       if (this.doorDecals.length) this.moveDoorDecals();
-      this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
-      this.tauntParticles.step(dt, this.camera);
-      this.probeParticles.step(dt, this.camera);
+      this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : pdt, this.camera);
+      this.tauntParticles.step(pdt, this.camera);
+      this.probeParticles.step(pdt, this.camera);
       this.stepGibEffects();
-      this.gibParticles.step(dt, this.camera);
-      this.waterParticles.step(dt, this.camera);
-      this.spellParticles.step(dt, this.camera);
+      this.gibParticles.step(pdt, this.camera);
+      this.waterParticles.step(pdt, this.camera);
+      this.spellParticles.step(pdt, this.camera);
       this.stepModelEffects();
-      this.modelParticles.step(dt, this.camera);
-      for (const stamps of this.spellStampsMade) stamps.step(dt, this.camera);
+      this.modelParticles.step(pdt, this.camera);
+      for (const stamps of this.spellStampsMade) stamps.step(pdt, this.camera);
       for (const [owner, left] of [...this.spellTimers]) {
-        if (left - dt > 0) { this.spellTimers.set(owner, left - dt); continue; }
+        if (left - pdt > 0) { this.spellTimers.set(owner, left - pdt); continue; }
         this.spellTimers.delete(owner);
         this.spellParticles.sync(owner, []);
       }
       if (!this.impactDebris.group.parent) this.scene.add(this.impactDebris.group);
-      this.impactDebris.step(dt, this.camera);
+      this.impactDebris.step(pdt, this.camera);
       for (const [actor, left] of [...this.waterTimers]) {
-        if (left - dt > 0) { this.waterTimers.set(actor, left - dt); continue; }
+        if (left - pdt > 0) { this.waterTimers.set(actor, left - pdt); continue; }
         this.waterTimers.delete(actor);
         this.waterParticles.sync(actor, []);
       }
@@ -1759,6 +1761,23 @@ void main() {
     let slot = this.slots.get(actor);
     if (slot === undefined) { slot = freeSlot(this.slots.values()); this.slots.set(actor, slot); }
     return slot;
+  }
+
+  /** Whether the particles follow the scene's pause (false: they always run). */
+  particlesFollowPause = true;
+  /**
+   * Whether the scene is paused for its particles: there are characters with an animation and none of them plays (the play button, or a
+   * pose held), and no one is steered in Play mode.
+   */
+  private particlesPausedNow(): boolean {
+    if (!this.particlesFollowPause) return false;
+    let any = false;
+    for (const a of this.actorList) {
+      if (a.sourceBind || a.hiddenInList || !a.playback.clip) continue;
+      if (a.playback.playing || a.isLive) return false;
+      any = true;
+    }
+    return any;
   }
 
   /** Removes a character from the scene. */
