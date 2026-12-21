@@ -583,6 +583,11 @@ interface Entity {
   heldSwapped?: boolean;
   /** The weapon held before a taunt was picked (the one a taunt that takes out a weapon of its slot uses: tauntWeaponFor). */
   weaponBeforeTaunt?: ItemInfo | null;
+  /**
+   * His loadout: the weapon last held in each slot (by slot, for his class). A taunt that takes out a slot's weapon (The Punchline the
+   * Spy's revolver, `taunt force weapon slot`) takes out this one, as the game takes out the one equipped, whatever is in his hands.
+   */
+  slotWeapons?: Map<string, ItemInfo>;
   /** The held weapon is held but not drawn (a promo shot's Models: see ShotSpec.weaponHidden). */
   weaponHidden?: boolean;
 }
@@ -1898,11 +1903,21 @@ export function createViewTab(els: Els) {
    * The weapon a taunt takes out (its `taunt force weapon slot`): the one the character held before the taunt when it is of that slot, else
    * the class's stock weapon of the slot (as the game switches to whatever the player has equipped there).
    */
+  /** A weapon held goes in his loadout's slot for it (not a taunt, an action item or a building's). */
+  function rememberSlotWeapon(e: Entity, w: ItemInfo | null | undefined) {
+    if (!w || w.slot === "taunt" || w.slot === "action" || !itemUsableBy(w, gameClassOf(e.cls))) return;
+    (e.slotWeapons ??= new Map()).set(slotForClass(w, gameClassOf(e.cls)), w);
+  }
   async function tauntWeaponFor(e: Entity, slot: string, cls: string): Promise<ItemInfo | null> {
+    // (the game switches to the weapon in that slot of his hands, Weapon_GetSlot: the Spy's first is his revolver, a "secondary" item,
+    // and his second his sapper)
+    if (cls === "spy") slot = slot === "primary" ? "secondary" : slot === "secondary" ? "building" : slot;
     const before = e.weaponBeforeTaunt;
     // (a weapon taunt with the weapon held before it: that one, else the class's first: what the game has out when a taunt has no prop)
     if (slot === "held") return before && itemUsableBy(before, cls) ? before : tauntWeaponFor(e, "primary", cls);
     if (before && itemUsableBy(before, cls) && slotForClass(before, cls) === slot) return before;
+    const equipped = e.slotWeapons?.get(slot);
+    if (equipped && itemUsableBy(equipped, cls) && slotForClass(equipped, cls) === slot) return equipped;
     const db = await loadItemDb();
     return db.weapons.find((w) => w.baseItem && itemUsableBy(w, cls) && slotForClass(w, cls) === slot) ?? null;
   }
@@ -3788,6 +3803,7 @@ export function createViewTab(els: Els) {
       // (and the weapon it held: a taunt that takes out a weapon of that slot takes out this one, see tauntWeaponFor)
       if (weapon?.slot === "taunt" && !wasTaunt) e.weaponBeforeTaunt = e.held;
       e.held = weapons.getHeld();
+      rememberSlotWeapon(e, e.held);
       // (the Gunslinger is his arm in the loadout, as in the game: equipped, it stays while the pistol or another weapon is out; another
       // melee picked takes it off)
       if (weapon && isArmWeapon(weapon)) e.equippedArm = weapon;
@@ -8056,6 +8072,7 @@ export function createViewTab(els: Els) {
       e.held = source.held;
       e.wornWeapons = source.wornWeapons.slice();
       e.equippedArm = source.equippedArm ?? null;
+      if (source.slotWeapons) e.slotWeapons = new Map(source.slotWeapons);
       if (source.festive) e.festive = new Set(source.festive);
       if (source.statClock) e.statClock = new Map(source.statClock);
       if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
@@ -14037,6 +14054,7 @@ export function createViewTab(els: Els) {
         held: e.held?.id ?? null,
         ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
         ...(e.equippedArm ? { arm: e.equippedArm.id } : {}),
+        ...(e.slotWeapons?.size ? { slotWeapons: [...e.slotWeapons.values()].map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
         // (a weapon showing the compiler's preview is kept with the paint it had)
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].flatMap(([id, p]) => {
@@ -14145,6 +14163,9 @@ export function createViewTab(els: Els) {
       e.held = s.held !== null ? byId.get(s.held) ?? null : null;
       e.wornWeapons = (s.wornWeapons ?? []).map((id) => byId.get(id)).filter((w): w is ItemInfo => !!w);
       e.equippedArm = s.arm !== undefined ? byId.get(s.arm) ?? null : null;
+      e.slotWeapons = undefined;
+      for (const id of s.slotWeapons ?? []) rememberSlotWeapon(e, byId.get(id));
+      rememberSlotWeapon(e, e.held);
       e.killstreaks = s.killstreaks ? new Map(Object.entries(s.killstreaks).map(([id, k]) => [Number(id), k])) : undefined;
       e.spyMask = s.spyMask ?? null;
       e.warPaints = new Map(Object.entries(s.warPaints ?? {}).map(([id, p]) => [Number(id), { ...p }]));
