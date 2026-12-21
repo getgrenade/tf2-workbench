@@ -58,6 +58,8 @@ export interface OutlinerItem {
   removable: boolean;
   /** The weapon in the hand (the others are worn: a shield, a backpack). */
   held?: boolean;
+  /** The one the properties show. */
+  selected?: boolean;
 }
 
 export interface HierarchyHooks {
@@ -570,7 +572,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     const row = document.createElement("div");
     row.setAttribute("role", "treeitem");
     row.style.setProperty("--depth", String(depth));
-    row.className = "hierRow hierEntity hierObject hierItem" + (dimmed || item.off ? " dimmed" : "") + (item.held ? " held" : "");
+    row.className = "hierRow hierEntity hierObject hierItem" + (dimmed || item.off ? " dimmed" : "") + (item.held ? " held" : "") + (item.selected ? " selected primary" : "");
     row.dataset.item = `${owner.id}:${item.kind}:${item.id}`;
     const glyph = span("hierIcon hierItemIcon");
     if (item.icon) glyph.style.backgroundImage = `url("${item.icon}")`;

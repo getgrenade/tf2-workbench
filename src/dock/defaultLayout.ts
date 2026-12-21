@@ -13,7 +13,6 @@ export const PANEL_DEFS: { id: string; title: string; element: string }[] = [
   { id: "lighting", title: "World", element: "lightPane" },
   { id: "lightsetups", title: "Light", element: "lightSetupsPane" },
   { id: "post", title: "Post-processing", element: "postPane" },
-  { id: "particles", title: "Attributes", element: "particlesPane" },
   { id: "effects", title: "Particles", element: "effectsPane" },
   { id: "props", title: "Props", element: "propsPane" },
 ];
@@ -23,7 +22,7 @@ export function defaultLayout({ props = true }: { props?: boolean } = {}): DockL
   const l = emptyLayout();
   l.docks.left.groups = [
     { tabs: ["outliner"], active: "outliner", weight: 0.73 },
-    { tabs: ["properties", "textures", "particles"], active: "properties", weight: 1.33 },
+    { tabs: ["properties", "textures"], active: "properties", weight: 1.33 },
     { tabs: ["lighting", "lightsetups", "post"], active: "lighting", weight: 0.94 },
   ];
   l.docks.right.groups = [

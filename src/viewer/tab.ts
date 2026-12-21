@@ -1458,6 +1458,8 @@ export function createViewTab(els: Els) {
   /** Shows the panel's item (kept while worn; else the hat with the effect, else the first hat, else the first item) and its attributes. */
   function syncAttributes() {
     const e = selected, list = attrItems(e);
+    // (the item the properties show is the one its settings are for)
+    if (propsKind === "item" && propsItem !== null && list.some((it) => it.id === propsItem)) attrItem = propsItem;
     if (attrItem === null || !list.some((it) => it.id === attrItem)) {
       attrItem = (e && list.find((it) => it.id === e.unusuals.hatItem)?.id) ?? list.find(isHat)?.id ?? list[0]?.id ?? null;
     }
@@ -5179,6 +5181,9 @@ export function createViewTab(els: Els) {
             renderEntities();
           }
           viewer?.flash(e.actor, hit?.item ?? null); // show which one was hit (a cosmetic on its own when that is what was clicked)
+          // (a cosmetic or weapon clicked is selected itself: the properties show its settings, its row in the outliner is lit)
+          const clicked = hit?.item != null ? outlinerItems(e).find((it) => Number(it.id) === hit.item) : undefined;
+          if (clicked) selectOutlinerItem(e.id, clicked, false);
           // the Textures panel shows what was clicked: the cosmetic, or the character itself
           refreshTextures();
           texPreview?.focus(hit?.item != null ? `item:${hit.item}` : "character");
@@ -6547,8 +6552,43 @@ export function createViewTab(els: Els) {
 
   // --- properties: the panel under the outliner shows what the selected character, light or camera has ---------------------------
 
-  type PropsKind = "character" | "light" | "camera" | "effect" | "rig" | "map" | "particle";
+  type PropsKind = "character" | "light" | "camera" | "effect" | "rig" | "map" | "particle" | "item";
   let propsKind: PropsKind = "character";
+  /** The cosmetic or weapon of the selected character the properties show (picked under him in the outliner). */
+  let propsItem: number | null = null;
+  /**
+   * The properties of a cosmetic or weapon: its name and what it is on, then its settings (what the Attributes panel was: its unusual
+   * effects, its QC attachment, how it behaves, custom effects).
+   */
+  const itemProps = (() => {
+    const el = document.createElement("div");
+    el.className = "itemProps";
+    el.hidden = true;
+    el.innerHTML = `<div class="itemPropsHead"><span class="itemPropsIcon"></span><div><div class="itemPropsName"></div><div class="itemPropsOn dim"></div></div></div><div class="itemPropsHint dim hint" hidden></div>`;
+    const pane = document.getElementById("particlesPane");
+    if (pane) {
+      pane.hidden = false;
+      pane.classList.add("inProps");
+      el.append(pane);
+    }
+    const show = () => {
+      const e = selected, id = propsItem;
+      const worn = e && id !== null ? [...e.items.loadout.map((x) => x.item), ...(e.held ? [e.held] : []), ...e.wornWeapons].find((it) => it.id === id) : undefined;
+      el.querySelector(".itemPropsName")!.textContent = worn?.displayName ?? "";
+      el.querySelector(".itemPropsOn")!.textContent = e ? `${worn && (worn === e.held || e.wornWeapons.includes(worn)) ? "Weapon" : "Cosmetic"} of ${entityTitle(e)}` : "";
+      const image = worn ? itemImageFor(worn) : null;
+      const icon = el.querySelector<HTMLElement>(".itemPropsIcon")!;
+      icon.style.backgroundImage = "";
+      if (image) void itemIcon(image).then((url) => { if (url && propsItem === id) icon.style.backgroundImage = `url("${url}")`; });
+      // (a hidden one is not worn: it has no effects or attachment to set until it is shown)
+      const usable = !!e && id !== null && attrItems(e).some((it) => it.id === id);
+      const hint = el.querySelector<HTMLElement>(".itemPropsHint")!;
+      hint.hidden = usable;
+      hint.textContent = usable ? "" : "It is hidden: show it (its eye) to set its effects and attributes.";
+      if (pane) pane.hidden = !usable;
+    };
+    return { el, show };
+  })();
   /** Who the cosmetic picks go to, and their classes, as last shown by the browser. */
   let lastTargetKey = "";
   /** The ids of the selected characters (several with Shift or Ctrl in the outliner); always holds the selected one. */
@@ -7057,6 +7097,9 @@ export function createViewTab(els: Els) {
     if (!rigPanel.el.hidden) rigPanel.refresh();
     propsEl("propCamera").hidden = nothingSelected || propsKind !== "camera";
     if (!fxPanel.el.parentElement) propsEl("propEmpty").parentElement?.append(fxPanel.el);
+    if (!itemProps.el.parentElement) propsEl("propEmpty").parentElement?.append(itemProps.el);
+    itemProps.el.hidden = nothingSelected || propsKind !== "item" || propsItem === null;
+    if (!itemProps.el.hidden) itemProps.show();
     fxPanel.el.hidden = nothingSelected || propsKind !== "particle";
     if (!fxPanel.el.hidden) fxPanel.show();
     syncFxGizmo();
@@ -7837,7 +7880,7 @@ export function createViewTab(els: Els) {
       ...(cameraRig?.cameras ?? []).map((c): OutlinerNode => ({ kind: "camera", id: c.id, label: c.name, sub: c.ratio, keywords: c.ratio, group: c.group, selected: selCameras.has(c.id), off: false, removable: true, viewing: cameraRig?.active === c.id })),
       ...sceneFx.map((f): OutlinerNode => ({ kind: "particle", id: f.id, label: f.name, sub: f.name === f.system ? "effect" : f.system, keywords: `effect particle ${f.system}`, group: f.group, selected: selFx.has(f.id), off: !!f.hidden, removable: true })),
     ];
-    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" ? null : propsKind === "particle" ? { kind: "particle", id: propsFx } : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
+    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" || propsKind === "item" ? null : propsKind === "particle" ? { kind: "particle", id: propsFx } : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
     hierarchy().render(nodes, groups, primary, !nothingSelected && propsKind === "rig" ? propsRig : undefined);
     syncMapRow();
   }
@@ -7860,6 +7903,8 @@ export function createViewTab(els: Els) {
     outlinerQueued = true;
     requestAnimationFrame(() => { outlinerQueued = false; if (hierarchyView) renderEntities(); });
   }
+  /** Whether an item of a character is the one the properties show. */
+  const isPropsItem = (e: Entity, id: number) => !nothingSelected && propsKind === "item" && selected === e && propsItem === id;
   /** What a character wears and holds, as the outliner's rows under it: the cosmetics (in loadout order), then the weapons. */
   function outlinerItems(e: Entity): OutlinerItem[] {
     if (isPropEntity(e) || isBuildingCls(e.cls)) return [];
@@ -7869,24 +7914,29 @@ export function createViewTab(els: Els) {
     if (e === selected) { try { loadout = itemsUi.getState().loadout; } catch { /* the panel is not made yet */ } }
     const cosmetics = loadout.filter((x) => itemUsableBy(x.item, cls)).map((x): OutlinerItem => ({
       id: String(x.item.id), label: x.item.displayName, kind: "cosmetic", sub: x.item.slot && x.item.slot !== "misc" ? x.item.slot : "cosmetic",
-      icon: outlinerIcon(x.item, x.style), off: !!x.hidden, hideable: true, removable: true,
+      icon: outlinerIcon(x.item, x.style), off: !!x.hidden, hideable: true, removable: true, ...(isPropsItem(e, x.item.id) ? { selected: true } : {}),
     }));
     const weapons: OutlinerItem[] = [
-      ...(e.held ? [{ id: String(e.held.id), label: e.held.displayName, kind: "weapon" as const, sub: e.held.slot, icon: outlinerIcon(e.held), off: !!e.weaponHidden, hideable: e.held.slot !== "taunt", removable: false, held: true }] : []),
-      ...e.wornWeapons.filter((w) => w !== e.held && itemUsableBy(w, cls)).map((w): OutlinerItem => ({ id: String(w.id), label: w.displayName, kind: "weapon", sub: w.slot, icon: outlinerIcon(w), off: false, hideable: false, removable: false })),
+      ...(e.held ? [{ id: String(e.held.id), label: e.held.displayName, kind: "weapon" as const, sub: e.held.slot, icon: outlinerIcon(e.held), off: !!e.weaponHidden, hideable: e.held.slot !== "taunt", removable: false, held: true, ...(isPropsItem(e, e.held.id) ? { selected: true } : {}) }] : []),
+      ...e.wornWeapons.filter((w) => w !== e.held && itemUsableBy(w, cls)).map((w): OutlinerItem => ({ id: String(w.id), label: w.displayName, kind: "weapon", sub: w.slot, icon: outlinerIcon(w), off: false, hideable: false, removable: false, ...(isPropsItem(e, w.id) ? { selected: true } : {}) })),
     ];
     return [...cosmetics, ...weapons];
   }
   /** An item row of the outliner picked: its character selected, its card (Cosmetics or Weapons) shown, the Attributes on it. */
-  function selectOutlinerItem(character: number, item: OutlinerItem) {
+  function selectOutlinerItem(character: number, item: OutlinerItem, reveal = true) {
     const e = entityById(character);
     if (!e) return;
     const pick: Pick = { kind: "character", id: String(character) };
-    if (selected !== e || propsKind !== "character") selectPicks([pick], pick);
+    if (selected !== e || (propsKind !== "character" && propsKind !== "item")) selectPicks([pick], pick);
     const id = Number(item.id);
-    document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: item.kind === "weapon" ? "weapons" : "cosmetics" }));
+    // (the properties show it: its settings, what the Attributes panel was; its card flashes where it is shown)
+    propsItem = id;
+    propsKind = "item";
     if (item.kind === "cosmetic") requestAnimationFrame(() => itemsUi.reveal(id));
-    if (attrItems(e).some((it) => it.id === id) && attrItem !== id) { attrItem = id; qcFinder.focusItem(id); syncPanePickers(); }
+    if (attrItems(e).some((it) => it.id === id) && attrItem !== id) { attrItem = id; qcFinder.focusItem(id); }
+    if (reveal) document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: "properties" }));
+    syncPanePickers();
+    renderEntities();
   }
   function setOutlinerItemOff(character: number, item: OutlinerItem, off: boolean) {
     const e = entityById(character);
