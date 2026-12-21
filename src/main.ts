@@ -276,22 +276,37 @@ app.innerHTML = `
     <aside id="dockBottom" class="panel dock" data-dock="bottom">
       <section id="lightSetupsPane" class="lightPane lightSetupsPane" hidden><section id="lightSetupsBody" class="lightCol lightSetups"></section></section>
       <div id="particlesPane" class="particlesPane" hidden>
-        <div class="attrItemRow" title="The item the attributes below are set on (the unusual effect, the QC attachment, its jingle, a canteen): pick one, or open a cosmetic's card"><label for="attrItem">Item</label><select id="attrItem" aria-label="Item the attributes are set on"></select></div>
-        <div class="attrRows">
-          <label class="attrRow" title="Bells with every step it takes (add jingle to footsteps), as the Jingle Belt's"><span>Jingle when walking</span><select id="attrJingle"><option value="">As in game</option><option value="0">None</option><option value="1">Jingle</option><option value="2">Higher jingle</option></select></label>
-          <label class="check attrRow" title="It works as a canteen: charged when Play starts, used with the action key (H); its looks are its styles, or else its BLU (charged) and RED (used) skins"><input type="checkbox" id="attrCanteen" /> Works as a canteen</label>
-        </div>
-        <div id="unusualBar" class="particleFind"><input id="unusualSearch" class="text" placeholder="Filter unusual effects by name or ID…" aria-label="Filter unusual effects" /></div>
-        <div class="particlePickers">
-          <div><label for="unusualHatPane">Unusual effect</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
-          <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
-        </div>
-        <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
-        <div class="row2"><button id="unusualLoadZip" title="Adds an effect from a .zip (a folder tree with particles/*.pcf and the materials it uses). It is kept by the app and shows up in both pickers under Custom effects.">Load custom effect (.zip)…</button></div>
-        <div id="unusualCustom" class="particleCustom"></div>
-        <div id="unusualCatalog" class="dim hint">Loading the installed unusual catalog…</div>
-      
-        <div class="row2"><button id="unusualRestart">Restart effects</button></div>
+        <div class="attrItemRow" title="The item the settings below are set on: pick one, or open a cosmetic's card"><label for="attrItem">Item</label><select id="attrItem" aria-label="Item the attributes are set on"></select></div>
+        <div id="attrEmpty" class="dim hint attrEmpty" hidden>This character wears no items. Add a cosmetic to give it an unusual effect, a jingle or a canteen.</div>
+        <section class="attrSection perItem" id="attrItemSection">
+          <h3>Unusual effect</h3>
+          <div id="unusualBar" class="particleFind"><input id="unusualSearch" class="text" placeholder="Filter the effects by name or ID…" aria-label="Filter unusual effects" /></div>
+          <div class="particlePickers">
+            <div><label for="unusualHatPane">Effect on this item</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
+          </div>
+          <div id="attrQc" class="attrQc"></div>
+        </section>
+        <section class="attrSection perItem">
+          <h3>Item behavior</h3>
+          <div class="attrRows">
+            <label class="attrRow" title="Bells with every step it takes (add jingle to footsteps), as the Jingle Belt's"><span>Jingle when walking</span><select id="attrJingle"><option value="">As in game</option><option value="0">None</option><option value="1">Jingle</option><option value="2">Higher jingle</option></select></label>
+            <label class="check attrRow" title="It works as a canteen: charged when Play starts, used with the action key (H); its looks are its styles, or else its BLU (charged) and RED (used) skins"><input type="checkbox" id="attrCanteen" /> Works as a canteen</label>
+          </div>
+        </section>
+        <section class="attrSection">
+          <h3>Character</h3>
+          <div class="particlePickers">
+            <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
+          </div>
+          <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
+          <div class="row2"><button id="unusualRestart" title="Starts every effect on this character again">Restart effects</button></div>
+        </section>
+        <section class="attrSection">
+          <h3>Custom effects</h3>
+          <div class="row2"><button id="unusualLoadZip" title="Adds an effect from a .zip (a folder tree with particles/*.pcf and the materials it uses). It is kept by the app and shows up in both pickers under Custom effects.">Load custom effect (.zip)…</button></div>
+          <div id="unusualCustom" class="particleCustom"></div>
+          <div id="unusualCatalog" class="dim hint">Loading the installed unusual catalog…</div>
+        </section>
         <div id="unusualStatus" class="dim hint" role="status"></div>
       </div>
       <div id="animPane" class="animPane">

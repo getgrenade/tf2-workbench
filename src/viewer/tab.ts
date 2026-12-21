@@ -181,7 +181,7 @@ import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
 import { FOOTPRINTS, footprintColor, footprintSystem, parseSpells, weaponSpellsFor, withSpells, wornSpells, type ItemSpells } from "./halloweenSpells";
 import { MAX_PLACED_EFFECTS, type PlacedEffect } from "./particles/placedEffects";
-import { createEffectPanel, openEffectBrowser } from "./effectBrowser";
+import { createEffectPanel, EFFECT_DRAG_TYPE, openEffectBrowser } from "./effectBrowser";
 
 /** A line shown over the view for a few seconds (Play mode's reports: why a weapon does not fire, what its projectiles did). */
 let playNoticeTimer = 0;
@@ -1455,6 +1455,11 @@ export function createViewTab(els: Els) {
       sel.value = attrItem === null ? "" : String(attrItem);
       sel.disabled = !list.length;
     }
+    // (nothing worn: the item's sections say so instead of showing settings that do nothing)
+    const empty = document.getElementById("attrEmpty");
+    if (empty) empty.hidden = !!list.length;
+    document.querySelector(".attrItemRow")?.toggleAttribute("hidden", !list.length);
+    for (const s of document.querySelectorAll<HTMLElement>("#particlesPane .attrSection.perItem")) s.hidden = !list.length;
     const it = list.find((x) => x.id === attrItem);
     const own = e && it ? e.itemAttrs?.get(it.id) : undefined;
     if (attrEls.jingle) {
@@ -1623,7 +1628,7 @@ export function createViewTab(els: Els) {
       });
     },
   });
-  document.getElementById("particlesPane")?.append(qcFinder.element);
+  (document.getElementById("attrQc") ?? document.getElementById("particlesPane"))?.append(qcFinder.element);
   function syncPanePickers() {
     syncAttributes();
     syncGenteel();
@@ -4920,21 +4925,46 @@ export function createViewTab(els: Els) {
         }
         return null;
       };
-      document.addEventListener("dragstart", (ev) => { dragged = ev.dataTransfer ? dragModel(ev.dataTransfer) : null; });
-      document.addEventListener("dragend", () => { dragged = null; ghost.hide(); });
-      const ours = (dt: DataTransfer | null) => !!dt && (dt.types.includes(PROP_DRAG_TYPE) || dt.types.includes(ADD_DRAG_TYPE));
+      // (an effect dragged out of the Particles panel: the effect itself plays where it would be put, its ghost)
+      let draggedFx: string | null = null;
+      const hideFxGhost = () => { if (fxGhost) { fxGhost = null; syncFx(); } };
+      document.addEventListener("dragstart", (ev) => {
+        dragged = ev.dataTransfer ? dragModel(ev.dataTransfer) : null;
+        draggedFx = ev.dataTransfer?.getData(EFFECT_DRAG_TYPE) || null;
+      });
+      document.addEventListener("dragend", () => { dragged = null; draggedFx = null; ghost.hide(); hideFxGhost(); });
+      const ours = (dt: DataTransfer | null) => !!dt && (dt.types.includes(PROP_DRAG_TYPE) || dt.types.includes(ADD_DRAG_TYPE) || dt.types.includes(EFFECT_DRAG_TYPE));
       els.wrap.addEventListener("dragover", (ev) => {
         if (!ours(ev.dataTransfer)) return;
         ev.preventDefault();
         ev.dataTransfer!.dropEffect = "copy";
-        void ghost.show(dragged?.model ?? null, viewer?.floorPointAt(ev.clientX, ev.clientY) ?? null, dragged?.onLowest, dragged?.scale);
+        const point = viewer?.floorPointAt(ev.clientX, ev.clientY) ?? null;
+        if (draggedFx) {
+          if (!point || sceneFx.length >= MAX_PLACED_EFFECTS) { hideFxGhost(); return; }
+          const position: [number, number, number] = [+point.x.toFixed(2), +point.y.toFixed(2), +point.z.toFixed(2)];
+          const same = fxGhost?.system === draggedFx;
+          fxGhost = { id: FX_GHOST, name: draggedFx, system: draggedFx, position, rotation: [0, 0, 0], scale: 1, speed: 1, loop: true };
+          // (moved: only its place changes, it keeps playing)
+          if (same) viewer?.placedEffects.sync([...sceneFx, fxGhost]); else syncFx();
+          return;
+        }
+        void ghost.show(dragged?.model ?? null, point, dragged?.onLowest, dragged?.scale);
       });
       els.wrap.addEventListener("dragleave", (ev) => {
-        if (!els.wrap.contains(ev.relatedTarget as Node | null)) ghost.hide();
+        if (!els.wrap.contains(ev.relatedTarget as Node | null)) { ghost.hide(); hideFxGhost(); }
       });
       els.wrap.addEventListener("drop", (ev) => {
         ghost.hide();
         const at = { clientX: ev.clientX, clientY: ev.clientY };
+        const fx = ev.dataTransfer?.getData(EFFECT_DRAG_TYPE);
+        if (fx) {
+          ev.preventDefault();
+          const where = fxGhost?.position;
+          fxGhost = null;
+          const point = viewer?.floorPointAt(ev.clientX, ev.clientY);
+          placeEffect(fx, where ?? (point ? [point.x, point.y, point.z] : undefined));
+          return;
+        }
         const path = ev.dataTransfer?.getData(PROP_DRAG_TYPE);
         if (path) {
           ev.preventDefault();
@@ -6512,9 +6542,12 @@ export function createViewTab(els: Els) {
   /** The game's particle systems (asked for once, by the effect browser). */
   let fxNames: Promise<[string, string][]> | null = null;
   const fxById = (id: string) => sceneFx.find((f) => f.id === id);
+  /** The effect being dragged in from the Particles panel, played where it would be dropped (not in the scene yet). */
+  const FX_GHOST = "fxGhost";
+  let fxGhost: PlacedEffect | null = null;
   /** The simulations follow the list (and the gizmo the one the properties show). */
   function syncFx() {
-    viewer?.placedEffects.sync(sceneFx);
+    viewer?.placedEffects.sync(fxGhost ? [...sceneFx, fxGhost] : sceneFx);
     syncFxGizmo();
   }
   function syncFxGizmo() {
@@ -6607,11 +6640,11 @@ export function createViewTab(els: Els) {
     const system = await browseEffects();
     if (system) placeEffect(system);
   }
-  /** Puts an effect in the scene where the view looks, selected. */
-  function placeEffect(system: string) {
+  /** Puts an effect in the scene where the view looks (or at `point`, where it was dropped), selected. */
+  function placeEffect(system: string, point?: [number, number, number]) {
     if (sceneFx.length >= MAX_PLACED_EFFECTS) { els.info.textContent = `At most ${MAX_PLACED_EFFECTS} placed effects run at a time: delete one to add another.`; return; }
     const v = ensureViewer();
-    const at = v.controls.target.clone();
+    const at = point ? new THREE.Vector3(...point) : v.controls.target.clone();
     const id = `fx${nextFx++}`;
     const folder = hierarchy().activeGroup();
     const effect: PlacedEffect = { id, name: system, system, position: [+at.x.toFixed(2), +at.y.toFixed(2), +at.z.toFixed(2)], rotation: [0, 0, 0], scale: 1, speed: 1, loop: true, ...(folder ? { group: folder } : {}) };
@@ -14142,6 +14175,21 @@ export function createViewTab(els: Els) {
     await show(e, e.cls);
     v.focusBody();
     giveIdleWeapon(e);
+    // (he stands on the floor: once his idle is on him, his feet are put down on it, wherever the pose holds them)
+    void groundWhenPosed(e);
+  }
+
+  /** Puts a character's lowest posed point on the floor once his animation has posed him (a few frames after he is shown). */
+  async function groundWhenPosed(e: Entity) {
+    const v = ensureViewer();
+    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(() => r(null)));
+    if (!entities.includes(e) || v.mapShown) return;
+    const box = e.actor.computeBounds(new THREE.Box3());
+    if (box.isEmpty()) return;
+    const off = e.actor.floorY - box.min.y;
+    // (only a small slip: a pose that lifts him on purpose, a jump, is left as it is)
+    if (Math.abs(off) < 0.05 || Math.abs(off) > 40) return;
+    v.placeActorAt(e.actor, e.actor.offset.x, e.actor.offset.y + off, e.actor.offset.z);
   }
 
   /**
