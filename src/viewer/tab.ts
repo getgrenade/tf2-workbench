@@ -180,6 +180,8 @@ import { MEET_THE_TEAM } from "./meetTheTeam";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
 import { FOOTPRINTS, footprintColor, footprintSystem, parseSpells, weaponSpellsFor, withSpells, wornSpells, type ItemSpells } from "./halloweenSpells";
+import { MAX_PLACED_EFFECTS, type PlacedEffect } from "./particles/placedEffects";
+import { openEffectBrowser } from "./effectBrowser";
 
 /** A line shown over the view for a few seconds (Play mode's reports: why a weapon does not fire, what its projectiles did). */
 let playNoticeTimer = 0;
@@ -4764,7 +4766,15 @@ export function createViewTab(els: Els) {
       // (the hat or taunt effect dragged with its gizmo: its place kept, the panel's fields following)
       viewer.onEffectPlaced = (actor, kind, offset, rotation) => { const t = entities.find((x) => x.actor === actor); if (t) setEffectPlace(t, kind, offset, rotation, false); };
       // a particle gizmo's drag is one step of Ctrl+Z (an effect's place, the QC attachment finder's attachment)
-      let dragFrom: { which: "effect"; e: Entity; kind: "hat" | "taunt"; offset: [number, number, number]; rotation: [number, number, number] } | { which: "probe"; position: [number, number, number]; rotation: [number, number, number] } | null = null;
+      let dragFrom: { which: "effect"; e: Entity; kind: "hat" | "taunt"; offset: [number, number, number]; rotation: [number, number, number] } | { which: "probe"; position: [number, number, number]; rotation: [number, number, number] } | { which: "placed"; id: string; position: [number, number, number]; rotation: [number, number, number] } | null = null;
+      // a placed effect moved with its gizmo: it follows at once (one undo step for the drag, below)
+      viewer.onPlacedEffectMoved = (id, position, rotation) => {
+        const f = fxById(id);
+        if (!f) return;
+        f.position = position;
+        f.rotation = rotation;
+        viewer?.placedEffects.sync(sceneFx);
+      };
       const effectPlace = (e: Entity, kind: "hat" | "taunt") => {
         const [ko, kr] = placeKeys(kind);
         return { offset: [...(e.unusuals[ko] ?? [0, 0, 0])] as [number, number, number], rotation: [...(e.unusuals[kr] ?? [0, 0, 0])] as [number, number, number] };
@@ -4775,11 +4785,19 @@ export function createViewTab(els: Els) {
           const e = effectGizmoOn ? entities.find((x) => x.id === effectGizmoOn!.id) : undefined;
           if (which === "effect" && e && effectGizmoOn) dragFrom = { which, e, kind: effectGizmoOn.kind, ...effectPlace(e, effectGizmoOn.kind) };
           else if (which === "probe") dragFrom = { which, ...qcFinder.place() };
+          else if (which === "placed") { const f = fxById(propsFx); if (f) dragFrom = { which, id: f.id, position: [...f.position], rotation: [...f.rotation] }; }
           return;
         }
         const from = dragFrom;
         dragFrom = null;
         if (!from || from.which !== which) return;
+        if (from.which === "placed") {
+          const f = fxById(from.id);
+          if (!f || (same(from.position, f.position) && same(from.rotation, f.rotation))) return;
+          const to = { position: [...f.position] as [number, number, number], rotation: [...f.rotation] as [number, number, number] };
+          editHistory.push({ label: "Move the effect", undo: () => editFx(from.id, { position: from.position, rotation: from.rotation }, null), redo: () => editFx(from.id, to, null) });
+          return;
+        }
         if (from.which === "effect") {
           const { e, kind } = from, to = effectPlace(e, kind);
           if (same(from.offset, to.offset) && same(from.rotation, to.rotation)) return;
@@ -6403,7 +6421,7 @@ export function createViewTab(els: Els) {
 
   // --- properties: the panel under the outliner shows what the selected character, light or camera has ---------------------------
 
-  type PropsKind = "character" | "light" | "camera" | "effect" | "rig" | "map";
+  type PropsKind = "character" | "light" | "camera" | "effect" | "rig" | "map" | "particle";
   let propsKind: PropsKind = "character";
   /** Who the cosmetic picks go to, and their classes, as last shown by the browser. */
   let lastTargetKey = "";
@@ -6414,6 +6432,116 @@ export function createViewTab(els: Els) {
   /** The selected lights and cameras (they can be selected together with characters). */
   let selLights = new Set<string>();
   let selCameras = new Set<string>();
+  // --- particle effects placed in the scene by hand (Add → Effect…): outliner rows of their own, a gizmo, a few settings ---
+  /** The scene's placed effects, in outliner order. */
+  let sceneFx: PlacedEffect[] = [];
+  let selFx = new Set<string>();
+  /** The placed effect the properties show. */
+  let propsFx = "";
+  let nextFx = 1;
+  /** The game's particle systems (asked for once, by the effect browser). */
+  let fxNames: Promise<[string, string][]> | null = null;
+  const fxById = (id: string) => sceneFx.find((f) => f.id === id);
+  /** The simulations follow the list (and the gizmo the one the properties show). */
+  function syncFx() {
+    viewer?.placedEffects.sync(sceneFx);
+    syncFxGizmo();
+  }
+  function syncFxGizmo() {
+    const on = !nothingSelected && propsKind === "particle" ? fxById(propsFx) ?? null : null;
+    viewer?.setPlacedEffectGizmo(on);
+  }
+  /** Changes a placed effect, as one step of Ctrl+Z (`label`: what it says), or without one. */
+  function editFx(id: string, patch: Partial<PlacedEffect>, label: string | null) {
+    const f = fxById(id);
+    if (!f) return;
+    const before: Partial<PlacedEffect> = Object.fromEntries(Object.keys(patch).map((k) => [k, f[k as keyof PlacedEffect]]));
+    Object.assign(f, patch);
+    syncFx();
+    renderEntities();
+    if (label) editHistory.push({ label, undo: () => editFx(id, before, null), redo: () => editFx(id, patch, null) });
+  }
+  /** Asks for an effect in the browser (`current`: the one it has now). */
+  function browseEffects(current?: string, ok?: string, title?: string) {
+    return openEffectBrowser({
+      systems: () => (fxNames ??= particleSystemNames().catch((err) => { fxNames = null; throw err; })),
+      thumbs: ensureViewer().particleThumbs,
+      ...(current ? { current } : {}),
+      ...(ok ? { ok } : {}),
+      ...(title ? { title } : {}),
+    });
+  }
+  /** Add → Effect…: an effect picked in the browser, put where the view looks (on the floor of it), selected. */
+  async function addEffectFromMenu() {
+    if (sceneFx.length >= MAX_PLACED_EFFECTS) { els.info.textContent = `At most ${MAX_PLACED_EFFECTS} placed effects run at a time: delete one to add another.`; return; }
+    const system = await browseEffects();
+    if (!system) return;
+    const v = ensureViewer();
+    const at = v.controls.target.clone();
+    const id = `fx${nextFx++}`;
+    const folder = hierarchy().activeGroup();
+    const effect: PlacedEffect = { id, name: system, system, position: [+at.x.toFixed(2), +at.y.toFixed(2), +at.z.toFixed(2)], rotation: [0, 0, 0], scale: 1, speed: 1, loop: true, ...(folder ? { group: folder } : {}) };
+    sceneFx.push(effect);
+    nothingSelected = false;
+    multi = new Set();
+    selLights = new Set();
+    selCameras = new Set();
+    selectPicks([{ kind: "particle", id }], { kind: "particle", id });
+    syncFx();
+    recordAdd("Add effect", [{ kind: "particle", id }]);
+  }
+  /** The properties of the placed effect selected: its system, place, size, speed, looping, and a restart. */
+  const fxPanel = (() => {
+    const el = document.createElement("div");
+    el.className = "placedEffectProps";
+    el.hidden = true;
+    el.innerHTML = `<div class="peSystem"><code></code><button type="button" data-act="change" title="Pick another effect in the browser">Change…</button></div>
+      <div class="peRow" title="How big it is drawn (1: as made)"><span>Size</span><input type="range" min="0.1" max="5" step="0.05" data-f="scale-range" /><input type="number" class="text" min="0.01" max="50" step="0.05" data-f="scale" /></div>
+      <div class="peRow" title="How fast it runs (1: as made)"><span>Speed</span><input type="range" min="0" max="4" step="0.05" data-f="speed-range" /><input type="number" class="text" min="0" max="10" step="0.05" data-f="speed" /></div>
+      <label class="check" title="Starts again once it has died out (a one-shot effect played over and over)"><input type="checkbox" data-f="loop" /> Loop</label>
+      <div class="peButtons"><button type="button" data-act="pause"></button><button type="button" data-act="restart" title="Starts it again from nothing">Restart</button></div>
+      <div class="peProblem hint" hidden></div>`;
+    const q = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
+    const transform = createTransformFields({
+      position: (value) => editFx(propsFx, { position: [...value] as [number, number, number] }, "Move the effect"),
+      rotation: (value) => editFx(propsFx, { rotation: [...value] as [number, number, number] }, "Turn the effect"),
+    }, { columns: ["position", "rotation"], positionTitle: "Where it is (Source units, the view's axes)", rotationTitle: "Its turn, degrees" });
+    el.insertBefore(transform.el, q(".peRow"));
+    const num = (input: HTMLInputElement, min: number, max: number) => Math.max(min, Math.min(max, Number(input.value) || 0));
+    q<HTMLInputElement>('[data-f="scale-range"]').oninput = (ev) => editFx(propsFx, { scale: num(ev.target as HTMLInputElement, 0.01, 50) }, null);
+    q<HTMLInputElement>('[data-f="scale-range"]').onchange = (ev) => editFx(propsFx, { scale: num(ev.target as HTMLInputElement, 0.01, 50) }, "Resize the effect");
+    q<HTMLInputElement>('[data-f="scale"]').onchange = (ev) => editFx(propsFx, { scale: num(ev.target as HTMLInputElement, 0.01, 50) }, "Resize the effect");
+    q<HTMLInputElement>('[data-f="speed-range"]').oninput = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, null);
+    q<HTMLInputElement>('[data-f="speed-range"]').onchange = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, "Change the effect's speed");
+    q<HTMLInputElement>('[data-f="speed"]').onchange = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, "Change the effect's speed");
+    q<HTMLInputElement>('[data-f="loop"]').onchange = (ev) => editFx(propsFx, { loop: (ev.target as HTMLInputElement).checked }, "Loop the effect");
+    q<HTMLButtonElement>('[data-act="pause"]').onclick = () => { const f = fxById(propsFx); if (f) editFx(f.id, { paused: !f.paused }, null); };
+    q<HTMLButtonElement>('[data-act="restart"]').onclick = () => viewer?.placedEffects.restart(propsFx);
+    q<HTMLButtonElement>('[data-act="change"]').onclick = async () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      const system = await browseEffects(f.system, "Use", "Change the effect");
+      // (a name still its system's follows it)
+      if (system && fxById(f.id)) editFx(f.id, { system, ...(f.name === f.system ? { name: system } : {}) }, "Change the effect");
+    };
+    const show = () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      q("code").textContent = f.system;
+      transform.set({ position: [...f.position], rotation: [...f.rotation] });
+      for (const [k, v] of [["scale", f.scale], ["speed", f.speed]] as const) {
+        const box = q<HTMLInputElement>(`[data-f="${k}"]`), range = q<HTMLInputElement>(`[data-f="${k}-range"]`);
+        if (document.activeElement !== box) box.value = String(v);
+        if (document.activeElement !== range) range.value = String(v);
+      }
+      q<HTMLInputElement>('[data-f="loop"]').checked = f.loop;
+      q<HTMLButtonElement>('[data-act="pause"]').textContent = f.paused ? "Play" : "Pause";
+      const problem = viewer?.placedEffects.problem(f.id);
+      q(".peProblem").hidden = !problem;
+      q(".peProblem").textContent = problem ?? "";
+    };
+    return { el, show };
+  })();
   /** The camera whose settings the panel shows. */
   let propsCamera = "";
   /** The three-point light rig (its folder's id) whose controller the panel shows. */
@@ -6674,6 +6802,10 @@ export function createViewTab(els: Els) {
     if (!mapPanel.el.hidden) mapPanel.refresh();
     if (!rigPanel.el.hidden) rigPanel.refresh();
     propsEl("propCamera").hidden = nothingSelected || propsKind !== "camera";
+    if (!fxPanel.el.parentElement) propsEl("propEmpty").parentElement?.append(fxPanel.el);
+    fxPanel.el.hidden = nothingSelected || propsKind !== "particle";
+    if (!fxPanel.el.hidden) fxPanel.show();
+    syncFxGizmo();
     propsEl("propEffect").hidden = propsKind !== "effect";
     const effectKind = postItems.find((i) => i.id === propsEffect)?.kind;
     for (const section of propsEl("propEffect").querySelectorAll<HTMLElement>("[data-effect]")) section.hidden = section.dataset.effect !== effectKind;
@@ -6695,6 +6827,7 @@ export function createViewTab(els: Els) {
 
   setInterval(() => {
     if (!propsEl("view").hidden) syncTransform();
+    if (!fxPanel.el.hidden) fxPanel.show();
   }, 200);
 
   {
@@ -6731,6 +6864,18 @@ export function createViewTab(els: Els) {
     multi = new Set(chars);
     selLights = new Set(picks.filter((p) => p.kind === "light").map((p) => p.id));
     selCameras = new Set(picks.filter((p) => p.kind === "camera").map((p) => p.id));
+    selFx = new Set(picks.filter((p) => p.kind === "particle").map((p) => p.id));
+    if (primary.kind === "particle") {
+      // (its own gizmo: the others go)
+      propsKind = "particle";
+      propsFx = primary.id;
+      gizmoEntity = null;
+      viewer?.setActorGizmo(null);
+      viewer?.cameras.stopEditing();
+      viewer?.hideLightMarker();
+      renderEntities();
+      return;
+    }
     if (primary.kind === "character") {
       const e = entityById(Number(primary.id));
       if (!e) return;
@@ -6760,7 +6905,7 @@ export function createViewTab(els: Els) {
     const blinking = fresh.filter((p) => !seen.has(pickKey(p)) && seen.add(pickKey(p)));
     const actors = blinking.flatMap((p) => { const e = p.kind === "character" ? entityById(Number(p.id)) : undefined; return e ? [e.actor] : []; });
     if (actors.length) viewer?.flash(actors);
-    const markers = blinking.filter((p) => p.kind !== "character").map((p) => ({ kind: p.kind as "light" | "camera", id: p.id }));
+    const markers = blinking.filter((p) => p.kind === "light" || p.kind === "camera").map((p) => ({ kind: p.kind as "light" | "camera", id: p.id }));
     if (markers.length) viewer?.flashMarkers(markers);
   }
 
@@ -6788,8 +6933,15 @@ export function createViewTab(els: Els) {
         } else if (p.kind === "camera") {
           const copy = v.cameras.duplicate(p.id);
           if (copy) made.push({ kind: "camera", id: copy.id });
+        } else if (p.kind === "particle") {
+          const f = fxById(p.id);
+          if (!f || sceneFx.length >= MAX_PLACED_EFFECTS) continue;
+          const copy: PlacedEffect = { ...structuredClone(f), id: `fx${nextFx++}`, name: f.name.endsWith(" copy") ? f.name : `${f.name} copy` };
+          sceneFx.splice(sceneFx.indexOf(f) + 1, 0, copy);
+          made.push({ kind: "particle", id: copy.id });
         }
       }
+      syncFx();
       if (made.length) selectPicks(made, made[made.length - 1]);
       renderEntities();
       recordAdd("Paste", made);
@@ -6815,7 +6967,8 @@ export function createViewTab(els: Els) {
   type Captured =
     | { kind: "character"; id: number; index: number; data: SceneEntity; history: PlacementHistory | null }
     | { kind: "light"; id: string; index: number; light: RigLight }
-    | { kind: "camera"; id: string; index: number; camera: SceneCamera };
+    | { kind: "camera"; id: string; index: number; camera: SceneCamera }
+    | { kind: "particle"; id: string; index: number; effect: PlacedEffect };
 
   function capturePick(p: Pick): Captured | null {
     if (p.kind === "character") {
@@ -6827,11 +6980,15 @@ export function createViewTab(els: Els) {
       const c = lightingUi?.capture(p.id);
       return c ? { kind: "light", id: p.id, index: c.index, light: c.light } : null;
     }
+    if (p.kind === "particle") {
+      const f = fxById(p.id);
+      return f ? { kind: "particle", id: f.id, index: sceneFx.indexOf(f), effect: structuredClone(f) } : null;
+    }
     const c = ensureViewer().cameras.capture(p.id);
     return c ? { kind: "camera", id: p.id, index: c.index, camera: c.camera } : null;
   }
   const stillThere = (c: Captured) =>
-    c.kind === "character" ? !!entityById(c.id) : c.kind === "light" ? currentLights().lights.some((l) => l.id === c.id) : !!viewer?.cameras.cameras.some((x) => x.id === c.id);
+    c.kind === "character" ? !!entityById(c.id) : c.kind === "light" ? currentLights().lights.some((l) => l.id === c.id) : c.kind === "particle" ? !!fxById(c.id) : !!viewer?.cameras.cameras.some((x) => x.id === c.id);
   const capturePicks = (picks: Pick[]) => picks.flatMap((p) => { const c = capturePick(p); return c ? [c] : []; });
 
   /** Takes things out again (the redo of a deletion; undo of an addition). */
@@ -6839,6 +6996,7 @@ export function createViewTab(els: Els) {
     for (const c of caps) if (c.kind === "character") { const e = entityById(c.id); if (e) removeEntity(e); }
     for (const c of caps.filter((x) => x.kind === "light").reverse()) lightingUi?.remove(c.id);
     for (const c of caps) if (c.kind === "camera") ensureViewer().cameras.remove(c.id);
+    if (caps.some((c) => c.kind === "particle")) { sceneFx = sceneFx.filter((f) => !caps.some((c) => c.kind === "particle" && c.id === f.id)); syncFx(); }
     renderEntities();
   }
 
@@ -6860,6 +7018,8 @@ export function createViewTab(els: Els) {
     }
     for (const c of caps) if (c.kind === "light") lightingUi?.insert(c.light, c.index);
     for (const c of caps) if (c.kind === "camera") v.cameras.insert(c.camera, c.index);
+    for (const c of caps) if (c.kind === "particle" && !fxById(c.id)) sceneFx.splice(Math.min(c.index, sceneFx.length), 0, structuredClone(c.effect));
+    if (caps.some((c) => c.kind === "particle")) syncFx();
     const picks = caps.filter((c) => stillThere(c)).map((c): Pick => ({ kind: c.kind, id: String(c.id) }));
     renderEntities();
     if (picks.length) selectPicks(picks, picks[picks.length - 1]);
@@ -6873,6 +7033,8 @@ export function createViewTab(els: Els) {
     chars: Map<number, { name?: string; hidden: boolean; group?: string }>;
     lights: Map<string, { name: string; enabled: boolean; group?: string }>;
     cameras: Map<string, { name: string; group?: string }>;
+    effects: Map<string, { name: string; hidden: boolean; group?: string }>;
+    effectOrder: string[];
   }
   function structure(): Structure {
     return {
@@ -6881,6 +7043,8 @@ export function createViewTab(els: Els) {
       chars: new Map(entities.map((e) => [e.id, { name: e.name, hidden: !!e.hidden, group: e.group }])),
       lights: new Map(currentLights().lights.map((l) => [l.id, { name: l.name, enabled: l.enabled !== false, group: l.group }])),
       cameras: new Map((viewer?.cameras.cameras ?? []).map((c) => [c.id, { name: c.name, group: c.group }])),
+      effects: new Map(sceneFx.map((f) => [f.id, { name: f.name, hidden: !!f.hidden, group: f.group }])),
+      effectOrder: sceneFx.map((f) => f.id),
     };
   }
   /** Puts what is still in the scene the way a snapshot has it. */
@@ -6909,6 +7073,16 @@ export function createViewTab(els: Els) {
       }
       rig.refresh();
     }
+    for (const f of sceneFx) {
+      const was = s.effects.get(f.id);
+      if (!was) continue;
+      f.name = was.name;
+      f.hidden = was.hidden || undefined;
+      if (was.group) f.group = was.group; else delete f.group;
+    }
+    const fxRank = new Map(s.effectOrder.map((id, i) => [id, i]));
+    sceneFx.sort((a, b) => (fxRank.get(a.id) ?? 1e9) - (fxRank.get(b.id) ?? 1e9));
+    syncFx();
     renderEntities();
   }
 
@@ -6950,7 +7124,7 @@ export function createViewTab(els: Els) {
         redo: () => { run(); applyStructure(after); },
       });
     };
-    const named = (picks: Pick[]) => (picks.length === 1 ? { character: "model", light: "light", camera: "camera" }[picks[0].kind] : "items");
+    const named = (picks: Pick[]) => (picks.length === 1 ? { character: "model", light: "light", camera: "camera", particle: "effect" }[picks[0].kind] : "items");
     return {
       ...raw,
       rename: edit((p) => `Rename ${p.kind}`, raw.rename),
@@ -6973,6 +7147,7 @@ export function createViewTab(els: Els) {
               ...entities.filter((e) => e.group && inside.has(e.group)).map((e): Pick => ({ kind: "character", id: String(e.id) })),
               ...currentLights().lights.filter((l) => l.group && inside.has(l.group)).map((l): Pick => ({ kind: "light", id: l.id })),
               ...(viewer?.cameras.cameras ?? []).filter((c) => c.group && inside.has(c.group)).map((c): Pick => ({ kind: "camera", id: c.id })),
+              ...sceneFx.filter((f) => f.group && inside.has(f.group)).map((f): Pick => ({ kind: "particle", id: f.id })),
             ]
           : [];
         deletion("Delete folder", picks, () => raw.removeGroup(id, withContents));
@@ -6991,6 +7166,7 @@ export function createViewTab(els: Els) {
         renderEntities();
       } else if (!name) return;
       else if (pick.kind === "light") lightingUi?.rename(pick.id, name);
+      else if (pick.kind === "particle") { const f = fxById(pick.id); if (f) f.name = name; renderEntities(); }
       else {
         const rig = ensureViewer().cameras;
         const camera = rig.cameras.find((c) => c.id === pick.id);
@@ -7006,6 +7182,8 @@ export function createViewTab(els: Els) {
         if (e) { e.hidden = off; changed = true; }
       }
       for (const p of picks) if (p.kind === "light") lightingUi?.setEnabled(p.id, !off);
+      for (const p of picks) { const f = p.kind === "particle" ? fxById(p.id) : undefined; if (f) { f.hidden = off || undefined; changed = true; } }
+      if (picks.some((p) => p.kind === "particle")) syncFx();
       if (changed) renderEntities();
     },
     toggleFog: (id) => {
@@ -7048,6 +7226,11 @@ export function createViewTab(els: Els) {
       const lightIds = picks.filter((p) => p.kind === "light").map((p) => p.id).sort((a, b) => Number(b.replace(/\D/g, "")) - Number(a.replace(/\D/g, "")));
       for (const id of lightIds) lightingUi?.remove(id);
       for (const p of picks) if (p.kind === "camera") ensureViewer().cameras.remove(p.id);
+      if (picks.some((p) => p.kind === "particle")) {
+        sceneFx = sceneFx.filter((f) => !picks.some((p) => p.kind === "particle" && p.id === f.id));
+        syncFx();
+        renderEntities();
+      }
     },
     copy: (picks) => { clipboard = picks.map((p) => ({ ...p })); },
     paste: () => void pasteClipboard(),
@@ -7083,6 +7266,7 @@ export function createViewTab(els: Els) {
       }
       const lightIds = picks.filter((p) => p.kind === "light").map((p) => p.id);
       if (lightIds.length) lightingUi?.setGroup(lightIds, group);
+      for (const f of sceneFx) if (picks.some((p) => p.kind === "particle" && p.id === f.id)) { if (group) f.group = group; else delete f.group; }
       const cameraIds = picks.filter((p) => p.kind === "camera").map((p) => p.id);
       if (cameraIds.length) {
         const rig = ensureViewer().cameras;
@@ -7140,6 +7324,8 @@ export function createViewTab(els: Els) {
         // lights are numbered by their place in the list: the last ones go first, so the numbers of the others stay
         for (const l of lights.filter((x) => x.group && inside.has(x.group)).sort((a, b) => Number(b.id.replace(/\D/g, "")) - Number(a.id.replace(/\D/g, "")))) lightingUi?.remove(l.id);
         if (cameras) for (const c of [...cameras.cameras]) if (c.group && inside.has(c.group)) cameras.remove(c.id);
+        sceneFx = sceneFx.filter((f) => !(f.group && inside.has(f.group)));
+        syncFx();
         groups = groups.filter((g) => !inside.has(g.id));
         // a character that could not be removed (the last one) stays, out of the folder
         for (const e of entities) if (e.group && inside.has(e.group)) e.group = gone.parent;
@@ -7150,6 +7336,7 @@ export function createViewTab(els: Els) {
           return gone.parent ? { ...rest, parent: gone.parent } : rest;
         });
         for (const e of entities) if (e.group === id) e.group = gone.parent;
+        for (const f of sceneFx) if (f.group === id) { if (gone.parent) f.group = gone.parent; else delete f.group; }
         const loose = lights.filter((l) => l.group === id).map((l) => l.id);
         if (loose.length) lightingUi?.setGroup(loose, gone.parent);
         if (cameras) {
@@ -7193,6 +7380,7 @@ export function createViewTab(els: Els) {
       ...entities.filter((e) => multi.has(e.id)).map((e): Pick => ({ kind: "character", id: String(e.id) })),
       ...[...selLights].map((id): Pick => ({ kind: "light", id })),
       ...[...selCameras].map((id): Pick => ({ kind: "camera", id })),
+      ...[...selFx].map((id): Pick => ({ kind: "particle", id })),
     ];
   }
   /** The selected thing that the properties show. */
@@ -7200,6 +7388,7 @@ export function createViewTab(els: Els) {
     if (propsKind === "character") return selected ? { kind: "character", id: String(selected.id) } : null;
     if (propsKind === "light") return { kind: "light", id: currentLights().rig.selected ?? "" };
     if (propsKind === "effect" || propsKind === "rig" || propsKind === "map") return null;
+    if (propsKind === "particle") return { kind: "particle", id: propsFx };
     return { kind: "camera", id: propsCamera };
   }
   /** Frames the selected thing that the properties show (a character, a light, a camera, the whole map); false: nothing to frame. */
@@ -7216,6 +7405,12 @@ export function createViewTab(els: Els) {
       const e = entityById(Number(pick.id));
       if (!e?.actor.hasModel) return false;
       v.focusActor(e.actor);
+      return true;
+    }
+    if (pick.kind === "particle") {
+      const f = fxById(pick.id);
+      if (!f) return false;
+      v.focusPoint(new THREE.Vector3().fromArray(f.position), 60 * f.scale);
       return true;
     }
     const at = pick.kind === "light" ? v.lightGizmos.placeOfId(pick.id) : v.cameras.cameras.find((c) => c.id === pick.id)?.position;
@@ -7252,6 +7447,7 @@ export function createViewTab(els: Els) {
     multi = new Set();
     selLights = new Set();
     selCameras = new Set();
+    selFx = new Set();
     gizmoEntity = null;
     viewer?.setActorGizmo(null);
     viewer?.cameras.stopEditing();
@@ -7339,6 +7535,9 @@ export function createViewTab(els: Els) {
     multi = new Set([...multi].filter((id) => entityById(id)));
     selLights = new Set([...selLights].filter((id) => lights.some((l) => l.id === id)));
     selCameras = new Set([...selCameras].filter((id) => cameraRig?.cameras.some((c) => c.id === id)));
+    selFx = new Set([...selFx].filter((id) => fxById(id)));
+    if (propsKind === "particle" && !fxById(propsFx)) { propsKind = "character"; nothingSelected = true; }
+    if (!nothingSelected && propsKind === "particle") selFx.add(propsFx);
     // the character or camera the properties show is selected. A light is not added here from the light list's own idea of its selected
     // light: while a pick is being made that can still be the previous one, which then stayed selected as well. Whatever selects a light
     // puts it in selLights itself.
@@ -7377,8 +7576,9 @@ export function createViewTab(els: Els) {
       })),
       ...lights.map((l): OutlinerNode => ({ kind: "light", id: l.id, label: l.name, sub: l.type, keywords: l.type, group: l.group, selected: selLights.has(l.id), off: !l.enabled, removable: true })),
       ...(cameraRig?.cameras ?? []).map((c): OutlinerNode => ({ kind: "camera", id: c.id, label: c.name, sub: c.ratio, keywords: c.ratio, group: c.group, selected: selCameras.has(c.id), off: false, removable: true, viewing: cameraRig?.active === c.id })),
+      ...sceneFx.map((f): OutlinerNode => ({ kind: "particle", id: f.id, label: f.name, sub: f.name === f.system ? "effect" : f.system, keywords: `effect particle ${f.system}`, group: f.group, selected: selFx.has(f.id), off: !!f.hidden, removable: true })),
     ];
-    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" ? null : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
+    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" ? null : propsKind === "particle" ? { kind: "particle", id: propsFx } : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
     hierarchy().render(nodes, groups, primary, !nothingSelected && propsKind === "rig" ? propsRig : undefined);
     syncMapRow();
   }
@@ -13351,6 +13551,7 @@ export function createViewTab(els: Els) {
       ...(els.worldHoliday.value !== "none" ? { holiday: els.worldHoliday.value as Holiday } : {}),
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
+      ...(sceneFx.length ? { effects: sceneFx.map((f) => structuredClone(f)) } : {}),
       // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
       entities: savable.map(serializeEntity).map(({ attachedTo, ...s }, i) => {
         const at = attachedTo === undefined ? -1 : savable.findIndex((x) => x.id === attachedTo);
@@ -13537,6 +13738,10 @@ export function createViewTab(els: Els) {
     for (const e of [...entities]) v.removeActor(e.actor);
     entities.length = 0;
     groups = parseGroups(scene.groups);
+    sceneFx = (scene.effects ?? []).map((f) => structuredClone(f));
+    selFx = new Set();
+    nextFx = Math.max(1, ...sceneFx.map((f) => Number(f.id.replace(/\D/g, "")) + 1).filter(Number.isFinite));
+    syncFx();
     selected = null;
     gizmoEntity = null;
     v.setActorGizmo(null);
@@ -14651,7 +14856,7 @@ export function createViewTab(els: Els) {
   // The Add menu of the outliner: a character, a buildable, a light or a camera
   const ICON = {
     character: "userRound", buildable: "wrench", prop: "box", light: "lightbulb", camera: "video", sun: "sun", point: "circleDot", spot: "flashlight",
-    area: "rectangleHorizontal", folder: "folder", classes: "users", heads: "scanFace", map: "map", npc: "bot",
+    area: "rectangleHorizontal", folder: "folder", classes: "users", heads: "scanFace", map: "map", npc: "bot", effect: "sparkles",
   } as const satisfies Record<string, IconName>;
   const propsRoot = document.getElementById("propsPane");
   if (propsRoot) createPropPanel(propsRoot, {
@@ -15204,6 +15409,7 @@ export function createViewTab(els: Els) {
           ...(() => { const room = MAX_LIGHTS - currentLights().lights.length; return [{ label: "Three-point", icon: ICON.sun, separator: true, hint: room >= 3 ? undefined : `needs 3 free lights (${Math.max(0, room)} of ${MAX_LIGHTS} left)`, disabled: room < 3, run: () => addThreePointRig() }]; })(),
         ],
       },
+      { label: "Effect…", icon: ICON.effect, run: () => void addEffectFromMenu() },
       { label: "Camera", icon: ICON.camera, run: () => addCameraFromView() },
       { label: "Folder", icon: ICON.folder, run: () => hierarchy().newFolder() },
       mapMenu(),

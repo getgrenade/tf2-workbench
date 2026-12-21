@@ -146,6 +146,8 @@ import { LAYER_GLSL, adaptAlpha, planLayers, rimLayerName, rimLayerPixels, scene
 import { resolveCaptureEmission } from "./captureAlpha";
 import { setVisDevUniforms, visDevUniforms, type VisDevSettings } from "./visDev";
 import { VisDevNormalsPass } from "./visDevPass";
+import { PlacedEffects, type PlacedEffect } from "./particles/placedEffects";
+import { ParticleThumbs } from "./particles/particleThumbs";
 
 export type { CosmeticSpec } from "./actor";
 
@@ -1224,6 +1226,9 @@ void main() {
       this.placeEffectGizmo();
       this.placeProbe();
       if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
+      if (!this.placedEffects.group.parent) this.scene.add(this.placedEffects.group);
+      this.placedEffects.step(dt, this.camera);
+      this.placePlacedGizmo();
       if (this.doorDecals.length) this.moveDoorDecals();
       this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
       this.tauntParticles.step(dt, this.camera);
@@ -1448,6 +1453,7 @@ void main() {
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
     if (this.mapParticles && this.world?.visible) effects.push(this.mapParticles);
+    effects.push(this.placedEffects);
     let depth = false, color = false;
     for (const effect of effects) {
       if (!effect.group.visible) continue;
@@ -2127,8 +2133,54 @@ void main() {
   private effectGizmos: GizmoSet | null = null;
   /** The effect was moved or turned with its gizmo: its offset and turn as they now are (for the panel and the scene to keep). */
   onEffectPlaced: (actor: Actor, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number]) => void = () => {};
-  /** A drag of a particle gizmo (a hat or taunt effect's, the QC attachment finder's) starts or ends: one undo step for each. */
-  onGizmoDrag: (which: "effect" | "probe", dragging: boolean) => void = () => {};
+  /** A drag of a particle gizmo (a hat or taunt effect's, the QC attachment finder's, a placed effect's) starts or ends: one undo step for each. */
+  onGizmoDrag: (which: "effect" | "probe" | "placed", dragging: boolean) => void = () => {};
+
+  // --- effects placed in the scene by hand (Add → Effect): their simulations, the browser's pictures, and the gizmo of the one selected ---
+  readonly placedEffects = new PlacedEffects();
+  readonly particleThumbs = new ParticleThumbs(() => this.renderer);
+  /** A placed effect was moved or turned with its gizmo (its place in the view, its turn in degrees). */
+  onPlacedEffectMoved: (id: string, position: [number, number, number], rotation: [number, number, number]) => void = () => {};
+  private placedGizmoOn: PlacedEffect | null = null;
+  private readonly placedPivot = new THREE.Object3D();
+  private placedGizmos: GizmoSet | null = null;
+  private placedDragging = false;
+  /** Puts the move and turn gizmo on a placed effect (as it is now), or takes it away. */
+  setPlacedEffectGizmo(effect: PlacedEffect | null) {
+    this.placedGizmoOn = effect ? { ...effect } : null;
+    if (effect && !this.placedGizmos) {
+      if (!this.placedPivot.parent) this.scene.add(this.placedPivot);
+      const set = this.placedGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.placedPivot, space: { move: "world", rotate: "local" } });
+      set.on("dragging-changed", (_role, _control, e) => {
+        this.controls.enabled = !e.value;
+        if (this.placedDragging !== !!e.value) this.onGizmoDrag("placed", !!e.value);
+        this.placedDragging = !!e.value;
+      });
+      window.addEventListener("pointerup", () => { if (this.placedDragging) { this.placedDragging = false; this.controls.enabled = true; this.onGizmoDrag("placed", false); } });
+      set.on("objectChange", () => {
+        const on = this.placedGizmoOn;
+        if (!on) return;
+        const r = new THREE.Euler().setFromQuaternion(this.placedPivot.quaternion);
+        const deg = (v: number) => +THREE.MathUtils.radToDeg(v).toFixed(2);
+        on.position = this.placedPivot.position.toArray().map((v) => +v.toFixed(2)) as [number, number, number];
+        on.rotation = [deg(r.x), deg(r.y), deg(r.z)];
+        this.onPlacedEffectMoved(on.id, on.position, on.rotation);
+      });
+      set.exclusiveDrag(() => this.placePlacedGizmo());
+    }
+    this.placePlacedGizmo(true);
+  }
+  private placePlacedGizmo(force = false) {
+    const on = this.placedGizmoOn;
+    if (!this.placedGizmos) return;
+    if (on && (force || !this.placedDragging)) {
+      this.placedPivot.position.fromArray(on.position);
+      this.placedPivot.quaternion.setFromEuler(new THREE.Euler(...(on.rotation.map((d) => THREE.MathUtils.degToRad(d)) as [number, number, number])));
+      this.placedPivot.updateMatrixWorld(true);
+    }
+    this.placedGizmos.show("move", !!on && !on.hidden, this.placedPivot);
+    this.placedGizmos.show("rotate", !!on && !on.hidden, this.placedPivot);
+  }
   /**
    * The QC attachment finder's attachment on a character (null: none): a marker where it is, a particle there if asked, and a move and
    * rotate gizmo to place it. `frame` is its bone's frame in the character's particle space (null: not there now); the attachment's own
@@ -6075,6 +6127,7 @@ void main() {
     for (const lane of this.modelParticles.all) groups.push(lane.group);
     for (const entry of this.weaponEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) groups.push(effect.group);
+    groups.push(this.placedEffects.group);
     return groups;
   }
 
