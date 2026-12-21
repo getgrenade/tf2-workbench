@@ -351,6 +351,8 @@ export interface CustomContent { name: string; root: string; auto: boolean; file
 export const listCustomContent = () => invoke<CustomContent[]>("list_custom_content");
 /** Reads the folders of loose files again (tf/custom, Source Filmmaker's workshop items, the user's folders): whether anything changed. */
 export const refreshCustomContent = () => invoke<boolean>("refresh_custom_content");
+/** Forgets the models, materials and animations read so far: read again from the files as they are now (Reload models). */
+export const forgetReadFiles = () => invoke<void>("forget_read_files");
 /** A game's app icon (`tf2`, `hl2`, `sfm`, `gmod`) as the bytes of an .ico file, read from its install. */
 export const gameIcon = (game: string) => invoke<ArrayBuffer>("game_icon", { game });
 /** Mounts a folder of loose files (or a folder of such folders); the mounts it made. */

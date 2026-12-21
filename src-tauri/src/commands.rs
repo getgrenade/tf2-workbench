@@ -698,6 +698,12 @@ fn gmod_cache_dir(app: &tauri::AppHandle) -> PathBuf {
     app.path().app_cache_dir().map(|d| d.join("gmod")).unwrap_or_else(|_| std::env::temp_dir().join("tf2-workbench-gmod"))
 }
 
+/// Forgets the models, materials and animations read so far (Reload models: files edited on disk are read again, as they are now).
+#[tauri::command]
+pub fn forget_read_files(state: State<'_, AppState>) {
+    state.forget_read_files();
+}
+
 /// Reads the folders of loose files again (the game's custom folder, Source Filmmaker's workshop items, the folders the user mounted): what
 /// was downloaded or built since is found. Returns whether anything changed (an item more or less, files more or less).
 #[tauri::command]

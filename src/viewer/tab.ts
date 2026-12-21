@@ -28,7 +28,7 @@ import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
 import { particleSystemNames, pyrolandMaps } from "../api";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, gameIcon, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, mountMap } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, gameIcon, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, forgetReadFiles, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
@@ -148,7 +148,7 @@ import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf,
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
 import { deltaClip, Rig, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
-import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
+import { addFavorite, bakeClip, blendingTaunts, forgetClips, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { applyPoseFaceFlex, clearPoseFaceFlex, type PoseFlexOverride } from "./poseFlex";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
@@ -15257,8 +15257,37 @@ export function createViewTab(els: Els) {
   if (import.meta.env.DEV) (window as unknown as { __workbenchScene: unknown }).__workbenchScene = { serializeScene, applyScene, applyLights, postItemsOf, setPostItems, capturePost, saveScenePart, loadScenePart, loadShell: (path: string) => loadWeaponShell(path), recordVideo: (o: VideoOptions) => recordVideo(viewer!, o, () => {}, new AbortController().signal) };
 
   els.capture.paintChart.onclick = () => makePaintChart();
+  /**
+   * Reload models: what was read from the files (models, materials, textures, animations) is forgotten and the scene is built again from
+   * them as they are now, as it is (a model edited and compiled again shows without restarting the program).
+   */
+  let reloading = false;
+  async function reloadModels() {
+    if (reloading) return;
+    reloading = true;
+    const scene = serializeScene();
+    els.info.textContent = "Reloading the models…";
+    try {
+      await refreshCustomContent().catch(() => false);
+      await forgetReadFiles();
+      models.clear();
+      materials.clear();
+      materialErrors.clear();
+      forgetClips();
+      for (const cache of [clockClips, sequenceClips, activityClips, idleClips, flinchClips, vmSequenceIndex, swapSources]) cache.clear();
+      swapBuilt.clear();
+      viewer?.mats.textures.clear();
+      if (scene) await applyScene(scene);
+      els.info.textContent = "Models reloaded.";
+    } catch (err) {
+      els.info.textContent = `Could not reload the models: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      reloading = false;
+    }
+  }
   els.capture.menu.onclick = () => openMenu(els.capture.menu, [
-    { label: "New scene", children: [
+    { label: "Reload models", hint: "edited files", run: () => void reloadModels() },
+    { label: "New scene", separator: true, children: [
       { label: "Copy", hint: "of this scene", run: () => void newSceneCopy() },
       { label: "Default", hint: undefined, run: () => void newSceneDefault() },
     ] },
