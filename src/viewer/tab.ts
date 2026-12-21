@@ -15591,9 +15591,13 @@ export function createViewTab(els: Els) {
     if (p[0] === "steam-workshop" || (p[0] === "maps" && p.length > 3)) return p[p.length - 2];
     return undefined;
   }
+  /** An entry of the Add menu's NPCs: the NPC added (or dragged onto the view). */
+  const bossItem = (key: keyof typeof BOSSES) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) });
   els.entities.add.onclick = () => {
     openMenu(els.entities.add, [
-      { label: "Character", icon: ICON.character, hint: "Ctrl: copy", drag: { type: ADD_DRAG_TYPE, data: "character" }, run: ({ ctrl }) => void addEntity(ctrl) },
+      // (a folder on its own at the top; then what is put in the scene: the mercs, the NPCs and buildables, props, particles; then lights and cameras)
+      { label: "Folder", icon: ICON.folder, run: () => hierarchy().newFolder() },
+      { label: "Character", icon: ICON.character, separator: true, hint: "Ctrl: copy", drag: { type: ADD_DRAG_TYPE, data: "character" }, run: ({ ctrl }) => void addEntity(ctrl) },
       {
         label: "All classes",
         icon: ICON.classes,
@@ -15601,17 +15605,9 @@ export function createViewTab(els: Els) {
       },
       { label: "Heads", icon: ICON.heads, run: () => void addHeads() },
       {
-        label: "Buildable",
-        icon: ICON.buildable,
-        children: [
-          { label: "Dispenser", drag: { type: ADD_DRAG_TYPE, data: "building:dispenser" }, run: () => void addBuilding("dispenser") },
-          { label: "Sentry", drag: { type: ADD_DRAG_TYPE, data: "building:sentry" }, run: () => void addBuilding("sentry") },
-          { label: "Teleporter", drag: { type: ADD_DRAG_TYPE, data: "building:teleporter" }, run: () => void addBuilding("teleporter") },
-        ],
-      },
-      {
         label: "NPC",
         icon: ICON.npc,
+        separator: true,
         children: [
           // by game mode and by season
           {
@@ -15635,23 +15631,22 @@ export function createViewTab(els: Els) {
           { label: "VS Saxton Hale", children: Object.entries(ROBOTS).filter(([, r]) => r.hale).map(([key, r]) => ({ label: r.label, drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
           {
             label: "Halloween",
-            children: (["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat", "pumpkinBuster", "davyJones"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+            children: [
+              ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing"] as const).map(bossItem),
+              // (the ghost and its hatless variant)
+              { label: "Ghosts", children: (["ghost", "ghostNoHat"] as const).map(bossItem) },
+              ...(["pumpkinBuster", "davyJones", "salmann", "toastmaster"] as const).map(bossItem),
+            ],
           },
-          {
-            label: "Christmas",
-            children: (["krampus", "deerPyro"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
-          },
-          {
-            label: "Summer",
-            children: (["salmann"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
-          },
+          { label: "Christmas", children: (["krampus", "deerPyro"] as const).map(bossItem) },
+          { label: "Summer", children: [{ label: "Botlers", children: (["botler", "botlerMedkit"] as const).map(bossItem) }] },
           {
             label: "Animals",
-            children: (["chicken", "seal", "sealSmall"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
-          },
-          {
-            label: "Botlers",
-            children: (["botler", "botlerMedkit", "toastmaster"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+            children: [
+              bossItem("chicken"),
+              // (the Selbyen seal and its small variant)
+              { label: "Selbyen seals", children: (["seal", "sealSmall"] as const).map(bossItem) },
+            ],
           },
           // Half-Life 2's characters, from the HL2 content that comes with TF2
           {
@@ -15673,7 +15668,17 @@ export function createViewTab(els: Els) {
           },
         ],
       },
+      {
+        label: "Buildable",
+        icon: ICON.buildable,
+        children: [
+          { label: "Dispenser", drag: { type: ADD_DRAG_TYPE, data: "building:dispenser" }, run: () => void addBuilding("dispenser") },
+          { label: "Sentry", drag: { type: ADD_DRAG_TYPE, data: "building:sentry" }, run: () => void addBuilding("sentry") },
+          { label: "Teleporter", drag: { type: ADD_DRAG_TYPE, data: "building:teleporter" }, run: () => void addBuilding("teleporter") },
+        ],
+      },
       { label: "Prop…", icon: ICON.prop, run: () => openPropBrowser() },
+      { label: "Particle…", icon: ICON.effect, run: () => void addEffectFromMenu() },
       {
         label: "Light",
         icon: ICON.light,
@@ -15687,9 +15692,7 @@ export function createViewTab(els: Els) {
           ...(() => { const room = MAX_LIGHTS - currentLights().lights.length; return [{ label: "Three-point", icon: ICON.sun, separator: true, hint: room >= 3 ? undefined : `needs 3 free lights (${Math.max(0, room)} of ${MAX_LIGHTS} left)`, disabled: room < 3, run: () => addThreePointRig() }]; })(),
         ],
       },
-      { label: "Effect…", icon: ICON.effect, run: () => void addEffectFromMenu() },
       { label: "Camera", icon: ICON.camera, run: () => addCameraFromView() },
-      { label: "Folder", icon: ICON.folder, run: () => hierarchy().newFolder() },
       mapMenu(),
     ]);
   };
