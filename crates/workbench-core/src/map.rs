@@ -57,6 +57,8 @@ pub fn list_maps(state: &AppState) -> Result<Vec<String>, String> {
         let maps = m.root.join("maps");
         out.extend(bsps(&maps).into_iter().filter(|n| readable(&maps.join(format!("{n}.bsp")))).map(|n| format!("game/{install}/{dir}/{n}")));
     }
+    // Garry's Mod's addons' maps (its workshop downloads), of a version the map reader reads
+    out.extend(vpk.gmod_maps());
     if let Some(steam) = source_formats::vpk::steam_workshop(root) {
         for id in subdirs(&steam) {
             out.extend(bsps(&steam.join(&id)).into_iter().map(|n| format!("steam-workshop/{id}/{n}")));

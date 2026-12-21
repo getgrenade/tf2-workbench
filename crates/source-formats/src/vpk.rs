@@ -111,6 +111,8 @@ pub struct VpkSet {
     /// The files packed in maps (`tf/maps/<name>.bsp`), mounted when a model only a map has is wanted (Versus Saxton Hale's bosses): read
     /// after everything else, so a map cannot change the game's own files.
     maps: RwLock<Vec<(String, ZipFile)>>,
+    /// Where Garry's Mod's downloads are unpacked to (see `mount_gmod`): the maps of its addons are copied there to be read.
+    gmod_cache: RwLock<Option<PathBuf>>,
 }
 
 /// A folder of loose files with a `models/` and a `materials/` folder in it, indexed by the paths the game would ask for.
@@ -476,7 +478,7 @@ impl VpkSet {
     }
 
     pub fn open_dirs(paths: &[PathBuf]) -> Result<Self, VpkError> {
-        let mut set = VpkSet { loose_root: None, dirs: Vec::new(), files: HashMap::new(), sorted: Vec::new(), workshop: RwLock::new(Mount::default()), workshop_dir: None, effects_dir: RwLock::new(None), custom: RwLock::new(Vec::new()), overrides: RwLock::new(None), extra_item_zips: RwLock::new(Vec::new()), maps: RwLock::new(Vec::new()) };
+        let mut set = VpkSet { loose_root: None, dirs: Vec::new(), files: HashMap::new(), sorted: Vec::new(), workshop: RwLock::new(Mount::default()), workshop_dir: None, effects_dir: RwLock::new(None), custom: RwLock::new(Vec::new()), overrides: RwLock::new(None), extra_item_zips: RwLock::new(Vec::new()), maps: RwLock::new(Vec::new()), gmod_cache: RwLock::new(None) };
         for p in paths {
             set.add_dir(p, false)?;
         }
@@ -659,6 +661,7 @@ impl VpkSet {
     /// `.gma` archives, and its workshop downloads (a folder per item, holding a `.gma`, or an older `.bin` that is unpacked once into
     /// `cache`). Returns what was mounted; an archive that cannot be read is skipped.
     pub fn mount_gmod(&self, dir: &Path, label: &str, cache: &Path) -> Vec<CustomInfo> {
+        *self.gmod_cache.write().unwrap() = Some(cache.to_path_buf());
         let mut added = self.mount_custom_as(dir, true, Some(label)).unwrap_or_default();
         let mut archives = Vec::new();
         gmod_archives(dir, 0, &mut archives);
@@ -668,7 +671,7 @@ impl VpkSet {
             // (an older download with no models or materials is not unpacked: there is nothing in it to mount)
             let gma_path = if is_bin { match crate::gma::unpack_legacy(&path, cache) { Ok(Some(p)) => p, _ => continue } } else { path.clone() };
             let Ok(gma) = crate::gma::Gma::open(&gma_path) else { continue };
-            if !gma.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/")) { continue; }
+            if !gma.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/") || (k.starts_with("maps/") && k.ends_with(".bsp"))) { continue; }
             // (mounted by the download's own path, so a refresh finds it again)
             let root = std::fs::canonicalize(&path).unwrap_or(path.clone());
             let archive = std::sync::Arc::new(gma_path);
@@ -871,9 +874,53 @@ impl VpkSet {
             ["sfm", map] => crate::steam::sfm_workshop_dirs(root).into_iter().map(|d| d.join("maps").join(format!("{map}.bsp"))).find(|p| p.is_file()),
             // another Source game's maps, by its install folder and content folder (`game/Half-Life 2/hl2/d1_trainstation_01`)
             ["game", install, dir, map] => Some(self.game_maps_dir(install, dir)?.join(format!("{map}.bsp"))),
+            // a Garry's Mod addon's map (a workshop download's .gma), by its addon's key (see `gmod_maps`): copied out to be read
+            ["gmod", key, map] => self.gmod_map_file(key, map),
             ["sfm-workshop", id, map] => crate::steam::sfm_workshop_dirs(root).into_iter().flat_map(|d| [d.join(id).join("maps").join(format!("{map}.bsp")), d.join(id).join(format!("{map}.bsp"))]).find(|p| p.is_file()),
             _ => None,
         }
+    }
+
+    /// The key of a Garry's Mod addon in map names (`gmod/<key>/<map>`): its workshop item's number (the folder it is in), or its file's name.
+    fn gmod_key(root: &Path) -> String {
+        let stem = root.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let parent = root.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let raw = if !parent.is_empty() && parent.bytes().all(|b| b.is_ascii_digit()) { parent } else { stem };
+        raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' { c } else { '_' }).collect()
+    }
+
+    /// The maps of the mounted Garry's Mod addons (the `maps/*.bsp` in their archives), as map names `gmod/<addon's key>/<map>`.
+    pub fn gmod_maps(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for m in self.custom.read().unwrap().iter().filter(|m| !m.game) {
+            let key = Self::gmod_key(&m.root);
+            for (k, f) in &m.files {
+                if !matches!(f, CustomFile::Packed(..)) { continue; }
+                let Some(map) = k.strip_prefix("maps/").and_then(|r| r.strip_suffix(".bsp")) else { continue };
+                if map.is_empty() || map.contains('/') { continue; }
+                out.push(format!("gmod/{key}/{map}"));
+            }
+        }
+        out
+    }
+
+    /// A Garry's Mod addon's map as a file to read: copied out of its archive into the unpack cache once (again when its size changed).
+    fn gmod_map_file(&self, key: &str, map: &str) -> Option<PathBuf> {
+        let cache = self.gmod_cache.read().unwrap().clone()?;
+        let mounts = self.custom.read().unwrap();
+        let m = mounts.iter().filter(|m| !m.game).find(|m| Self::gmod_key(&m.root).eq_ignore_ascii_case(key))?;
+        let wanted = format!("maps/{}.bsp", map.to_ascii_lowercase());
+        let (_, file) = m.files.iter().find(|(k, _)| k.as_str() == wanted)?;
+        let CustomFile::Packed(archive, entry) = file else { return None };
+        let out = cache.join("maps").join(key).join(format!("{map}.bsp"));
+        if std::fs::metadata(&out).map(|md| md.len()).ok() != Some(entry.size) {
+            let bytes = crate::gma::read_entry(archive, *entry, usize::MAX).ok()?;
+            std::fs::create_dir_all(out.parent()?).ok()?;
+            let tmp = out.with_extension("part");
+            std::fs::write(&tmp, &bytes).ok()?;
+            std::fs::rename(&tmp, &out).ok()?;
+        }
+        Some(out)
     }
 
     /// The `maps` folder of another Source game whose content is mounted (see [`Self::mount_game`]), by the folder it is installed in and

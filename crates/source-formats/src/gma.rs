@@ -103,7 +103,8 @@ pub fn read_entry(archive: &Path, entry: GmaEntry, max: usize) -> std::io::Resul
 
 /// Whether an archive has anything the program reads (models or materials): one with only Lua, maps or sounds is not worth a copy.
 fn has_content(gma: &Gma) -> bool {
-    gma.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/"))
+    // (models and materials to mount, or maps to load: a map download)
+    gma.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/") || (k.starts_with("maps/") && k.ends_with(".bsp")))
 }
 
 /// A writer that keeps the first `max` bytes and then refuses more (so a decompression stops once the table has been read).
@@ -149,7 +150,8 @@ fn cache_prefix(bin: &Path) -> String {
 }
 
 /// An older Garry's Mod workshop download (`*_legacy.bin`: a `.gma` packed with LZMA) unpacked into `cache`, once per version of the
-/// download. Only an addon with models or materials is copied: for one without, a small empty `.skip` marker is left so it is not read
+/// download. Only an addon with models, materials or maps is copied: for one without, a small empty `.skip2` marker (`.skip2`: the
+/// older `.skip` ones were left before maps counted) is left so it is not read
 /// again, and None is returned. A new version of a download takes the place of the older copies of it.
 pub fn unpack_legacy(bin: &Path, cache: &Path) -> std::io::Result<Option<PathBuf>> {
     let meta = std::fs::metadata(bin)?;
@@ -157,7 +159,7 @@ pub fn unpack_legacy(bin: &Path, cache: &Path) -> std::io::Result<Option<PathBuf
     let prefix = cache_prefix(bin);
     let name = format!("{prefix}{stamp}-{}", meta.len());
     let out = cache.join(format!("{name}.gma"));
-    let skip = cache.join(format!("{name}.skip"));
+    let skip = cache.join(format!("{name}.skip2"));
     if out.is_file() {
         return Ok(Some(out));
     }
@@ -219,7 +221,7 @@ pub fn cache_entry(bin: &Path, cache: &Path) -> Vec<PathBuf> {
     let Ok(meta) = std::fs::metadata(bin) else { return Vec::new() };
     let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let name = format!("{}{stamp}-{}", cache_prefix(bin), meta.len());
-    vec![cache.join(format!("{name}.gma")), cache.join(format!("{name}.skip"))]
+    vec![cache.join(format!("{name}.gma")), cache.join(format!("{name}.skip2"))]
 }
 
 #[cfg(test)]
