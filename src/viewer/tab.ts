@@ -2042,15 +2042,16 @@ export function createViewTab(els: Els) {
       try {
         imported = await prepareTaunt(weapon, cls);
         if (token !== e.loadoutToken || !entities.includes(e)) return;
-        // (its maker left its prop off this class: played with none here, as the game plays a taunt that has none)
         const made = loadBehavior(weapon.name);
-        if (imported.prop && made?.noProp?.includes(cls)) imported = { ...imported, prop: null };
         // (the partner of a partner taunt plays the partner's part when its maker gave one for this class)
         const part = e.partnerOf ? made?.partner?.receiver?.[cls] : undefined;
         if (part) imported = { ...imported, sequence: part };
         // a weapon taunt (no prop: the weapon out instead, as the game has it when a taunt has none; or its maker made it one)
         const choice = loadBehavior(weapon.name)?.weapon;
-        if (!forced && !choice && !imported.prop) forced = await tauntWeaponFor(e, "held", cls);
+        // (a taunt with a prop on another class only: the classes it has none for hold nothing, their weapon put away for it, not the
+        // weapon held: only a taunt with no prop at all is a weapon taunt)
+        const propElsewhere = !imported.prop && (Object.keys(weapon.perClass).length > 0 || !!weapon.model);
+        if (!forced && !choice && !imported.prop && !propElsewhere) forced = await tauntWeaponFor(e, "held", cls);
         if (token !== e.loadoutToken || !entities.includes(e)) return;
         if (forced) imported = { ...imported, prop: null };
         if (imported.prop) {

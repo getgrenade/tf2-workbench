@@ -327,20 +327,6 @@ export function createTauntImporterUi(host: TauntImporterHost) {
     revert.onclick = () => { if (!start) return; const weaponBefore = loadBehavior(t.name)?.weapon; restoreEdits(t.name, start); if (weaponBefore !== start.behavior?.weapon) host.refresh?.(); render(); };
     const row = (label: string, ...c: Child[]) => h("div", { className: "cmpRow" }, h("label", { textContent: label }), ...c);
     const className = (c: string) => c.charAt(0).toUpperCase() + c.slice(1);
-    // its prop on each class that has one: off on a class, that class plays it with no prop (as the game does a taunt with none)
-    const propClasses = t.classes.filter((c) => c.prop).map((c) => c.cls);
-    const propChecks = hands === "prop" && propClasses.length > 1 ? h("div", { className: "tiPropClasses" }, ...propClasses.map((c) => {
-      const box = h("input", { type: "checkbox", checked: !(b.noProp ?? []).includes(c) });
-      box.onchange = () => {
-        set((x) => {
-          const off = new Set(x.noProp ?? []);
-          if (box.checked) off.delete(c); else off.add(c);
-          if (off.size) x.noProp = [...off]; else delete x.noProp;
-        });
-        host.refresh?.();
-      };
-      return h("label", { className: "cmpCheck", title: `Its prop in the ${className(c)}'s hands (off: he plays it with no prop, the weapon held instead)` }, box, ` ${className(c)}`);
-    })) : null;
     // a partner taunt: another character next to the one taunting joins in
     const partner: TauntPartner | undefined = b.partner;
     const isPartner = h("input", { type: "checkbox", checked: !!partner });
@@ -364,7 +350,6 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       h("div", { className: "cmpHead", textContent: "Behavior" }),
       row("Kind", kind),
       row("In the hands", weapon),
-      propChecks ? row("Prop on", propChecks) : null,
       h("label", { className: "cmpCheck", title: "Played next to another character (within 150 units), that one joins in: put in front of him, facing him, playing it too" }, isPartner, " Partner taunt (another character next to him joins in)"),
       partner ? row("Partner at", sep("forward", "Units in front of the one taunting (taunt_separation_forward_distance)"), h("span", { className: "dim", textContent: " ahead " }), sep("right", "Units to his right (taunt_separation_right_distance)"), h("span", { className: "dim", textContent: " right" })) : null,
       ...receiverRows,
