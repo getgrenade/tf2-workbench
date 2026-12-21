@@ -7960,6 +7960,7 @@ export function createViewTab(els: Els) {
       if (source.festive) e.festive = new Set(source.festive);
       if (source.statClock) e.statClock = new Map(source.statClock);
       if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
+      e.classSeen = source.classSeen;
       if (source.itemAttrs) e.itemAttrs = new Map([...source.itemAttrs].map(([id, a]) => [id, { ...a }]));
       if (source.spells) e.spells = new Map([...source.spells].map(([id, sp]) => [id, { ...sp }]));
       if (source.weaponStyles) e.weaponStyles = new Map(source.weaponStyles);
@@ -14024,6 +14025,8 @@ export function createViewTab(els: Els) {
       else if (s.inspectOnly) e.actor.setVisibleRegions([]); // scenes saved before the parts picker showed no body
       if (typeof s.cloak === "number") e.actor.setCloakAmount(s.cloak);
       if (s.conditions) e.actor.setConditions(s.conditions); // the materials follow when the model shows; syncConditions starts the rest
+      // (a saved Spy has had his class: his cigarette is as it was saved, not lit again as for a character that has just become a Spy)
+      e.classSeen = gameClassOf(e.cls);
       if (s.grayColor || s.grayBump) e.actor.setGrayLook(s.grayColor ?? [115, 115, 115], !!s.grayBump);
       if (s.gray) e.actor.setGray(true);
       e.lod = s.lod ?? 0;
