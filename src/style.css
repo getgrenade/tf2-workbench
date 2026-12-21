@@ -2325,3 +2325,13 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .hierItem.held .hierLabel { color: var(--fg); }
 .equip.flash { animation: equipFlash .9s ease-out; }
 @keyframes equipFlash { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
+/* a cosmetic's or weapon's properties (picked under its character in the outliner, or clicked in the view): what the Attributes panel was */
+.itemProps { display: flex; flex-direction: column; gap: 6px; }
+.itemProps[hidden] { display: none; }
+.itemPropsHead { display: flex; align-items: center; gap: 10px; padding: 6px 0 8px; border-bottom: 1px solid var(--ui-line); }
+.itemPropsIcon { flex: none; width: 44px; height: 44px; border-radius: var(--ui-radius, 4px); background: var(--ui-raised) no-repeat center / contain; }
+.itemPropsName { font-weight: 600; }
+.itemPropsOn { font-size: var(--ui-fs-small, 11px); }
+.particlesPane.inProps { flex: none; max-width: none; overflow: visible; padding: 0; }
+.particlesPane.inProps[hidden] { display: none; }
+.particlesPane.inProps .attrItemRow, .particlesPane.inProps #attrEmpty { display: none; }
