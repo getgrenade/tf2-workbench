@@ -1544,15 +1544,15 @@ export function createViewTab(els: Els) {
   if (genteelOff) genteelOff.onchange = () => {
     const e = selected;
     if (!e) return;
-    const { noGenteel: _, ...rest } = e.unusuals;
-    e.unusuals = genteelOff.checked ? { ...rest, noGenteel: true } : rest;
+    const { noGenteel: _, genteel: __, ...rest } = e.unusuals;
+    e.unusuals = genteelOff.checked ? { ...rest, genteel: true } : rest;
     void applyUnusuals(e);
   };
   function syncGenteel() {
     const e = selected;
     const smokes = !!e && [...e.applied.map((x) => x.item), ...(e.held ? [e.held] : [])].some((item) => (item.particles ?? []).some(isGenteelSmoke));
     if (genteelRow) genteelRow.hidden = !smokes;
-    if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
+    if (genteelOff) genteelOff.checked = !!e?.unusuals.genteel;
   }
   /**
    * The hat and taunt effects moved and turned by hand (not the game's): Location (forward, left, up from where the game puts it, in the
@@ -1807,7 +1807,8 @@ export function createViewTab(els: Els) {
     // the effects the worn items always show (a halo, a pipe's smoke) play with the ones chosen, each on its own item
     // (the pipe smoke, Genteel Smoke: not shown on a style that puts it out (use_smoke_particle_effect 0, as CEconEntity::SetParticleSystemsVisible),
     // nor on any item when the Particles panel's switch has it off)
-    const smokeOut = (x: Equipped) => !!e.unusuals.noGenteel || !!x.item.styles[x.style]?.noSmoke;
+    // (out by default: shown only when Show Genteel Smoke is ticked)
+    const smokeOut = (x: Equipped) => !e.unusuals.genteel || !!x.item.styles[x.style]?.noSmoke;
     const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
     // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
     const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }).map((x) => ({ ...x, held: true })) : [];
@@ -7100,6 +7101,8 @@ export function createViewTab(els: Els) {
     if (!itemProps.el.parentElement) propsEl("propEmpty").parentElement?.append(itemProps.el);
     itemProps.el.hidden = nothingSelected || propsKind !== "item" || propsItem === null;
     if (!itemProps.el.hidden) itemProps.show();
+    // (the QC finder's attachment and particle are in the view only while it is shown)
+    qcFinder.setActive(!itemProps.el.hidden && !document.getElementById("particlesPane")?.hidden);
     fxPanel.el.hidden = nothingSelected || propsKind !== "particle";
     if (!fxPanel.el.hidden) fxPanel.show();
     syncFxGizmo();
