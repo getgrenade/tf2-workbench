@@ -278,6 +278,8 @@ export class HitReactions {
   dispose(){this.disposed=true;this.reset();for(const geo of this.gibGeometries)geo.dispose();this.gibGeometries=[];this.gibAssets.clear();}
   setEnabled(enabled:boolean){this.enabled=enabled;if(!enabled)this.reset();}
   freeze(){this.frozen=true;this.bloodSink?.freeze();}
+  /** The blood on the ground and its splats go (a new scene): the characters lying dead stay as they are. */
+  clearBlood(){this.bloodSink?.dispose();this.bloodSink=null;this.decalSink?.group.removeFromParent();this.decalSink?.dispose();this.decalSink=null;}
   reset(){for(const actor of [...this.entries.keys()])this.remove(actor);this.bloodSink?.dispose();this.bloodSink=null;this.decalSink?.dispose();this.decalSink=null;this.stuck?.dispose();this.stuck=null;this.frozen=false;}
   remove(actor:Actor){const e=this.entries.get(actor);if(!e)return;this.entries.delete(actor);this.stuck?.clearActor(actor);actor.setReactionHidden(false);actor.setTauntPropsGone?.(false);actor.endLive();actor.setClip(e.clip);actor.playback.time=e.time;actor.playback.playing=e.playing;actor.poseBones();if(e.dropped)actor.setDroppedItems(null);for(const p of e.pieces){(p.group.userData.wrapper as THREE.Group|undefined)?.removeFromParent();p.group.removeFromParent();p.skeleton?.dispose();}}
   /** The floor under a character where it stands (Source z), for its ragdoll and gibs to land on; null: the floor the caller gave. */
