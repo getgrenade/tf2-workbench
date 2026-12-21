@@ -2246,18 +2246,10 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 
 /* The effect browser (Add → Effect…): a grid of tiles that each play a short loop of their particle system */
 .uiModal.effectBrowser { width: min(900px, calc(100vw - 48px)); height: min(680px, calc(100vh - 64px)); }
-.effectBrowserHead { display: flex; align-items: center; gap: var(--ui-3); }
-.effectBrowserHead input.text { flex: 1; width: auto; }
-.effectBrowserHead select { max-width: 220px; }
-.effectGrid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--ui-3); align-content: start; padding: 2px; }
-.effectTile { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px; height: auto; background: var(--ui-shade-1, transparent); border: 1px solid var(--ui-line, var(--line)); border-radius: var(--ui-radius-l, 6px); text-align: left; }
-.effectTile.on { border-color: var(--ui-accent-line, var(--accent)); background: var(--ui-accent-soft, transparent); }
-.effectTile canvas { width: 100%; aspect-ratio: 1; border-radius: 4px; background: #15171b; }
 .effectTile canvas.failed { opacity: 0.35; }
 .effectTile .effectPic { position: relative; display: block; overflow: visible; white-space: normal; }
 .effectTile .effectPic canvas { display: block; }
 .effectTile .tfSpin { width: 36%; }
-.effectTile span { font-size: var(--ui-fs-small, 11px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
 .effectBrowserFoot { display: flex; align-items: center; gap: var(--ui-3); }
 .effectBrowserFoot .hint { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .effectBrowserFoot button { min-width: 76px; height: var(--ui-h-l); }
@@ -2276,8 +2268,6 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .placedEffectProps .peProblem { color: var(--ui-danger, #e0645c); }
 .effectGridMore { grid-column: 1 / -1; height: 1px; }
 .effectGridWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--ui-3); }
-.effectPanel { display: flex; flex-direction: column; gap: var(--ui-3); padding: var(--ui-3); min-height: 0; height: 100%; box-sizing: border-box; }
-.effectPanel .effectGrid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
 .effectPanelBar { display: flex; align-items: center; gap: var(--ui-3); }
 .effectPanelBar .effectStatus { flex: 1; }
 .effectPanelBar button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); color: var(--fg); min-width: 76px; }
@@ -2340,3 +2330,9 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .paintMenu.docked, .weaponPop.docked { position: static; z-index: auto; width: auto; min-width: 0; box-shadow: none; border: 0; border-radius: 0; padding: 4px 0 8px; background: transparent; border-bottom: 1px solid var(--ui-line); }
 .weaponPop.docked .paintTitle { display: none; }
 .particlePickers > div[hidden] { display: none; }
+/* the Particles panel and the effect browser, laid out as the Props panel (its bar, its folders pane, its tiles) */
+.effectTile { font: inherit; height: auto; text-align: center; background: transparent; }
+.effectTile canvas.propThumb { display: block; background: #15171b; }
+.effectGridWrap > .propBar input.propSearch { flex: 1; min-width: 120px; }
+.effectGridWrap > .propBar select.propGame { max-width: 180px; }
+.effectGridWrap > .propBar select.propGame[hidden] { display: none; }

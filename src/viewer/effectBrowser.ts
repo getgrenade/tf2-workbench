@@ -38,31 +38,38 @@ function fileLabel(file: string): string {
 }
 
 export function createEffectGrid(opts: EffectGridOptions) {
+  // (laid out as the Props panel: a bar (search, game), the files on the left as its folders are, the tiles on the right)
   const el = document.createElement("div");
   el.className = "effectGridWrap";
   const head = document.createElement("div");
-  head.className = "effectBrowserHead";
+  head.className = "propBar";
   const search = document.createElement("input");
   search.type = "search";
-  search.className = "text";
-  search.placeholder = "Search the effects by name…";
+  search.className = "text propSearch";
+  search.placeholder = "Search effects…";
   search.spellcheck = false;
-  const fileSel = document.createElement("select");
-  fileSel.title = "Only the effects of one particle file";
-  fileSel.add(new Option("All files", ""));
+  /** The particle file whose effects are shown ("": all of them), picked in the files pane as a folder is in the Props panel. */
+  const fileSel = { value: "" };
   // (the game an effect is of: Team Fortress 2's, or a mounted Source game's, `particles/@<game>/...`)
   const gameSel = document.createElement("select");
+  gameSel.className = "propGame";
   gameSel.title = "Only the effects of one game (Team Fortress 2, or a Source game mounted in Content sources)";
   gameSel.hidden = true;
-  head.append(search, gameSel, fileSel);
+  head.append(search, gameSel);
+  const body = document.createElement("div");
+  body.className = "propBody";
+  const files = document.createElement("div");
+  files.className = "propFolders";
+  files.setAttribute("role", "tree");
   const grid = document.createElement("div");
-  grid.className = "effectGrid";
+  grid.className = "propGrid effectGrid";
+  body.append(files, grid);
   const status = document.createElement("span");
-  status.className = "dim hint effectStatus";
+  status.className = "dim hint effectStatus propCount";
   // (scrolled near the end: the next page of tiles comes)
   const more = document.createElement("div");
   more.className = "effectGridMore";
-  el.append(head, grid);
+  el.append(head, body);
 
   let all: [string, string][] = [];
   let loaded = false;
@@ -116,10 +123,11 @@ export function createEffectGrid(opts: EffectGridOptions) {
   const tile = (name: string, f: string) => {
     const t = document.createElement("button");
     t.type = "button";
-    t.className = "effectTile" + (name === picked ? " on" : "");
+    t.className = "propTile effectTile" + (name === picked ? " on" : "");
     t.dataset.system = name;
     t.title = `${name}\n${fileLabel(f)}`;
     const canvas = document.createElement("canvas");
+    canvas.className = "propThumb";
     canvas.width = canvas.height = 112;
     canvas.dataset.system = name;
     const pic = document.createElement("span");
@@ -148,13 +156,38 @@ export function createEffectGrid(opts: EffectGridOptions) {
     const file = fileSel.value, game = gameSel.value;
     return all.filter(([name, f]) => (!file || f === file) && (!game || gameOf(f) === game) && words.every((w) => name.toLowerCase().includes(w)));
   };
-  /** The files of the game picked (all of them when none is). */
+  /** The files pane, as the Props panel's folders: back to all of them, which one is open, and the files of the game picked. */
   const fillFiles = () => {
-    const keep = fileSel.value;
-    const files = [...new Set(all.map(([, f]) => f).filter((f) => !gameSel.value || gameOf(f) === gameSel.value))].sort();
-    fileSel.length = 1;
-    for (const f of files) fileSel.add(new Option(fileLabel(f), f, false, f === keep));
-    if (!files.includes(keep)) fileSel.value = "";
+    const ofGame = all.filter(([, f]) => !gameSel.value || gameOf(f) === gameSel.value);
+    const counts = new Map<string, number>();
+    for (const [, f] of ofGame) counts.set(f, (counts.get(f) ?? 0) + 1);
+    if (fileSel.value && !counts.has(fileSel.value)) fileSel.value = "";
+    const rows: HTMLElement[] = [];
+    const here = document.createElement("div");
+    here.className = "propHere";
+    if (fileSel.value) {
+      const back = document.createElement("button");
+      back.className = "propFolder propBack";
+      back.textContent = "◀ Back";
+      back.title = "Back to every file";
+      back.onclick = () => { fileSel.value = ""; shown = PAGE; fillFiles(); render(); };
+      here.textContent = fileLabel(fileSel.value);
+      here.title = fileSel.value;
+      rows.push(back, here);
+    } else {
+      here.textContent = `particles  (${ofGame.length})`;
+      rows.push(here);
+      for (const f of [...counts.keys()].sort((a, b) => fileLabel(a).localeCompare(fileLabel(b)))) {
+        const b = document.createElement("button");
+        b.className = "propFolder";
+        b.textContent = `📄 ${fileLabel(f)}  (${counts.get(f)})`;
+        b.title = f;
+        b.onclick = () => { fileSel.value = f; shown = PAGE; fillFiles(); render(); };
+        rows.push(b);
+      }
+    }
+    files.replaceChildren(...rows);
+    files.scrollTop = 0;
   };
   const moreObserver = new IntersectionObserver((entries) => {
     if (entries.some((e) => e.isIntersecting) && !more.hidden) { shown += PAGE; render(true); }
@@ -181,7 +214,6 @@ export function createEffectGrid(opts: EffectGridOptions) {
   };
 
   search.oninput = () => { shown = PAGE; render(); };
-  fileSel.onchange = () => { shown = PAGE; render(); };
   gameSel.onchange = () => { shown = PAGE; fillFiles(); render(); };
 
   /** Lists the effects (once). */
@@ -214,6 +246,8 @@ export function createEffectGrid(opts: EffectGridOptions) {
 
   return {
     el,
+    /** The bar at the top (search, game): the panel puts its Add button in it, as the Props panel has it. */
+    bar: head,
     search,
     status,
     load,
@@ -266,12 +300,10 @@ export function openEffectBrowser(opts: {
 
 /** The Particles panel: the same browser, docked; Add (or a double click) puts the effect in the scene. */
 export function createEffectPanel(root: HTMLElement, host: { systems: () => Promise<[string, string][]>; thumbs: () => ParticleThumbs | null; add: (system: string) => void }) {
-  root.classList.add("effectPanel");
-  const bar = document.createElement("div");
-  bar.className = "effectPanelBar";
+  root.classList.add("effectPanel", "propPane");
   const add = document.createElement("button");
   add.type = "button";
-  add.className = "primary";
+  add.className = "propAdd";
   add.textContent = "Add";
   add.title = "Put the picked effect in the scene where the view looks (or double-click it)";
   add.disabled = true;
@@ -282,8 +314,11 @@ export function createEffectPanel(root: HTMLElement, host: { systems: () => Prom
     onActivate: (system) => host.add(system),
   });
   add.onclick = () => { const p = grid.picked(); if (p) host.add(p); };
-  bar.append(grid.status, add);
-  root.append(grid.el, bar);
+  grid.bar.append(add);
+  const foot = document.createElement("div");
+  foot.className = "itemFoot";
+  foot.append(grid.status);
+  root.append(grid.el, foot);
   // (a Source game's content switched on or off in Content sources: its particles come or go)
   window.addEventListener("tf2wb-content-changed", () => grid.reload());
   // (listed when the panel is first seen: the list is not wanted before)
