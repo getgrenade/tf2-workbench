@@ -4881,6 +4881,16 @@ void main() {
   private gridHiddenForWorld = false;
   /** What a ray meets in the map (see MapScene.raycast); null: no map. */
   worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number, shot?: boolean) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
+  /** The marks the scene was left with go (a new scene): bullet holes and scorch marks, blood, the debris of impacts. */
+  clearDecals() {
+    this.impactDebris.clear();
+    this.holeOrder = [];
+    for (const layer of this.bulletHoles.values()) { layer.group.removeFromParent(); layer.dispose(); }
+    this.bulletHoles.clear();
+    this.doorDecals.length = 0;
+    this.reactions?.clearBlood();
+  }
+
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
     this.impactDebris.clear();

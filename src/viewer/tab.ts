@@ -692,6 +692,8 @@ export function createViewTab(els: Els) {
   let mapNames: string[] | null = null;
   try { const saved = JSON.parse(localStorage.getItem("tf2workbench.mapNames") ?? "null"); if (Array.isArray(saved)) mapNames = saved; } catch { /* read when indexed */ }
   let mapNamesLoading: Promise<void> | null = null;
+  // (a content source switched on or off in Content sources: the maps it brings come or go, the other games' maps too)
+  window.addEventListener("tf2wb-content-changed", () => { mapNamesLoading = null; void fetchMapNames(); });
   const fetchMapNames = () => (mapNamesLoading ??= listMaps().then((m) => {
     mapNames = m;
     try { localStorage.setItem("tf2workbench.mapNames", JSON.stringify(m)); } catch { /* read again next start */ }
@@ -14231,6 +14233,7 @@ export function createViewTab(els: Els) {
   /** Replaces the scene by a fresh one with a Soldier (the viewer settings stay as they are). */
   async function applyBlank() {
     clearSceneFx();
+    viewer?.clearDecals();
     const v = ensureViewer();
     v.cameras.restore(null);
     setPostItems([{ id: "post-1", kind: "shadow", state: { ...DEFAULT_SHADOW } }]); // a new scene starts with the ground shadow and without fog
@@ -14754,8 +14757,9 @@ export function createViewTab(els: Els) {
       tab.path = path;
       tabs.push(tab);
       activeTab = tab;
-      // (the placed effects are the scene's: a new one starts without the last one's)
+      // (the placed effects are the scene's: a new one starts without the last one's, nor the blood and holes it was left with)
       clearSceneFx();
+      viewer?.clearDecals();
       if (scene) await applyScene(scene);
       else if (build) await build();
       else await applyBlank();
