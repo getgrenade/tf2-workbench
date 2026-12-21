@@ -14,3 +14,12 @@ export function setPlayButton(button: HTMLElement, playing: boolean) {
   // (a button with no tooltip of its own says what it does)
   if (!button.title || button.dataset.autoTitle) { button.title = playing ? "Pause" : "Play"; button.dataset.autoTitle = "1"; }
 }
+
+/**
+ * The other buttons of a timeline, the same everywhere (the animation's, a voice line's, a placed effect's), in this order: to the start,
+ * a frame back, play / pause, a frame on.
+ */
+export function setTransportButton(button: HTMLElement, kind: "start" | "back" | "forward") {
+  button.innerHTML = icon(kind === "start" ? "skipBack" : kind === "back" ? "frameBack" : "frameForward");
+  button.classList.add("playIconBtn");
+}
