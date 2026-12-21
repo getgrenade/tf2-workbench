@@ -6521,6 +6521,12 @@ export function createViewTab(els: Els) {
     const on = !nothingSelected && propsKind === "particle" ? fxById(propsFx) ?? null : null;
     viewer?.setPlacedEffectGizmo(on);
   }
+  /** The scene has no placed effects (a new scene, another tab). */
+  function clearSceneFx() {
+    sceneFx = [];
+    selFx = new Set();
+    syncFx();
+  }
   /** Changes a placed effect, as one step of Ctrl+Z (`label`: what it says), or without one. */
   function editFx(id: string, patch: Partial<PlacedEffect>, label: string | null) {
     const f = fxById(id);
@@ -13993,7 +13999,7 @@ export function createViewTab(els: Els) {
      * saved scene when it comes back: a switch to it is then a moment's work. Such a scene shares the lights and look of the scene that
      * is open.
      */
-    parked?: { entities: Entity[]; groups: HierarchyGroup[]; selected: Entity | null };
+    parked?: { entities: Entity[]; groups: HierarchyGroup[]; selected: Entity | null; effects?: PlacedEffect[] };
     /** A promo board (a set's pictures) in place of a scene: shown in the view's place while it is the tab in front. */
     board?: { root: HTMLElement; session: PromoSession; dispose: () => void; receive: ShownBoard["receive"] };
   }
@@ -14039,7 +14045,8 @@ export function createViewTab(els: Els) {
     const v = ensureViewer();
     if (!t) return;
     for (const e of entities) v.detachActor(e.actor);
-    t.parked = { entities: [...entities], groups, selected };
+    t.parked = { entities: [...entities], groups, selected, effects: sceneFx };
+    clearSceneFx();
     entities.length = 0;
     groups = [];
     selected = null;
@@ -14064,6 +14071,8 @@ export function createViewTab(els: Els) {
       void applyUnusuals(e);
     }
     groups = p.groups;
+    sceneFx = p.effects ?? [];
+    syncFx();
     selected = p.selected && entities.includes(p.selected) ? p.selected : entities[0] ?? null;
     if (selected) v.select(selected.actor);
     if (promoQuiet) uiStale = true;
@@ -14110,6 +14119,7 @@ export function createViewTab(els: Els) {
 
   /** Replaces the scene by a fresh one with a Soldier (the viewer settings stay as they are). */
   async function applyBlank() {
+    clearSceneFx();
     const v = ensureViewer();
     v.cameras.restore(null);
     setPostItems([{ id: "post-1", kind: "shadow", state: { ...DEFAULT_SHADOW } }]); // a new scene starts with the ground shadow and without fog
@@ -14633,6 +14643,8 @@ export function createViewTab(els: Els) {
       tab.path = path;
       tabs.push(tab);
       activeTab = tab;
+      // (the placed effects are the scene's: a new one starts without the last one's)
+      clearSceneFx();
       if (scene) await applyScene(scene);
       else if (build) await build();
       else await applyBlank();
@@ -15553,27 +15565,49 @@ export function createViewTab(els: Els) {
         label: "NPC",
         icon: ICON.npc,
         children: [
+          // by game mode and by season
           {
-            label: "MvM robot",
-            children: Object.entries(ROBOTS).filter(([, r]) => !r.giant && !r.zombie && !r.hale).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+            label: "Mann vs. Machine",
+            children: [
+              {
+                label: "Robots",
+                children: Object.entries(ROBOTS).filter(([, r]) => !r.giant && !r.zombie && !r.hale).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+              },
+              {
+                label: "Giants",
+                children: Object.entries(ROBOTS).filter(([, r]) => r.giant).map(([key, r]) => ({ label: r.label.replace(/^Giant /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+              },
+              { label: BOSSES.buster.label, separator: true, run: () => void addBoss("buster") },
+              { label: BOSSES.tank.label, run: () => void addBoss("tank") },
+            ],
           },
-          {
-            label: "MvM giant",
-            children: Object.entries(ROBOTS).filter(([, r]) => r.giant).map(([key, r]) => ({ label: r.label.replace(/^Giant /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
-          },
-          { label: BOSSES.buster.label, run: () => void addBoss("buster") },
-          { label: BOSSES.tank.label, run: () => void addBoss("tank") },
-          ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
-          // the Hales: Heavies in Versus Saxton Hale's way (see Robot.hale), playable
-          ...Object.entries(ROBOTS).filter(([, r]) => r.hale).map(([key, r], i) => ({ label: r.label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
-          ...(["krampus"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
           // Zombie Infection's zombies, each class's, rising out of the ground
-          { label: "Zombies", children: Object.entries(ROBOTS).filter(([, r]) => r.zombie).map(([key, r]) => ({ label: r.label.replace(/^Zombie /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
-          // the creatures of the maps
-          ...(["davyJones", "toastmaster", "botler", "botlerMedkit", "salmann", "seal", "sealSmall", "chicken", "deerPyro", "pumpkinBuster"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          { label: "Zombie Infection", children: Object.entries(ROBOTS).filter(([, r]) => r.zombie).map(([key, r]) => ({ label: r.label.replace(/^Zombie /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
+          // the Hales: Heavies in Versus Saxton Hale's way (see Robot.hale), playable
+          { label: "VS Saxton Hale", children: Object.entries(ROBOTS).filter(([, r]) => r.hale).map(([key, r]) => ({ label: r.label, drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
+          {
+            label: "Halloween",
+            children: (["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat", "pumpkinBuster", "davyJones"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          },
+          {
+            label: "Christmas",
+            children: (["krampus", "deerPyro"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          },
+          {
+            label: "Summer",
+            children: (["salmann"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          },
+          {
+            label: "Animals",
+            children: (["chicken", "seal", "sealSmall"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          },
+          {
+            label: "Botlers",
+            children: (["botler", "botlerMedkit", "toastmaster"] as const).map((key) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          },
           // Half-Life 2's characters, from the HL2 content that comes with TF2
           {
-            label: "HL2",
+            label: "Half-Life 2",
             separator: true,
             children: [
               ...(["characters", "combine", "creatures"] as const).map((part) => ({

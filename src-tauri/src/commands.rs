@@ -635,10 +635,10 @@ fn save_custom_content(app: &tauri::AppHandle, roots: &[PathBuf]) -> Result<(), 
 }
 
 #[derive(Serialize)]
-pub struct CustomDto { name: String, root: String, auto: bool, files: usize, models: usize, game: bool }
+pub struct CustomDto { name: String, root: String, auto: bool, files: usize, models: usize, maps: usize, game: bool }
 
 fn custom_dto(i: source_formats::vpk::CustomInfo) -> CustomDto {
-    CustomDto { name: i.name, root: plain_path(&i.root).to_string_lossy().into_owned(), auto: i.auto, files: i.files, models: i.models, game: i.game }
+    CustomDto { name: i.name, root: plain_path(&i.root).to_string_lossy().into_owned(), auto: i.auto, files: i.files, models: i.models, maps: i.maps, game: i.game }
 }
 
 /// Remembers the folders that were mounted for the next launch, and forgets what was read from files that may have changed under them.
@@ -740,7 +740,7 @@ pub async fn add_custom_content(app: tauri::AppHandle, state: State<'_, AppState
 /// A content source as the Content sources window lists it: what is mounted (as list_custom_content gives it) and what was switched off.
 #[derive(Serialize)]
 pub struct ContentSourceDto {
-    name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool,
+    name: String, root: String, auto: bool, files: usize, models: usize, maps: usize, game: bool, enabled: bool,
     /// What it is: `custom` (TF2's tf/custom folder), `sfm` (Source Filmmaker's workshop), `gmod` (Garry's Mod), `game` (another Source
     /// game), `added` (a folder you added), `tf2` (anything else of Team Fortress 2's own folder: on like the game's files).
     kind: String,
@@ -758,7 +758,7 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
     // (what a source is and the app it comes from)
     let kind_of = |c: &CustomDto| -> (String, Option<u32>) {
         let root = PathBuf::from(&c.root);
-        let info = source_formats::vpk::CustomInfo { name: c.name.clone(), root: root.clone(), auto: c.auto, files: c.files, models: c.models, game: c.game };
+        let info = source_formats::vpk::CustomInfo { name: c.name.clone(), root: root.clone(), auto: c.auto, files: c.files, models: c.models, maps: c.maps, game: c.game };
         let kind = source_kind(&info, tf.as_deref());
         let app = match kind {
             "game" | "gmod" => games.iter().find(|g| same_path(&g.dir, &root)).and_then(|g| tf.as_deref().and_then(|t| source_formats::steam::app_id_of_install(t, &g.install))).or(if kind == "gmod" { Some(4000) } else { None }),
@@ -769,7 +769,7 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
         };
         (kind.to_string(), app)
     };
-    let dto = |c: CustomDto, enabled: bool| { let (kind, app_id) = kind_of(&c); ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled, kind, app_id } };
+    let dto = |c: CustomDto, enabled: bool| { let (kind, app_id) = kind_of(&c); ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, maps: c.maps, game: c.game, enabled, kind, app_id } };
     let mut out: Vec<ContentSourceDto> = vpk.custom_mounts().into_iter().map(custom_dto).map(|c| dto(c, true)).collect();
     // (the ones found but switched off: as they were found, with what they would bring)
     for m in FOUND_CONTENT.lock().map(|l| l.clone()).unwrap_or_default() {
@@ -781,7 +781,7 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
         let text = plain_path(&root).to_string_lossy().into_owned();
         if out.iter().any(|c| c.root == text) { continue; }
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| text.clone());
-        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false, kind: "tf2".into(), app_id: Some(440) });
+        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, maps: 0, game: false, enabled: false, kind: "tf2".into(), app_id: Some(440) });
     }
     Ok(out)
 }

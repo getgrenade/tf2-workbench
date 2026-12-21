@@ -146,7 +146,10 @@ impl CustomMount {
 
     fn info(&self) -> CustomInfo {
         let files = self.files.len() + self.set.as_ref().map_or(0, |v| v.files.len());
-        CustomInfo { name: self.name.clone(), root: self.root.clone(), auto: self.auto, files, models: self.model_paths().len(), game: self.game }
+        // (the maps it brings: a map download is told from an addon of models by them)
+        let is_map = |k: &&String| k.starts_with("maps/") && k.ends_with(".bsp");
+        let maps = self.files.keys().filter(is_map).count() + self.set.as_ref().map_or(0, |v| v.files.keys().filter(is_map).filter(|k| !self.files.contains_key(*k)).count());
+        CustomInfo { name: self.name.clone(), root: self.root.clone(), auto: self.auto, files, models: self.model_paths().len(), maps, game: self.game }
     }
 }
 
@@ -193,6 +196,8 @@ pub struct CustomInfo {
     pub auto: bool,
     pub files: usize,
     pub models: usize,
+    /// How many maps (maps/*.bsp) it has.
+    pub maps: usize,
     /// Another Source game's content (see [`VpkSet::mount_game`]).
     pub game: bool,
 }
