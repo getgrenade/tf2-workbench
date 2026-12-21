@@ -2340,4 +2340,3 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .paintMenu.docked, .weaponPop.docked { position: static; z-index: auto; width: auto; min-width: 0; box-shadow: none; border: 0; border-radius: 0; padding: 4px 0 8px; background: transparent; border-bottom: 1px solid var(--ui-line); }
 .weaponPop.docked .paintTitle { display: none; }
 .particlePickers > div[hidden] { display: none; }
-.tiPropClasses { display: flex; flex-wrap: wrap; gap: 4px 12px; }
