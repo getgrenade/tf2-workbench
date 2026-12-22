@@ -146,7 +146,7 @@ import { accentHex } from "../theme";
 import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
 import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, l4d2Keys, robotOf, sameKindAs } from "./npcs";
-import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
+import { BUILDINGS, MINI_SENTRY_SCALE, buildingCls, buildingKeyCls, buildingLabel, buildingOf, buildingSkin, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKey, type BuildingStage, type TeleporterMode } from "./buildings";
 import { deltaClip, Rig, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import { addFavorite, bakeClip, blendingTaunts, forgetClips, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
@@ -2009,7 +2009,7 @@ export function createViewTab(els: Els) {
     const token = ++e.loadoutToken;
     if (isBuildingCls(e.cls)) {
       // a building wears nothing: its team is its skin
-      e.actor.setSkin(e.team);
+      e.actor.setSkin(bodySkin(e));
       applyBuildingFx(e);
       // a boss has the models the game attaches to it (the Horsemann's axe, the Skeleton King's crown, the tank's tracks)
       const boss = bossOf(e.cls);
@@ -4448,7 +4448,11 @@ export function createViewTab(els: Els) {
 
   /** Loads the materials of a class model in the team's skin, and in the zombie family of it when the character wears a soul. */
   /** The skin family a character's body is drawn in: its team's, or the one its kind always has (a Hale's 0, m_nForcedSkin). */
-  const bodySkin = (e: Entity) => robotOf(e.cls)?.skin ?? e.team;
+  /** The skin family of an entity's own model: a robot's own, a mini-sentry's own pair after the team's, else its team's. */
+  const bodySkin = (e: Entity) => {
+    const building = buildingOf(e.cls);
+    return building ? buildingSkin(building, e.team) : robotOf(e.cls)?.skin ?? e.team;
+  };
   async function ensureClassMaterials(e: Entity, data: ModelData) {
     await ensureMaterials(data, bodySkin(e));
     // a disguise mask's family, in every body group's models (the mask is a body group of its own)
@@ -5163,7 +5167,7 @@ export function createViewTab(els: Els) {
         if (prop) return { model: prop, onLowest: true };
         const add = dt.getData(ADD_DRAG_TYPE);
         if (add === "character") return { model: classPath(addedClass()), onLowest: false };
-        if (add.startsWith("building:")) return { model: classPath(buildingCls(add.slice(9) as BuildingKind, 1)), onLowest: false };
+        if (add.startsWith("building:")) return { model: classPath(buildingKeyCls(add.slice(9) as BuildingKey)), onLowest: false, scale: add === "building:minisentry" ? MINI_SENTRY_SCALE : 1 };
         if (add.startsWith("robot:") && ROBOTS[add.slice(6)]) return { model: classPath(add.slice(6)), onLowest: false, scale: ROBOTS[add.slice(6)].giant ? GIANT_SCALE : 1 };
         const boss = add.startsWith("boss:") ? BOSSES[add.slice(5)] : undefined;
         if (boss) {
@@ -5224,7 +5228,7 @@ export function createViewTab(els: Els) {
         if (!add) return;
         ev.preventDefault();
         if (add === "character") void addEntity(false, true, false, at);
-        else if (add.startsWith("building:")) void addBuilding(add.slice(9) as BuildingKind, at);
+        else if (add.startsWith("building:")) void addBuilding(add.slice(9) as BuildingKey, at);
         else if (add.startsWith("robot:") && ROBOTS[add.slice(6)]) void addRobot(add.slice(6), at);
         else if (add.startsWith("boss:") && BOSSES[add.slice(5)]) void addBoss(add.slice(5), at);
       });
@@ -16182,6 +16186,7 @@ export function createViewTab(els: Els) {
         children: [
           { label: "Dispenser", drag: { type: ADD_DRAG_TYPE, data: "building:dispenser" }, run: () => void addBuilding("dispenser") },
           { label: "Sentry", drag: { type: ADD_DRAG_TYPE, data: "building:sentry" }, run: () => void addBuilding("sentry") },
+          { label: "Mini-Sentry", drag: { type: ADD_DRAG_TYPE, data: "building:minisentry" }, run: () => void addBuilding("minisentry") },
           { label: "Teleporter", drag: { type: ADD_DRAG_TYPE, data: "building:teleporter" }, run: () => void addBuilding("teleporter") },
         ],
       },
@@ -16478,11 +16483,12 @@ export function createViewTab(els: Els) {
     return e;
   }
 
-  async function addBuilding(kind: BuildingKind, at?: { clientX: number; clientY: number }) {
+  async function addBuilding(key: BuildingKey, at?: { clientX: number; clientY: number }) {
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
-    const e = newEntity(v.addActor(), buildingCls(kind, 1), base?.team ?? 0);
+    const e = newEntity(v.addActor(), buildingKeyCls(key), base?.team ?? 0);
+    if (key === "minisentry") e.actor.setScale(new THREE.Vector3(MINI_SENTRY_SCALE, MINI_SENTRY_SCALE, MINI_SENTRY_SCALE));
     // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
     // map: on the map's floor in front
     const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : v.mapShown ? v.floorInFront() : null;
@@ -16617,7 +16623,7 @@ export function createViewTab(els: Els) {
   function setBuilding(e: Entity, level: number, stage: BuildingStage, mode?: TeleporterMode) {
     const info = buildingOf(e.cls);
     if (!info) return;
-    const cls = buildingCls(info.kind, level, stage, mode ?? info.mode);
+    const cls = buildingCls(info.kind, level, stage, mode ?? info.mode, info.mini);
     if (cls === e.cls) return;
     const sameModel = classPath(cls) === classPath(e.cls);
     e.cls = cls;
@@ -16642,6 +16648,12 @@ export function createViewTab(els: Els) {
       e.bodyManual.set("teleporter_blur", e.fx.active ? 1 : 0);
       void applyBodygroups(e);
       if (settle) e.actor.playback.playing = e.fx.active;
+      if (e === selected) renderBodygroups();
+    }
+    if (info.mini) {
+      // the light on top, as the game turns it on for a mini-sentry (unless it was turned off here)
+      if (!e.bodyManual.has("mini_sentry_light")) e.bodyManual.set("mini_sentry_light", 1);
+      void applyBodygroups(e);
       if (e === selected) renderBodygroups();
     }
     if (info.kind === "sentry" && info.stage === "finished" && settle && e.fx.firing) anim.selectByName(e.actor, e.anim, ["fire"]);
@@ -16696,7 +16708,7 @@ export function createViewTab(els: Els) {
         ["Exit", info.mode === "exit", () => setBuilding(e, info.level, info.stage, "exit")],
       ]);
     }
-    row("Level", Array.from({ length: levels }, (_, i): [string, boolean, () => void] => [String(i + 1), info.level === i + 1, () => setBuilding(e, i + 1, info.stage)]));
+    if (!info.mini) row("Level", Array.from({ length: levels }, (_, i): [string, boolean, () => void] => [String(i + 1), info.level === i + 1, () => setBuilding(e, i + 1, info.stage)]));
     row("Model", [
       ["Finished", info.stage === "finished", () => setBuilding(e, info.level, "finished")],
       ["Building", info.stage === "building", () => setBuilding(e, info.level, "building")],
