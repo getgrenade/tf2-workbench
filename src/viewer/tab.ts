@@ -23,11 +23,11 @@ import { PlacementGhost } from "./placementGhost";
 
 /** What an entry of the Add menu dragged into the view carries: what it adds (`character`, `building:<kind>`). */
 const ADD_DRAG_TYPE = "application/x-workbench-add";
-import { propLabel } from "../props/propList";
+import { L4D2_GAME, propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
-import { particleSystemNames, pyrolandMaps } from "../api";
+import { particleSystemNames, pyrolandMaps, listCustomContent } from "../api";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, gameIcon, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, forgetReadFiles, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
@@ -145,7 +145,7 @@ import { loadSettings, onSettingsChange, settings, updateSetting } from "../sett
 import { accentHex } from "../theme";
 import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
-import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, robotOf, sameKindAs } from "./npcs";
+import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, l4d2Keys, robotOf, sameKindAs } from "./npcs";
 import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
 import { deltaClip, Rig, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
@@ -16084,7 +16084,9 @@ export function createViewTab(els: Els) {
   }
   /** An entry of the Add menu's NPCs: the NPC added (or dragged onto the view). */
   const bossItem = (key: keyof typeof BOSSES) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) });
-  els.entities.add.onclick = () => {
+  els.entities.add.onclick = async () => {
+    // (Left 4 Dead 2's characters only when the game is mounted: its own content, not an addon of it)
+    const l4d2 = (await listCustomContent().catch(() => [])).some((m) => m.game && (m.name === L4D2_GAME || m.name.startsWith(`${L4D2_GAME} · `)));
     openMenu(els.entities.add, [
       // (a folder on its own at the top; then what is put in the scene: the mercs, the NPCs and buildables, props, particles; then lights and cameras)
       { label: "Folder", icon: ICON.folder, run: () => hierarchy().newFolder() },
@@ -16157,6 +16159,16 @@ export function createViewTab(els: Els) {
               },
             ],
           },
+          // Left 4 Dead 2's characters, from the game's own content when it is mounted (Content sources)
+          ...(l4d2
+            ? [{
+                label: L4D2_GAME,
+                children: (["survivors", "special", "common", "uncommon"] as const).map((part) => ({
+                  label: { survivors: "Survivors", special: "Special Infected", common: "Common Infected", uncommon: "Uncommon Infected" }[part],
+                  children: l4d2Keys(part).map(bossItem),
+                })),
+              }]
+            : []),
         ],
       },
       {

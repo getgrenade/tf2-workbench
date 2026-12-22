@@ -56,28 +56,35 @@ export class PropSim {
     const sim = new PropSim();
     sim.world.floor = floor;
     sim.world.ground = ground;
-    const cache = new Map<string, Promise<number>>();
-    const massOf = (path: string) => {
+    const cache = new Map<string, Promise<{ mass: number; ragdoll: boolean }>>();
+    // (a collision of jointed parts is a ragdoll: a character's, an NPC's or a Left 4 Dead survivor's, which the game never makes a
+    // prop_physics; it stands where it is and the player bumps into it, as into an NPC)
+    const physicsOf = (path: string) => {
       let m = cache.get(path);
       if (!m) {
-        m = modelPhysics(path).then((p) => p.solids.reduce((t, s) => t + Math.max(0, s.mass), 0)).catch(() => 0);
+        m = modelPhysics(path)
+          .then((p) => ({ mass: p.solids.reduce((t, s) => t + Math.max(0, s.mass), 0), ragdoll: p.solids.length > 1 && p.joints.length > 0 }))
+          .catch(() => ({ mass: 0, ragdoll: false }));
         cache.set(path, m);
       }
       return m;
     };
+    const massOf = async (path: string) => (await physicsOf(path)).mass;
     for (const actor of actors) {
       if (!actor.sourceBind || !actor.modelPath || actor.physics === false) continue;
       const box = actor.modelBox;
       if (box.isEmpty()) continue;
       const forced = actor.physics === true;
-      let mass = await massOf(actor.modelPath);
+      const phys = await physicsOf(actor.modelPath);
+      let mass = phys.mass;
+      const standing = !forced && phys.ragdoll;
       // (made a physics prop by hand: one its model gives no mass weighs as much as its box of wood would, and none is too heavy to move)
       if (forced) mass = Math.min(mass > 0 ? mass : forcedMass(box), IMMOVABLE_MASS);
       if (mass <= 0) continue;
       const local = box.getCenter(new THREE.Vector3());
       const q = new THREE.Quaternion().setFromEuler(euler.set(actor.pitch, actor.yaw, actor.roll, "YXZ"));
       const center = local.clone().applyQuaternion(q).add(actor.offset);
-      const body = sim.world.add({ center, quaternion: q, half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5), mass: Math.min(mass, 5000), fixed: !forced && mass > IMMOVABLE_MASS, data: actor });
+      const body = sim.world.add({ center, quaternion: q, half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5), mass: Math.min(mass, 5000), fixed: standing || (!forced && mass > IMMOVABLE_MASS), data: actor });
       sim.entries.set(body, { actor, local, origin: { offset: actor.offset.clone(), yaw: actor.yaw, pitch: actor.pitch, roll: actor.roll } });
     }
     for (const o of others) {
