@@ -126,3 +126,22 @@ export function buildingHealth(level: number, mini = false): number {
   if (mini) return 100;
   return Math.trunc(150 * Math.pow(1.2, Math.max(1, level) - 1));
 }
+
+/** Where a sentry aims from, over its origin (SetViewOffset: SENTRYGUN_EYE_OFFSET_LEVEL_1/2/3; a mini-sentry is a level 1 gun). */
+export const sentryEyeHeight = (level: number, mini: boolean) => (mini || level <= 1 ? 32 : level === 2 ? 40 : 46);
+
+/**
+ * The pose parameters that aim a sentry from `from` at `to` (its model space: x its front, y its left, z up), as MoveTurret sets them
+ * for the angles VectorAngles gives toward its target: aim_pitch the angle up, aim_yaw the turn to its right.
+ */
+export function sentryAimAt(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): { aim_yaw: number; aim_pitch: number } {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  const deg = 180 / Math.PI;
+  return { aim_yaw: -Math.atan2(dy, dx) * deg || 0, aim_pitch: Math.atan2(dz, Math.hypot(dx, dy)) * deg || 0 };
+}
+
+/** The way a sentry with those pose parameters looks, in its model space (a unit vector): the inverse of sentryAimAt. */
+export function sentryAimDirection(aim: { aim_yaw: number; aim_pitch: number }): [number, number, number] {
+  const r = Math.PI / 180, yaw = -aim.aim_yaw * r, pitch = aim.aim_pitch * r;
+  return [Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch)];
+}

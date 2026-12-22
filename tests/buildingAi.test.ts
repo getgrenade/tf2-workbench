@@ -43,3 +43,17 @@ test("a teleporter's arrow: straight ahead is 180, to its left 90 (anglemod(-yaw
   assert.equal(Math.round(teleporterDirection(1, 0)), 90);
   assert.equal(Math.round(teleporterDirection(0, -1)), 0);
 });
+
+test("a sentry's aim target gives the pose parameters it would aim with, and back", async () => {
+  const { sentryAimAt, sentryAimDirection, sentryEyeHeight } = await import("../src/viewer/buildingAi");
+  assert.equal(sentryEyeHeight(1, false), 32);
+  assert.equal(sentryEyeHeight(3, true), 32);
+  assert.equal(sentryEyeHeight(3, false), 46);
+  const eye = { x: 0, y: 0, z: 32 };
+  // straight ahead, to its right (aim_yaw positive, as the server sets -yaw), and up
+  assert.deepEqual(sentryAimAt(eye, { x: 100, y: 0, z: 32 }), { aim_yaw: 0, aim_pitch: 0 });
+  assert.ok(Math.abs(sentryAimAt(eye, { x: 0, y: -100, z: 32 }).aim_yaw - 90) < 1e-9);
+  assert.ok(Math.abs(sentryAimAt(eye, { x: 100, y: 0, z: 132 }).aim_pitch - 45) < 1e-9);
+  const a = sentryAimAt(eye, { x: 30, y: 40, z: 60 }), d = sentryAimDirection(a), len = Math.hypot(30, 40, 28);
+  assert.ok(Math.abs(d[0] - 30 / len) < 1e-9 && Math.abs(d[1] - 40 / len) < 1e-9 && Math.abs(d[2] - 28 / len) < 1e-9);
+});

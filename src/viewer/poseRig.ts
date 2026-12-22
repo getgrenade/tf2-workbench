@@ -10,7 +10,7 @@ export type Side = "L" | "R" | "C";
  * What a control does: turn one bone (fk), bend the whole spine (spine), move and turn the whole body by its pelvis (pelvis), place an
  * IK target or pole, or aim the eyes.
  */
-export type ControlKind = "fk" | "spine" | "pelvis" | "ik" | "pole" | "eye" | "finger" | "tip";
+export type ControlKind = "fk" | "spine" | "pelvis" | "ik" | "pole" | "eye" | "finger" | "tip" | "aim";
 
 export type LimbId = "armL" | "armR" | "legL" | "legR";
 
@@ -45,7 +45,7 @@ export interface ControlDef {
    * in favour of the one spine control; `detail` the secondary `prp_` bones (pouches, grenades, coat and collar pieces); `weapon`
    * the `weapon_` bones the held weapon is attached to; `prop` the `prop_` bones that taunt props are attached to.
    */
-  group: "spine" | "spinebones" | "detail" | "weapon" | "prop" | "fingers" | "fingerbones" | "arm" | "leg" | "face";
+  group: "spine" | "spinebones" | "detail" | "weapon" | "prop" | "fingers" | "fingerbones" | "arm" | "leg" | "face" | "bones" | "aim";
   side: Side;
   kind: ControlKind;
   /** The bone it rotates. */
@@ -126,6 +126,14 @@ const DETAIL_BONES = /^(prp_|bip_(grenade|jacketcollar|stomachpouch|crotchflap|h
 export const prpControls = (names: string[], parents: number[]) => familyControls(names, parents, DETAIL_BONES, "detail", false);
 /** Controls for the `weapon_` bones the held weapon rides on. */
 export const weaponControls = (names: string[], parents: number[]) => familyControls(names, parents, /^weapon_/i, "weapon", true);
+/**
+ * A control for every bone of any skeleton that no other control turns (`taken`: the bone names already controlled, lower case): what
+ * lets anything with bones be posed, whatever it is (a building, a prop, a character from another game), not only the TF2 classes'
+ * body. Each is a small movable diamond on its bone, its gizmo in the bone's own frame.
+ */
+export function boneControls(names: string[], parents: number[], taken: Set<string>): ControlDef[] {
+  return familyControls(names, parents, /./, "bones", true).filter((c) => !taken.has(c.bone.toLowerCase()));
+}
 /** Controls for the `prop_` bones that taunt props are attached to. */
 export const propControls = (names: string[], parents: number[]) => familyControls(names, parents, /^prop_/i, "prop", true);
 
