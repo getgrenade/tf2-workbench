@@ -1922,7 +1922,10 @@ export class PlayController {
     set("move_y", moveY);
     // Half-Life 2's movement blends by direction alone (move_yaw: the way it moves against the way it faces, to its left positive)
     if (moveX || moveY) set("move_yaw", (Math.atan2(-moveY, moveX) * 180) / Math.PI);
-    set("body_pitch", Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
+    // (TF2's animation state sets body_pitch to the eyes' pitch turned over, up positive; Left 4 Dead's and Source's other games' set it as
+    // the eyes have it, down positive: a character of another game aims up when the view looks up only the other way round)
+    const aimPitch = this.foreign ? -this.motion.pitch : this.motion.pitch;
+    set("body_pitch", Math.min(Math.max(aimPitch, this.pitchRange.start), this.pitchRange.end));
     // the model's body_yaw turns the torso the other way round to the way the feet are measured against the aim
     set("body_yaw", -bodyYawDegrees(this.motion));
     return out;
