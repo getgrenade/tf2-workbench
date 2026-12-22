@@ -1087,8 +1087,11 @@ impl VpkSet {
         (file, plain)
     }
 
+    /// A mounted file by its plain path: a mounted game's own first (Left 4 Dead 2's first aid kit is Left 4 Dead 2's, whatever its addons
+    /// have there: an addon's copy is read by its own path, models/@<addon>/...), then the folders and addons in the order they were mounted.
     fn custom_path(&self, key: &str) -> Option<CustomFile> {
-        self.custom.read().unwrap().iter().find_map(|m| m.get(key))
+        let mounts = self.custom.read().unwrap();
+        mounts.iter().filter(|m| m.game).find_map(|m| m.get(key)).or_else(|| mounts.iter().filter(|m| !m.game).find_map(|m| m.get(key)))
     }
 
     /// What `tf/custom` puts in place of a file, when it is to override the game's: its folders and `.vpk`s in the order the game's
