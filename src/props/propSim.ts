@@ -75,9 +75,14 @@ export class PropSim {
       const box = actor.modelBox;
       if (box.isEmpty()) continue;
       const forced = actor.physics === true;
+      // the Engineer's buildings are solid boxes that nothing moves (CBaseObject: SOLID_BBOX, MOVETYPE_NONE); a blueprint being placed is
+      // not solid at all
+      const buildable = /^models\/buildables\//i.test(actor.modelPath);
+      if (buildable && /_blueprint\.mdl$/i.test(actor.modelPath) && !forced) continue;
       const phys = await physicsOf(actor.modelPath);
       let mass = phys.mass;
-      const standing = !forced && phys.ragdoll;
+      const standing = !forced && (phys.ragdoll || buildable);
+      if (buildable && !forced && mass <= 0) mass = forcedMass(box);
       // (made a physics prop by hand: one its model gives no mass weighs as much as its box of wood would, and none is too heavy to move)
       if (forced) mass = Math.min(mass > 0 ? mass : forcedMass(box), IMMOVABLE_MASS);
       if (mass <= 0) continue;
