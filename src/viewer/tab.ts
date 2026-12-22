@@ -27,7 +27,7 @@ import { L4D2_GAME, propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
-import { particleSystemNames, pyrolandMaps, listCustomContent } from "../api";
+import { particleSystemNames, pyrolandMaps, listCustomContent, customContentModels } from "../api";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, gameIcon, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, forgetReadFiles, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
@@ -4644,6 +4644,9 @@ export function createViewTab(els: Els) {
     dropZone.setAttribute("data-file-drop", "");
     dropZone.classList.add("appDrop");
     dropZone.addEventListener(FILE_DROP_EVENT, (ev) => {
+      // an addon .vpk (a Left 4 Dead 2 addon, a TF2 custom .vpk): mounted over the games, its models put in the scene in a folder of its own
+      const vpks = (ev as CustomEvent<FileDropDetail>).detail.paths.filter((p) => p.toLowerCase().endsWith(".vpk"));
+      if (vpks.length) void addDroppedVpks(vpks);
       const zips = (ev as CustomEvent<FileDropDetail>).detail.paths.filter((p) => p.toLowerCase().endsWith(".zip"));
       if (!zips.length) return;
       // shown at once over the view, so the drop is seen to be taken while the zip mounts and the catalog reloads
@@ -16314,6 +16317,52 @@ export function createViewTab(els: Els) {
    * Puts a prop model (`models/props_c17/barrel001.mdl`) in the scene, on the floor where it was dropped (a position of the view) or, with
    * none, in front of the camera. It is a character whose "class" is the model's path, as a building is, and the camera stays where it is.
    */
+  /**
+   * Addon archives dropped on the program: each mounted (kept, as a folder added in Content sources is, and read before the games' own
+   * files, as an addon is in its game), and its models put in the scene side by side, in an outliner folder named after it, to place or
+   * edit. A model the scene already read (the game's own the addon replaces) is read again.
+   */
+  async function addDroppedVpks(paths: string[]) {
+    const MAX = 16;
+    for (const path of paths) {
+      const file = path.replace(/\\/g, "/").split("/").pop()!;
+      try {
+        els.info.textContent = `Mounting ${file}…`;
+        const mounted = await addCustomContent(path);
+        const name = mounted[0]?.name;
+        const list = name ? await customContentModels(name) : [];
+        // (what it replaces is read again: the addon's in place of the game's)
+        for (const m of list) models.delete(m);
+        await forgetReadFiles().catch(() => {});
+        window.dispatchEvent(new Event("tf2wb-content-changed"));
+        if (!list.length) { els.info.textContent = `${file}: mounted, but it has no models (its materials are used where the game's are)`; continue; }
+        const before = structure();
+        const group = crypto.randomUUID();
+        groups = [...groups, { id: group, name: name ?? file.replace(/\.vpk$/i, ""), ...(hierarchy().activeGroup() ? { parent: hierarchy().activeGroup()! } : {}) }];
+        let x = 0;
+        let first: Entity | null = null;
+        for (const model of list.slice(0, MAX)) {
+          const place = await addProp(model);
+          const e = selected;
+          if (!e || e.cls !== model.replace(/^models\//i, "").replace(/\.mdl$/i, "")) continue;
+          e.group = group;
+          first ??= e;
+          // side by side: each past the last one's width
+          const box = e.actor.modelBox;
+          const width = box.isEmpty() ? 32 : box.max.x - box.min.x;
+          ensureViewer().placeActorAt(e.actor, place.x + x, place.y, place.z);
+          x += Math.max(16, width) + 16;
+        }
+        recordStructure(`Add ${file}`, before);
+        renderEntities();
+        if (first) selectEntity(first);
+        els.info.textContent = `${file}: mounted as “${name}”, ${Math.min(list.length, MAX)} model${list.length === 1 ? "" : "s"} put in the scene` + (list.length > MAX ? ` (the other ${list.length - MAX} are in the Props panel)` : "");
+      } catch (err) {
+        els.info.textContent = `${file} could not be mounted: ${String(err)}`;
+      }
+    }
+  }
+
   async function addProp(path: string, at?: { clientX: number; clientY: number }): Promise<THREE.Vector3> {
     const v = ensureViewer();
     const base = selected;
