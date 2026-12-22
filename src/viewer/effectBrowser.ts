@@ -66,6 +66,9 @@ export function createEffectGrid(opts: EffectGridOptions) {
   body.append(files, grid);
   const status = document.createElement("span");
   status.className = "dim hint effectStatus propCount";
+  /** The picked effect's file, exactly as the game has it (and its system), for the footer. */
+  const path = document.createElement("span");
+  path.className = "pickedPath";
   // (scrolled near the end: the next page of tiles comes)
   const more = document.createElement("div");
   more.className = "effectGridMore";
@@ -114,8 +117,17 @@ export function createEffectGrid(opts: EffectGridOptions) {
   };
   requestAnimationFrame(tick);
 
+  /** Where a system is: its .pcf as the game has it (a mounted game's: the path in that game, and which game), then the system's name. */
+  const showPath = (system: string | null) => {
+    const file = system ? all.find(([n]) => n === system)?.[1] : undefined;
+    const m = file ? /^particles\/@([^/]+)\/(.*)$/i.exec(file) : null;
+    path.textContent = file ? `${m ? `${m[2]} (${m[1]})` : file} · ${system}` : "";
+    path.title = path.textContent;
+  };
+
   const choose = (system: string) => {
     picked = system;
+    showPath(system);
     for (const t of grid.querySelectorAll<HTMLElement>(".effectTile")) t.classList.toggle("on", t.dataset.system === system);
     opts.onPick?.(system);
   };
@@ -223,6 +235,7 @@ export function createEffectGrid(opts: EffectGridOptions) {
     status.textContent = "Loading the game's effects…";
     void opts.systems().then((list) => {
       all = list;
+      showPath(picked);
       const games = [...new Set(list.map(([, f]) => gameOf(f)).filter((g) => g !== TF2))].sort();
       gameSel.length = 0;
       gameSel.add(new Option("All games", ""));
@@ -250,6 +263,8 @@ export function createEffectGrid(opts: EffectGridOptions) {
     bar: head,
     search,
     status,
+    /** The picked effect's file (see showPath): for the footer. */
+    path,
     load,
     /** Lists them again, when they were listed (a game's content switched on or off). */
     reload: () => { if (!loaded) return; loaded = false; load(); },
@@ -289,7 +304,7 @@ export function openEffectBrowser(opts: {
       onPick: () => { add.disabled = false; },
       onActivate: (system) => finish(system),
     });
-    foot.append(grid.status, cancel, add);
+    foot.append(grid.status, grid.path, cancel, add);
     card.append(title, grid.el, foot);
     cancel.onclick = () => finish(null);
     add.onclick = () => { const p = grid.picked(); if (p) finish(p); };
@@ -317,7 +332,7 @@ export function createEffectPanel(root: HTMLElement, host: { systems: () => Prom
   grid.bar.append(add);
   const foot = document.createElement("div");
   foot.className = "itemFoot";
-  foot.append(grid.status);
+  foot.append(grid.status, grid.path);
   root.append(grid.el, foot);
   // (a Source game's content switched on or off in Content sources: its particles come or go)
   window.addEventListener("tf2wb-content-changed", () => grid.reload());
