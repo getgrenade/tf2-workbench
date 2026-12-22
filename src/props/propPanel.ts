@@ -356,9 +356,13 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     try { localStorage.setItem("tf2workbench.propGame", game); } catch { /* not remembered */ }
     reload();
   };
-  // a folder dragged from the file explorer onto the panel
+  // a folder or an addon .vpk dragged from the file explorer onto the panel: mounted, its models listed here
   root.dataset.fileDrop = "folder";
-  root.addEventListener(FILE_DROP_EVENT, (e) => { const dropped = acceptedPath("folder", (e as CustomEvent<FileDropDetail>).detail.paths); if (dropped) void mountFolder(dropped); });
+  root.addEventListener(FILE_DROP_EVENT, (e) => {
+    const paths = (e as CustomEvent<FileDropDetail>).detail.paths;
+    const dropped = acceptedPath("folder", paths) ?? paths.find((p) => p.toLowerCase().endsWith(".vpk"));
+    if (dropped) void mountFolder(dropped);
+  });
   function fillGames() {
     const games = propGames(all);
     // a saved choice of a game the install lacks (or a program none of whose addons are there) falls back to the first

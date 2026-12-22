@@ -357,6 +357,8 @@ export const forgetReadFiles = () => invoke<void>("forget_read_files");
 export const gameIcon = (game: string) => invoke<ArrayBuffer>("game_icon", { game });
 /** Mounts a folder of loose files (or a folder of such folders); the mounts it made. */
 export const addCustomContent = (path: string) => invoke<CustomContent[]>("add_custom_content", { path });
+/** The models (models/....mdl) of one mounted folder or addon, by its name. */
+export const customContentModels = (name: string) => invoke<string[]>("custom_content_models", { name });
 export const removeCustomContent = (root: string) => invoke<void>("remove_custom_content", { root });
 /** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
 export interface ContentSource {

@@ -613,6 +613,8 @@ impl VpkSet {
     /// workshop, whose folders are named only by a number.
     pub fn mount_custom_as(&self, root: &Path, auto: bool, label: Option<&str>) -> Result<Vec<CustomInfo>, String> {
         let mut root = root.to_path_buf();
+        // one addon archive (a .vpk dropped on the program): mounted over everything else, as an addon is over its game
+        if root.is_file() && root.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpk")) { return self.mount_vpk_file(&root, auto).map(|m| vec![m]); }
         if !root.is_dir() { return Err(format!("{} is not a folder", root.display())); }
         if !has_content(&root) {
             let name = root.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -784,6 +786,46 @@ impl VpkSet {
             mounts.push(mount);
         }
         added
+    }
+
+    /// Mounts one addon archive (`<name>.vpk`: a Left 4 Dead 2 addon, a TF2 custom .vpk), named by its addoninfo's title or its file's name,
+    /// ahead of every other mount: its files are read in place of the same files of the games and addons mounted before it (a replacement
+    /// first aid kit's model over Left 4 Dead 2's own). Mounted again: its archive is read again.
+    pub fn mount_vpk_file(&self, path: &Path, auto: bool) -> Result<CustomInfo, String> {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = stem.strip_suffix("_dir").map(str::to_string).unwrap_or(stem.clone());
+        let set = Self::open_dirs(std::slice::from_ref(&path.to_path_buf())).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !set.files.keys().any(|k| k.starts_with("models/") || k.starts_with("materials/")) {
+            return Err(format!("{} has no models or materials in it", path.display()));
+        }
+        let name = addon_title(&set).unwrap_or(name);
+        let set = Some(std::sync::Arc::new(set));
+        let root = std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
+        let mut mounts = self.custom.write().unwrap();
+        if let Some(i) = mounts.iter().position(|m| m.root == root) {
+            let mut m = mounts.remove(i);
+            m.set = set;
+            let info = m.info();
+            mounts.insert(0, m);
+            return Ok(info);
+        }
+        let mut unique = name.clone();
+        let mut n = 2;
+        while mounts.iter().any(|m| m.name == unique) { unique = format!("{name} {n}"); n += 1; }
+        let mount = CustomMount { name: unique, root, auto, files: HashMap::new(), set, game: false };
+        let info = mount.info();
+        mounts.insert(0, mount);
+        Ok(info)
+    }
+
+    /// The models (`models/....mdl`) of one mount, by its name: all of them, the ones the game has too included.
+    pub fn mount_models(&self, name: &str) -> Vec<String> {
+        let mounts = self.custom.read().unwrap();
+        let Some(m) = mounts.iter().find(|m| m.name == name) else { return Vec::new() };
+        let mut out: Vec<String> = m.model_paths().into_iter().map(str::to_string).collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// Takes a mounted folder away (one that was found by itself stays).

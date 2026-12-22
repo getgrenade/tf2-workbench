@@ -743,6 +743,12 @@ pub async fn add_custom_content(app: tauri::AppHandle, state: State<'_, AppState
     Ok(added.into_iter().map(custom_dto).collect())
 }
 
+/// The models of one mounted folder or addon (by its name), to put in the scene (a .vpk dropped on the program: its models).
+#[tauri::command]
+pub fn custom_content_models(state: State<'_, AppState>, name: String) -> Result<Vec<String>, String> {
+    Ok(state.vpk()?.mount_models(&name))
+}
+
 /// A content source as the Content sources window lists it: what is mounted (as list_custom_content gives it) and what was switched off.
 #[derive(Serialize)]
 pub struct ContentSourceDto {
