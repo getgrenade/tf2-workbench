@@ -1341,6 +1341,7 @@ void main() {
     this.stepFrame = frame;
     const tick = () => {
       this.raf = requestAnimationFrame(tick);
+      this.followGizmoActor();
       const now = performance.now();
       const dt = Math.min((now - this.lastTime) / 1000, 0.1);
       this.lastTime = now;
@@ -2897,9 +2898,44 @@ void main() {
     if (this.groupDrag) { this.applyGroupDrag(this.groupDrag); if (ground) this.groupToGround(this.groupDrag); return; }
     const turn = new THREE.Euler().setFromQuaternion(this.entityPivot.quaternion, "YXZ");
     a.setScale(this.entityPivot.scale);
-    a.setPlacement(this.entityPivot.position.x, this.entityPivot.position.y, this.entityPivot.position.z, turn.y);
+    // (the gizmo is on the middle of a prop's mesh: its origin is that far from it, turned and scaled as the gizmo is now)
+    const origin = this.entityPivot.position.clone().sub(this.pivotFromOrigin(a, this.entityPivot.quaternion));
+    a.setPlacement(origin.x, origin.y, origin.z, turn.y);
     a.setTilt(turn.x, turn.z);
     this.placed.add(a);
+  }
+
+  /**
+   * Where a model's gizmo is against its origin: a prop's (any model put in as one: a Left 4 Dead pipe bomb, whose mesh is far from its
+   * origin) at the middle of its mesh, as a 3D program's "origin to geometry", turned by `turn` (its own now); a character's at its origin,
+   * its feet.
+   */
+  private pivotFromOrigin(a: Actor, turn?: THREE.Quaternion): THREE.Vector3 {
+    if (!a.sourceBind) return new THREE.Vector3();
+    const box = a.modelBox;
+    if (box.isEmpty()) return new THREE.Vector3();
+    return box.getCenter(new THREE.Vector3()).applyQuaternion(turn ?? new THREE.Quaternion().setFromEuler(new THREE.Euler(a.pitch, a.yaw, a.roll, "YXZ")));
+  }
+
+  /**
+   * Between drags, the gizmo stays where its model's is (pivotPoint): after the model is read (its mesh's middle known only then), and
+   * after the model is moved some other way (the Properties panel, undo).
+   */
+  private followGizmoActor() {
+    const a = this.gizmoActor;
+    if (!a || !a.sourceBind || this.entityDragging() || this.entityModal || this.groupDrag) return;
+    if (this.gizmoFollowers.length || this.groupLights.length || this.groupCameras.length) return;
+    const at = this.pivotPoint(a);
+    if (at.distanceToSquared(this.entityPivot.position) < 1e-8) return;
+    this.entityPivot.position.copy(at);
+    this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");
+    this.entityPivot.scale.copy(a.scale);
+    this.entityPivot.updateMatrixWorld(true);
+  }
+
+  /** Where a model's gizmo is (see pivotFromOrigin). */
+  private pivotPoint(a: Actor): THREE.Vector3 {
+    return a.offset.clone().add(this.pivotFromOrigin(a));
   }
 
   /**
@@ -2911,6 +2947,12 @@ void main() {
     const d = this.entityDrag;
     if (!d || (d.role !== "move" && d.role !== "viewMove")) return;
     this.toGround(this.entityPivot.position, d.control.axis === "X" || d.control.axis === "Z", d);
+    // (a prop's gizmo is at the middle of its mesh: the mesh's bottom goes on the ground, not its middle)
+    const a = this.gizmoActor;
+    if (a?.sourceBind && !a.modelBox.isEmpty()) {
+      const box = a.modelBox;
+      this.entityPivot.position.y += (box.max.y - box.min.y) / 2;
+    }
     this.entityPivot.updateMatrixWorld(true);
   }
 
@@ -2973,7 +3015,7 @@ void main() {
     this.groupCameras = cameras;
     const lead = this.gizmoActor;
     if (!lead || this.entityDragging() || this.entityModal) return;
-    const places = [...[lead, ...actors].map((a) => a.offset.clone()), ...this.groupLightPlaces().map((l) => l.position).filter((p): p is THREE.Vector3 => !!p), ...this.groupCameraList().map((c) => new THREE.Vector3(...c.position))];
+    const places = [...[lead, ...actors].map((a) => this.pivotPoint(a)), ...this.groupLightPlaces().map((l) => l.position).filter((p): p is THREE.Vector3 => !!p), ...this.groupCameraList().map((c) => new THREE.Vector3(...c.position))];
     if (actors.length || lights.length || cameras.length) {
       // the gizmo of a group: at the average of the group, upright and unscaled
       const centre = new THREE.Vector3();
@@ -2983,7 +3025,7 @@ void main() {
       this.entityPivot.scale.set(1, 1, 1);
       this.entityPivot.updateMatrixWorld(true);
     } else if (hadGroup && !same) {
-      this.entityPivot.position.copy(lead.offset);
+      this.entityPivot.position.copy(this.pivotPoint(lead));
       this.entityPivot.rotation.set(lead.pitch, lead.yaw, lead.roll, "YXZ");
       this.entityPivot.scale.copy(lead.scale);
       this.entityPivot.updateMatrixWorld(true);
@@ -3077,7 +3119,7 @@ void main() {
     this.gizmoActor = actor;
     this.applyEntityParts();
     if (actor) {
-      this.entityPivot.position.copy(actor.offset);
+      this.entityPivot.position.copy(this.pivotPoint(actor));
       this.entityPivot.rotation.set(actor.pitch, actor.yaw, actor.roll, "YXZ");
       this.entityPivot.scale.copy(actor.scale);
       this.entityPivot.updateMatrixWorld(true);
@@ -3189,7 +3231,7 @@ void main() {
       this.restoreGroupThings(redo ? { lights: edit.lights.after, cameras: edit.cameras.after } : { lights: edit.lights.before, cameras: edit.cameras.before });
     }
     const lead = this.gizmoActor ?? actor;
-    this.entityPivot.position.copy(lead.offset);
+    this.entityPivot.position.copy(this.pivotPoint(lead));
     this.entityPivot.rotation.set(lead.pitch, lead.yaw, lead.roll, "YXZ");
     this.entityPivot.scale.copy(lead.scale);
     this.entityPivot.updateMatrixWorld(true);
@@ -3302,7 +3344,7 @@ void main() {
               this.placed.delete(a);
             }
           }
-          this.entityPivot.position.copy(actor.offset);
+          this.entityPivot.position.copy(this.pivotPoint(actor));
           this.entityPivot.rotation.set(actor.pitch, actor.yaw, actor.roll, "YXZ");
           this.entityPivot.scale.copy(actor.scale);
           this.setGizmoGroup(this.gizmoFollowers,this.groupLights,this.groupCameras);
@@ -3419,7 +3461,7 @@ void main() {
       const scale=m.scale.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key||scaleLinked()) scale[key]*=factor;
       a.setScale(scale);
     }
-    this.placed.add(a);this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);this.frame(false);
+    this.placed.add(a);this.entityPivot.position.copy(this.pivotPoint(a));this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);this.frame(false);
   }
 
   /** Whether the mouse move puts the character on the ground now (Shift held again after it began). */
@@ -3438,14 +3480,14 @@ void main() {
         for(const member of g.members) if(!member.placed) this.placed.delete(member.actor);
       }
       this.groupDrag=null;
-      if(a) {this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
+      if(a) {this.entityPivot.position.copy(this.pivotPoint(a));this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
       this.setGizmoGroup(this.gizmoFollowers,this.groupLights,this.groupCameras);
       this.finishEntityEdit(confirm);
       this.frame(false);
       return;
     }
     if(a&&!confirm) {a.setScale(m.scale);a.setPlacement(m.position.x,m.position.y,m.position.z,m.yaw);if(!m.placed) this.placed.delete(a);}
-    if(a) {this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
+    if(a) {this.entityPivot.position.copy(this.pivotPoint(a));this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
     this.finishEntityEdit(confirm);
     this.frame(false);
   }
