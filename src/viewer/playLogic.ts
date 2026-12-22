@@ -585,3 +585,61 @@ export function sniperFire(s: SniperState, t: number, shotSeconds: number, ammoL
   else s.nextSecondary = t + shotSeconds;
   return out;
 }
+
+/**
+ * What a character of another game holds, from the activity of the sequence it stands in (ACT_IDLE_INJURED_RIFLE: the rifle, injured;
+ * ACT_HL2MP_IDLE_SMG1: Garry's Mod's SMG; ACT_IDLE: nothing): the weapon token its movement activities end in, and the mood (a Left 4 Dead
+ * survivor's CALM_ or INJURED_) they may carry before it.
+ */
+export function foreignStance(activity: string | undefined): { hl2mp: boolean; mood: string; weapon: string } {
+  const act = (activity ?? "").toUpperCase();
+  const hl2mp = act.startsWith("ACT_HL2MP_");
+  let rest = act.replace(/^ACT_HL2MP_(IDLE_CROUCH|IDLE|WALK_CROUCH|WALK|RUN|JUMP)/, "").replace(/^ACT_(CROUCHIDLE|IDLE|RUN_CROUCH|WALK_CROUCH|RUN|WALK|JUMP)/, "");
+  rest = rest.replace(/^_/, "");
+  let mood = "";
+  const m = /^(CALM|INJURED)_/.exec(rest);
+  if (m) { mood = m[1]; rest = rest.slice(m[0].length); }
+  // (HL2's stances that are not a weapon: ACT_IDLE_ANGRY, ACT_IDLE_STIMULATED, ACT_IDLE_AIM_RIFLE_STIMULATED's aim)
+  rest = rest.replace(/^(ANGRY|STIMULATED|AGITATED|RELAXED|AIM)_?/, "").replace(/_(STIMULATED|AGITATED|RELAXED|AIM)$/, "");
+  if (/^(ANGRY|STIMULATED|AGITATED|RELAXED|SUBTLE)?$/.test(rest)) rest = "";
+  return { hl2mp, mood, weapon: rest };
+}
+
+/**
+ * The movement sequence of a character of another game (a Left 4 Dead survivor, a Half-Life 2 NPC, a Garry's Mod player model), which has
+ * none of TF2's names: by its activities, as its game's animation state asks for them (ACT_RUN_<weapon>, ACT_RUN_CALM_<weapon>,
+ * ACT_RUN_CROUCH_<weapon>, ACT_JUMP_<weapon>; Garry's Mod's ACT_HL2MP_RUN_<weapon>...), with the weapon of the stance it was standing in.
+ * Half-Life 2's rifle activities stand for the SMG's and the pulse rifle's too. Null when it has nothing for the movement or to stand in.
+ */
+export function findForeignSequence(acts: ReadonlyMap<string, number[]>, kind: Locomotion, stance: { hl2mp: boolean; mood: string; weapon: string }): number | null {
+  const first = (names: string[]) => { for (const n of names) { const s = acts.get(n); if (s?.length) return s[0]; } return null; };
+  const w = stance.weapon;
+  const weapons = [...new Set([w, ...(w === "SMG1" || w === "AR2" ? ["RIFLE"] : []), ...(w === "RIFLE" ? ["SMG1", "AR2"] : [])])].filter(Boolean);
+  const forms = (base: string, withMood: boolean) => [
+    ...(withMood && stance.mood ? weapons.map((x) => `${base}_${stance.mood}_${x}`) : []),
+    ...weapons.map((x) => `${base}_${x}`),
+    base,
+  ];
+  const mp = (base: string) => [...weapons.map((x) => `ACT_HL2MP_${base}_${x}`), `ACT_HL2MP_${base}`];
+  const stand = () => first(stance.hl2mp ? [...mp("IDLE"), "ACT_IDLE"] : forms("ACT_IDLE", true));
+  const any = (re: RegExp) => { for (const [k, v] of acts) if (re.test(k) && v.length) return v[0]; return null; };
+  switch (kind) {
+    case "stand":
+    case "taunt":
+      return stand();
+    case "run":
+      return first(stance.hl2mp ? mp("RUN") : forms("ACT_RUN", true)) ?? first(forms("ACT_WALK", false)) ?? any(/^ACT_RUN(_(?!CROUCH|AIM)[A-Z0-9_]+)?$/) ?? stand();
+    case "crouch":
+      return first(stance.hl2mp ? mp("IDLE_CROUCH") : [...forms("ACT_CROUCHIDLE", false), "ACT_COVER_LOW"]) ?? stand();
+    case "crouch_walk":
+      return first(stance.hl2mp ? mp("WALK_CROUCH") : [...forms("ACT_RUN_CROUCH", false), ...forms("ACT_WALK_CROUCH", false)])
+        ?? any(/^ACT_(RUN|WALK)_CROUCH(_(?!AIM)[A-Z0-9_]+)?$/) ?? findForeignSequence(acts, "crouch", stance);
+    case "jump_start":
+    case "jump_float":
+    case "airwalk":
+      return first(stance.hl2mp ? mp("JUMP") : forms("ACT_JUMP", false)) ?? first(["ACT_GLIDE"]) ?? stand();
+    case "swim":
+      return first(["ACT_SWIM", ...(stance.hl2mp ? mp("SWIM") : [])]) ?? stand();
+  }
+  return null;
+}

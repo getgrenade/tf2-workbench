@@ -172,6 +172,27 @@ const _eyeUp = new THREE.Vector3();
 const _eyeFwd = new THREE.Vector3();
 const _eyeLeft = new THREE.Vector3();
 const _eyeToLocal = new THREE.Matrix4();
+const _eyeBoneInv = new THREE.Matrix4();
+const _lidEyeUp = new THREE.Vector3();
+
+/**
+ * `CStudioRender::R_StudioEyelidFACS`: each lid's angle is the raiser / neutral / lowerer weights times the arcsines of their heights over
+ * the radius; the lid flex is set to the height, along the eyeball's up, of the point at that angle above where the eye looks (gaze up and
+ * forward in the eye bone's space). Writes the two lid weights into `w`.
+ */
+export function eyelidFacs(w: Float32Array, data: EyeballData, headUp: THREE.Vector3, headForward: THREE.Vector3): void {
+  const lids = data.lids;
+  if (!lids) return;
+  const r = data.radius;
+  const angle = (desc: number[], target: number[]) =>
+    desc.reduce((sum, d, i) => sum + (w[d] ?? 0) * Math.asin(Math.min(Math.max(target[i] / r, -1), 1)), 0);
+  _lidEyeUp.set(...data.boneUp);
+  const height = (a: number) => r * (Math.sin(a) * headUp.dot(_lidEyeUp) + Math.cos(a) * headForward.dot(_lidEyeUp));
+  const upper = angle(lids.upperDesc, lids.upperTarget);
+  const lower = angle(lids.lowerDesc, lids.lowerTarget);
+  if (lids.upperLid >= 0 && lids.upperLid < w.length) w[lids.upperLid] = height(upper);
+  if (lids.lowerLid >= 0 && lids.lowerLid < w.length) w[lids.lowerLid] = height(lower);
+}
 const _cosLocal = new THREE.Matrix4();
 const _rootRot = new THREE.Matrix4();
 const _tilt = new THREE.Euler();
@@ -280,7 +301,11 @@ export class Actor {
   /** A taunt prop with its own skeleton and animation (not bonemerged); it follows the class animation's clock. */
   private prop: { rig: Rig; bones: THREE.Bone[]; group: THREE.Group; playback: Playback } | null = null;
   /** Eye materials with their bind-pose constants; updated every frame from the posed bones. */
-  private eyes: { material: THREE.ShaderMaterial; data: EyeballData }[] = [];
+  private eyes: { material: THREE.ShaderMaterial; data: EyeballData; headUp?: THREE.Vector3; headForward?: THREE.Vector3 }[] = [];
+  /** The lid weights last put on the face (FACS eyelids follow the gaze, so a turn of the head or the eyes re-flexes the face). */
+  private lidWeights: number[] = [];
+  /** The class model's rule weights for the controllers now (what the lids are worked out from). */
+  private lidRules: { globals: FlexGlobals; model: ModelData; w: Float32Array } | null = null;
   private rig: Rig | null = null;
   private bones: THREE.Bone[] = [];
   private skeleton: THREE.Skeleton | null = null;
@@ -1485,6 +1510,28 @@ export class Actor {
     this.changed = true;
   }
 
+  /** The model's FACS eyelids over its rule weights (`ComputeEyelidStateFACS`), from where each eye looks now. Remembers what it set. */
+  private applyEyelids(w: Float32Array) {
+    const out: number[] = [];
+    for (const e of this.eyes) {
+      if (!e.data.lids) continue;
+      if (!e.headUp || !e.headForward) {
+        // no gaze worked out yet: the eye looks along its own forward
+        e.headUp = new THREE.Vector3(...e.data.boneUp);
+        e.headForward = new THREE.Vector3(...(e.data.boneForward ?? [0, 0, 1]));
+      }
+      eyelidFacs(w, e.data, e.headUp, e.headForward);
+      out.push(w[e.data.lids.upperLid] ?? 0, w[e.data.lids.lowerLid] ?? 0);
+    }
+    this.lidWeights = out;
+  }
+
+  private ruleWeightsForLids(): Float32Array {
+    const model = this.classData!;
+    if (!this.lidRules || this.lidRules.globals !== this.flexGlobals || this.lidRules.model !== model) this.lidRules = { globals: this.flexGlobals, model, w: runFlexRules(model, this.flexGlobals) };
+    return this.lidRules.w.slice();
+  }
+
   private updateFlexes() {
     if (this.flexClass.length === 0 && this.flexCosmetic.length === 0) return;
     const weights = new Map<ModelData, Float32Array>();
@@ -1492,6 +1539,7 @@ export class Actor {
       let w = weights.get(fm.owner);
       if (!w) {
         w = runFlexRules(fm.owner, this.flexGlobals);
+        if (fm.owner === this.classData) this.applyEyelids(w);
         weights.set(fm.owner, w);
       }
       applyMeshFlexes(fm.data, w, fm.position.array as Float32Array, fm.normal.array as Float32Array);
@@ -2768,7 +2816,10 @@ export class Actor {
       _eyeTarget.set(x, y, z).applyMatrix4(_eyeAtt).applyMatrix4(root);
       haveTarget = true;
     }
-    for (const { material, data } of this.eyes) {
+    let lidsMoved = false;
+    let lid = 0;
+    for (const eye of this.eyes) {
+      const { material, data } = eye;
       const bone = this.rig.boneWorld[data.bone];
       if (!bone || !haveTarget) continue;
       _eyeOrigin.set(...data.boneOrigin).applyMatrix4(bone).applyMatrix4(root);
@@ -2779,6 +2830,21 @@ export class Actor {
       _eyeFwd.addScaledVector(_eyeLeft, -2 * data.zoffset).normalize();
       _eyeLeft.crossVectors(_eyeUp, _eyeFwd).normalize();
       _eyeUp.crossVectors(_eyeFwd, _eyeLeft); // re-orthogonalised up
+      if (data.lids) {
+        // the gaze in the eye bone's space (VectorIRotate by the bone's world transform)
+        _eyeBoneInv.multiplyMatrices(root, bone).invert();
+        (eye.headUp ??= new THREE.Vector3()).copy(_eyeUp).transformDirection(_eyeBoneInv);
+        (eye.headForward ??= new THREE.Vector3()).copy(_eyeFwd).transformDirection(_eyeBoneInv);
+        if (this.classData) {
+          // (cheap: the lids' new heights from the rule weights, against what the face has now)
+          const w = this.ruleWeightsForLids();
+          eyelidFacs(w, data, eye.headUp, eye.headForward);
+          const up = w[data.lids.upperLid] ?? 0, low = w[data.lids.lowerLid] ?? 0;
+          const was = this.lidWeights;
+          if (lid + 1 >= was.length || Math.abs(up - was[lid]) > 0.002 || Math.abs(low - was[lid + 1]) > 0.002) lidsMoved = true;
+        }
+        lid += 2;
+      }
       const u = _eyeLeft.multiplyScalar(data.irisScale);
       const v = _eyeUp.multiplyScalar(-data.irisScale);
       const uniforms = material.uniforms;
@@ -2786,6 +2852,7 @@ export class Actor {
       uniforms.uIrisU.value.set(u.x, u.y, u.z, 0.5 - u.dot(_eyeOrigin));
       uniforms.uIrisV.value.set(v.x, v.y, v.z, 0.5 - v.dot(_eyeOrigin));
     }
+    if (lidsMoved) { this.updateFlexes(); this.changed = true; }
   }
 
   /** Its reference pose's bounds where it stands now (cheap, every frame: what follows it about, as its ground shadow does). */

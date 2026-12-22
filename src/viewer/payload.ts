@@ -48,6 +48,20 @@ export interface EyeballData {
   irisScale: number;
   /** tan of the QC yaw offset (opposite sign per eye): turns the eye outward from the gaze direction. */
   zoffset: number;
+  /** The eyeball's own forward in the bone's space. */
+  boneForward?: [number, number, number];
+  /** FACS eyelids (`R_StudioEyelidFACS`): absent when the model's lids are not driven from the gaze. */
+  lids?: EyeLidsData;
+}
+/** An eyeball's FACS lids: the raiser / neutral / lowerer flex descriptors of each lid and their heights, and the two lid flexes the engine
+ * sets from them and where the eye looks. */
+export interface EyeLidsData {
+  upperDesc: [number, number, number];
+  lowerDesc: [number, number, number];
+  upperTarget: [number, number, number];
+  lowerTarget: [number, number, number];
+  upperLid: number;
+  lowerLid: number;
 }
 /** The "eyes" attachment (bone + attachment-to-bone 3x4 row-major) the gaze target is measured from. */
 export interface EyeAttachmentData { bone: number; local: number[] }

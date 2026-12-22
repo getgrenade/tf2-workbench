@@ -70,6 +70,19 @@ struct EyeballJson<'a> {
     bone_up: [f32; 3],
     iris_scale: f32,
     zoffset: f32,
+    bone_forward: [f32; 3],
+    lids: Option<EyeLidsJson>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EyeLidsJson {
+    upper_desc: [i32; 3],
+    lower_desc: [i32; 3],
+    upper_target: [f32; 3],
+    lower_target: [f32; 3],
+    upper_lid: i32,
+    lower_lid: i32,
 }
 
 #[derive(Serialize)]
@@ -262,7 +275,7 @@ pub fn encode(model: &Model) -> Vec<u8> {
             let eyeballs = sub
                 .eyeballs
                 .iter()
-                .map(|e| EyeballJson { material: &e.material, bone: e.bone, origin: e.origin, radius: e.radius, iris_u: e.iris_u, iris_v: e.iris_v, bone_origin: e.bone_origin, bone_up: e.bone_up, iris_scale: e.iris_scale, zoffset: e.zoffset })
+                .map(|e| EyeballJson { material: &e.material, bone: e.bone, origin: e.origin, radius: e.radius, iris_u: e.iris_u, iris_v: e.iris_v, bone_origin: e.bone_origin, bone_up: e.bone_up, iris_scale: e.iris_scale, zoffset: e.zoffset, bone_forward: e.bone_forward, lids: e.lids.as_ref().map(|l| EyeLidsJson { upper_desc: l.upper_desc, lower_desc: l.lower_desc, upper_target: l.upper_target, lower_target: l.lower_target, upper_lid: l.upper_lid, lower_lid: l.lower_lid }) })
                 .collect();
             models.push(SubModelJson { name: &sub.name, meshes, eyeballs });
         }

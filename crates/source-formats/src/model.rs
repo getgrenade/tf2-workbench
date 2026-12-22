@@ -88,6 +88,22 @@ pub struct Eyeball {
     pub iris_scale: f32,
     /// tan of the QC yaw offset (opposite sign for the two eyes): turns the eye outward from the gaze direction.
     pub zoffset: f32,
+    /// The eyeball's own forward in the bone's space (the gaze when there is no "eyes" attachment).
+    pub bone_forward: [f32; 3],
+    /// FACS eyelids (`R_StudioEyelidFACS`), absent when the lids are not driven this way (`m_bNonFACS`).
+    pub lids: Option<EyeLids>,
+}
+
+/// An eyeball's FACS lids: from the raiser / neutral / lowerer weights (flex descriptors) and their heights the engine works out each lid's
+/// angle, then sets the lid flex to that angle's height along the eye's up seen from where the eye looks.
+#[derive(Debug, Clone)]
+pub struct EyeLids {
+    pub upper_desc: [i32; 3],
+    pub lower_desc: [i32; 3],
+    pub upper_target: [f32; 3],
+    pub lower_target: [f32; 3],
+    pub upper_lid: i32,
+    pub lower_lid: i32,
 }
 
 /// The "eyes" attachment: the gaze target is 32 units in front of it (hlmv `StudioModel::SetViewTarget`).
@@ -432,6 +448,15 @@ fn eyeball_state(e: &crate::mdl::MdlEyeball, bone: &Bone, material: String) -> E
         bone_up: e.up,
         iris_scale: e.iris_scale,
         zoffset: e.zoffset,
+        bone_forward: e.forward,
+        lids: (!e.non_facs).then(|| EyeLids {
+            upper_desc: e.upper_flex_desc,
+            lower_desc: e.lower_flex_desc,
+            upper_target: e.upper_target,
+            lower_target: e.lower_target,
+            upper_lid: e.upper_lid_desc,
+            lower_lid: e.lower_lid_desc,
+        }),
     }
 }
 

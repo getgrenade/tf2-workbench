@@ -125,6 +125,7 @@ import { boardFileText, forgetBoard, loadBoards, readBoardFile, saveBoard, type 
 import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
 import { animationSets, weaponForSequence } from "./sequenceWeapon";
+import { npcWeaponFor, type NpcWeapon } from "./npcWeapons";
 import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, TAUNT_WEAPONS, tauntWeaponIds } from "./tauntWeapons";
 import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
@@ -572,6 +573,8 @@ interface Entity {
   posePartner?: Entity;
   /** Brought by a pose and not touched since (never selected): it goes when the one that brought it is put in another pose. */
   posePartnerAuto?: boolean;
+  /** The world model an NPC or another game's character holds for its sequence now (npcWeaponFor), null: empty hands. */
+  npcWeapon?: string | null;
   /** The prop a pose brought (the WAR pose's sack under the Soldier's boot): it goes as a pose's partner does. */
   poseProp?: Entity;
   /** The pose that brought this prop (the name it is listed by). */
@@ -1095,6 +1098,8 @@ export function createViewTab(els: Els) {
       if (e === selected) weapons.loadWorn(e.wornWeapons);
       await applyLoadout(e, e.applied);
     }
+    // an NPC or another game's character takes out the weapon its new sequence is played with (or puts it away)
+    if (isBuildingCls(e.cls) && (npcWeaponOf(e)?.model ?? null) !== (e.npcWeapon ?? null)) await applyLoadout(e, e.applied ?? []);
     if (pose && !isBuildingCls(e.cls)) {
       // a pose with a face of the HWM head's (Meet the Team's): the merc drawn with his HWM model, as it was made with (its face has the
       // controllers the game's model lacks)
@@ -1990,6 +1995,15 @@ export function createViewTab(els: Els) {
     return item.tauntWeaponSlot ?? null;
   }
 
+  /** The weapon an NPC or another game's character (a prop with a skeleton) holds for the sequence it plays now (see npcWeapons.ts). */
+  function npcWeaponOf(e: Entity): NpcWeapon | null {
+    if (!isPropEntity(e)) return null;
+    const seq = e.anim.info?.sequences.find((x) => x.index === e.anim.seq);
+    const data = modelOfEntity(e);
+    if (!seq || !data) return null;
+    return npcWeaponFor(e.cls.split("#")[0].toLowerCase(), data.bones.map((b) => b.name), seq);
+  }
+
   async function applyLoadout(e: Entity, loadout: Equipped[]) {
     const token = ++e.loadoutToken;
     if (isBuildingCls(e.cls)) {
@@ -1999,8 +2013,27 @@ export function createViewTab(els: Els) {
       // a boss has the models the game attaches to it (the Horsemann's axe, the Skeleton King's crown, the tank's tracks)
       const boss = bossOf(e.cls);
       const attached = await attachedSpecs(e);
-      if (boss?.attached || attached.length || e.actor.cosmeticCount > 0) {
+      // an NPC's or another game's character's weapon for the sequence it plays (the Combine soldier's rifle, a survivor's SMG)
+      const npcWeapon = npcWeaponOf(e);
+      e.npcWeapon = npcWeapon?.model ?? null;
+      if (boss?.attached || attached.length || npcWeapon || e.actor.cosmeticCount > 0) {
         const list: CosmeticSpec[] = [...attached];
+        if (npcWeapon) {
+          try {
+            let data = models.get(npcWeapon.model);
+            if (!data) {
+              data = parsePayload(await loadModel(npcWeapon.model));
+              models.set(npcWeapon.model, data);
+            }
+            await ensureMaterials(data, 0);
+            const host = modelOfEntity(e);
+            // bonemerged on the hand's bones; a model of none of them (a gas can) held at the hand's weapon bone
+            const shared = host ? sharedBones(data, host) : 0;
+            list.push({ data, paint: null, skin: 0, weapon: true, ...(shared ? {} : { followBone: npcWeapon.bone }) });
+          } catch (err) {
+            console.error(`${npcWeapon.model}: ${String(err)}`);
+          }
+        }
         for (const a of boss?.attached ?? []) {
           const path = `models/${a.model}.mdl`;
           try {
@@ -5496,7 +5529,8 @@ export function createViewTab(els: Els) {
       const from = preset?.playback?.();
       if (from) Object.assign(e.actor.playback, { time: from.time, speed: from.speed, loopAll: from.loopAll, playing: from.playing });
       applyBuildingFx(e, !preset?.playback);
-      if (bossOf(e.cls)?.attached) void applyLoadout(e, []); // what the game attaches to a boss
+      // what the game attaches to a boss, and the weapon an NPC holds for its sequence
+      if (bossOf(e.cls)?.attached || npcWeaponOf(e) || e.npcWeapon) void applyLoadout(e, []);
       if (e === selected) {
         anim.show(e.anim, e.actor);
         renderBuildingPanel();

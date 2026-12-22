@@ -157,6 +157,16 @@ pub struct MdlEyeball {
     /// Index into `Mdl::textures` of the eyeball material.
     pub texture: i32,
     pub iris_scale: f32,
+    /// FACS eyelids (`R_StudioEyelidFACS`): the flex descriptors of the upper lid's raiser / neutral / lowerer and their heights, the same
+    /// for the lower lid, and the descriptors of the two lid flexes the engine drives from them and the gaze each frame.
+    pub upper_flex_desc: [i32; 3],
+    pub lower_flex_desc: [i32; 3],
+    pub upper_target: [f32; 3],
+    pub lower_target: [f32; 3],
+    pub upper_lid_desc: i32,
+    pub lower_lid_desc: i32,
+    /// `m_bNonFACS`: lids not driven this way.
+    pub non_facs: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -417,7 +427,16 @@ fn parse_model(data: &[u8], base: usize) -> Result<MdlModel> {
         let texture = b.i32()?;
         b.skip(4); // unused1
         let iris_scale = b.f32()?;
-        eyeballs.push(MdlEyeball { bone, org, zoffset, radius, up, forward, texture, iris_scale });
+        b.skip(4); // unused2
+        let upper_flex_desc = [b.i32()?, b.i32()?, b.i32()?];
+        let lower_flex_desc = [b.i32()?, b.i32()?, b.i32()?];
+        let upper_target = b.f32s::<3>()?;
+        let lower_target = b.f32s::<3>()?;
+        let upper_lid_desc = b.i32()?;
+        let lower_lid_desc = b.i32()?;
+        b.skip(16); // unused[4]
+        let non_facs = b.u8()? != 0;
+        eyeballs.push(MdlEyeball { bone, org, zoffset, radius, up, forward, texture, iris_scale, upper_flex_desc, lower_flex_desc, upper_target, lower_target, upper_lid_desc, lower_lid_desc, non_facs });
     }
     Ok(MdlModel { name, vertex_count, vertex_index, meshes, eyeballs })
 }
