@@ -27,7 +27,7 @@ import { L4D2_GAME, propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
-import { particleSystemNames, pyrolandMaps, listCustomContent, customContentModels } from "../api";
+import { particleSystemNames, pyrolandMaps, listCustomContent, customContentModels, evalPoses } from "../api";
 import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, gameIcon, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, forgetReadFiles, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
@@ -137,6 +137,7 @@ import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
+import { SentryTurret, SENTRY_THINK, sentryIdleSound, teleporterDirection, teleporterSpin } from "./buildingAi";
 import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
 import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
@@ -9598,6 +9599,8 @@ export function createViewTab(els: Els) {
     };
     const engy = cls === "engineer" ? makeEngyPda() : null;
     engyStop = engy ? () => engy.stop() : null;
+    buildingAiStop?.();
+    buildingAiStop = startBuildingAi();
     // the Grappling Hook (see grapple.ts, play.ts): what its hook strikes and pulls toward, its sounds (CTFGrapplingHook, its projectile, the
     // client's reel loop while latched), its hook and cable (grappleVisual.ts)
     const isGrapple = (w: ItemInfo | undefined) => !!w && profiles.get(w.id)?.weaponClass === "tf_weapon_grapplinghook";
@@ -10230,6 +10233,118 @@ export function createViewTab(els: Els) {
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   /** Puts away the Engineer's PDAs of the Play mode that runs (see startPlay). */
   let engyStop: (() => void) | null = null;
+  let buildingAiStop: (() => void) | null = null;
+
+  /**
+   * In Play mode the buildings act as the game's do once they are up (buildingAi.ts): a sentry looks about, turning 50 degrees either way
+   * and pinging at each turn, while it is not firing or wrangled; a teleporter spins up and points its arrow at its other end (one of the
+   * other kind in its team, finished) while that is there, and spins down when it goes. Their poses are evaluated each frame (the sentry's
+   * aim_pitch / aim_yaw, the teleporter's running cycle at its spin and its direction); leaving Play mode puts them back as they were.
+   */
+  function startBuildingAi(): () => void {
+    const v = ensureViewer();
+    type Live = { cls: string; turret?: SentryTurret; acc: number; cycle: number; rate: number; ready: boolean; everReady: boolean; wasActive: boolean; busy: boolean };
+    const live = new Map<Entity, Live>();
+    let stopped = false;
+    let last = performance.now();
+    let frame = 0;
+    const running = (e: Entity) => e.anim.info?.sequences.find((s) => s.activity === "ACT_OBJ_RUNNING") ?? e.anim.info?.sequences.find((s) => s.index === e.anim.seq);
+    const at = (e: Entity) => e.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+    /** Its pose for the frame: the sequence at `cycle`, the pose parameters given set over its own. */
+    const pose = (e: Entity, l: Live, seq: number, cycle: number, set: Record<string, number>) => {
+      const info = e.anim.info;
+      if (l.busy || !info) return;
+      const params = info.poseParams.map((p, i) => {
+        const v = set[p.name.toLowerCase()];
+        return v === undefined ? e.anim.encoded[i] ?? p.default : encodeParam(v, p.start, p.end);
+      });
+      l.busy = true;
+      const cls = e.cls;
+      evalPoses(classPath(cls), [[seq, cycle, []]], params)
+        .then((buf) => {
+          if (stopped || e.cls !== cls || !entities.includes(e)) return;
+          const f = new Float32Array(buf), nb = f.length / 7;
+          e.actor.setLive({ pos: f.subarray(0, nb * 3), quat: f.subarray(nb * 3) });
+        })
+        .catch(() => {})
+        .finally(() => { l.busy = false; });
+    };
+    const tick = () => {
+      if (stopped) return;
+      frame = requestAnimationFrame(tick);
+      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      for (const e of entities) {
+        const info = buildingOf(e.cls);
+        if (!info || info.stage !== "finished" || v.isDamaged(e.actor)) continue;
+        let l = live.get(e);
+        if (!l || l.cls !== e.cls) {
+          // (going active: a sentry starts turning to its right bound, a teleporter waits for its other end)
+          const keep = l;
+          l = { cls: e.cls, acc: 0, cycle: 0, rate: keep?.rate ?? 0, ready: keep?.ready ?? false, everReady: keep?.everReady ?? false, wasActive: keep?.wasActive ?? e.fx.active, busy: false, turret: keep?.turret };
+          live.set(e, l);
+        }
+        const seq = running(e);
+        if (!seq) continue;
+        if (info.kind === "sentry") {
+          // wrangled or firing, the gun is the player's or the fire animation's: it does not look about
+          if (e.fx.firing || e.fx.shield) continue;
+          l.turret ??= new SentryTurret(info.mini);
+          l.acc += dt;
+          while (l.acc >= SENTRY_THINK) {
+            l.acc -= SENTRY_THINK;
+            if (l.turret.think()) {
+              const where = at(e);
+              void startSoundEntry(sentryIdleSound(info.mini ? 1 : info.level), (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+            }
+          }
+          l.cycle = (l.cycle + (dt * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
+          pose(e, l, seq.index, l.cycle, l.turret.pose());
+        } else if (info.kind === "teleporter") {
+          // its other end: a finished teleporter of the other kind in its team
+          const other = entities.find((o) => {
+            if (o === e || o.team !== e.team || v.isDamaged(o.actor)) return false;
+            const b = buildingOf(o.cls);
+            return b?.kind === "teleporter" && b.stage === "finished" && b.mode !== info.mode;
+          });
+          const ready = !!other;
+          if (ready && !l.ready) {
+            const where = at(e);
+            void startSoundEntry("Building_Teleporter.Ready", (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+          }
+          if (ready !== l.ready) {
+            l.ready = ready;
+            if (ready) l.everReady = true;
+            setFx(e, { active: ready });
+          }
+          l.rate = teleporterSpin(l.rate, ready, l.everReady, dt);
+          // the blades blur only at full speed (DeterminePlaybackRate: the blur body group as it reaches it or drops below)
+          const blur = l.rate >= 1 ? 1 : 0;
+          if ((e.bodyManual.get("teleporter_blur") ?? 0) !== blur) { e.bodyManual.set("teleporter_blur", blur); void applyBodygroups(e); }
+          l.cycle = (l.cycle + (dt * l.rate * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
+          const set: Record<string, number> = {};
+          if (other) {
+            // the other end along this one's left and its facing (the model's left is the viewer's x, its facing z, turned by its yaw)
+            const d = other.actor.offset.clone().sub(e.actor.offset), c = Math.cos(e.actor.yaw), s = Math.sin(e.actor.yaw);
+            set.direction = teleporterDirection(d.x * c - d.z * s, d.x * s + d.z * c);
+          }
+          pose(e, l, seq.index, l.cycle, set);
+        }
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      // back as they were: their own animation (as baked, with their own pose parameters), a teleporter's charge as it was set
+      for (const [e, l] of live) {
+        if (!entities.includes(e)) continue;
+        if (buildingOf(e.cls)?.kind === "teleporter" && e.fx.active !== l.wasActive) setFx(e, { active: l.wasActive });
+        const name = e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.name;
+        if (name) anim.selectByName(e.actor, e.anim, [name]);
+      }
+    };
+  }
   /** Takes away the Grappling Hook's hook, cable and sounds of the Play mode that runs. */
   let grappleStop: (() => void) | null = null;
   /** The sniper rifle's scope over the view (see sniperScope.ts). */
@@ -10252,6 +10367,8 @@ export function createViewTab(els: Els) {
     if (viewer) viewer.onPyrovisionChange = null;
     engyStop?.();
     engyStop = null;
+    buildingAiStop?.();
+    buildingAiStop = null;
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
@@ -16643,8 +16760,9 @@ export function createViewTab(els: Els) {
     viewer.setBuildingFx(e.actor, info ? e.cls : null, e.fx, e.team);
     if (!info) return;
     if (info.kind === "teleporter" && info.stage === "finished") {
-      // the arrow shows and the blades blur at full speed only while it is charged and connected; idle it stands still
-      e.bodyManual.set("teleporter_direction", e.fx.active ? 1 : 0);
+      // the arrow shows and the blades blur at full speed only while it is charged and connected; idle it stands still (the arrow on the
+      // entrance only: ShowDirectionArrow, IsEntrance)
+      e.bodyManual.set("teleporter_direction", e.fx.active && info.mode === "entrance" ? 1 : 0);
       e.bodyManual.set("teleporter_blur", e.fx.active ? 1 : 0);
       void applyBodygroups(e);
       if (settle) e.actor.playback.playing = e.fx.active;
