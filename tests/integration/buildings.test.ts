@@ -78,7 +78,7 @@ test("a want whose attachment the model lacks is left out, and the others anchor
 });
 
 test("a saved effect state is read back, and what is wrong takes the default", () => {
-  const fx = { damage: 3, metal: 250, healing: true, firing: true, shield: false, active: false };
+  const fx = { damage: 3, metal: 250, healing: true, firing: true, shield: false, active: false, searching: false };
   assert.deepEqual(readFx(JSON.parse(JSON.stringify(fx))), fx);
   assert.deepEqual(readFx(null), defaultFx());
   assert.deepEqual(readFx({ damage: 9, metal: 9999, active: "x", firing: 1 }), { ...defaultFx(), metal: 400 });

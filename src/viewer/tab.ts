@@ -137,7 +137,7 @@ import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
-import { SentryTurret, SENTRY_THINK, sentryIdleSound, teleporterDirection, teleporterSpin } from "./buildingAi";
+import { SentryTurret, SENTRY_THINK, UPGRADE_COST, UPGRADE_DURATION, UPGRADE_PER_HIT, WRENCH_CONSTRUCTION_VALUE, WRENCH_REPAIR, buildingHealth, sentryIdleSound, teleporterDirection, teleporterSpin } from "./buildingAi";
 import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
 import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
@@ -9001,8 +9001,14 @@ export function createViewTab(els: Els) {
     if (!p) { p = maxHealth(k.cls, k.ids).then((n) => { knownMaxHealth.set(k.key, n); return n; }); maxHealths.set(k.key, p); p.catch(() => maxHealths.delete(k.key)); }
     return p.catch(() => null);
   }
+  /** A building's full health at its level (or `level`). */
+  function buildingMaxHealth(e: Entity, level?: number): number {
+    const info = buildingOf(e.cls);
+    return buildingHealth(level ?? info?.level ?? 1, !!info?.mini);
+  }
   function maxHealthOfActor(actor: Actor): number | null {
     const e = entities.find((x) => x.actor === actor);
+    if (e && buildingOf(e.cls)) return buildingMaxHealth(e);
     const hale = e ? haleMaxHealth(e) : null;
     if (hale !== null) return hale;
     const k = e ? healthKey(e) : null;
@@ -9418,6 +9424,11 @@ export function createViewTab(els: Els) {
       /** The slot he had out before a PDA (lastinv: 0 goes back to it). */
       let before: PlaySlot | null = null;
       const timers = new Set<number>();
+      /** His buildings going up: their build time left, and until when a wrench's hit speeds them up. */
+      const constructing = new Map<Entity, { left: number; boostUntil: number }>();
+      /** The metal put toward a building's next level (m_iUpgradeMetal), and the ones upgrading now. */
+      const upgradeMetal = new Map<Entity, number>();
+      const upgradingNow = new Set<Entity>();
       let frame = 0;
       const held = () => e.held;
       const isBuildPda = (w: ItemInfo | null | undefined) => !!w && !!buildPda && w.id === buildPda.id;
@@ -9521,16 +9532,82 @@ export function createViewTab(els: Els) {
         if (!alive(b)) return;
         b.actor.setPlacement(at.x, at.y, at.z, yaw);
         v.charactersChanged();
-        // finished after its build time (BuildTime): its finished model, and the sound it makes going active (UpgradeSound)
-        const timer = window.setTimeout(() => {
-          timers.delete(timer);
-          if (!alive(b) || buildingOf(b.cls)?.stage !== "building") return;
+        // finished after its build time (BuildTime), sooner while wrenches hit it: its time left goes down by its construction multiplier
+        // each think (BaseObjectThink, every 0.1 s: 1, and 1.5 for a second after each hit, GetConstructionMultiplier), its animation at half
+        // of it (DeterminePlaybackRate); then its finished model, and the sound it makes going active (UpgradeSound)
+        constructing.set(b, { left: obj.buildTime, boostUntil: 0 });
+        const think = window.setInterval(() => {
+          const c = constructing.get(b);
+          if (!alive(b) || !c || buildingOf(b.cls)?.stage !== "building") { window.clearInterval(think); timers.delete(think); constructing.delete(b); return; }
+          const mult = 1 + (performance.now() < c.boostUntil ? WRENCH_CONSTRUCTION_VALUE : 0);
+          b.actor.playback.speed = mult * 0.5;
+          c.left -= 0.1 * mult;
+          if (c.left > 0) return;
+          window.clearInterval(think);
+          timers.delete(think);
+          constructing.delete(b);
           setBuilding(b, 1, "finished");
+          v.setHealth(b.actor, buildingMaxHealth(b));
           const where = b.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
           void startSoundEntry(obj.builtSound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
-        }, obj.buildTime * 1000);
-        timers.add(timer);
+        }, 100);
+        timers.add(think);
         refresh();
+      };
+      /**
+       * His wrench on a building of his team (CTFWrench::OnFriendlyBuildingHit → CBaseObject::InputWrenchHit): one going up builds faster for
+       * a second (OnConstructionHit, nutsnbolts_build); one up is repaired first, 100 health a hit at 3 health for each metal (Command_Repair,
+       * nutsnbolts_repair), else upgraded, 25 of his metal a hit toward the 200 a level costs (CheckUpgradeOnHit, nutsnbolts_upgrade; not a
+       * mini-sentry, nor past level 3, nor while it is upgrading); at 200 it starts upgrading (StartUpgrading: the next level, its full health,
+       * the upgrade sound, the upgrade animation for UpgradeDuration 1.5 s). True: a useful hit.
+       */
+      const wrenchHit = (b: Entity, point: THREE.Vector3): boolean => {
+        const info = buildingOf(b.cls);
+        if (!info) return false;
+        const upgrading = upgradingNow.has(b);
+        if (info.stage === "building" && !upgrading) {
+          const c = constructing.get(b) ?? { left: BUILD_OBJECTS.find((o) => o.kind === info.kind)?.buildTime ?? 10, boostUntil: 0 };
+          c.boostUntil = performance.now() + 1000;
+          constructing.set(b, c);
+          v.burstAt("nutsnbolts_build", point);
+          return true;
+        }
+        // repair
+        const max = buildingMaxHealth(b), health = Math.round(v.healthOf(b.actor));
+        const wanted = Math.min(WRENCH_REPAIR, max - health);
+        const cost = Math.min(Math.ceil(Math.max(0, wanted) / 3), metal);
+        if (cost > 0) {
+          metal -= cost;
+          v.setHealth(b.actor, Math.min(max, health + cost * 3));
+          v.burstAt("nutsnbolts_repair", point);
+          refresh();
+          return true;
+        }
+        // upgrade
+        if (upgrading || info.mini || info.level >= 3) return false;
+        const sofar = upgradeMetal.get(b) ?? 0;
+        const add = Math.min(UPGRADE_PER_HIT, metal, UPGRADE_COST - sofar);
+        if (add <= 0) return false;
+        metal -= add;
+        v.burstAt("nutsnbolts_upgrade", point);
+        if (sofar + add < UPGRADE_COST) { upgradeMetal.set(b, sofar + add); refresh(); return true; }
+        upgradeMetal.delete(b);
+        const level = info.level + 1;
+        upgradingNow.add(b);
+        setBuilding(b, level, "building");
+        const where = b.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+        void startSoundEntry("Building_Sentrygun.Built", (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        const done = window.setTimeout(() => {
+          timers.delete(done);
+          upgradingNow.delete(b);
+          if (!alive(b)) return;
+          setBuilding(b, level, "finished");
+          v.setHealth(b.actor, buildingMaxHealth(b));
+        }, UPGRADE_DURATION * 1000);
+        timers.add(done);
+        v.setHealth(b.actor, buildingMaxHealth(b, level));
+        refresh();
+        return true;
       };
       /** Blows up one of his buildings (the destroy command: DetonateObject, its ExplodeSound; he says nothing of it). */
       const demolish = (index: number) => {
@@ -9586,12 +9663,16 @@ export function createViewTab(els: Els) {
             return true;
           },
         },
+        wrenchHit,
         stop() {
           cancelAnimationFrame(frame);
-          for (const t of timers) clearTimeout(t);
+          for (const t of timers) { clearTimeout(t); clearInterval(t); }
           timers.clear();
           // (buildings going up when Play mode stops are put up at once; the blueprint goes)
-          for (const b of built) if (alive(b) && buildingOf(b!.cls)?.stage === "building") setBuilding(b!, 1, "finished");
+          for (const b of [...built, ...upgradingNow]) {
+            const info = b && alive(b) ? buildingOf(b.cls) : null;
+            if (info?.stage === "building") setBuilding(b!, info.level, "finished");
+          }
           dropBlueprint();
           menu.dispose();
         },
@@ -9599,8 +9680,26 @@ export function createViewTab(els: Els) {
     };
     const engy = cls === "engineer" ? makeEngyPda() : null;
     engyStop = engy ? () => engy.stop() : null;
-    buildingAiStop?.();
-    buildingAiStop = startBuildingAi();
+    // a melee swing on a building: a teammate's wrench works on it (his own sounds for it, SPECIAL1 / SPECIAL2: useful or not)
+    v.onBuildingStruck = (attacker, building, point, profile) => {
+      const a = entities.find((x) => x.actor === attacker), b = entities.find((x) => x.actor === building);
+      if (!a || !b || a.team !== b.team || !/^tf_weapon_(wrench|robot_arm)$/.test(profile.weaponClass)) return false;
+      const useful = a === e && !!engy && engy.wrenchHit(b, point);
+      void weaponSounds?.play(useful ? "special1" : "special2");
+      return true;
+    };
+    // a building whose health runs out explodes (CBaseObject::Killed → Explode: its ExplodeSound, ExplosionCore_buildings)
+    v.onBuildingDestroyed = (actor) => {
+      const b = entities.find((x) => x.actor === actor);
+      const info = b ? buildingOf(b.cls) : null;
+      if (!b || !info) return;
+      const at = actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+      const sound = info.kind === "sentry" ? "Building_Sentry.Explode" : info.kind === "dispenser" ? "Building_Dispenser.Explode" : "Building_Teleporter.Explode";
+      void startSoundEntry(sound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(at)));
+      v.burstAt("ExplosionCore_buildings", actor.offset.clone().applyMatrix4(VIEW_TO_SOURCE));
+      removeEntity(b);
+    };
+
     // the Grappling Hook (see grapple.ts, play.ts): what its hook strikes and pulls toward, its sounds (CTFGrapplingHook, its projectile, the
     // client's reel loop while latched), its hook and cable (grappleVisual.ts)
     const isGrapple = (w: ItemInfo | undefined) => !!w && profiles.get(w.id)?.weaponClass === "tf_weapon_grapplinghook";
@@ -10233,36 +10332,37 @@ export function createViewTab(els: Els) {
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
   /** Puts away the Engineer's PDAs of the Play mode that runs (see startPlay). */
   let engyStop: (() => void) | null = null;
-  let buildingAiStop: (() => void) | null = null;
-
   /**
-   * In Play mode the buildings act as the game's do once they are up (buildingAi.ts): a sentry looks about, turning 50 degrees either way
-   * and pinging at each turn, while it is not firing or wrangled; a teleporter spins up and points its arrow at its other end (one of the
-   * other kind in its team, finished) while that is there, and spins down when it goes. Their poses are evaluated each frame (the sentry's
-   * aim_pitch / aim_yaw, the teleporter's running cycle at its spin and its direction); leaving Play mode puts them back as they were.
+   * The buildings act as the game's do once they are up (buildingAi.ts), Play mode or not: a sentry running its own animation
+   * (ACT_OBJ_RUNNING, idle_off) looks about, turning 50 degrees either way and pinging at each turn, unless it fires, is wrangled or is
+   * set to hold its pose (Searching off), or the scene is paused. In Play mode a teleporter also spins up and points its arrow at its other
+   * end (one of the other kind in its team, finished) while that is there, and spins down when it goes; leaving Play mode puts it back as it
+   * was set. Their poses are evaluated each frame (the sentry's aim_pitch / aim_yaw, the teleporter's running cycle and direction); one that
+   * stops is put back on its own animation.
    */
-  function startBuildingAi(): () => void {
-    const v = ensureViewer();
-    type Live = { cls: string; turret?: SentryTurret; acc: number; cycle: number; rate: number; ready: boolean; everReady: boolean; wasActive: boolean; busy: boolean };
+  function startBuildingAi() {
+    type Live = { cls: string; turret?: SentryTurret; acc: number; cycle: number; rate: number; ready: boolean; everReady: boolean; wasActive: boolean; busy: boolean; driven: boolean; playing: boolean };
     const live = new Map<Entity, Live>();
-    let stopped = false;
     let last = performance.now();
-    let frame = 0;
-    const running = (e: Entity) => e.anim.info?.sequences.find((s) => s.activity === "ACT_OBJ_RUNNING") ?? e.anim.info?.sequences.find((s) => s.index === e.anim.seq);
     const at = (e: Entity) => e.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+    /** Back on its own animation (as baked, with its own pose parameters). */
+    const release = (e: Entity) => {
+      const name = e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.name;
+      if (name && entities.includes(e)) anim.selectByName(e.actor, e.anim, [name]);
+    };
     /** Its pose for the frame: the sequence at `cycle`, the pose parameters given set over its own. */
     const pose = (e: Entity, l: Live, seq: number, cycle: number, set: Record<string, number>) => {
       const info = e.anim.info;
       if (l.busy || !info) return;
       const params = info.poseParams.map((p, i) => {
-        const v = set[p.name.toLowerCase()];
-        return v === undefined ? e.anim.encoded[i] ?? p.default : encodeParam(v, p.start, p.end);
+        const val = set[p.name.toLowerCase()];
+        return val === undefined ? e.anim.encoded[i] ?? p.default : encodeParam(val, p.start, p.end);
       });
       l.busy = true;
       const cls = e.cls;
       evalPoses(classPath(cls), [[seq, cycle, []]], params)
         .then((buf) => {
-          if (stopped || e.cls !== cls || !entities.includes(e)) return;
+          if (!l.driven || e.cls !== cls || !entities.includes(e)) return;
           const f = new Float32Array(buf), nb = f.length / 7;
           e.actor.setLive({ pos: f.subarray(0, nb * 3), quat: f.subarray(nb * 3) });
         })
@@ -10270,81 +10370,96 @@ export function createViewTab(els: Els) {
         .finally(() => { l.busy = false; });
     };
     const tick = () => {
-      if (stopped) return;
-      frame = requestAnimationFrame(tick);
+      requestAnimationFrame(tick);
       const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
       last = now;
+      const v = viewer;
+      if (!v) return;
+      const playing = !!play?.active;
+      const paused = !playing && v.scenePaused();
+      for (const e of [...live.keys()]) if (!entities.includes(e) || !buildingOf(e.cls)) live.delete(e);
       for (const e of entities) {
         const info = buildingOf(e.cls);
-        if (!info || info.stage !== "finished" || v.isDamaged(e.actor)) continue;
+        if (!info) continue;
         let l = live.get(e);
         if (!l || l.cls !== e.cls) {
           // (going active: a sentry starts turning to its right bound, a teleporter waits for its other end)
           const keep = l;
-          l = { cls: e.cls, acc: 0, cycle: 0, rate: keep?.rate ?? 0, ready: keep?.ready ?? false, everReady: keep?.everReady ?? false, wasActive: keep?.wasActive ?? e.fx.active, busy: false, turret: keep?.turret };
+          l = { cls: e.cls, acc: 0, cycle: 0, rate: keep?.rate ?? 0, ready: keep?.ready ?? false, everReady: keep?.everReady ?? false, wasActive: keep?.wasActive ?? e.fx.active, busy: false, turret: keep?.turret, driven: false, playing: keep?.playing ?? false };
           live.set(e, l);
         }
-        const seq = running(e);
-        if (!seq) continue;
-        if (info.kind === "sentry") {
-          // wrangled or firing, the gun is the player's or the fire animation's: it does not look about
-          if (e.fx.firing || e.fx.shield) continue;
-          l.turret ??= new SentryTurret(info.mini);
-          l.acc += dt;
-          while (l.acc >= SENTRY_THINK) {
-            l.acc -= SENTRY_THINK;
-            if (l.turret.think()) {
-              const where = at(e);
-              void startSoundEntry(sentryIdleSound(info.mini ? 1 : info.level), (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        const seq = e.anim.info?.sequences.find((x) => x.index === e.anim.seq);
+        // a teleporter left Play mode: back as it was set
+        if (info.kind === "teleporter" && l.playing && !playing) {
+          l.playing = false;
+          l.ready = l.everReady = false;
+          l.rate = 0;
+          if (e.fx.active !== l.wasActive) setFx(e, { active: l.wasActive });
+        }
+        let drive = false;
+        if (info.stage === "finished" && seq && !v.isDamaged(e.actor)) {
+          if (info.kind === "sentry") {
+            // its own animation running, not firing or wrangled, set to look about
+            drive = seq.activity === "ACT_OBJ_RUNNING" && !e.fx.firing && !e.fx.shield && e.fx.searching;
+            if (drive && !paused) {
+              l.turret ??= new SentryTurret(info.mini);
+              l.acc += dt;
+              while (l.acc >= SENTRY_THINK) {
+                l.acc -= SENTRY_THINK;
+                if (l.turret.think()) {
+                  const where = at(e);
+                  void startSoundEntry(sentryIdleSound(info.mini ? 1 : info.level), (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+                }
+              }
+              l.cycle = (l.cycle + (dt * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
+              l.driven = true;
+              pose(e, l, seq.index, l.cycle, l.turret.pose());
             }
+          } else if (info.kind === "teleporter" && playing && seq.activity === "ACT_OBJ_RUNNING") {
+            drive = true;
+            if (!l.playing) { l.playing = true; l.wasActive = e.fx.active; }
+            // its other end: a finished teleporter of the other kind in its team
+            const other = entities.find((o) => {
+              if (o === e || o.team !== e.team || v.isDamaged(o.actor)) return false;
+              const b = buildingOf(o.cls);
+              return b?.kind === "teleporter" && b.stage === "finished" && b.mode !== info.mode;
+            });
+            const ready = !!other;
+            if (ready && !l.ready) {
+              const where = at(e);
+              void startSoundEntry("Building_Teleporter.Ready", (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+            }
+            if (ready !== l.ready || e.fx.active !== ready) {
+              l.ready = ready;
+              if (ready) l.everReady = true;
+              if (e.fx.active !== ready) setFx(e, { active: ready });
+            }
+            l.rate = teleporterSpin(l.rate, ready, l.everReady, dt);
+            // the blades blur only at full speed (DeterminePlaybackRate: the blur body group as it reaches it or drops below)
+            const blur = l.rate >= 1 ? 1 : 0;
+            if ((e.bodyManual.get("teleporter_blur") ?? 0) !== blur) { e.bodyManual.set("teleporter_blur", blur); void applyBodygroups(e); }
+            l.cycle = (l.cycle + (dt * l.rate * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
+            const set: Record<string, number> = {};
+            if (other) {
+              // the other end along this one's left and its facing (the model's left is the viewer's x, its facing z, turned by its yaw)
+              const d = other.actor.offset.clone().sub(e.actor.offset), c = Math.cos(e.actor.yaw), sn = Math.sin(e.actor.yaw);
+              set.direction = teleporterDirection(d.x * c - d.z * sn, d.x * sn + d.z * c);
+            }
+            l.driven = true;
+            pose(e, l, seq.index, l.cycle, set);
           }
-          l.cycle = (l.cycle + (dt * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
-          pose(e, l, seq.index, l.cycle, l.turret.pose());
-        } else if (info.kind === "teleporter") {
-          // its other end: a finished teleporter of the other kind in its team
-          const other = entities.find((o) => {
-            if (o === e || o.team !== e.team || v.isDamaged(o.actor)) return false;
-            const b = buildingOf(o.cls);
-            return b?.kind === "teleporter" && b.stage === "finished" && b.mode !== info.mode;
-          });
-          const ready = !!other;
-          if (ready && !l.ready) {
-            const where = at(e);
-            void startSoundEntry("Building_Teleporter.Ready", (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
-          }
-          if (ready !== l.ready) {
-            l.ready = ready;
-            if (ready) l.everReady = true;
-            setFx(e, { active: ready });
-          }
-          l.rate = teleporterSpin(l.rate, ready, l.everReady, dt);
-          // the blades blur only at full speed (DeterminePlaybackRate: the blur body group as it reaches it or drops below)
-          const blur = l.rate >= 1 ? 1 : 0;
-          if ((e.bodyManual.get("teleporter_blur") ?? 0) !== blur) { e.bodyManual.set("teleporter_blur", blur); void applyBodygroups(e); }
-          l.cycle = (l.cycle + (dt * l.rate * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
-          const set: Record<string, number> = {};
-          if (other) {
-            // the other end along this one's left and its facing (the model's left is the viewer's x, its facing z, turned by its yaw)
-            const d = other.actor.offset.clone().sub(e.actor.offset), c = Math.cos(e.actor.yaw), s = Math.sin(e.actor.yaw);
-            set.direction = teleporterDirection(d.x * c - d.z * s, d.x * s + d.z * c);
-          }
-          pose(e, l, seq.index, l.cycle, set);
+        }
+        // no longer driven: back on its own animation
+        if (!drive && l.driven) {
+          l.driven = false;
+          release(e);
         }
       }
     };
-    frame = requestAnimationFrame(tick);
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(frame);
-      // back as they were: their own animation (as baked, with their own pose parameters), a teleporter's charge as it was set
-      for (const [e, l] of live) {
-        if (!entities.includes(e)) continue;
-        if (buildingOf(e.cls)?.kind === "teleporter" && e.fx.active !== l.wasActive) setFx(e, { active: l.wasActive });
-        const name = e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.name;
-        if (name) anim.selectByName(e.actor, e.anim, [name]);
-      }
-    };
+    requestAnimationFrame(tick);
   }
+  startBuildingAi();
+
   /** Takes away the Grappling Hook's hook, cable and sounds of the Play mode that runs. */
   let grappleStop: (() => void) | null = null;
   /** The sniper rifle's scope over the view (see sniperScope.ts). */
@@ -10367,8 +10482,7 @@ export function createViewTab(els: Els) {
     if (viewer) viewer.onPyrovisionChange = null;
     engyStop?.();
     engyStop = null;
-    buildingAiStop?.();
-    buildingAiStop = null;
+    if (viewer) { viewer.onBuildingStruck = () => false; viewer.onBuildingDestroyed = () => {}; }
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
@@ -16845,6 +16959,7 @@ export function createViewTab(els: Els) {
       box.appendChild(line);
     };
     if (info.kind === "sentry") {
+      toggle("Searching", "It looks about as it does in the game with nothing to shoot: turning 50° either way and pinging at each turn (off: it holds its pose)", e.fx.searching, (on) => setFx(e, { searching: on }));
       toggle("Firing", "The gun fires: its recoil plays over the running sentry and a muzzle flash comes out at every shot", e.fx.firing, (on) => setFx(e, { firing: on }));
       toggle("Wrangler shield", "The shield the Wrangler puts around the sentry", e.fx.shield, (on) => setFx(e, { shield: on }));
     } else if (info.kind === "teleporter") {
