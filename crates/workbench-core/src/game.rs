@@ -158,6 +158,8 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     } else if weapon_class=="tf_weapon_minigun" {"muzzle_minigun_constant".to_owned()}
     else if weapon_class=="tf_weapon_particle_cannon" {if team==1 {"drg_cow_muzzleflash_normal_blue"} else {"drg_cow_muzzleflash_normal"}.to_owned()}
     else if weapon_class=="tf_weapon_raygun" {"drg_bison_muzzleflash".to_owned()}
+    // (CTFDRGPomson::GetMuzzleFlashParticleEffect)
+    else if weapon_class=="tf_weapon_drg_pomson" {"drg_pomson_muzzleflash".to_owned()}
     else {muzzle.to_owned()};
     // The flamethrower's flame when its fire is critical (CTFFlameThrower::FlameCritEffectName): its mode's, else the item's "fire particle
     // red crit" / "blue crit", else new_flame_crit_red / _blue
@@ -207,7 +209,9 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         "tf_weapon_crossbow" => Some(("arrow",if id==1079 {"models/workshop/weapons/c_models/c_crusaders_crossbow/c_crusaders_crossbow_xmas_proj.mdl"} else {"models/weapons/w_models/w_syringe_proj.mdl"},if team==1 {"healshot_trail_blue"} else {"healshot_trail_red"},2400.,160.,10.,false)),
         "tf_weapon_compound_bow" => Some(("arrow",if id==1005 {"models/weapons/w_models/w_arrow_xmas.mdl"} else {"models/weapons/w_models/w_arrow.mdl"},"",1800.,400.,10.,false)),
         "tf_weapon_particle_cannon" => Some(("energy", "models/weapons/w_models/w_drg_ball.mdl", if team==1 {"drg_cow_rockettrail_normal_blue"} else {"drg_cow_rockettrail_normal"}, 1100., 0., 8., false)),
-        "tf_weapon_raygun" => Some(("energy", "", "drg_bison_projectile", 1200., 0., 8., false)),
+        // The Righteous Bison's and the Pomson 6000's ring (CTFProjectile_EnergyRing): no model drawn, 1200 units/s, no gravity; its trail
+        // the Bison's when it goes through what it hits (energy_weapon_penetration), else the Pomson's (GetTrailParticleName)
+        "tf_weapon_raygun" | "tf_weapon_drg_pomson" => Some(("energy", "", if attribute("energy_weapon_penetration",0.)!=0. {"drg_bison_projectile"} else {"drg_pomson_projectile"}, 1200., 0., 8., false)),
         // CTFProjectile_Flare: w_flaregun_shell at 2000 units/s (FLARE_SPEED), falling at 0.3 of gravity (FLARE_GRAVITY; the game scales that
         // by mult_projectile_speed too, as CTFProjectile_Flare::Create does), its trail by the flare gun's kind (set_weapon_mode: the
         // Manmelter's own, the Scorch Shot's, the others' flaregun_trail; GetFlareTrailParticleName). It flies until it hits something.
@@ -226,12 +230,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             n.as_str().map(str::to_owned).or_else(||n.block().map(|b|value(b,"value")))
         })));
         let impact=if weapon_class=="tf_weapon_particle_cannon" {if team==1 {"drg_cow_explosioncore_normal_blue"} else {"drg_cow_explosioncore_normal"}.to_owned()}
-            else if weapon_class=="tf_weapon_raygun" {"drg_pomson_impact".to_owned()} else if kind=="jar" {if weapon_class=="tf_weapon_jar_milk" {"peejar_impact_milk"} else {"peejar_impact"}.to_owned()}
+            // (both rings' burst: CTFProjectile_EnergyRing::PlayImpactEffects, g_pszEnergyProjectileImpactParticle)
+            else if matches!(weapon_class,"tf_weapon_raygun"|"tf_weapon_drg_pomson") {"drg_pomson_impact".to_owned()} else if kind=="jar" {if weapon_class=="tf_weapon_jar_milk" {"peejar_impact_milk"} else {"peejar_impact"}.to_owned()}
             else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky"|"flare") {value(&script,"ExplosionEffect")} else {String::new()};
         let impact_air=if weapon_class=="tf_weapon_particle_cannon" || kind=="jar" {impact.clone()} else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky") {value(&script,"ExplosionPlayerEffect")} else {String::new()};
         serde_json::json!({"kind":kind,"model":custom_model.unwrap_or_else(||model.to_owned()),"trail":trail,"speed":speed,"gravity":gravity,"lifetime":lifetime,"spin":spin,"team":team,"impact":impact,"impactAir":impact_air,"speedMax":if kind=="sticky" {2400.} else if kind=="arrow" && !bolt {2600.} else {speed},"gravityMin":if kind=="arrow" && !bolt {80.} else {gravity},"scale":if bolt {3.} else {1.},"damageRadius":if attribute("mult_dmg",1.)<=0. || kind=="flare" {0.} else {num("DamageRadius",146.)},"damage":num("Damage",90.),"armTime":attribute("sticky_arm_time",0.8).max(0.),"maxActive":8.+attribute("add_max_pipebombs",0.),"detonateMode":attribute("set_detonate_mode",0.),"flareType":if kind=="flare" {attribute("set_weapon_mode",0.)} else {0.},"spriteTrail":if kind=="arrow" && !bolt {if team==1 {"effects/arrowtrail_blu.vmt"} else {"effects/arrowtrail_red.vmt"}} else {""}})
     });
-    let colors = if matches!(weapon_class,"tf_weapon_particle_cannon"|"tf_weapon_raygun") {
+    let colors = if matches!(weapon_class,"tf_weapon_particle_cannon"|"tf_weapon_raygun"|"tf_weapon_drg_pomson") {
         if team==1 {vec![0.345,0.52,0.635,0.145,0.427,0.55]} else {vec![0.72,0.22,0.23,0.5,0.18,0.125]}
     } else {vec![]};
     let charge=match weapon_class {
