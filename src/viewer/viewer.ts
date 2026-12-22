@@ -89,7 +89,7 @@ export interface PaintChartOpts {
  * picture, to the background colour on one with a background.
  */
 /** An Engineer's building (its model one of models/buildables, not a blueprint being placed). */
-export const isBuildingActor = (a: Actor) => !!a.sourceBind && /^models\/buildables\//i.test(a.modelPath ?? "") && !/_blueprint\.mdl$/i.test(a.modelPath ?? "");
+export const isBuildingActor = (a: Actor) => /^models\/buildables\//i.test(a.modelPath ?? "") && !/_blueprint\.mdl$/i.test(a.modelPath ?? "");
 
 export function fadeCells(px: Uint8ClampedArray, width: number, rects: { x: number; y: number; w: number; h: number }[], fade: number, background: number | null) {
   const br = background === null ? 0 : (background >> 16) & 255, bgG = background === null ? 0 : (background >> 8) & 255, bb = background === null ? 0 : background & 255;
@@ -357,7 +357,7 @@ export class Viewer {
     // an Engineer's building does not bleed (CBaseObject: DONT_BLEED), and is not a body when it goes: it explodes (Killed, Explode)
     if(isBuildingActor(victim)){
       if(left>0){this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
-      this.onBuildingDestroyed(victim);
+      this.onBuildingDestroyed(victim,hit.direction);
       return true;
     }
     if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
@@ -368,7 +368,9 @@ export class Viewer {
   /** Sets a character's (or a building's) health, as a repair does. */
   setHealth(actor:Actor,value:number){this.health.set(actor,value);}
   /** A building's health ran out: it explodes (the tab takes it away, with its sound, its effect and what it leaves). */
-  onBuildingDestroyed:(actor:Actor)=>void=()=>{};
+  onBuildingDestroyed:(actor:Actor,direction:THREE.Vector3)=>void=()=>{};
+  /** A building blown to its gibs (its model's break pieces, metal: no blood), where it stood. */
+  explodeBuilding(actor:Actor,direction:THREE.Vector3,load:ShellLoader){this.reactionSystem().explodeActor(actor,direction,actor.offset.y,load,false);}
   /**
    * A melee swing struck a building (CTFWrench::Smack: one of the swinger's team, with a wrench, is a wrench hit, OnFriendlyBuildingHit):
    * true when the tab took it as one (repair, upgrade, construction), so it does no harm; else it is struck as anything else is.
