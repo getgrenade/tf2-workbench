@@ -114,7 +114,8 @@ export function defaultBuildingSequence(cls: string): string {
   const b = buildingOf(cls);
   if (!b) return "";
   // always a sequence of the model, never the bind pose: the effects are anchored on the posed (Source space) skeleton
-  if (b.stage === "building") return b.kind === "sentry" ? (b.level === 1 ? "dummy" : "upgrade") : b.kind === "dispenser" && b.level > 1 ? "upgrade" : "build";
+  // going up: its construction (ACT_OBJ_ASSEMBLING, build) at level 1, its upgrade (ACT_OBJ_UPGRADING, upgrade) after; a teleporter has the one
+  if (b.stage === "building") return b.level > 1 && b.kind !== "teleporter" ? "upgrade" : "build";
   return b.kind === "sentry" ? "idle_off" : b.kind === "teleporter" ? "running" : "ref";
 }
 

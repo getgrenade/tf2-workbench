@@ -154,7 +154,7 @@ import { addFavorite, bakeClip, blendingTaunts, forgetClips, createAnimUi, favor
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
 import { applyPoseFaceFlex, clearPoseFaceFlex, type PoseFlexOverride } from "./poseFlex";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
-import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
+import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, isBuildingActor, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
 import { blankUnusuals, isGenteelSmoke, loadParticleModel, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
@@ -9151,7 +9151,7 @@ export function createViewTab(els: Els) {
     v.cameras.stopEditing();
     // (the dead come back, unless the bots are kept dead: then the player alone does)
     cancelBotRespawns();
-    if (settings().playKeepBotsDead) v.reviveActor(e.actor); else v.resetHitReactions();
+    if (settings().playKeepBotsDead) v.reviveActor(e.actor); else { clearWrecks(); v.resetHitReactions(); }
     v.clearWeaponEffects(e.actor);renderEntities();
     // (the map's hazards think anew, and the teams come back on their first spawn points)
     worldMap?.resetHurts();lastSpawn.clear();cancelRespawn();
@@ -9342,6 +9342,8 @@ export function createViewTab(els: Els) {
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{
       if(actor===e.actor) { scheduleRespawn(e); return; }
+      // (a building blown up is not a player: no respawn, no death cry)
+      if(isBuildingActor(actor)) return;
       scheduleBotRespawn(actor);
       const other=entities.find(x=>x.actor===actor);
       if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
@@ -9433,7 +9435,8 @@ export function createViewTab(els: Els) {
       const held = () => e.held;
       const isBuildPda = (w: ItemInfo | null | undefined) => !!w && !!buildPda && w.id === buildPda.id;
       const isDestroyPda = (w: ItemInfo | null | undefined) => !!w && !!destroyPda && w.id === destroyPda.id;
-      const alive = (x: Entity | null) => !!x && entities.includes(x);
+      // (one blown up is gone: he may build another)
+      const alive = (x: Entity | null) => !!x && entities.includes(x) && !v.isDamaged(x.actor);
       const states = (kind: "build" | "demolish") => BUILD_OBJECTS.map((o, i): MenuItemState => {
         const has = alive(built[i]);
         if (kind === "demolish") return has ? "active" : "unavailable";
@@ -9524,6 +9527,9 @@ export function createViewTab(els: Els) {
         const cls = buildingCls(obj.kind, 1, "building", obj.mode);
         const b = newEntity(v.addActor(), cls, e.team);
         entities.push(b);
+        // (the one blown up in that slot, and its gibs, gone for the new one)
+        const wreck = built[p.index];
+        if (wreck && wrecks.includes(wreck)) { wrecks.splice(wrecks.indexOf(wreck), 1); removeEntity(wreck); }
         built[p.index] = b;
         b.actor.setPlacement(at.x, at.y, at.z, yaw);
         renderEntities();
@@ -9689,7 +9695,8 @@ export function createViewTab(els: Els) {
       return true;
     };
     // a building whose health runs out explodes (CBaseObject::Killed → Explode: its ExplodeSound, ExplosionCore_buildings)
-    v.onBuildingDestroyed = (actor) => {
+    // (CreateObjectGibs: its model's own break pieces, thrown out where it stood; it is gone, as a player blown up is till he respawns)
+    v.onBuildingDestroyed = (actor, direction) => {
       const b = entities.find((x) => x.actor === actor);
       const info = b ? buildingOf(b.cls) : null;
       if (!b || !info) return;
@@ -9697,7 +9704,9 @@ export function createViewTab(els: Els) {
       const sound = info.kind === "sentry" ? "Building_Sentry.Explode" : info.kind === "dispenser" ? "Building_Dispenser.Explode" : "Building_Teleporter.Explode";
       void startSoundEntry(sound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(at)));
       v.burstAt("ExplosionCore_buildings", actor.offset.clone().applyMatrix4(VIEW_TO_SOURCE));
-      removeEntity(b);
+      v.explodeBuilding(actor, direction, loadWeaponShell);
+      // (it stays, hidden, only while its gibs lie there: gone with them when play ends or the damage is reset)
+      if (!wrecks.includes(b)) wrecks.push(b);
     };
 
     // the Grappling Hook (see grapple.ts, play.ts): what its hook strikes and pulls toward, its sounds (CTFGrapplingHook, its projectile, the
@@ -9966,7 +9975,7 @@ export function createViewTab(els: Els) {
       onDamage:(action,direction)=>{
         if(action==="ragdoll") { deathSound("generic"); v.selfRagdoll(e.actor,direction,floor); }
         else if(action==="explode") { deathSound("explosion"); v.selfExplode(e.actor,direction,floor,loadWeaponShell); }
-        else if(action==="resetDamage")v.resetHitReactions();
+        else if(action==="resetDamage"){clearWrecks();v.resetHitReactions();}
         else {
           const enabled=!v.damageEnabled,generation=++damageGeneration;pendingDamage=enabled;v.setHitReactions(enabled);
           damageSave=damageSave.catch(()=>{}).then(()=>updateSetting("playHitReactions",enabled)).then(()=>{if(generation===damageGeneration)pendingDamage=null;}).catch(error=>{els.info.textContent=`Could not save damage setting: ${String(error)}`;});
@@ -9978,7 +9987,8 @@ export function createViewTab(els: Els) {
         // (a Hale's fists: "damage bonus" 3, "melee range multiplier" 1.2, "melee bounds multiplier" 1.1)
         if(hale) profile={...profile,...(profile.melee ? {melee:{...profile.melee,range:profile.melee.range*1.2,hull:profile.melee.hull*1.1}} : {}),...(profile.hurt ? {hurt:{...profile.hurt,damage:profile.hurt.damage*3}} : {})};
         const struck=v.meleeWeapon(e.actor,direction,profile);
-        if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
+        // (a wrench on a building of his team: its own sound, played with the hit, and no other: it does it no harm)
+        if(struck==="flesh" || struck==="world") void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
       onFootstep: (step) => {
         // (what the feet stand on: its surface's step sounds, as loud as its game material says; with no map, the floor is concrete)
@@ -10380,7 +10390,8 @@ export function createViewTab(els: Els) {
       for (const e of [...live.keys()]) if (!entities.includes(e) || !buildingOf(e.cls)) live.delete(e);
       for (const e of entities) {
         const info = buildingOf(e.cls);
-        if (!info) continue;
+        // (one blown to gibs does nothing)
+        if (!info || v.isDamaged(e.actor)) continue;
         let l = live.get(e);
         if (!l || l.cls !== e.cls) {
           // (going active: a sentry starts turning to its right bound, a teleporter waits for its other end)
@@ -10472,8 +10483,12 @@ export function createViewTab(els: Els) {
     if (on && !critHum) critHum = startSoundEntry("Weapon_General.CritPower", 1, "cue");
     else if (!on && critHum) { const h = critHum; critHum = null; void h.then((x) => x?.stop()); }
   }
+  /** Buildings blown up in play: kept (hidden) only while their gibs lie there. */
+  const wrecks: Entity[] = [];
+  function clearWrecks() { for (const w of wrecks.splice(0)) removeEntity(w); }
   function stopPlay(keepView = false) {
     setCrosshair(null, [1, 1]);
+    clearWrecks();
     // (how long leaving takes, step by step, and the first frames after: told in the status line when it is slow, to find the pause)
     const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
     const lap = (what: string) => { const now = performance.now(); laps.push([what, now - lastLap]); lastLap = now; };
@@ -16731,8 +16746,76 @@ export function createViewTab(els: Els) {
     restoreUi(e);
     renderEntities();
     recordAdd("Add building", [{ kind: "character", id: String(e.id) }]);
-    await show(e, e.cls);
+    // it goes up as the game puts it up: its construction, then it is finished
+    await runBuilding(e, 1, true);
     v.charactersChanged();
+  }
+
+  /** The buildings going up or upgrading now (runBuilding): the level each is going to. */
+  const buildRuns = new Map<Entity, { target: number }>();
+
+  /**
+   * A building goes up and upgrades as the game's do (tf_obj.cpp): from its blueprint, its construction (its building model's build
+   * sequence, ACT_OBJ_ASSEMBLING, at half rate for its BuildTime: 10 s a sentry, 20 a dispenser or teleporter; a mini-sentry 2.5 times as
+   * fast, the Gunslinger's sentry_build_rate_multiplier), then its finished model and the sound of it going active; then each level up to
+   * `target` in turn (StartUpgrading: the upgrade sound, the next level's upgrade sequence, ACT_OBJ_UPGRADING, for UpgradeDuration 1.5 s; a
+   * teleporter has none and just waits it out), level 1 to 3 by way of 2. Asked again while it runs, it goes on to the new level; a lower one
+   * it is set to at once (the game has no going down).
+   */
+  async function runBuilding(e: Entity, target: number, construct: boolean) {
+    const running = buildRuns.get(e);
+    const info0 = buildingOf(e.cls);
+    if (!info0) return;
+    if (running) {
+      if (target >= running.target || target > info0.level) { running.target = target; return; }
+      buildRuns.delete(e);
+    }
+    if (!construct && target <= info0.level) {
+      setBuilding(e, target, "finished");
+      return;
+    }
+    const run = { target };
+    buildRuns.set(e, run);
+    const current = () => buildRuns.get(e) === run && entities.includes(e) && !viewer?.isDamaged(e.actor);
+    const wait = (s: number) => new Promise<void>((done) => window.setTimeout(done, s * 1000));
+    const sound = (name: string) => {
+      const v = viewer;
+      if (!v) return;
+      const where = e.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+      void startSoundEntry(name, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+    };
+    /** Its model at a level and stage, on a sequence at a playback rate from its start. */
+    const stage = async (level: number, stage: BuildingStage, speed: number) => {
+      const info = buildingOf(e.cls)!;
+      const cls = buildingCls(info.kind, level, stage, info.mode, info.mini);
+      e.cls = cls;
+      renderEntities();
+      if (e === selected) renderBuildingPanel();
+      await show(e, cls, { seqName: defaultBuildingSequence(cls), playback: () => ({ time: 0, speed, loopAll: stage === "finished", playing: true }) });
+    };
+    try {
+      let info = buildingOf(e.cls)!;
+      if (construct) {
+        const rate = info.mini ? 2.5 : 1;
+        await stage(1, "building", 0.5 * rate);
+        await wait((BUILD_OBJECTS.find((o) => o.kind === info.kind)?.buildTime ?? 10) / rate);
+        if (!current()) return;
+        await stage(1, "finished", 1);
+        sound("Building_Sentrygun.Built");
+        info = buildingOf(e.cls)!;
+      }
+      while (current() && !info.mini && info.level < Math.min(run.target, BUILDINGS[info.kind].levels.length)) {
+        const level = info.level + 1;
+        sound("Building_Sentrygun.Built");
+        if (info.kind !== "teleporter") await stage(level, "building", 1);
+        await wait(UPGRADE_DURATION);
+        if (!current()) return;
+        await stage(level, "finished", 1);
+        info = buildingOf(e.cls)!;
+      }
+    } finally {
+      if (buildRuns.get(e) === run) buildRuns.delete(e);
+    }
   }
 
   /** Puts an MvM robot in the scene: a character of the robot's model (a giant at the miniboss scale), in the selected one's team, with its class's stock primary weapon in hand. */
@@ -16940,11 +17023,9 @@ export function createViewTab(els: Els) {
         ["Exit", info.mode === "exit", () => setBuilding(e, info.level, info.stage, "exit")],
       ]);
     }
-    if (!info.mini) row("Level", Array.from({ length: levels }, (_, i): [string, boolean, () => void] => [String(i + 1), info.level === i + 1, () => setBuilding(e, i + 1, info.stage)]));
-    row("Model", [
-      ["Finished", info.stage === "finished", () => setBuilding(e, info.level, "finished")],
-      ["Building", info.stage === "building", () => setBuilding(e, info.level, "building")],
-    ]);
+    // (a higher level upgrades to it as the game does, one level at a time; a lower one is set at once)
+    const going = buildRuns.get(e)?.target;
+    if (!info.mini) row("Level", Array.from({ length: levels }, (_, i): [string, boolean, () => void] => [String(i + 1), (going ?? info.level) === i + 1, () => void runBuilding(e, i + 1, false).then(() => { if (e === selected) renderBuildingPanel(); })]));
     if (info.stage === "building") return; // nothing runs on a building that is being built
     row("Damage", [0, 1, 2, 3, 4].map((n): [string, boolean, () => void] => [String(n), e.fx.damage === n, () => setFx(e, { damage: n })]));
     const toggle = (label: string, title: string, on: boolean, change: (on: boolean) => void) => {

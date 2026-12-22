@@ -44,7 +44,7 @@ test("a building starts on a sequence of its model, never the bind pose", () => 
   assert.equal(defaultBuildingSequence(buildingCls("teleporter", 1)), "running");
   assert.equal(defaultBuildingSequence("buildables/dispenser"), "build");
   assert.equal(defaultBuildingSequence("buildables/dispenser_lvl3"), "upgrade");
-  assert.equal(defaultBuildingSequence("buildables/sentry1_heavy"), "dummy");
+  assert.equal(defaultBuildingSequence("buildables/sentry1_heavy"), "build"); // (its ACT_OBJ_ASSEMBLING)
   assert.equal(defaultBuildingSequence("buildables/sentry3_heavy"), "upgrade");
 });
 

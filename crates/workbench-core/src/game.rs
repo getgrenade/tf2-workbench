@@ -714,7 +714,8 @@ pub fn max_health(vpk: &VpkSet, schema: &[source_formats::kv::Node], class: &str
 /// TF2 BuildGibList reads repeated break blocks from the class .phy keyvalues.
 pub fn gib_definitions(vpk:&VpkSet,path:&str)->Result<serde_json::Value,String> {
     let path=path.replace('\\',"/");
-    if !path.starts_with("models/player/") || !path.ends_with(".mdl") || path.contains("..") {return Err("Invalid player model".into());}
+    // (a player's, or a building's: its break pieces are the gibs CBaseObject::CreateObjectGibs throws when it explodes)
+    if !(path.starts_with("models/player/") || path.starts_with("models/buildables/")) || !path.ends_with(".mdl") || path.contains("..") {return Err("Invalid player or building model".into());}
     let nodes=physics_nodes(vpk,&path)?;
     let mut result=Vec::new();
     for node in nodes.iter().filter(|n|n.key.eq_ignore_ascii_case("break")) {

@@ -454,9 +454,9 @@ export class HitReactions {
   }
   /** A hit that does not kill: the blood where it struck (the game's blood impact, TraceBleed). */
   bleed(point:THREE.Vector3,direction:THREE.Vector3){if(this.enabled && !this.frozen)this.blood(point.clone(),direction);}
-  explodeActor(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader){
+  explodeActor(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader,blood=true){
     if(!this.enabled || this.has(actor))return;
-    void this.gib(actor,direction,floor,load).catch(error=>console.error("Could not explode character",error));
+    void this.gib(actor,direction,floor,load,blood).catch(error=>console.error("Could not explode character",error));
   }
   /**
    * The box the game measures a blast against: the player collision hull (tf_gamerules.cpp g_TFViewVectors, -24..24 by 0..82 around the
