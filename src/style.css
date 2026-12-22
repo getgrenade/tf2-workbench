@@ -2336,3 +2336,6 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 .effectGridWrap > .propBar input.propSearch { flex: 1; min-width: 120px; }
 .effectGridWrap > .propBar select.propGame { max-width: 180px; }
 .effectGridWrap > .propBar select.propGame[hidden] { display: none; }
+/* the picked prop's or effect's file, exactly as the game has it: selectable, to copy */
+.itemFoot .pickedPath { margin-left: auto; min-width: 0; font: 11px/1.4 Consolas, monospace; color: var(--fg); user-select: text; overflow-wrap: anywhere; text-align: right; }
+.itemFoot .pickedPath:empty { display: none; }
