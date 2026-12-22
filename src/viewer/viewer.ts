@@ -3761,7 +3761,8 @@ void main() {
     el.addEventListener("dblclick", (e) => {
       if (this.blenderRig.active || this.rig.active || this.gizmoHot || e.button !== 0) return;
       const hit = this.pickAt(e.clientX, e.clientY);
-      if (hit) this.focusActor(hit.actor);
+      // (on a cosmetic or weapon: framed on that piece, the view still following its wearer)
+      if (hit) this.focusActor(hit.actor, this.followModePick, true, hit.slot);
       else this.followed = null;
     });
     el.addEventListener("pointermove", (e) => {
@@ -3887,7 +3888,7 @@ void main() {
   actorAt(clientX: number, clientY: number): Actor | null {
     return this.pickAt(clientX, clientY)?.actor ?? null;
   }
-  private pickAt(clientX: number, clientY: number): { actor: Actor; item: number | null } | null {
+  private pickAt(clientX: number, clientY: number): { actor: Actor; item: number | null; slot: number } | null {
     if (this.actorList.length === 0) return null;
     const el = this.renderer.domElement;
     const rect = el.getBoundingClientRect();
@@ -3933,7 +3934,7 @@ void main() {
 
     if (pixel[3] === 0) return null;
     const actor = this.actorList.find((a) => a.id === pixel[0]);
-    return actor ? { actor, item: pixel[1] > 0 ? actor.cosmeticItemAt(pixel[1]) : null } : null;
+    return actor ? { actor, item: pixel[1] > 0 ? actor.cosmeticItemAt(pixel[1]) : null, slot: pixel[1] } : null;
   }
 
 
@@ -5511,7 +5512,7 @@ void main() {
    * Frames a character (zoomed in on it, from where the camera looks now) and keeps the view on it until something else moves the view;
    * `mode`: how (else the way the last one was followed). `frame` false: a static follow starts from the view as it is (not framed).
    */
-  focusActor(actor: Actor, mode: FollowMode = this.followModePick, frame = true) {
+  focusActor(actor: Actor, mode: FollowMode = this.followModePick, frame = true, slot = 0) {
     if (!actor.hasModel) return;
     const box = actor.computeBounds(new THREE.Box3());
     if (box.isEmpty()) return;
@@ -5527,9 +5528,11 @@ void main() {
       return;
     }
     if (!frame) return;
-    // (a little farther than a plain framing: room around what was double-clicked)
-    this.frameCamera(box, true, undefined, true, 1.4);
-    const center = box.getCenter(new THREE.Vector3());
+    // (a little farther than a plain framing: room around what was double-clicked; a cosmetic or weapon, that piece alone)
+    const part = slot > 0 ? actor.computeItemBounds(slot, new THREE.Box3()) : null;
+    const framed = part && !part.isEmpty() ? part : box;
+    this.frameCamera(framed, true, undefined, true, 1.4);
+    const center = framed.getCenter(new THREE.Vector3());
     window.setTimeout(() => this.ping(center), this.controls.enableDamping ? 250 : 0);
   }
 
@@ -6375,7 +6378,7 @@ void main() {
     const place = center.clone().addScaledVector(dir, dist);
     if (this.camera.isOrthographicCamera) { this.camera.halfHeight = radius * room / Math.min(1, this.camera.aspect); this.camera.zoom = 1; }
     this.camera.near = Math.max(0.1, dist / 100);
-    this.camera.far = dist * 20;
+    this.camera.far = Math.max(dist * 20, 5000); // (framed on something small, what is around it still drawn)
     this.camera.updateProjectionMatrix();
     if (glide) { this.glideTo(place, center); return; }
     this.controls.target.copy(center);

@@ -2864,6 +2864,20 @@ export class Actor {
    * The posed bounds in viewer space (class meshes and cosmetics, with the placement), falling back to the bind pose.
    * `target` receives the box.
    */
+  /** Where one cosmetic or held item (its slot, see `meshes()`' userData) is as posed: the shown meshes of it alone; empty if none. */
+  computeItemBounds(slot: number, target: THREE.Box3): THREE.Box3 {
+    target.makeEmpty();
+    if (!this.modelGroup || slot <= 0) return target;
+    this.modelGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    this.modelGroup.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh) || o.userData.cosmeticSlot !== slot) return;
+      if (o instanceof THREE.SkinnedMesh) { o.skeleton.update(); o.computeBoundingBox(); if (o.boundingBox) target.union(box.copy(o.boundingBox).applyMatrix4(o.matrixWorld)); }
+      else { o.geometry.computeBoundingBox(); if (o.geometry.boundingBox) target.union(box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld)); }
+    });
+    return target;
+  }
+
   computeBounds(target: THREE.Box3): THREE.Box3 {
     target.makeEmpty();
     if (this.modelGroup && this.skeleton) {
