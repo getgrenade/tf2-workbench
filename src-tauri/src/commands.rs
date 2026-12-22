@@ -878,8 +878,9 @@ pub struct ModelEntry { path: String, game: String }
 pub fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelEntry>, String> {
     let vpk = state.vpk()?;
     let mut out: Vec<ModelEntry> = vpk.search(".mdl", 400_000).into_iter().filter(|p| p.ends_with(".mdl")).map(|p| ModelEntry { path: p.to_string(), game: vpk.source_game(p).to_string() }).collect();
-    // and the models of the folders the user mounted, each under the name of its folder
-    out.extend(vpk.custom_models().into_iter().map(|(path, folder)| ModelEntry { path, game: format!("custom:{folder}") }));
+    // and the models of the folders, addons and games mounted, each under the name of its folder; a model several of them (or the game)
+    // have is listed once for each, by that one's own path (models/@<mount>/...): two addons replacing one model are both there
+    out.extend(vpk.custom_models_each().into_iter().map(|(path, folder)| ModelEntry { path, game: format!("custom:{folder}") }));
     Ok(out)
 }
 

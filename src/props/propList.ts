@@ -35,15 +35,17 @@ export function parsePropPaths(files: readonly PropFile[], everything = false): 
     if (!/^models\/.+\.mdl$/i.test(path)) continue;
     const below = path.slice("models/".length, -".mdl".length);
     const lower = below.toLowerCase();
+    // (one mount's own copy, models/@<mount>/...: of a model others have too; its folders are those of the path below it)
+    const plain = below.replace(/^@[^/]+\//, "");
     // the game's props are those of its prop folders; whatever is in a folder the user mounted is a prop, if it is in a folder of its own
     // (a model straight in models/ would be taken for a class)
     const custom = game.startsWith("custom:");
-    if (!everything && (custom ? !below.includes("/") : !PROP_ROOTS.some((r) => lower.startsWith(r)))) continue;
+    if (!everything && (custom ? !plain.includes("/") : !PROP_ROOTS.some((r) => lower.startsWith(r)))) continue;
     if (seen.has(lower)) continue;
     seen.add(lower);
-    const at = below.lastIndexOf("/");
-    const folder = at < 0 ? "" : below.slice(0, at);
-    const name = below.slice(at + 1);
+    const at = plain.lastIndexOf("/");
+    const folder = at < 0 ? "" : plain.slice(0, at);
+    const name = plain.slice(at + 1);
     out.push({ path, cls: below, name, folder, key: lower, game });
   }
   return out.sort((a, b) => (a.folder === b.folder ? a.name.localeCompare(b.name) : a.folder.localeCompare(b.folder)));

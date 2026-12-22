@@ -155,6 +155,50 @@ impl CustomMount {
     }
 }
 
+thread_local! {
+    /// The mount (by name) whose files come first for the paths read on this thread now (see [`with_scope`]).
+    static SCOPE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A path of one mount's own copy of a file: `models/@<mount>/<path>` (or `materials/@<mount>/...`), what an addon has at
+/// `models/<path>`, even when the games or other addons have a file there too (two addons replacing the same model are two models).
+/// Split into the mount's name and the plain path; None for a plain path.
+pub fn split_scope(path: &str) -> Option<(String, String)> {
+    let p = path.replace('\\', "/");
+    let p = p.trim_start_matches('/');
+    let (top, rest) = p.split_once('/')?;
+    if !(top.eq_ignore_ascii_case("models") || top.eq_ignore_ascii_case("materials")) { return None; }
+    let rest = rest.strip_prefix('@')?;
+    let (scope, plain) = rest.split_once('/')?;
+    if scope.is_empty() { return None; }
+    Some((scope.to_string(), format!("{top}/{plain}")))
+}
+
+/// A mount's name as it is written in a path (see [`split_scope`]): its slashes as `_`.
+pub fn scope_key(name: &str) -> String {
+    name.replace(['/', '\\'], "_")
+}
+
+/// `path` as one mount's copy (see [`split_scope`]): `models/x.mdl` of `scope` is `models/@scope/x.mdl`.
+pub fn scoped(scope: &str, path: &str) -> String {
+    match path.split_once('/') { Some((top, rest)) => format!("{top}/@{scope}/{rest}"), None => path.to_string() }
+}
+
+/// The mount whose files come first on this thread now (set by [`with_scope`]).
+pub fn current_scope() -> Option<String> {
+    SCOPE.with(|s| s.borrow().clone())
+}
+
+/// Runs `f` with the files of mount `scope` first for every plain path read on this thread (the materials, textures and included
+/// materials of a model or material read as one mount's: an addon's model with the addon's own textures). None: as it was.
+pub fn with_scope<R>(scope: Option<&str>, f: impl FnOnce() -> R) -> R {
+    let Some(scope) = scope else { return f() };
+    let was = SCOPE.with(|s| s.replace(Some(scope.to_string())));
+    let out = f();
+    SCOPE.with(|s| *s.borrow_mut() = was);
+    out
+}
+
 /// A file of a mounted folder: loose on disk, or packed in a Garry's Mod addon (`.gma`).
 #[derive(Clone)]
 enum CustomFile {
@@ -613,7 +657,7 @@ impl VpkSet {
     /// workshop, whose folders are named only by a number.
     pub fn mount_custom_as(&self, root: &Path, auto: bool, label: Option<&str>) -> Result<Vec<CustomInfo>, String> {
         let mut root = root.to_path_buf();
-        // one addon archive (a .vpk dropped on the program): mounted over everything else, as an addon is over its game
+        // one addon archive (a .vpk dropped on the program)
         if root.is_file() && root.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpk")) { return self.mount_vpk_file(&root, auto).map(|m| vec![m]); }
         if !root.is_dir() { return Err(format!("{} is not a folder", root.display())); }
         if !has_content(&root) {
@@ -788,9 +832,9 @@ impl VpkSet {
         added
     }
 
-    /// Mounts one addon archive (`<name>.vpk`: a Left 4 Dead 2 addon, a TF2 custom .vpk), named by its addoninfo's title or its file's name,
-    /// ahead of every other mount: its files are read in place of the same files of the games and addons mounted before it (a replacement
-    /// first aid kit's model over Left 4 Dead 2's own). Mounted again: its archive is read again.
+    /// Mounts one addon archive (`<name>.vpk`: a Left 4 Dead 2 addon, a TF2 custom .vpk), named by its addoninfo's title or its file's name.
+    /// It replaces nothing: a file the games or other addons have too is still theirs by its plain path, and the addon's own copy is read
+    /// by its mount's path (`models/@<name>/...`, see [`split_scope`]). Mounted again: its archive is read again.
     pub fn mount_vpk_file(&self, path: &Path, auto: bool) -> Result<CustomInfo, String> {
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let name = stem.strip_suffix("_dir").map(str::to_string).unwrap_or(stem.clone());
@@ -802,30 +846,24 @@ impl VpkSet {
         let set = Some(std::sync::Arc::new(set));
         let root = std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
         let mut mounts = self.custom.write().unwrap();
-        if let Some(i) = mounts.iter().position(|m| m.root == root) {
-            let mut m = mounts.remove(i);
+        if let Some(m) = mounts.iter_mut().find(|m| m.root == root) {
             m.set = set;
-            let info = m.info();
-            mounts.insert(0, m);
-            return Ok(info);
+            return Ok(m.info());
         }
         let mut unique = name.clone();
         let mut n = 2;
         while mounts.iter().any(|m| m.name == unique) { unique = format!("{name} {n}"); n += 1; }
         let mount = CustomMount { name: unique, root, auto, files: HashMap::new(), set, game: false };
         let info = mount.info();
-        mounts.insert(0, mount);
+        mounts.push(mount);
         Ok(info)
     }
 
-    /// The models (`models/....mdl`) of one mount, by its name: all of them, the ones the game has too included.
+    /// The models (`models/....mdl`) of one mount, by its name: all of them, the ones the game or another mount has too included (by its
+    /// own path, `models/@<mount>/...`).
     pub fn mount_models(&self, name: &str) -> Vec<String> {
-        let mounts = self.custom.read().unwrap();
-        let Some(m) = mounts.iter().find(|m| m.name == name) else { return Vec::new() };
-        let mut out: Vec<String> = m.model_paths().into_iter().map(str::to_string).collect();
-        out.sort();
-        out.dedup();
-        out
+        // (its copies of what others have too by its own path, as the props list has them: see custom_models_each)
+        self.custom_models_each().into_iter().filter(|(_, n)| n == name).map(|(p, _)| p).collect()
     }
 
     /// Takes a mounted folder away (one that was found by itself stays).
@@ -850,6 +888,25 @@ impl VpkSet {
             .flat_map(|m| m.model_paths().into_iter().filter(|k| !self.files.contains_key(*k)).map(|k| (k.to_string(), m.name.clone())).collect::<Vec<_>>())
             .collect();
         out.sort();
+        out
+    }
+
+    /// The models of every mount with its name, each copy of a path that several mounts (or the game) have by that mount's own path
+    /// (`models/@<mount>/...`, see [`split_scope`]): two addons replacing the same model are listed, and put in a scene, as two. A path
+    /// only one has stays plain.
+    pub fn custom_models_each(&self) -> Vec<(String, String)> {
+        // (another game's copies of what the game has, Half-Life 2's models in Garry's Mod's content, are the game's: left out, as before)
+        let all: Vec<(String, String)> = self.custom.read().unwrap().iter()
+            .flat_map(|m| m.model_paths().into_iter().filter(|k| !(m.game && self.files.contains_key(*k))).map(|k| (k.to_string(), m.name.clone())).collect::<Vec<_>>())
+            .collect();
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for (p, _) in &all { *count.entry(p.as_str()).or_default() += 1; }
+        let mut out: Vec<(String, String)> = all.iter().map(|(p, name)| {
+            let shared = count[p.as_str()] > 1 || self.files.contains_key(p);
+            (if shared { scoped(&scope_key(name), p) } else { p.clone() }, name.clone())
+        }).collect();
+        out.sort();
+        out.dedup();
         out
     }
 
@@ -1012,6 +1069,24 @@ impl VpkSet {
         match file { Some(f) => f.read(usize::MAX), None => Err(VpkError::NotFound(path.to_string())) }
     }
 
+    /// The mount the path names (`models/@<mount>/...`), else the one this thread reads first (see [`with_scope`]), and the plain path.
+    fn scope_of(path: &str) -> (Option<String>, String) {
+        match split_scope(path) { Some((s, plain)) => (Some(s), plain), None => (current_scope(), path.to_string()) }
+    }
+
+    /// A file of one mount by its name (any case): what it has at the plain path.
+    fn mount_file(&self, scope: &str, key: &str) -> Option<CustomFile> {
+        self.custom.read().unwrap().iter().find(|m| scope_key(&m.name).eq_ignore_ascii_case(scope)).and_then(|m| m.get(key))
+    }
+
+    /// The scoped mount's file for a path (see scope_of), and the plain path to look up otherwise: the mount's own copy first, then the
+    /// file as anything else has it (a path of a mount that lacks it, or no longer is, reads as the plain path does).
+    fn scoped_lookup(&self, path: &str) -> (Option<CustomFile>, String) {
+        let (scope, plain) = Self::scope_of(path);
+        let file = scope.and_then(|s| self.mount_file(&s, &Self::norm(&plain)));
+        (file, plain)
+    }
+
     fn custom_path(&self, key: &str) -> Option<CustomFile> {
         self.custom.read().unwrap().iter().find_map(|m| m.get(key))
     }
@@ -1070,10 +1145,16 @@ impl VpkSet {
     }
 
     pub fn contains(&self, path: &str) -> bool {
+        let (file, plain) = self.scoped_lookup(path);
+        if file.is_some() { return true; }
+        let path = plain.as_str();
         self.compiled_path(path).is_some() || self.files.contains_key(&Self::norm(path)) || self.loose_path(path).is_some() || self.workshop.read().unwrap().files.contains_key(&Self::norm(path)) || self.custom_path(&Self::norm(path)).is_some() || self.map_size(&Self::norm(path)).is_some()
     }
 
     pub fn size_of(&self, path: &str) -> Option<u64> {
+        let (file, plain) = self.scoped_lookup(path);
+        if let Some(f) = file { return f.size(); }
+        let path = plain.as_str();
         if let Some(p) = self.loose_path(path) {
             return std::fs::metadata(p).ok().map(|m| m.len());
         }
@@ -1127,7 +1208,9 @@ impl VpkSet {
 
     /// Reads at most `max` bytes from the start of the file.
     pub fn read_prefix(&self, path: &str, max: usize) -> Result<Vec<u8>, VpkError> {
-        self.read_prefix_inner(path, max)
+        let (file, plain) = self.scoped_lookup(path);
+        if let Some(f) = file { return f.read(max); }
+        self.read_prefix_inner(&plain, max)
     }
 
     fn read_prefix_inner(&self, path: &str, max: usize) -> Result<Vec<u8>, VpkError> {
