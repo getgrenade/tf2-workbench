@@ -137,7 +137,7 @@ import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
-import { SentryTurret, SENTRY_THINK, UPGRADE_COST, UPGRADE_DURATION, UPGRADE_PER_HIT, WRENCH_CONSTRUCTION_VALUE, WRENCH_REPAIR, buildingHealth, sentryIdleSound, teleporterDirection, teleporterSpin } from "./buildingAi";
+import { SentryTurret, SENTRY_THINK, UPGRADE_COST, UPGRADE_DURATION, UPGRADE_PER_HIT, WRENCH_CONSTRUCTION_VALUE, WRENCH_REPAIR, buildingHealth, sentryAimAt, sentryAimDirection, sentryEyeHeight, sentryIdleSound, teleporterDirection, teleporterSpin } from "./buildingAi";
 import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
 import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
@@ -5325,6 +5325,24 @@ export function createViewTab(els: Els) {
         flex.set("eyes_updown", upDown);
         flex.set("eyes_rightleft", rightLeft);
       };
+      // a sentry's aim target: from its eye (SetViewOffset) to where it looks now, 64 units out
+      viewer.rig.aimStart = (actor) => {
+        const e = entities.find((x) => x.actor === actor);
+        const info = e ? buildingOf(e.cls) : null;
+        const params = e?.anim.info?.poseParams ?? [];
+        if (!e || info?.kind !== "sentry" || info.stage !== "finished") return null;
+        const yi = params.findIndex((p) => p.name.toLowerCase() === "aim_yaw"), pi = params.findIndex((p) => p.name.toLowerCase() === "aim_pitch");
+        if (yi < 0 || pi < 0) return null;
+        const value = (i: number) => params[i].start + (e.anim.encoded[i] ?? params[i].default) * (params[i].end - params[i].start);
+        const aim = sentryAims.get(e) ?? { aim_yaw: value(yi), aim_pitch: value(pi) };
+        const pivot = new THREE.Vector3(0, 0, sentryEyeHeight(info.level, info.mini));
+        const target = pivot.clone().add(new THREE.Vector3(...sentryAimDirection(aim)).multiplyScalar(64));
+        return { pivot, target };
+      };
+      viewer.rig.onAim = (actor, pivot, target) => {
+        const e = entities.find((x) => x.actor === actor);
+        if (e) void aimBuilding(e, sentryAimAt(pivot, target));
+      };
       // a click on a camera or a light in the view: the gizmo goes to it
       viewer.onPickTarget = ({ kind, id }, additive) => {
         nothingSelected = false;
@@ -8664,6 +8682,8 @@ export function createViewTab(els: Els) {
     if (posing && v.rig.actor !== e.actor) v.rig.setActor(e.actor);
     if (!posing && v.rig.actor) v.rig.setActor(null);
     if (posing) v.rig.setGroups(activeGroups());
+    // (a skeleton without the TF2 body rig: no body map, its bones pose it; a sentry has its aim target)
+    if (posing) H.setBody(v.rig.hasBody, v.rig.hasAim);
     H.root.hidden = !posing;
     rigControls?.sync(posing);
     v.setActorGizmo(posing ? null : gizmoEntity?.actor ?? null);
@@ -10350,6 +10370,11 @@ export function createViewTab(els: Els) {
    * was set. Their poses are evaluated each frame (the sentry's aim_pitch / aim_yaw, the teleporter's running cycle and direction); one that
    * stops is put back on its own animation.
    */
+  /** The aim of each sentry as last set (by its search or its aim target), for its aim target to start from. */
+  const sentryAims = new WeakMap<Entity, { aim_yaw: number; aim_pitch: number }>();
+  /** Per model, the bones its aim pose parameters move (found by turning it and seeing which bones change). */
+  const aimDriven = new Map<string, number[]>();
+  const aimRuns = new WeakMap<Entity, { busy: boolean; next: { aim_yaw: number; aim_pitch: number } | null }>();
   function startBuildingAi() {
     type Live = { cls: string; turret?: SentryTurret; acc: number; cycle: number; rate: number; ready: boolean; everReady: boolean; wasActive: boolean; busy: boolean; driven: boolean; playing: boolean };
     const live = new Map<Entity, Live>();
@@ -10408,7 +10433,9 @@ export function createViewTab(els: Els) {
           if (e.fx.active !== l.wasActive) setFx(e, { active: l.wasActive });
         }
         let drive = false;
-        if (info.stage === "finished" && seq && !v.isDamaged(e.actor)) {
+        // (one being posed, or holding a pose, is left as it was posed: its own aim target turns it, see aimBuilding)
+        const posed = e.actor.isPosing || e.actor.holdsPose;
+        if (info.stage === "finished" && seq && !v.isDamaged(e.actor) && !posed) {
           if (info.kind === "sentry") {
             // its own animation running, not firing or wrangled, set to look about
             drive = seq.activity === "ACT_OBJ_RUNNING" && !e.fx.firing && !e.fx.shield && e.fx.searching;
@@ -10424,7 +10451,9 @@ export function createViewTab(els: Els) {
               }
               l.cycle = (l.cycle + (dt * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
               l.driven = true;
-              pose(e, l, seq.index, l.cycle, l.turret.pose());
+              const aim = l.turret.pose();
+              sentryAims.set(e, aim);
+              pose(e, l, seq.index, l.cycle, aim);
             }
           } else if (info.kind === "teleporter" && playing && seq.activity === "ACT_OBJ_RUNNING") {
             drive = true;
@@ -10463,7 +10492,7 @@ export function createViewTab(els: Els) {
         // no longer driven: back on its own animation
         if (!drive && l.driven) {
           l.driven = false;
-          release(e);
+          if (!posed) release(e);
         }
       }
     };
@@ -16753,6 +16782,61 @@ export function createViewTab(els: Els) {
 
   /** The buildings going up or upgrading now (runBuilding): the level each is going to. */
   const buildRuns = new Map<Entity, { target: number }>();
+  /**
+   * Turns a posed sentry to aim as the pose parameters say: its pose, evaluated with them, is copied onto the bones they move (and no
+   * others, so the rest of the pose is kept). The latest asked for wins while one is being worked out.
+   */
+  async function aimBuilding(e: Entity, aim: { aim_yaw: number; aim_pitch: number }) {
+    let run = aimRuns.get(e);
+    if (!run) { run = { busy: false, next: null }; aimRuns.set(e, run); }
+    run.next = aim;
+    if (run.busy) return;
+    run.busy = true;
+    try {
+      while (run.next) {
+        const set = run.next;
+        run.next = null;
+        await applyAim(e, set).catch((err) => console.error("Could not aim", err));
+      }
+    } finally {
+      run.busy = false;
+    }
+  }
+  async function applyAim(e: Entity, set: { aim_yaw: number; aim_pitch: number }) {
+    const info = e.anim.info;
+    if (!info || !e.actor.isPosing) return;
+    const path = classPath(e.cls), seq = e.anim.seq;
+    const params = (s: Record<string, number>) => info.poseParams.map((p, i) => {
+      const v = s[p.name.toLowerCase()];
+      return v === undefined ? e.anim.encoded[i] ?? p.default : encodeParam(v, p.start, p.end);
+    });
+    const at = async (s: Record<string, number>) => new Float32Array(await evalPoses(path, [[seq, 0, []]], params(s)));
+    const key = `${path}#${seq}`;
+    let driven = aimDriven.get(key);
+    if (!driven) {
+      const [a, b, c] = await Promise.all([at({ aim_yaw: 0, aim_pitch: 0 }), at({ aim_yaw: 40, aim_pitch: 0 }), at({ aim_yaw: 0, aim_pitch: 25 })]);
+      const nb = a.length / 7, out: number[] = [];
+      for (let bone = 0; bone < nb; bone++) {
+        let moved = false;
+        for (const f of [b, c]) {
+          for (let k = 0; k < 3 && !moved; k++) moved = Math.abs(f[bone * 3 + k] - a[bone * 3 + k]) > 1e-3;
+          for (let k = 0; k < 4 && !moved; k++) moved = Math.abs(f[nb * 3 + bone * 4 + k] - a[nb * 3 + bone * 4 + k]) > 1e-4;
+        }
+        if (moved) out.push(bone);
+      }
+      driven = out;
+      aimDriven.set(key, driven);
+    }
+    const f = await at(set);
+    const pose = e.actor.pose, nb = f.length / 7;
+    if (!pose || !e.actor.isPosing || pose.pos.length !== nb * 3) return;
+    for (const bone of driven) {
+      e.actor.setBonePos(bone, f[bone * 3], f[bone * 3 + 1], f[bone * 3 + 2]);
+      e.actor.setBoneQuat(bone, new THREE.Quaternion(f[nb * 3 + bone * 4], f[nb * 3 + bone * 4 + 1], f[nb * 3 + bone * 4 + 2], f[nb * 3 + bone * 4 + 3]));
+    }
+    sentryAims.set(e, set);
+    viewer?.rig.refresh();
+  }
 
   /**
    * A building goes up and upgrades as the game's do (tf_obj.cpp): from its blueprint, its construction (its building model's build
