@@ -1431,8 +1431,9 @@ export function createViewTab(els: Els) {
   function newEntity(actor: Actor, cls: string, team: number, id?: number): Entity {
     // a model of a path that is not a building is a prop: its geometry is in Source's frame
     actor.sourceBind = isBuildingCls(cls) && !buildingOf(cls);
-    // a new character's eyes follow the camera (a restored scene's then say what they did when it was saved)
-    if (!isBuildingCls(cls)) actor.setEyesFollowCamera(true);
+    // a new character's eyes follow the camera, an NPC's and another game's character's too (a restored scene's then say what they did
+    // when it was saved); a buildable has none
+    if (!buildingOf(cls)) actor.setEyesFollowCamera(true);
     const e: Entity = {
       id: id ?? nextEntity++,
       hidden: false,
@@ -14273,7 +14274,8 @@ export function createViewTab(els: Els) {
         bodyTris: e.actor.handMaskState,
         itemTris: e.actor.itemMaskState,
         fogged: e.actor.fogged ? undefined : false,
-        eyesFollowCamera: e.actor.followsCamera || undefined,
+        // (written either way: on is the default now, and a scene saved with it off keeps it off)
+        eyesFollowCamera: e.actor.followsCamera,
       };
   }
 
