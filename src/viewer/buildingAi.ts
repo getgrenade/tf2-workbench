@@ -111,3 +111,18 @@ export function teleporterDirection(left: number, forward: number): number {
   const d = angleMod(-yaw + 180);
   return d > 180 ? d - 360 : d;
 }
+
+/** A wrench's hit on a building going up adds this to its build rate for a second (tf_construction_build_rate_multiplier). */
+export const WRENCH_CONSTRUCTION_VALUE = 1.5;
+/** A wrench repairs this much a hit (CTFWrench::GetRepairAmount), 3 health for each metal (Command_Repair's flRepairToMetalRatio). */
+export const WRENCH_REPAIR = 100;
+/** The metal a hit puts toward an upgrade (tf_obj_upgrade_per_hit), what a level costs (objects.txt UpgradeCost), how long it takes (UpgradeDuration). */
+export const UPGRADE_PER_HIT = 25;
+export const UPGRADE_COST = 200;
+export const UPGRADE_DURATION = 1.5;
+
+/** A building's health at a level (GetMaxHealthForCurrentLevel): 150 (a mini-sentry 100, SENTRYGUN_MINI_MAX_HEALTH), 1.2 times that each level up. */
+export function buildingHealth(level: number, mini = false): number {
+  if (mini) return 100;
+  return Math.trunc(150 * Math.pow(1.2, Math.max(1, level) - 1));
+}

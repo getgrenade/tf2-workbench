@@ -88,6 +88,9 @@ export interface PaintChartOpts {
  * Fades each cell of a chart picture out toward its edges over `fade` of its smaller side (smoothly): to nothing on a transparent
  * picture, to the background colour on one with a background.
  */
+/** An Engineer's building (its model one of models/buildables, not a blueprint being placed). */
+export const isBuildingActor = (a: Actor) => !!a.sourceBind && /^models\/buildables\//i.test(a.modelPath ?? "") && !/_blueprint\.mdl$/i.test(a.modelPath ?? "");
+
 export function fadeCells(px: Uint8ClampedArray, width: number, rects: { x: number; y: number; w: number; h: number }[], fade: number, background: number | null) {
   const br = background === null ? 0 : (background >> 16) & 255, bgG = background === null ? 0 : (background >> 8) & 255, bb = background === null ? 0 : background & 255;
   for (const r of rects) {
@@ -351,11 +354,28 @@ export class Viewer {
       void startSoundEntry("TFPlayer.CritHit");
     }
     this.onDamageDealt?.(victim,amount,left<=0);
+    // an Engineer's building does not bleed (CBaseObject: DONT_BLEED), and is not a body when it goes: it explodes (Killed, Explode)
+    if(isBuildingActor(victim)){
+      if(left>0){this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
+      this.onBuildingDestroyed(victim);
+      return true;
+    }
     if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
     if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
     else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1,hit.velocity);
     return true;
   }
+  /** Sets a character's (or a building's) health, as a repair does. */
+  setHealth(actor:Actor,value:number){this.health.set(actor,value);}
+  /** A building's health ran out: it explodes (the tab takes it away, with its sound, its effect and what it leaves). */
+  onBuildingDestroyed:(actor:Actor)=>void=()=>{};
+  /**
+   * A melee swing struck a building (CTFWrench::Smack: one of the swinger's team, with a wrench, is a wrench hit, OnFriendlyBuildingHit):
+   * true when the tab took it as one (repair, upgrade, construction), so it does no harm; else it is struck as anything else is.
+   */
+  onBuildingStruck:(attacker:Actor,building:Actor,point:THREE.Vector3,profile:WeaponProfile)=>boolean=()=>false;
+  /** A system played once at a point in Source space (a wrench's nuts and bolts, a building's explosion). */
+  burstAt(system:string,point:THREE.Vector3,seconds=3){this.spellBurst(system,{frame:SOURCE_TO_VIEWER.clone().multiply(new THREE.Matrix4().makeTranslation(point.x,point.y,point.z))},seconds);}
   /** Whether one character's attacks hurt another (enemies, or anyone with friendly fire on). */
   canHurt:(attacker:Actor,victim:Actor)=>boolean=()=>true;
   /** Damage done to a character (its amount; whether it killed him): the hit and kill sounds of whoever did it. */
@@ -1770,6 +1790,8 @@ void main() {
    * Whether the scene is paused for its particles: there are characters with an animation and none of them plays (the play button, or a
    * pose held), and no one is steered in Play mode.
    */
+  /** Whether the scene is paused (every character's animation stopped: what particles follow). */
+  scenePaused(): boolean { return this.particlesPausedNow(); }
   private particlesPausedNow(): boolean {
     if (!this.particlesFollowPause) return false;
     let any = false;
@@ -2632,7 +2654,7 @@ void main() {
     }
   }
   /** A melee weapon's swing at its hit time: what it struck ("flesh" a character, "world" a prop; null nothing), for the sound of it. */
-  meleeWeapon(actor:Actor,direction:THREE.Vector3,profile:WeaponProfile):"flesh"|"world"|null{
+  meleeWeapon(actor:Actor,direction:THREE.Vector3,profile:WeaponProfile):"flesh"|"world"|"building"|null{
     if(!profile.melee)return null;
     const root=SOURCE_TO_VIEWER.clone().invert().multiply(actor.particleRootFrame());
     const eye=actor.eyeFrame() ?? new THREE.Matrix4().makeTranslation(0,0,68);
@@ -2648,6 +2670,13 @@ void main() {
     // a body lying there: the blow moves it
     const corpse=this.hitReactionsEnabled ? reactions.traceCorpse(start,end,hull) : null;
     if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point))){reactions.shoveCorpse(corpse.actor,corpse.bone,direction,corpse.point);return "flesh";}
+    // a building: a teammate's wrench works on it (no harm done, its own sounds); else it is struck as metal (no blood, the world's sound)
+    if(hit && isBuildingActor(hit.actor)){
+      if(this.onBuildingStruck(actor,hit.actor,hit.point,profile)) return "building";
+      const hurt=profile.hurt;
+      this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,floor:this.floorLevel(),blood:false,attacker:actor});
+      return "world";
+    }
     // (a swing's damage is the weapon's, whatever the distance: DMG_CLUB has no distance modifier; its push tf_meleeattackforcescale's)
     if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel(),group:reactions.hitGroup(hit.actor,hit.box),attacker:actor});return "flesh";}
     // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound

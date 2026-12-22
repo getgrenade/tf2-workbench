@@ -23,11 +23,13 @@ export interface BuildingFx {
   shield: boolean;
   /** Teleporter: it is charged and connected, so it spins, glows and shows its direction (`TELEPORTER_STATE_READY`); off it is idle. */
   active: boolean;
+  /** Sentry: it looks about as it does in the game with nothing to shoot (SENTRY_STATE_SEARCHING); off it holds its pose. */
+  searching: boolean;
 }
 
 export const DISPENSER_MAX_METAL = 400;
 
-export const defaultFx = (): BuildingFx => ({ damage: 0, metal: 100, healing: false, firing: false, shield: false, active: true });
+export const defaultFx = (): BuildingFx => ({ damage: 0, metal: 100, healing: false, firing: false, shield: false, active: true, searching: true });
 
 /** Reads a saved effect state: what is missing or malformed takes its default. */
 export function readFx(value: unknown): BuildingFx {
@@ -40,6 +42,7 @@ export function readFx(value: unknown): BuildingFx {
     firing: v.firing === true,
     shield: v.shield === true,
     active: v.active !== false,
+    searching: v.searching !== false,
   };
 }
 
