@@ -202,7 +202,7 @@ export class WeaponProjectiles {
       const system = visionParticle(profile.projectile.trail);
       if (system) await particles(`its trail particles (${system})`, async () => {
         const file = await particleSystemFile(system), definitions = await loadDefinitions(file);
-        const sim = await NativeSimulation.tryCreate(definitions, () => new THREE.Matrix4(), console.error, file, system, () => [], 0, [], profile.weaponClass === "tf_weapon_raygun" ? [...(profile.colors ?? []).slice(3), ...(profile.colors ?? []).slice(0,3)] : profile.colors, count, () => result.slots.map(slot => {
+        const sim = await NativeSimulation.tryCreate(definitions, () => new THREE.Matrix4(), console.error, file, system, () => [], 0, [], /^tf_weapon_(raygun|drg_pomson)$/.test(profile.weaponClass) ? [...(profile.colors ?? []).slice(3), ...(profile.colors ?? []).slice(0,3)] : profile.colors, count, () => result.slots.map(slot => {
           const row = [...nativeControlPoint(slot.matrix), slot.action]; slot.action = 0; return row;
         }));
         // (without the particle helper the projectile flies without its trail)
