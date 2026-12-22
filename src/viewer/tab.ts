@@ -16318,9 +16318,9 @@ export function createViewTab(els: Els) {
    * none, in front of the camera. It is a character whose "class" is the model's path, as a building is, and the camera stays where it is.
    */
   /**
-   * Addon archives dropped on the program: each mounted (kept, as a folder added in Content sources is, and read before the games' own
-   * files, as an addon is in its game), and its models put in the scene side by side, in an outliner folder named after it, to place or
-   * edit. A model the scene already read (the game's own the addon replaces) is read again.
+   * Addon archives dropped on the program: each mounted (kept, as a folder added in Content sources is), and its models put in the scene
+   * side by side, in an outliner folder named after it, to place or edit. It replaces nothing: a model the game or another addon has too
+   * is put in as the addon's own copy (models/@<addon>/..., with its own materials), the game's staying as it was.
    */
   async function addDroppedVpks(paths: string[]) {
     const MAX = 16;
@@ -16331,9 +16331,7 @@ export function createViewTab(els: Els) {
         const mounted = await addCustomContent(path);
         const name = mounted[0]?.name;
         const list = name ? await customContentModels(name) : [];
-        // (what it replaces is read again: the addon's in place of the game's)
-        for (const m of list) models.delete(m);
-        await forgetReadFiles().catch(() => {});
+        // (its models by its own paths where others have them too: a copy of a game's model is the addon's, beside the game's)
         window.dispatchEvent(new Event("tf2wb-content-changed"));
         if (!list.length) { els.info.textContent = `${file}: mounted, but it has no models (its materials are used where the game's are)`; continue; }
         const before = structure();

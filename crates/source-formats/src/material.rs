@@ -191,7 +191,16 @@ pub fn texture_frames(vpk: &VpkSet, name: &str, max_frames: usize) -> Result<Vec
 }
 
 /// Loads `materials/.../x.vmt` and decodes the textures its shading uses.
+/// The mount a material's path names (`materials/@<addon>/...`): its textures and included materials come from it first.
+fn scope_of(vmt_path: &str) -> Option<String> {
+    crate::vpk::split_scope(vmt_path).map(|(s, _)| s)
+}
+
 pub fn load(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
+    crate::vpk::with_scope(scope_of(vmt_path).as_deref(), || load_unscoped(vpk, vmt_path))
+}
+
+fn load_unscoped(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
     if vmt_path.starts_with(CUBEMAP_PREFIX) {
         return cubemap_material(vpk, vmt_path);
     }
@@ -201,6 +210,10 @@ pub fn load(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
 
 /// A material as Pyroland shows it (`vmt::pyroland`; itself when it has no replacement).
 pub fn load_pyroland(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
+    crate::vpk::with_scope(scope_of(vmt_path).as_deref(), || load_pyroland_unscoped(vpk, vmt_path))
+}
+
+fn load_pyroland_unscoped(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
     let vmt = vmt::load(vpk, vmt_path)?;
     let vmt = vmt::pyroland(vpk, vmt_path, &vmt).unwrap_or(vmt);
     Ok(build(vpk, vmt_path, vmt))
@@ -208,8 +221,10 @@ pub fn load_pyroland(vpk: &VpkSet, vmt_path: &str) -> Result<Material> {
 
 /// A material from the text of its VMT (one being edited in the app) rather than its file; the textures it names are read from the VPKs.
 pub fn from_text(vpk: &VpkSet, vmt_path: &str, text: &str) -> Result<Material> {
-    let vmt = vmt::load_text(vpk, text)?;
-    Ok(build(vpk, vmt_path, vmt))
+    crate::vpk::with_scope(scope_of(vmt_path).as_deref(), || {
+        let vmt = vmt::load_text(vpk, text)?;
+        Ok(build(vpk, vmt_path, vmt))
+    })
 }
 
 /// Decodes the textures a flattened VMT's shading uses.

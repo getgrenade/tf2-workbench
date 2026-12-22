@@ -159,6 +159,12 @@ pub fn load(vpk: &VpkSet, mdl_path: &str) -> Result<Model, ModelError> {
 /// `bonetreecollapse` and `replacebone` moved the weights of the collapsed bones onto their parents, and `nofacial` left
 /// the flexes off its strip groups (so a mesh keeps its flexes only while the LOD still flexes it).
 pub fn load_lod(vpk: &VpkSet, mdl_path: &str, lod: usize) -> Result<Model, ModelError> {
+    // one mount's own copy (models/@<addon>/...): its files, and the materials it names as that mount has them, come first
+    let scope = crate::vpk::split_scope(mdl_path).map(|(s, _)| s);
+    crate::vpk::with_scope(scope.as_deref(), || load_lod_scoped(vpk, mdl_path, lod))
+}
+
+fn load_lod_scoped(vpk: &VpkSet, mdl_path: &str, lod: usize) -> Result<Model, ModelError> {
     let stem = mdl_path
         .strip_suffix(".mdl")
         .or_else(|| mdl_path.strip_suffix(".MDL"))
@@ -237,7 +243,8 @@ fn resolve_material(vpk: &VpkSet, name: &str, cd_textures: &[String]) -> String 
         }
         let path = collapse_dots(&format!("materials/{dir}{name}.vmt").replace('\\', "/").to_ascii_lowercase());
         if vpk.contains(&path) {
-            return path;
+            // (a mount's own model: its materials by that mount's path, so they are its own too when it has them, read later on their own)
+            return match crate::vpk::current_scope() { Some(s) => crate::vpk::scoped(&s, &path), None => path };
         }
     }
     name.to_string()
