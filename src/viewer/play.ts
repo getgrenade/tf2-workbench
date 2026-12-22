@@ -52,6 +52,8 @@ import {
   tauntPoseValue,
   tauntTurnStep,
   tauntSpeedStep,
+  findForeignSequence,
+  foreignStance,
 } from "./playLogic";
 
 /** What happens while a lunchbox is used: the Scout's drink starts its effect, a Heavy takes a bite (the first is the bitten one), the food is thrown out. */
@@ -332,6 +334,8 @@ export class PlayController {
   private readonly seqNames = new Map<string, number>();
   /** The sequences by their authored activity (upper case, `ACT_MP_THROW`). */
   private readonly seqActs = new Map<string, number[]>();
+  /** A character of another game (none of TF2's movement sequences): what it holds and how, for its movement activities. */
+  private foreign: ReturnType<typeof foreignStance> | null = null;
   private readonly startPose: { x: number; y: number; z: number; yaw: number };
   /** How the character was tipped before play: it plays upright, and is tipped again when play ends. */
   private readonly startTilt: { pitch: number; roll: number };
@@ -465,6 +469,10 @@ export class PlayController {
       this.seqInfo.set(s.index, { frames: s.frames, fps: s.fps, name: s.name.toLowerCase(), groundSpeed: s.groundSpeed ?? 0, fade: s.fade ?? [0.2, 0.2], snap: s.snap ?? false });
       this.seqNames.set(s.name.toLowerCase(), s.index);
       if (s.activity) { const act = s.activity.toUpperCase(); this.seqActs.set(act, [...(this.seqActs.get(act) ?? []), s.index]); }
+    }
+    // (another game's character moves by its activities, with the weapon of the sequence it was standing in: see findForeignSequence)
+    if (findSequence(this.seqNames, "stand", []) === null && this.seqActs.size) {
+      this.foreign = foreignStance(host.anim.info?.sequences.find((s) => s.index === host.anim.seq)?.activity);
     }
     const pitch = host.anim.info?.poseParams.find((p) => p.name.toLowerCase() === "body_pitch");
     if (pitch) this.pitchRange = { start: pitch.start, end: pitch.end };
@@ -1535,7 +1543,9 @@ export class PlayController {
     this.updateHeldVisibility();
     const aiming = this.scoped || this.spin !== "idle" || this.weapon?.chargeTime!==null && this.weapon?.chargeTime!==undefined;
     // (a speed bonus on the class's speed, at most the game's 520: CTFPlayer::TeamFortress_CalculateMaxSpeed's cap)
-    const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : Math.min(520, (CLASS_SPEED[this.host.gameClass] ?? 300) * (this.host.speedScale?.() ?? 1));
+    // (another game's character runs at its run animation's own speed: the stride it is drawn with)
+    const foreignRun = this.foreign ? this.seqInfo.get(findForeignSequence(this.seqActs, "run", this.foreign) ?? -1)?.groundSpeed ?? 0 : 0;
+    const run = aiming ? (this.weaponMode() === "minigun" ? 110 : 80) : Math.min(520, (foreignRun > 0 ? foreignRun : CLASS_SPEED[this.host.gameClass] ?? 300) * (this.host.speedScale?.() ?? 1));
     const moving = this.taunting?.plan.move;
     // (a moving taunt on a map goes through the world as the game's movement takes it: its TauntMove's forward move, the hull and all)
     const tauntWorld = moving && !this.noclip ? this.host.world?.() ?? null : null;
@@ -1830,7 +1840,8 @@ export class PlayController {
     const deployed = this.scoped || this.spin !== "idle" || bowCharging;
     // (hooked, the air walk is the hook's pull, ACT_GRAPPLE_PULL_IDLE, in s_grapplinghook_normal_acttable; the Engineer's table keeps his own)
     const pull = want === "airwalk" && this.grapple.latched && this.host.gameClass !== "engineer" && this.host.weaponProfile?.()?.weaponClass === "tf_weapon_grapplinghook" ? this.activitySequence("ACT_GRAPPLE_PULL_IDLE") : null;
-    const seq = pull ?? (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets());
+    const seq = pull ?? (deployed ? findDeployedSequence(this.seqNames, want,bowCharging ? "item2" : "primary") : null) ?? findSequence(this.seqNames, want, this.host.weaponSets())
+      ?? (this.foreign ? findForeignSequence(this.seqActs, want, this.foreign) : null);
     if (seq === null) return;
     // (RestartMainSequence: the animation from its start)
     if (this.cur && this.cur.loco === want && this.cur.seq === seq) { if (restart) this.cur.cycle = 0; return; }
@@ -1909,6 +1920,8 @@ export class PlayController {
     };
     set("move_x", moveX);
     set("move_y", moveY);
+    // Half-Life 2's movement blends by direction alone (move_yaw: the way it moves against the way it faces, to its left positive)
+    if (moveX || moveY) set("move_yaw", (Math.atan2(-moveY, moveX) * 180) / Math.PI);
     set("body_pitch", Math.min(Math.max(this.motion.pitch, this.pitchRange.start), this.pitchRange.end));
     // the model's body_yaw turns the torso the other way round to the way the feet are measured against the aim
     set("body_yaw", -bodyYawDegrees(this.motion));
