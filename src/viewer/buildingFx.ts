@@ -79,9 +79,11 @@ export function buildingWants(info: BuildingInfo, fx: BuildingFx, team: number):
       // the damage smoke comes out of the build point of the first two levels and of its own attachment on the third
       if (fx.damage > 0) wants.push({ system: `sentrydamage_${fx.damage}`, id: "damage", anchor: level === 3 ? "sentrydamage" : "build_point_0" });
       if (fx.shield) wants.push({ system: "turret_shield", id: "shield", anchor: "origin", offset: [0, 0, 30] });
+      // a mini-sentry's siren flashes while it runs (C_ObjectSentrygun::CreateSiren)
+      if (info.mini) wants.push({ system: team === 1 ? "cart_flashinglight" : "cart_flashinglight_red", id: "siren", anchor: "siren" });
       if (fx.firing) {
-        // level 1 fires every 0.2 s from its muzzle; levels 2 and 3 every 0.1 s, alternating between two muzzles
-        if (level === 1) wants.push({ system: "muzzle_sentry", id: "muzzle", anchor: "muzzle", burst: { every: 0.2, phase: 0 } });
+        // level 1 fires every 0.2 s from its muzzle (a mini-sentry every 0.15 s); levels 2 and 3 every 0.1 s, alternating between two muzzles
+        if (level === 1) wants.push({ system: "muzzle_sentry", id: "muzzle", anchor: "muzzle", burst: { every: info.mini ? 0.15 : 0.2, phase: 0 } });
         else {
           wants.push({ system: "muzzle_sentry2", id: "muzzleL", anchor: "muzzle_l", burst: { every: 0.2, phase: 0 } });
           wants.push({ system: "muzzle_sentry2", id: "muzzleR", anchor: "muzzle_r", burst: { every: 0.2, phase: 0.1 } });
