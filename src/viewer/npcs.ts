@@ -133,6 +133,8 @@ export interface Boss {
   voice?: { sounds?: string[]; skip?: string[]; folders?: string[] };
   /** A Half-Life 2 character (from the HL2 content that comes with TF2: hl2/hl2_*.vpk), and which part of the HL2 menu it is in. */
   hl2?: "characters" | "combine" | "citizens" | "creatures";
+  /** A Left 4 Dead 2 character (from Left 4 Dead 2's own content, when it is mounted), and which part of its menu it is in. */
+  l4d2?: "survivors" | "special" | "common" | "uncommon";
   /**
    * How it comes into the world, played once as it is added before its `sequence`: a sequence at a rate, the sounds it makes, and the
    * effect at its feet (Zombie Infection's rise out of the ground, BeginSpawnEmerge and SpawnEffect).
@@ -274,6 +276,37 @@ for (const { group, label, bloody } of HL2_CITIZEN_GROUPS) {
   }
 }
 Object.assign(BOSSES, HL2);
+
+/**
+ * Left 4 Dead 2's characters (its own content, mounted as a game): the survivors, the special infected, the common infected and the
+ * uncommon ones, each standing in its idle (its first looping idle activity: see idleSequence), saying its own lines where it has them.
+ */
+const L4D2: Record<string, Boss> = {
+  coach: { label: "Coach", model: "survivors/survivor_coach", l4d2: "survivors", voice: { folders: ["player/survivor/voice/coach/"] } },
+  ellis: { label: "Ellis", model: "survivors/survivor_mechanic", l4d2: "survivors", voice: { folders: ["player/survivor/voice/mechanic/"] } },
+  nick: { label: "Nick", model: "survivors/survivor_gambler", l4d2: "survivors", voice: { folders: ["player/survivor/voice/gambler/"] } },
+  rochelle: { label: "Rochelle", model: "survivors/survivor_producer", l4d2: "survivors", voice: { folders: ["player/survivor/voice/producer/"] } },
+  boomer: { label: "Boomer", model: "infected/boomer", l4d2: "special", voice: { folders: ["player/boomer/"] } },
+  boomette: { label: "Boomer (female)", model: "infected/boomette", l4d2: "special", voice: { folders: ["player/boomer/"] } },
+  charger: { label: "Charger", model: "infected/charger", l4d2: "special", voice: { folders: ["player/charger/"] } },
+  hunter: { label: "Hunter", model: "infected/hunter", l4d2: "special", voice: { folders: ["player/hunter/"] } },
+  jockey: { label: "Jockey", model: "infected/jockey", l4d2: "special", voice: { folders: ["player/jockey/"] } },
+  smoker: { label: "Smoker", model: "infected/smoker", l4d2: "special", voice: { folders: ["player/smoker/"] } },
+  spitter: { label: "Spitter", model: "infected/spitter", l4d2: "special", voice: { folders: ["player/spitter/"] } },
+  tankL4d: { label: "Tank", model: "infected/hulk", l4d2: "special", voice: { folders: ["player/tank/"] } },
+  witch: { label: "Witch", model: "infected/witch", l4d2: "special", voice: { folders: ["npc/witch/"] } },
+  ...Object.fromEntries(([
+    ["male_tshirt_cargos", "Man (T-shirt, cargos)"], ["male_tanktop_jeans", "Man (tank top, jeans)"], ["male_dressshirt_jeans", "Man (dress shirt)"],
+    ["male_polo_jeans", "Man (polo)"], ["male_tanktop_overalls", "Man (overalls)"], ["female_tanktop_jeans", "Woman (tank top)"], ["female_tshirt_skirt", "Woman (skirt)"],
+  ] as const).map(([k, label]) => [`common_${k}`, { label, model: `infected/common_${k}`, l4d2: "common" as const, voice: { folders: ["npc/infected/"] } }])),
+  ...Object.fromEntries(([
+    ["male_ceda", "CEDA worker"], ["male_clown", "Clown"], ["male_mud", "Mudman"], ["male_roadcrew", "Road worker"], ["male_riot", "Riot officer"],
+    ["male_fallen_survivor", "Fallen survivor"], ["male_jimmy", "Jimmy Gibbs Jr."],
+  ] as const).map(([k, label]) => [`common_${k}`, { label, model: `infected/common_${k}`, l4d2: "uncommon" as const, voice: { folders: ["npc/infected/"] } }])),
+};
+Object.assign(BOSSES, L4D2);
+/** The Left 4 Dead 2 characters of a part of its menu, by key. */
+export const l4d2Keys = (part: NonNullable<Boss["l4d2"]>) => Object.keys(BOSSES).filter((k) => BOSSES[k].l4d2 === part);
 /** The HL2 characters of a part of the HL2 menu, by key. */
 export const hl2Keys = (part: NonNullable<Boss["hl2"]>, group?: string) =>
   Object.keys(BOSSES).filter((k) => BOSSES[k].hl2 === part && (!group || BOSSES[k].model.startsWith(`humans/${group}/`)));
