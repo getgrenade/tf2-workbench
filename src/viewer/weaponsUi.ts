@@ -7,7 +7,7 @@ import { itemIcon, trimmedItemIcon } from "./itemIcons";
 import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
 import { loadItemDb } from "./itemCatalog";
 import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
-import { itemImageFor, itemUsableBy, newestFirst, slotForClass, loadoutCategory, type ItemDb, type ItemInfo } from "./payload";
+import { itemImageFor, schemaId, itemUsableBy, newestFirst, slotForClass, loadoutCategory, type ItemDb, type ItemInfo } from "./payload";
 
 import { UNUSUAL_ICON } from "./unusualIcon";
 import { OBJECTIVE_SLOT, objectiveFlag } from "./objectiveItems";
@@ -131,8 +131,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop) || order(a, b))
       : db.weapons
       .filter((w) => itemUsableBy(w, cls) && loadoutCategory(w, cls) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
-            // (the flags in the order of their groups, as the wiki lists them)
-            .sort((a, b) => category === OBJECTIVE_SLOT ? a.id - b.id : (SLOT_ORDER[loadoutCategory(a, cls)] ?? 9) - (SLOT_ORDER[loadoutCategory(b, cls)] ?? 9) || order(a, b)));
+            // (the flags in the order of their groups, as the wiki lists them; the JACK's Halloween ball right after the JACK)
+            .sort((a, b) => category === OBJECTIVE_SLOT ? schemaId(a.id) - schemaId(b.id) || a.id - b.id : (SLOT_ORDER[loadoutCategory(a, cls)] ?? 9) - (SLOT_ORDER[loadoutCategory(b, cls)] ?? 9) || order(a, b)));
 
     iconObserver = new IntersectionObserver(
       (entries) => {

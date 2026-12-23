@@ -48,7 +48,8 @@ const FIRST_ID = 2_000_000;
 export const OBJECTIVE_ITEMS: ItemInfo[] = FLAGS.map((f, i) => ({
   id: FIRST_ID + i, name: f.name, displayName: f.name, slot: OBJECTIVE_SLOT, worn: true, classes: [], model: f.model, perClass: {}, image: null,
   poseParams: {}, extraModels: [], animSlot: "", classSlots: {}, styles: [], bodygroups: {}, equipRegions: [], paintable: false, skinOverride: false,
-  medal: false, quality: "unique", typeName: f.group, tauntScenes: {}, tauntPropScenes: {}, workshop: false,
+  // (not items of the game's schema: the plain grey border, as the PASS Time JACK's)
+  medal: false, quality: "normal", typeName: f.group, tauntScenes: {}, tauntPropScenes: {}, workshop: false,
 }));
 
 /** The flag of an item of the Objective tab (its map, its group), or undefined. */
