@@ -337,3 +337,20 @@ fn long_taunts_keep_their_minimum_time_and_props_their_own_scene() {
     assert_eq!(boxtrot.taunt_remaps[0].button, "IN_FORWARD");
     assert!(boxtrot.taunt_remaps[0].released.get("spy").is_some_and(|p| p.ends_with("taunt_spy_boxtrot_hide.vcd")));
 }
+
+#[test]
+fn the_heavys_foods_can_be_bitten_and_the_caber_detonated() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let Ok(vpk) = source_formats::vpk::VpkSet::open_folder(&tf) else { return };
+    let Ok(db) = source_formats::items::load(&vpk) else { return };
+    let sandvich = db.weapons.iter().find(|w| w.id == 42).expect("Sandvich");
+    assert_eq!(sandvich.styles.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Whole", "Bitten"]);
+    assert_eq!(sandvich.styles[1].held_groups.get("bites"), Some(&1));
+    let caber = db.weapons.iter().find(|w| w.id == 307).expect("Ullapool Caber");
+    assert_eq!(caber.styles[1].name, "Detonated");
+    assert_eq!(caber.styles[1].model.as_deref(), Some("models/workshop/weapons/c_models/c_caber/c_caber_exploded.mdl"));
+    for id in [159, 311, 433, 863, 1002, 1190] {
+        let food = db.weapons.iter().find(|w| w.id == id).expect("a food");
+        assert_eq!(food.styles.len(), 2, "{}", food.name);
+    }
+}

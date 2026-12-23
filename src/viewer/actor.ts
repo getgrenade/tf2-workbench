@@ -1136,6 +1136,15 @@ export class Actor {
    * set them (AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN); unlisted ones show their first model.
    */
   private heldBodygroups: Record<string, number> = {};
+  /** The held weapon's body groups as its style sets them (a Sandvich bitten: `bites` 1), over what the animation events set; see setCosmetics. */
+  private heldStyleGroups: Record<string, number> = {};
+  setHeldStyleGroups(groups: Record<string, number> | undefined) {
+    this.heldStyleGroups = Object.fromEntries(Object.entries(groups ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+  }
+  private heldGroupValue(name: string): number {
+    const key = name.toLowerCase();
+    return this.heldStyleGroups[key] ?? this.heldBodygroups[key] ?? 0;
+  }
   setHeldBodygroup(name: string, value: number) {
     const key = name.toLowerCase();
     if ((this.heldBodygroups[key] ?? 0) === value) return;
@@ -1172,7 +1181,7 @@ export class Actor {
       const slot = child.userData.cosmeticSlot as number | undefined;
       const spec = slot ? this.cosmeticList[slot - 1] : undefined;
       const group = child.userData.heldGroup as { part: string; model: number } | undefined;
-      if (spec?.weapon) child.visible = !this.droppedItems?.has(slot! - 1) && !this.heldHidden && !this.tauntWeaponHidden && (!group || (this.heldBodygroups[group.part] ?? 0) === group.model);
+      if (spec?.weapon) child.visible = !this.droppedItems?.has(slot! - 1) && !this.heldHidden && !this.tauntWeaponHidden && (!group || this.heldGroupValue(group.part) === group.model);
       else if (spec?.tauntProp) child.visible = !this.tauntPropHidden && !this.tauntPropsGone;
     }
   }
@@ -1243,7 +1252,7 @@ export class Actor {
       this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build, attach });
       for (const [partIndex, bp] of data.bodyParts.entries()) {
         // (the held weapon's other body groups: each model of them built, the one its group is set to shown: see setHeldBodygroup)
-        const subs = list[index].weapon && partIndex > 0 ? bp.models.map((sub, model) => ({ sub, model })) : [{ sub: (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0], model: -1 }];
+        const subs = list[index].weapon && partIndex > 0 ? bp.models.map((sub, model) => ({ sub, model })) : [{ sub: (list[index].weapon && partIndex === 0 ? bp.models[this.heldStyleGroups[bp.name.toLowerCase()] ?? this.heldBodyState] : null) ?? bp.models[0], model: -1 }];
         for (const { sub, model } of subs) {
         if (!sub) continue;
         for (const [meshIndex, m] of sub.meshes.entries()) {

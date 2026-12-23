@@ -27,6 +27,9 @@ pub struct ItemStyle {
     pub bodygroups: BTreeMap<String, i32>,
     /// The model drawn of the item's own first body group (the Neon Annihilator's sign whole or broken, as the game switches it).
     pub held_body: Option<i32>,
+    /// The held weapon's own body groups set by name (a Sandvich's or the Dalokohs Bar's `bites` 1: bitten, as CTFLunchBox::SwitchBodyGroups
+    /// sets it once it is eaten from).
+    pub held_groups: BTreeMap<String, i32>,
     /// The style puts out the item's pipe smoke (`use_smoke_particle_effect` 0: the `drg_pipe_smoke` of its particle effects is not
     /// shown, as CEconEntity::SetParticleSystemsVisible leaves it out).
     pub no_smoke: bool,
@@ -533,6 +536,7 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
                 image: get_str(s, "image_inventory").map(str::to_string),
                 bodygroups,
                 held_body: None,
+                held_groups: BTreeMap::new(),
                 // (UseSmokeParticleEffect: `use_smoke_particle_effect`, true unless set, read as KeyValues' GetBool reads it)
                 no_smoke: get_str(s, "use_smoke_particle_effect").is_some_and(|v| v.trim().parse::<f64>().map(|n| n == 0.0).unwrap_or(false)),
             }
@@ -546,9 +550,17 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
 fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     let class = get_str(nodes, "item_class").unwrap_or("");
     let model = get_str(nodes, "model_player").unwrap_or("").replace('\\', "/").to_ascii_lowercase();
-    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false };
+    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, held_groups: BTreeMap::new(), no_smoke: false };
     if styles.is_empty() && class == "tf_weapon_breakable_sign" {
         styles = vec![ItemStyle { held_body: Some(0), ..plain("Whole") }, ItemStyle { held_body: Some(1), ..plain("Broken") }];
+    }
+    // a food the Heavy eats: whole, or bitten (its `bites` body group, CTFLunchBox::SwitchBodyGroups once it is eaten from)
+    if styles.is_empty() && class == "tf_weapon_lunchbox" {
+        styles = vec![plain("Whole"), ItemStyle { held_groups: BTreeMap::from([("bites".to_string(), 1)]), ..plain("Bitten") }];
+    }
+    // the Ullapool Caber: whole, or once it has gone off (CTFStickBomb's world model then c_caber_exploded.mdl)
+    if styles.is_empty() && class == "tf_weapon_stickbomb" {
+        styles = vec![plain("Intact"), ItemStyle { model: Some("models/workshop/weapons/c_models/c_caber/c_caber_exploded.mdl".to_string()), ..plain("Detonated") }];
     }
     if styles.is_empty() && model.ends_with("mvm_loot/all_class/mvm_flask_generic.mdl") {
         styles = [("Empty", "generic"), ("Critical Hits", "krit"), ("Ubercharge", "uber"), ("Refill Ammo", "ammo"), ("Building Upgrade", "build"), ("Teleport to Spawn", "tele")]
@@ -571,7 +583,7 @@ fn canteen_styles() -> Vec<ItemStyle> {
     ["Default", "Charged"]
         .into_iter()
         .enumerate()
-        .map(|(k, name)| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: Some(k as i32), skin_blu: Some(k as i32), image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false })
+        .map(|(k, name)| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: Some(k as i32), skin_blu: Some(k as i32), image: None, bodygroups: BTreeMap::new(), held_body: None, held_groups: BTreeMap::new(), no_smoke: false })
         .collect()
 }
 

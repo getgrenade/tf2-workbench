@@ -2302,6 +2302,8 @@ export function createViewTab(els: Els) {
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
     e.actor.setHeldBodyState(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
+    // (and its body groups by name: a Sandvich or the Dalokohs Bar bitten)
+    e.actor.setHeldStyleGroups(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldGroups : undefined);
     e.actor.setCosmetics(list);
     showStatClockCounts(e);
     void refreshCosmeticWarPaints(e);

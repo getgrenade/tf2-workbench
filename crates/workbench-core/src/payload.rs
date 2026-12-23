@@ -508,6 +508,8 @@ struct StyleJson<'a> {
     bodygroups: &'a std::collections::BTreeMap<String, i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     held_body: Option<i32>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    held_groups: &'a std::collections::BTreeMap<String, i32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     no_smoke: bool,
 }
@@ -772,7 +774,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         styles: i
             .styles
             .iter()
-            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups, held_body: s.held_body, no_smoke: s.no_smoke })
+            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups, held_body: s.held_body, held_groups: &s.held_groups, no_smoke: s.no_smoke })
             .collect(),
     }
 }
