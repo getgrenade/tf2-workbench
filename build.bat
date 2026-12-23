@@ -5,6 +5,12 @@ rem it is also zipped as share\TF2Workbench.zip. Send that zip around: unpack it
 rem Needs Team Fortress 2 installed on the machine that runs it (the game files are read from there) and the Edge WebView2 runtime
 rem (part of Windows 10/11).
 cd /d "%~dp0"
+rem Rust may be installed without its folder on this window's PATH (an Explorer or terminal started before rustup set it): look in rustup's default place.
+where cargo >nul 2>nul || if exist "%USERPROFILE%\.cargo\bin\cargo.exe" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+where cargo >nul 2>nul || (
+  echo Rust ^(cargo^) was not found. Install it from https://rustup.rs and run this again.
+  goto :fail
+)
 if not exist node_modules (
   echo Installing packages...
   call npm install || goto :fail
