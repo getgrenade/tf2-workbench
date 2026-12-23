@@ -25,6 +25,7 @@ const BUILTIN: Record<string, string> = {
   baby_bottles: new URL("../assets/baby_bottles.png", import.meta.url).href,
   toolbox: new URL("../assets/toolbox.png", import.meta.url).href,
   passtime_jack: new URL("../assets/passtime_jack.png", import.meta.url).href,
+  passtime_jack_halloween: new URL("../assets/passtime_jack_halloween.png", import.meta.url).href,
 };
 
 async function decode(image: string): Promise<string | null> {

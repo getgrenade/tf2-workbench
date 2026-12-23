@@ -519,7 +519,11 @@ export const PYROLAND_LOOK = 0x4000_0000;
 /** The number an item sorts by: a Pyroland look just after the item it is the look of. */
 /** The number added to a weapon's for its Australium listed besides it (the Rust side's `AUSTRALIUM`). */
 export const AUSTRALIUM = 0x2000_0000;
-const sortId = (i: ItemInfo) => (i.id >= PYROLAND_LOOK ? i.id - PYROLAND_LOOK - 0.5 : i.id >= AUSTRALIUM ? i.id - AUSTRALIUM - 0.25 : i.id);
+/** The number added to the PASS Time JACK's for its Halloween ball listed besides it (the Rust side's `HALLOWEEN_LOOK`). */
+export const HALLOWEEN_LOOK = 0x1000_0000;
+/** The schema definition an item listed here stands for (the Rust side's `schema_id`). */
+export const schemaId = (id: number) => (id >= PYROLAND_LOOK ? id - PYROLAND_LOOK : id >= AUSTRALIUM ? id - AUSTRALIUM : id >= HALLOWEEN_LOOK ? id - HALLOWEEN_LOOK : id);
+const sortId = (i: ItemInfo) => (i.id >= PYROLAND_LOOK ? i.id - PYROLAND_LOOK - 0.5 : i.id >= AUSTRALIUM ? i.id - AUSTRALIUM - 0.25 : i.id >= HALLOWEEN_LOOK ? i.id - HALLOWEEN_LOOK - 0.125 : i.id);
 
 /** The one material an item is drawn with whatever its model says (`materialOverride`, the Golden Wrench's gold), as a material path; null for most items. */
 export function itemMaterialOverride(item: ItemInfo): string | null {
@@ -550,7 +554,7 @@ export function weaponCategory(slot: string): WeaponCategory {
  */
 export function loadoutCategory(item: ItemInfo, gameClass: string): WeaponCategory {
   // the PASS Time JACK (an action item in the game's loadout) is with the flags, in the Objective tab
-  if (item.id === PASS_TIME_JACK) return "objective";
+  if (schemaId(item.id) === PASS_TIME_JACK) return "objective";
   const slot = slotForClass(item, gameClass);
   if (gameClass === "spy") {
     if (slot === "secondary") return "primary" as WeaponCategory;

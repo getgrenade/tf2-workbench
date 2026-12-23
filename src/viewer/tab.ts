@@ -140,7 +140,7 @@ import type { CaptureMouse } from "./playMouse";
 import { SentryTurret, SENTRY_THINK, UPGRADE_COST, UPGRADE_DURATION, UPGRADE_PER_HIT, WRENCH_CONSTRUCTION_VALUE, WRENCH_REPAIR, buildingHealth, sentryAimAt, sentryAimDirection, sentryEyeHeight, sentryIdleSound, teleporterDirection, teleporterSpin } from "./buildingAi";
 import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
-import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { AUSTRALIUM, schemaId, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
@@ -14230,7 +14230,7 @@ export function createViewTab(els: Els) {
       const paint = worn.paint && !worn.paint.spell ? worn.paint : null;
       const skin = worn.skin ?? itemSkinFor(item, e.team, worn.style) ?? e.team;
       items.push({
-        def: item.workshop ? standIn(item, worn.style, skin) : item.id >= PYROLAND_LOOK ? item.id - PYROLAND_LOOK : item.id,
+        def: item.workshop ? standIn(item, worn.style, skin) : schemaId(item.id),
         model,
         paint: paint?.rgb ?? 0,
         paint2: paint ? paint.rgb2 ?? paint.rgb : 0,
@@ -14262,8 +14262,8 @@ export function createViewTab(els: Els) {
     if (!held || held.slot === "taunt" || !itemUsableBy(held, game)) return null;
     const model = itemModelFor(held, game, e.weaponStyles?.get(held.id) ?? 0);
     if (!held.workshop) {
-      const australium = held.id >= AUSTRALIUM && held.id < PYROLAND_LOOK;
-      return { def: australium ? held.id - AUSTRALIUM : held.id, model: "", australium };
+      const australium = schemaId(held.id) === held.id - AUSTRALIUM;
+      return { def: schemaId(held.id), model: "", australium };
     }
     const db = await loadItemDb();
     const slot = slotForClass(held, game);

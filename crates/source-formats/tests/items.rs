@@ -314,6 +314,12 @@ fn the_passtime_jack_is_an_action_item_held_in_the_hand() {
     let jack = db.weapons.iter().find(|w| w.id == 1155).expect("the JACK is listed");
     assert_eq!(jack.slot, "action");
     assert_eq!(jack.display_name, "PASS Time JACK");
+    // and its Halloween ball besides it, restricted to Halloween, standing for the same definition
+    let spooky = db.weapons.iter().find(|w| w.id == 1155 + source_formats::items::HALLOWEEN_LOOK).expect("the Halloween JACK is listed");
+    assert_eq!(spooky.display_name, "PASS Time JACK (Halloween)");
+    assert_eq!(spooky.model.as_deref(), Some("models/passtime/ball/passtime_ball_halloween.mdl"));
+    assert!(spooky.halloween && spooky.slot == "action");
+    assert_eq!(source_formats::items::schema_id(spooky.id), 1155);
 }
 
 #[test]

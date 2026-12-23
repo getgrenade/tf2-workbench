@@ -1080,9 +1080,29 @@ fn mark_reskins(weapons: &mut [Item]) {
 /// The number added to a weapon's own for its Australium listed besides it (see `split_australiums`).
 pub const AUSTRALIUM: u32 = 0x2000_0000;
 
-/// The definition an item listed here stands for in the schema: an Australium's or a Pyroland look's weapon or cosmetic.
+/// The number added to the PASS Time JACK's own for its Halloween ball listed besides it (see `add_halloween_jack`).
+pub const HALLOWEEN_LOOK: u32 = 0x1000_0000;
+
+/// The definition an item listed here stands for in the schema: an Australium's, a Pyroland look's or a Halloween look's weapon or cosmetic.
 pub fn schema_id(id: u32) -> u32 {
-    if id >= PYROLAND_LOOK { id - PYROLAND_LOOK } else if id >= AUSTRALIUM { id - AUSTRALIUM } else { id }
+    if id >= PYROLAND_LOOK { id - PYROLAND_LOOK } else if id >= AUSTRALIUM { id - AUSTRALIUM } else if id >= HALLOWEEN_LOOK { id - HALLOWEEN_LOOK } else { id }
+}
+
+/// The PASS Time JACK as it is during Halloween (CPasstimeGun::GetWorldModel: `passtime_ball_halloween.mdl` while the holiday is on),
+/// listed besides it as an item of its own ("PASS Time JACK (Halloween)"), marked Halloween-restricted, with its own picture.
+fn add_halloween_jack(weapons: &mut Vec<Item>) {
+    let Some(jack) = weapons.iter().find(|w| w.item_class == "tf_weapon_passtime_gun" && w.id < HALLOWEEN_LOOK) else { return };
+    weapons.push(Item {
+        id: jack.id + HALLOWEEN_LOOK,
+        name: format!("{} (Halloween)", jack.name),
+        display_name: format!("{} (Halloween)", jack.display_name),
+        model: Some("models/passtime/ball/passtime_ball_halloween.mdl".to_string()),
+        per_class: BTreeMap::new(),
+        styles: Vec::new(),
+        halloween: true,
+        image: Some(format!("{BUILTIN_ICON}passtime_jack_halloween")),
+        ..jack.clone()
+    });
 }
 
 /// An Australium weapon is its weapon with the style the `make_australium` recipe gives it (`item style override` 1: the gold skins,
@@ -1375,6 +1395,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     drop_duplicate_weapons(&mut weapons);
     split_australiums(&mut weapons);
     mark_reskins(&mut weapons);
+    add_halloween_jack(&mut weapons);
     // (the Engineer's toolbox, the builder he carries a building in, is named "PDA" by the game: it is listed by what it is)
     for w in weapons.iter_mut().filter(|w| w.item_class == "tf_weapon_builder" && w.model.as_deref().is_some_and(|m| m.contains("c_toolbox"))) {
         w.display_name = "Toolbox".to_string();
