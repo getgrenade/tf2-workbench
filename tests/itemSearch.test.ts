@@ -13,3 +13,40 @@ test("an item is found by its name, its type or its description", () => {
   assert.equal(itemMatches(robro, "robot battle"), true);
   assert.equal(itemMatches(robro, "hat"), false);
 });
+
+test("an item is found by a theme: the game's events it belongs to, or words of its name or description", () => {
+  const smissmas = { displayName: "Bomber Knight", name: "The Bomber Knight", description: "", events: ["smissmas"] } as unknown as ItemInfo;
+  const shako = { displayName: "Stout Shako", name: "Stout Shako", description: "" } as unknown as ItemInfo;
+  const ghost = { displayName: "Ghostly Gibus", name: "Ghostly Gibus", description: "" } as unknown as ItemInfo;
+  const medal = { displayName: "Tank Medal", name: "Tank Medal", description: "For the battlefield", medal: true } as unknown as ItemInfo;
+  assert.equal(itemMatches(smissmas, "christmas"), true);
+  assert.equal(itemMatches(smissmas, "xmas"), true);
+  assert.equal(itemMatches(smissmas, "halloween"), false);
+  assert.equal(itemMatches(shako, "military"), true);
+  assert.equal(itemMatches(shako, "military hat"), false);
+  assert.equal(itemMatches(ghost, "halloween"), true);
+  assert.equal(itemMatches(ghost, "spooky"), true);
+  // (a medal is in a theme by its events only: a cup's words say nothing of how it looks)
+  assert.equal(itemMatches(medal, "military"), false);
+});
+
+test("pets by their item type, promotional items by name, restricted and quickswitch items by their data", () => {
+  const buddy = { displayName: "Teddy Roosebelt", name: "Teddy Roosebelt", typeToken: "tf_wearable_pocketbuddy" } as unknown as ItemInfo;
+  const bills = { displayName: "Bill's Hat", name: "L4D Hat" } as unknown as ItemInfo;
+  const mask = { displayName: "Scout Mask", name: "Scout Mask", slot: "head", equipRegions: ["whole_head"], halloween: true } as unknown as ItemInfo;
+  assert.equal(itemMatches(buddy, "pet"), true);
+  assert.equal(itemMatches(bills, "promotional"), true);
+  assert.equal(itemMatches(bills, "restricted"), false);
+  assert.equal(itemMatches(mask, "restricted"), true);
+  assert.equal(itemMatches(mask, "quickswitch"), true);
+  assert.equal(itemMatches(bills, "quickswitch"), false);
+});
+
+test("a graded item is found by its grade, as the game names it", () => {
+  const hat = { displayName: "Captain Cardbeard Cutthroat", name: "Captain Cardbeard Cutthroat", typeName: "Hat", quality: "unique", grade: "ancient" } as ItemInfo;
+  assert.equal(itemMatches(hat, "elite"), true);
+  assert.equal(itemMatches(hat, "elite grade"), true);
+  assert.equal(itemMatches(hat, "mercenary"), false);
+  assert.equal(itemMatches({ ...hat, grade: "rare" }, "mercenary grade"), true);
+  assert.equal(itemMatches({ ...hat, grade: undefined }, "elite"), false);
+});

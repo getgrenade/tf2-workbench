@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Playback, Rig, SOURCE_TO_VIEWER } from "./animator";
+import { Playback, Rig, SOURCE_TO_VIEWER, type ClipMix } from "./animator";
 import { eyeFragmentShader } from "./eyeShader";
 import { applyMeshFlexes, runFlexRules, type FlexGlobals } from "./flex";
 import { GeometryCache, buildGeometry } from "./geometryCache";
@@ -108,6 +108,8 @@ export interface CosmeticSpec {
   material?: string;
   /** A Halloween spell paint: the paint follows its colour cycle (`paint` is where it starts). */
   spell?: { index: number; blu: boolean };
+  /** The Spirit of Giving's gifts given: the size of its heart (see benefactorLevel). */
+  gifts?: number;
 }
 
 /** What an entity needs from the viewer it lives in. */
@@ -170,6 +172,27 @@ const _eyeUp = new THREE.Vector3();
 const _eyeFwd = new THREE.Vector3();
 const _eyeLeft = new THREE.Vector3();
 const _eyeToLocal = new THREE.Matrix4();
+const _eyeBoneInv = new THREE.Matrix4();
+const _lidEyeUp = new THREE.Vector3();
+
+/**
+ * `CStudioRender::R_StudioEyelidFACS`: each lid's angle is the raiser / neutral / lowerer weights times the arcsines of their heights over
+ * the radius; the lid flex is set to the height, along the eyeball's up, of the point at that angle above where the eye looks (gaze up and
+ * forward in the eye bone's space). Writes the two lid weights into `w`.
+ */
+export function eyelidFacs(w: Float32Array, data: EyeballData, headUp: THREE.Vector3, headForward: THREE.Vector3): void {
+  const lids = data.lids;
+  if (!lids) return;
+  const r = data.radius;
+  const angle = (desc: number[], target: number[]) =>
+    desc.reduce((sum, d, i) => sum + (w[d] ?? 0) * Math.asin(Math.min(Math.max(target[i] / r, -1), 1)), 0);
+  _lidEyeUp.set(...data.boneUp);
+  const height = (a: number) => r * (Math.sin(a) * headUp.dot(_lidEyeUp) + Math.cos(a) * headForward.dot(_lidEyeUp));
+  const upper = angle(lids.upperDesc, lids.upperTarget);
+  const lower = angle(lids.lowerDesc, lids.lowerTarget);
+  if (lids.upperLid >= 0 && lids.upperLid < w.length) w[lids.upperLid] = height(upper);
+  if (lids.lowerLid >= 0 && lids.lowerLid < w.length) w[lids.lowerLid] = height(lower);
+}
 const _cosLocal = new THREE.Matrix4();
 const _rootRot = new THREE.Matrix4();
 const _tilt = new THREE.Euler();
@@ -278,7 +301,11 @@ export class Actor {
   /** A taunt prop with its own skeleton and animation (not bonemerged); it follows the class animation's clock. */
   private prop: { rig: Rig; bones: THREE.Bone[]; group: THREE.Group; playback: Playback } | null = null;
   /** Eye materials with their bind-pose constants; updated every frame from the posed bones. */
-  private eyes: { material: THREE.ShaderMaterial; data: EyeballData }[] = [];
+  private eyes: { material: THREE.ShaderMaterial; data: EyeballData; headUp?: THREE.Vector3; headForward?: THREE.Vector3 }[] = [];
+  /** The lid weights last put on the face (FACS eyelids follow the gaze, so a turn of the head or the eyes re-flexes the face). */
+  private lidWeights: number[] = [];
+  /** The class model's rule weights for the controllers now (what the lids are worked out from). */
+  private lidRules: { globals: FlexGlobals; model: ModelData; w: Float32Array } | null = null;
   private rig: Rig | null = null;
   private bones: THREE.Bone[] = [];
   private skeleton: THREE.Skeleton | null = null;
@@ -805,7 +832,7 @@ export class Actor {
       if (shared) this.ctx.geometry.release(shared);
       if (!shared || o.userData.ownGeometry) o.geometry.dispose();
       const mat = o.material as THREE.Material;
-      if (!mat.userData.shared) {
+      if (!mat.userData.shared && !mat.userData.keep) {
         mat.dispose(); // textures stay cached
         mat.userData.disposed = true;
       }
@@ -862,6 +889,11 @@ export class Actor {
     const data = this.classData;
     if (!data || !this.classGroup || !this.skeleton) return;
     const source = this.lodClass && this.lodClass.bodyParts.length === data.bodyParts.length ? this.lodClass : data;
+    // (the eyes' materials are the actor's own (each eyeball's constants): kept for the rebuilt eyes, not made anew. Disposing them let
+    // their shader program go, and the new ones, compiled in parallel, were not drawn until it was ready: the eyes blinked out for a
+    // moment each time a cosmetic changed a body group)
+    const oldEyes = new Map<string, THREE.ShaderMaterial>();
+    for (const e of this.eyes) { oldEyes.set(`${e.data.bone}|${e.data.material}`, e.material); e.material.userData.keep = true; }
     for (const child of [...this.classGroup.children]) {
       this.classGroup.remove(child);
       this.disposeObject(child);
@@ -882,7 +914,14 @@ export class Actor {
         }
         const eye = sub.eyeballs.find((e) => e.material === m.material);
         const path = this.skinMaterial(m);
-        let material = this.ctx.mats.material(this.materials.get(path) ?? null, eye, this.bodyPaint);
+        // (kept while it is made from the same material and paint)
+        const eyeKey = eye ? `${eye.bone}|${eye.material}` : "";
+        const kept = eye ? oldEyes.get(eyeKey) : undefined;
+        const eyeData = this.materials.get(path) ?? null;
+        const same = !!kept && kept.userData.eyeData === eyeData && kept.userData.eyePaint === String(this.bodyPaint);
+        if (same) oldEyes.delete(eyeKey);
+        let material = same ? kept! : this.ctx.mats.material(eyeData, eye, this.bodyPaint);
+        if (eye) { material.userData.eyeData = eyeData; material.userData.eyePaint = String(this.bodyPaint); delete material.userData.keep; }
         if (this.maskClass && usesBodyAtlas(path)) {
           const bits = hiddenBodyBits(this.maskClass, this.shownRegions);
           if (bits) {
@@ -897,6 +936,11 @@ export class Actor {
         const mesh = this.makeSkinnedMesh(m, material, this.skeleton, data, this.flexClass);
         // what the condition materials are made from (a body mask or an eyeball has a material of its own, which they leave alone)
         if (!eye && material.userData.shared) mesh.userData.source = { data: this.materials.get(path) ?? null, paint: this.bodyPaint };
+        // (a zombie's skin under an ÜberCharge: the zombie invulnerable family, two past the zombie one, e.g. soldier_red_zombie_invun:
+        // its own zombie texture, holes and all, with the invulnerability's sheen; C_TFPlayer::GetSkin's + 2, no override material)
+        const zf = this.zombie ? zombieFamily(m.materials.length, this.skin) : null;
+        const zu = zf !== null ? m.materials[zf + 2] : undefined;
+        mesh.userData.zombieUber = zu ? this.materials.get(zu) ?? null : null;
         if (material.uniforms.uBodyHideBits?.value) mesh.userData.bodyMask = { texture: material.uniforms.tBodyMask.value, bits: material.uniforms.uBodyHideBits.value };
         const group = materialBodyGroup(path);
         // (only a class model has these groups: on any other one, an MvM robot's or a prop's, a material named like the head's is no group,
@@ -911,6 +955,8 @@ export class Actor {
         this.classGroup.add(mesh);
       }
     }
+    // (the old eyes' materials no new eye took)
+    for (const m of oldEyes.values()) { delete m.userData.keep; m.dispose(); m.userData.disposed = true; }
     // (and not seen from its own eyes: a class changed while the view is in them keeps the body out of the way)
     this.classGroup.visible = this.shownRegions.size > 0 && !this.firstPersonHidden;
     this.updateFlexes();
@@ -1025,7 +1071,7 @@ export class Actor {
     for (const group of [this.classGroup, this.cosmeticGroup]) {
       group?.traverse((o) => {
         if (!(o instanceof THREE.SkinnedMesh)) return;
-        const source = o.userData.source as { data: MaterialData | null; paint: Rgb | null; spell?: [number, number]; warPaint?: THREE.Texture | null } | undefined;
+        const source = o.userData.source as { data: MaterialData | null; paint: Rgb | null; spell?: [number, number]; gifts?: number; warPaint?: THREE.Texture | null } | undefined;
         if (!source) {
           // the eyes and the parts of the body under a mask keep materials of their own: a cloak takes them too (the eyes go with his face)
           if (o.userData.eye) o.visible = !(fx?.cloak && fx.cloak >= 0.4);
@@ -1039,7 +1085,12 @@ export class Actor {
           }
           return;
         }
-        const next = uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell ? { ...fx, spell: source.spell } : fx, source.warPaint);
+        // (a zombie under an ÜberCharge is not drawn in the override material: the class model is in its zombie invulnerable skin)
+        const zombieUber = uber && this.zombie ? (o.userData.zombieUber as MaterialData | null | undefined) : undefined;
+        // (a soul's parts are drawn in the class's zombie materials, `medic_red_zombie`; its invulnerable one alpha-tests what the soul
+        // covers away, so the soul is not given it: it takes the invulnerability overlay as any other cosmetic does)
+        const next = zombieUber ? this.ctx.mats.material(zombieUber, undefined, source.paint, { ...fx, invuln: 1 })
+          : uber ?? this.ctx.mats.material(source.data, undefined, source.paint, source.spell || source.gifts !== undefined ? { ...fx, ...(source.spell ? { spell: source.spell } : {}), ...(source.gifts !== undefined ? { gifts: source.gifts } : {}) } : fx, source.warPaint);
         // a body in grey stays grey: what the conditions make of it shows when the grey is taken off
         if (this.gray && o.userData.ownMaterial) { o.userData.ownMaterial = next; return; }
         if (o.material !== next) o.material = next;
@@ -1080,6 +1131,18 @@ export class Actor {
     this.heldBodyState = state;
     if (this.cosmeticList.some((c) => c.weapon)) this.setCosmetics(this.cosmeticList);
   }
+  /**
+   * The held weapon's other body groups by name (the Grenade Launcher's `reload`: the grenade pushed into its drum), as the animation events
+   * set them (AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN); unlisted ones show their first model.
+   */
+  private heldBodygroups: Record<string, number> = {};
+  setHeldBodygroup(name: string, value: number) {
+    const key = name.toLowerCase();
+    if ((this.heldBodygroups[key] ?? 0) === value) return;
+    this.heldBodygroups[key] = value;
+    this.applyHeldHidden();
+    this.changed = true;
+  }
   setHeldHidden(hidden: boolean) {
     if (this.heldHidden === hidden) return;
     this.heldHidden = hidden;
@@ -1108,8 +1171,9 @@ export class Actor {
     for (const child of this.cosmeticGroup.children) {
       const slot = child.userData.cosmeticSlot as number | undefined;
       const spec = slot ? this.cosmeticList[slot - 1] : undefined;
-      if (spec?.weapon) child.visible = !this.heldHidden && !this.tauntWeaponHidden;
-      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden;
+      const group = child.userData.heldGroup as { part: string; model: number } | undefined;
+      if (spec?.weapon) child.visible = !this.droppedItems?.has(slot! - 1) && !this.heldHidden && !this.tauntWeaponHidden && (!group || (this.heldBodygroups[group.part] ?? 0) === group.model);
+      else if (spec?.tauntProp) child.visible = !this.tauntPropHidden && !this.tauntPropsGone;
     }
   }
 
@@ -1178,34 +1242,40 @@ export class Actor {
       }
       this.cosmetics.push({ rig, bones, bindLocal, map, jiggles, own, idle: !!idle && !!own, loop: !!loop && !!own, clock: 0, taunt, build, attach });
       for (const [partIndex, bp] of data.bodyParts.entries()) {
-        const sub = (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0];
+        // (the held weapon's other body groups: each model of them built, the one its group is set to shown: see setHeldBodygroup)
+        const subs = list[index].weapon && partIndex > 0 ? bp.models.map((sub, model) => ({ sub, model })) : [{ sub: (list[index].weapon && partIndex === 0 ? bp.models[this.heldBodyState] : null) ?? bp.models[0], model: -1 }];
+        for (const { sub, model } of subs) {
         if (!sub) continue;
         for (const [meshIndex, m] of sub.meshes.entries()) {
           if (m.indices.length === 0) continue;
           const override = list[index].material;
           const path = override ?? m.materials[skin] ?? m.material;
-          const spell = list[index].spell;
-          const spellFx = spell ? { spell: [spell.index, spell.blu ? 1 : 0] as [number, number] } : undefined;
+          const spell = list[index].spell, gifts = list[index].gifts;
+          const spellFx = spell || gifts !== undefined ? { ...(spell ? { spell: [spell.index, spell.blu ? 1 : 0] as [number, number] } : {}), ...(gifts !== undefined ? { gifts } : {}) } : undefined;
           // (the held weapon in a war paint has its skin for a base texture)
-          const warPaint = list[index].weapon ? this.heldSkin : null;
+          // (and a cosmetic made to take one, the Yeti Park Hardhat, its own; see setCosmeticSkin)
+          const own = list[index].itemId;
+          const warPaint = list[index].weapon ? this.heldSkin : own !== undefined && own !== null ? this.cosmeticSkins.get(own) ?? null : null;
           const material = this.ctx.mats.material(this.materials.get(path) ?? null, undefined, paint, spellFx, warPaint);
           const mesh = this.makeSkinnedMesh(m, material, skeleton, data, this.flexCosmetic);
-          mesh.userData.source = { data: this.materials.get(path) ?? null, paint, skins: override ? [override] : m.materials, base: override ?? m.material, spell: spellFx?.spell, warPaint };
+          mesh.userData.source = { data: this.materials.get(path) ?? null, paint, skins: override ? [override] : m.materials, base: override ?? m.material, spell: spellFx?.spell, gifts: spellFx?.gifts, warPaint };
           // (the held weapon's meshes: a killstreak's sheen sweeps along its length, see setSheen)
           if (list[index].weapon) mesh.userData.sheenFrame = weaponFrame ??= sheenFrame(data);
           mesh.userData.cosmeticSlot = index + 1; // 1.. in the order of the list; 0 / unset is the class's own mesh
           // (what hiding by hand keys the item's triangles by: the same item keeps them when it is rebuilt)
           mesh.userData.meshData = m;
           mesh.userData.maskKey = `${list[index].itemId ?? `#${index}`}/${partIndex}/${meshIndex}`;
+          if (model >= 0) mesh.userData.heldGroup = { part: bp.name.toLowerCase(), model };
           this.refreshHand(mesh);
           this.cosmeticGroup.add(mesh);
+        }
         }
       }
     }
     this.updateFlexes();
     this.posedTime = NaN;
     this.updateCosmetics();
-    if (this.heldHidden || this.tauntPropHidden || this.tauntWeaponHidden) this.applyHeldHidden();
+    this.applyHeldHidden();
     if (anyCondition(this.conditions)) this.applyConditions();
     this.applySheen();
     this.changed = true;
@@ -1406,8 +1476,9 @@ export class Actor {
     this.buildClassMeshes();
   }
 
-  setZombieSkin(on: boolean) {
-    if (on === this.zombie) return;
+  /** Puts him in his zombie skin (a soul worn; `_items`, the souls, are drawn as any other cosmetic, the invulnerability overlay included). */
+  setZombieSkin(on: boolean, _items: Set<number> = new Set()) {
+    if (on === this.zombie) { this.applyConditions(); return; }
     this.zombie = on;
     this.buildClassMeshes();
   }
@@ -1439,6 +1510,28 @@ export class Actor {
     this.changed = true;
   }
 
+  /** The model's FACS eyelids over its rule weights (`ComputeEyelidStateFACS`), from where each eye looks now. Remembers what it set. */
+  private applyEyelids(w: Float32Array) {
+    const out: number[] = [];
+    for (const e of this.eyes) {
+      if (!e.data.lids) continue;
+      if (!e.headUp || !e.headForward) {
+        // no gaze worked out yet: the eye looks along its own forward
+        e.headUp = new THREE.Vector3(...e.data.boneUp);
+        e.headForward = new THREE.Vector3(...(e.data.boneForward ?? [0, 0, 1]));
+      }
+      eyelidFacs(w, e.data, e.headUp, e.headForward);
+      out.push(w[e.data.lids.upperLid] ?? 0, w[e.data.lids.lowerLid] ?? 0);
+    }
+    this.lidWeights = out;
+  }
+
+  private ruleWeightsForLids(): Float32Array {
+    const model = this.classData!;
+    if (!this.lidRules || this.lidRules.globals !== this.flexGlobals || this.lidRules.model !== model) this.lidRules = { globals: this.flexGlobals, model, w: runFlexRules(model, this.flexGlobals) };
+    return this.lidRules.w.slice();
+  }
+
   private updateFlexes() {
     if (this.flexClass.length === 0 && this.flexCosmetic.length === 0) return;
     const weights = new Map<ModelData, Float32Array>();
@@ -1446,6 +1539,7 @@ export class Actor {
       let w = weights.get(fm.owner);
       if (!w) {
         w = runFlexRules(fm.owner, this.flexGlobals);
+        if (fm.owner === this.classData) this.applyEyelids(w);
         weights.set(fm.owner, w);
       }
       applyMeshFlexes(fm.data, w, fm.position.array as Float32Array, fm.normal.array as Float32Array);
@@ -1604,6 +1698,11 @@ export class Actor {
 
   get particleModel(): ModelData | null { return this.classData; }
   get particleTeam(): number { return this.skin; }
+
+  /** The models worn and held (with their item ids): the QC attachment finder lists them. */
+  particleCosmetics(): { itemId: number | null; data: ModelData }[] {
+    return this.cosmeticList.map((c) => ({ itemId: c.itemId ?? null, data: c.data }));
+  }
 
   particleCosmetic(itemId: number | null): ModelData | null {
     return this.cosmeticList.find((item) => item.itemId === itemId)?.data ?? null;
@@ -2026,6 +2125,11 @@ export class Actor {
   liveSpeed = 0;
   /** How high a class's eyes are over its feet in the game (the first-person camera's height, standing); null: not a class (its face is used). */
   viewHeight: number | null = null;
+  /**
+   * Whether a prop is a physics prop in Play mode (falls, is shot and knocked about): true always (even one its model gives no mass, or
+   * one too heavy to move), false never; undefined: by its model (its .phy's mass), as before.
+   */
+  physics: boolean | undefined = undefined;
   /** Crouched (Play mode): the first-person camera is at the crouched eye height. */
   crouched = false;
   /**
@@ -2042,6 +2146,17 @@ export class Actor {
   private propTime: number | null = null;
   /** The character made invisible by its taunt (see setTauntHidden). */
   private tauntBodyHidden = false;
+  /**
+   * He is dead (a ragdoll, or burst): his taunt props are gone, the one he held in his weapon's place and the separate one (tf_taunt_prop):
+   * C_TFRagdoll copies his wearables only, and the taunt prop entity goes with the taunt.
+   */
+  private tauntPropsGone = false;
+  setTauntPropsGone(gone: boolean) {
+    if (this.tauntPropsGone === gone) return;
+    this.tauntPropsGone = gone;
+    this.applyHeldHidden();
+    this.syncHidden();
+  }
   private syncHidden() {
     const hidden = this.reactionHidden || this.listHidden || this.firstPersonHidden;
     // (seen from its own eyes the body and what it wears are not drawn, but its weapon's effects are: the muzzle flash, the flames,
@@ -2049,7 +2164,7 @@ export class Actor {
     if (this.modelGroup) this.modelGroup.visible = !(this.reactionHidden || this.listHidden || this.tauntBodyHidden);
     for (const g of [this.classGroup, this.cosmeticGroup, this.helperGroup]) if (g) g.visible = !this.firstPersonHidden && (g !== this.classGroup || this.shownRegions.size > 0);
     if (this.fpParticles) this.fpParticles.visible = !this.firstPersonHidden;
-    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver;
+    if (this.prop) this.prop.group.visible = !hidden && !this.propHidden && !this.propOver && !this.tauntPropsGone;
     this.changed = true;
   }
   /** Play mode's taunt: the prop shown at a time of its scene, or put away (null). */
@@ -2065,6 +2180,59 @@ export class Actor {
     this.syncHidden();
   }
   setReactionHidden(hidden: boolean) { this.reactionHidden = hidden; this.syncHidden(); }
+  /**
+   * The worn items (not the held weapon): each one's model, skin, item, its place in the worn list and the class bone its root follows,
+   * for the ones that fall off when he dies (C_TFPlayer::DropWearable).
+   */
+  wornItems(): { data: ModelData; skin: number; itemId?: number; index: number; root: number; classBone: number }[] {
+    return this.cosmeticList.flatMap((c, index) => {
+      const worn = this.cosmetics[index];
+      if (c.weapon || !worn) return [];
+      const root = c.data.bones.findIndex((b) => b.parent < 0);
+      const classBone = root >= 0 ? worn.map[root] : -1;
+      return classBone >= 0 ? [{ data: c.data, skin: c.skin, itemId: c.itemId, index, root, classBone }] : [];
+    });
+  }
+  /**
+   * A worn item as it is on him now, to be made a model of its own (detached): its model, its skin, and its bones' pose (each bone in its
+   * parent's space, the root in the model's: what that model, placed where he is, shows as the item on him). Null: not worn.
+   */
+  wornItemPose(itemId: number): { path: string; skin: number; pose: PoseData } | null {
+    const index = this.cosmeticList.findIndex((c) => c.itemId === itemId && !c.weapon);
+    const c = this.cosmeticList[index], worn = this.cosmetics[index];
+    if (!c || !worn) return null;
+    const world = worn.rig.boneWorld, bones = c.data.bones;
+    const pos = new Float32Array(world.length * 3), quat = new Float32Array(world.length * 4);
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), local = new THREE.Matrix4();
+    world.forEach((m, i) => {
+      const parent = bones[i]?.parent ?? -1;
+      local.copy(parent >= 0 ? world[parent] : new THREE.Matrix4()).invert().multiply(m).decompose(p, q, s);
+      p.toArray(pos, i * 3);
+      q.toArray(quat, i * 4);
+    });
+    return { path: c.data.path, skin: c.skin, pose: { pos, quat } };
+  }
+  /** The held weapon of an item as it is on him (its model, skin, place in the list, root and the class bone it follows), for it to fall off. */
+  heldItem(itemId: number): { data: ModelData; skin: number; itemId?: number; index: number; root: number; classBone: number } | null {
+    const index = this.cosmeticList.findIndex((c) => c.weapon && c.itemId === itemId);
+    const c = this.cosmeticList[index], worn = this.cosmetics[index];
+    if (!c || !worn) return null;
+    const root = c.data.bones.findIndex((b) => b.parent < 0);
+    const classBone = root >= 0 ? worn.map[root] : -1;
+    return classBone >= 0 ? { data: c.data, skin: c.skin, itemId: c.itemId, index, root, classBone } : null;
+  }
+  /** The items fallen off him (their places in the list), none: all on him. */
+  droppedItems: ReadonlySet<number> | null = null;
+  /** Worn items no longer drawn on him (by their place in the worn list): fallen off (null: all drawn again). */
+  setDroppedItems(indices: ReadonlySet<number> | null) {
+    this.droppedItems = indices;
+    this.cosmeticGroup?.traverse((o) => {
+      const slot = o.userData.cosmeticSlot as number | undefined;
+      if (slot) o.visible = !indices?.has(slot - 1);
+    });
+    // (what is held keeps its own rules: put away, or a taunt prop gone with its owner)
+    this.applyHeldHidden();
+  }
   /** Hidden from the scene list (the eye of the hierarchy): not drawn, not cast as a shadow, not clickable. */
   setListHidden(hidden: boolean) { this.listHidden = hidden; this.syncHidden(); }
   get hiddenInList(): boolean { return this.listHidden; }
@@ -2331,6 +2499,20 @@ export class Actor {
 
   /** The held weapon's war paint skin (its base texture), or null for its own. */
   private heldSkin: THREE.Texture | null = null;
+  /** The war paints' skins of the worn cosmetics made to take one (by item id). */
+  private readonly cosmeticSkins = new Map<number, THREE.Texture>();
+  /** Paints a worn cosmetic made to take a war paint (the Yeti Park Hardhat) with its skin, or takes it off with null. */
+  setCosmeticSkin(itemId: number, skin: THREE.Texture | null) {
+    if ((this.cosmeticSkins.get(itemId) ?? null) === skin) return;
+    if (skin) this.cosmeticSkins.set(itemId, skin); else this.cosmeticSkins.delete(itemId);
+    this.cosmeticGroup?.traverse((o) => {
+      if (!(o instanceof THREE.SkinnedMesh) || this.isHeldMesh(o)) return;
+      if (this.cosmeticList[(o.userData.cosmeticSlot ?? 0) - 1]?.itemId !== itemId) return;
+      const source = o.userData.source as { warPaint?: THREE.Texture | null } | undefined;
+      if (source) source.warPaint = skin;
+    });
+    this.applyConditions();
+  }
   /**
    * Paints the held weapon with a war paint's skin (see warPaintCompositor.ts), or takes it off with null. It stays on through the
    * conditions and is given to the held weapon when the worn items are made again (the caller drops it when the weapon changes).
@@ -2537,6 +2719,9 @@ export class Actor {
    */
   /** The flinch of a hit playing over the character's animation (a delta clip, see animator's deltaClip) and how far in it is (s). */
   private flinch: { clip: ClipData; time: number } | null = null;
+  private bindFlinchClip: ClipData | null = null;
+  /** The playback clip baked at other blend settings, mixed into it (a moving taunt turning: see ClipMix); only while `base` is the clip shown. */
+  clipMix: (ClipMix & { base: ClipData }) | null = null;
   /** Plays a hit's flinch over whatever the character plays (the game's gesture slot, GESTURE_SLOT_FLINCH: it starts again on each hit). */
   playFlinch(delta: ClipData) { this.flinch = { clip: delta, time: 0 }; }
   private flinchOverlay() {
@@ -2555,7 +2740,8 @@ export class Actor {
     if (this.flinch) {
       this.flinch.time += dt;
       if (this.flinch.time * this.flinch.clip.fps >= this.flinch.clip.frames - 1) this.flinch = null;
-      if (pb.clip && !this.isLive) { pb.advance(dt); this.fxDriver?.(pb); this.stepFace(); this.poseBones(); return true; }
+      // (posed again every frame it plays, and the frame it ends: in its bind pose too)
+      if (!this.isLive) { if (pb.clip) { pb.advance(dt); this.fxDriver?.(pb); } this.stepFace(); this.poseBones(); return true; }
     }
     // (an item's own animation runs on its own clock: the class standing still does not stop it)
     for (const c of this.cosmetics) if (c.loop) c.clock += dt;
@@ -2579,10 +2765,15 @@ export class Actor {
   /** Writes the current pose into the bones, the root transform and the eye constants. */
   poseBones() {
     if (!this.rig || !this.modelGroup) return;
-    const clip = this.playback.clip;
+    // (a flinch over a character standing in its bind pose: over that pose, as a clip of one frame)
+    if (!this.playback.clip && this.flinch) {
+      const bind = this.bindPose();
+      if (bind && (!this.bindFlinchClip || this.bindFlinchClip.numBones !== bind.pos.length / 3)) this.bindFlinchClip = poseToClip(clonePose(bind));
+    }
+    const clip = this.playback.clip ?? (this.flinch ? this.bindFlinchClip : null);
     if (clip) {
-      this.rig.poseFromClip(clip, this.playback.frame(), this.flinchOverlay());
-      this.rootMatrix(this.modelGroup.matrix, true);
+      this.rig.poseFromClip(clip, clip === this.playback.clip ? this.playback.frame() : 0, this.flinchOverlay(), this.clipMix?.base === clip ? this.clipMix : null);
+      this.rootMatrix(this.modelGroup.matrix, clip === this.playback.clip ? true : this.sourceBind);
     } else {
       this.rig.setBindPose();
       this.rootMatrix(this.modelGroup.matrix, this.sourceBind);
@@ -2625,7 +2816,10 @@ export class Actor {
       _eyeTarget.set(x, y, z).applyMatrix4(_eyeAtt).applyMatrix4(root);
       haveTarget = true;
     }
-    for (const { material, data } of this.eyes) {
+    let lidsMoved = false;
+    let lid = 0;
+    for (const eye of this.eyes) {
+      const { material, data } = eye;
       const bone = this.rig.boneWorld[data.bone];
       if (!bone || !haveTarget) continue;
       _eyeOrigin.set(...data.boneOrigin).applyMatrix4(bone).applyMatrix4(root);
@@ -2636,6 +2830,21 @@ export class Actor {
       _eyeFwd.addScaledVector(_eyeLeft, -2 * data.zoffset).normalize();
       _eyeLeft.crossVectors(_eyeUp, _eyeFwd).normalize();
       _eyeUp.crossVectors(_eyeFwd, _eyeLeft); // re-orthogonalised up
+      if (data.lids) {
+        // the gaze in the eye bone's space (VectorIRotate by the bone's world transform)
+        _eyeBoneInv.multiplyMatrices(root, bone).invert();
+        (eye.headUp ??= new THREE.Vector3()).copy(_eyeUp).transformDirection(_eyeBoneInv);
+        (eye.headForward ??= new THREE.Vector3()).copy(_eyeFwd).transformDirection(_eyeBoneInv);
+        if (this.classData) {
+          // (cheap: the lids' new heights from the rule weights, against what the face has now)
+          const w = this.ruleWeightsForLids();
+          eyelidFacs(w, data, eye.headUp, eye.headForward);
+          const up = w[data.lids.upperLid] ?? 0, low = w[data.lids.lowerLid] ?? 0;
+          const was = this.lidWeights;
+          if (lid + 1 >= was.length || Math.abs(up - was[lid]) > 0.002 || Math.abs(low - was[lid + 1]) > 0.002) lidsMoved = true;
+        }
+        lid += 2;
+      }
       const u = _eyeLeft.multiplyScalar(data.irisScale);
       const v = _eyeUp.multiplyScalar(-data.irisScale);
       const uniforms = material.uniforms;
@@ -2643,6 +2852,7 @@ export class Actor {
       uniforms.uIrisU.value.set(u.x, u.y, u.z, 0.5 - u.dot(_eyeOrigin));
       uniforms.uIrisV.value.set(v.x, v.y, v.z, 0.5 - v.dot(_eyeOrigin));
     }
+    if (lidsMoved) { this.updateFlexes(); this.changed = true; }
   }
 
   /** Its reference pose's bounds where it stands now (cheap, every frame: what follows it about, as its ground shadow does). */
@@ -2654,6 +2864,20 @@ export class Actor {
    * The posed bounds in viewer space (class meshes and cosmetics, with the placement), falling back to the bind pose.
    * `target` receives the box.
    */
+  /** Where one cosmetic or held item (its slot, see `meshes()`' userData) is as posed: the shown meshes of it alone; empty if none. */
+  computeItemBounds(slot: number, target: THREE.Box3): THREE.Box3 {
+    target.makeEmpty();
+    if (!this.modelGroup || slot <= 0) return target;
+    this.modelGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    this.modelGroup.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh) || o.userData.cosmeticSlot !== slot) return;
+      if (o instanceof THREE.SkinnedMesh) { o.skeleton.update(); o.computeBoundingBox(); if (o.boundingBox) target.union(box.copy(o.boundingBox).applyMatrix4(o.matrixWorld)); }
+      else { o.geometry.computeBoundingBox(); if (o.geometry.boundingBox) target.union(box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld)); }
+    });
+    return target;
+  }
+
   computeBounds(target: THREE.Box3): THREE.Box3 {
     target.makeEmpty();
     if (this.modelGroup && this.skeleton) {

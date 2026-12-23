@@ -85,8 +85,9 @@ impl ZipFile {
         let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a map");
         if head[..4] != *b"VBSP" { return Err(bad()); }
         // LUMP_PAKFILE is the 40th: its offset and length
-        let off = u32_at(&head, 8 + 40 * 16).ok_or_else(bad)? as u64;
-        let len = u32_at(&head, 8 + 40 * 16 + 4).ok_or_else(bad)? as u64;
+        // (in either lump order: Left 4 Dead 2's puts the lump version first)
+        let (off, len, _) = crate::bsp::lump_entry(&head, 40);
+        let (off, len) = (off as u64, len as u64);
         if len < 22 { return Err(bad()); }
         Self::open_in(path, off, len, |n| {
             let n = n.replace('\\', "/").to_ascii_lowercase();

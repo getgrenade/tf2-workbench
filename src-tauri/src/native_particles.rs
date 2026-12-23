@@ -281,8 +281,20 @@ pub async fn native_particle_start(app: tauri::AppHandle, state: State<'_, AppSt
     let Some(executable) = executable() else { return Ok(None); };
     let vpk = state.vpk()?;
     let game = vpk.game_root().ok_or("No mounted TF2 folder")?.to_owned();
+    // a mounted Source game's PCF (`particles/@<game>/<path>`, see AppState::particle_files): written out for the helper, which reads
+    // files, as a map's own are below
+    let game_pcf = if file.starts_with("particles/@") {
+        let bytes = state.read_particle_file(&file)?;
+        let dir = crate::commands::effects_cache_dir(&app)?.join("game-particles");
+        let target = dir.join(file.replace('\\', "/").trim_start_matches('/'));
+        if std::fs::metadata(&target).map_or(true, |m| m.len() != bytes.len() as u64) {
+            if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+            std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+        }
+        Some(dir)
+    } else { None };
     // a custom effect's files are unpacked once, for the helper to find them
-    let extra = match vpk.effect_archives().into_iter().find(|z| z.contains(&file.to_ascii_lowercase())) {
+    let extra = if game_pcf.is_some() { game_pcf } else { match vpk.effect_archives().into_iter().find(|z| z.contains(&file.to_ascii_lowercase())) {
         Some(zip) => Some(unpack_effect(&crate::commands::effects_cache_dir(&app)?, &zip)?),
         // a map's own PCF (in its pakfile): written out for the helper, which reads files
         None => match vpk.map_packed(&file) {
@@ -297,7 +309,7 @@ pub async fn native_particle_start(app: tauri::AppHandle, state: State<'_, AppSt
             }
             None => None,
         },
-    };
+    } };
     let pool = native.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         {

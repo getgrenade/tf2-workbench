@@ -48,6 +48,20 @@ export interface EyeballData {
   irisScale: number;
   /** tan of the QC yaw offset (opposite sign per eye): turns the eye outward from the gaze direction. */
   zoffset: number;
+  /** The eyeball's own forward in the bone's space. */
+  boneForward?: [number, number, number];
+  /** FACS eyelids (`R_StudioEyelidFACS`): absent when the model's lids are not driven from the gaze. */
+  lids?: EyeLidsData;
+}
+/** An eyeball's FACS lids: the raiser / neutral / lowerer flex descriptors of each lid and their heights, and the two lid flexes the engine
+ * sets from them and where the eye looks. */
+export interface EyeLidsData {
+  upperDesc: [number, number, number];
+  lowerDesc: [number, number, number];
+  upperTarget: [number, number, number];
+  lowerTarget: [number, number, number];
+  upperLid: number;
+  lowerLid: number;
 }
 /** The "eyes" attachment (bone + attachment-to-bone 3x4 row-major) the gaze target is measured from. */
 export interface EyeAttachmentData { bone: number; local: number[] }
@@ -81,6 +95,8 @@ export interface ModelData {
   /** The LOD these meshes are (0: the full model) and how many the model has. */
   lod: number;
   lodCount: number;
+  /** Each LOD's switch point (the QC's $lod distance; the first 0): the LOD metric past which it is drawn. */
+  lodSwitch?: number[];
 }
 
 interface MeshJson {
@@ -138,6 +154,7 @@ export function parsePayload(buf: ArrayBuffer): ModelData {
     includeModels: json.includeModels,
     lod: json.lod ?? 0,
     lodCount: json.lodCount ?? 1,
+    lodSwitch: json.lodSwitch ?? [0],
     bodyParts: json.bodyParts.map((bp: { name: string; models: { name: string; meshes: MeshJson[]; eyeballs: EyeballData[] }[] }) => ({
       name: bp.name,
       models: bp.models.map((m) => ({ name: m.name, meshes: m.meshes.map(mesh), eyeballs: m.eyeballs })),
@@ -229,12 +246,20 @@ export interface SequenceInfo {
   snap?: boolean;
   /** Not the game's: an unofficial pose shipped with the program (AndyO's revival of the WAR! update's item preview poses). */
   unofficial?: boolean;
+  /** Listed after the other sequences in its tab. */
+  sortLast?: boolean;
   /** An unofficial pose set's note on its frames (which weapons each is for). */
   note?: string;
   /** An unofficial pose with a ball in the other hand (on `weapon_bone_L`): the Sandman's, or the Wrap Assassin's ornament in its place. */
   ball?: boolean;
   /** What an unofficial pose holds in the other hand (the Engineer's toolbox), an item id. */
   left?: number;
+  /** A face flex to set when this pose is selected. */
+  flex?: [string, number];
+  /** Who comes with an unofficial pose: the class (its model's name, `heavy`) and that class's pose, spawned where the character stands. */
+  partner?: [string, string];
+  /** The face a pose comes with: the HWM model's flex controllers (name, 0 to 1 over its range); it is drawn with that model for it. */
+  face?: [string, number][];
   /** What an unofficial pose comes with: the weapon held (an item id) and the weapons worn with it (the Demoman's Chargin' Targe). */
   weapon?: number;
   worn?: number[];
@@ -320,6 +345,14 @@ export interface ItemInfo {
   vmModel?: string;
   /** What a Festivizer adds to the weapon (its lights); absent when it can't be festivized. */
   festiveModels?: string[];
+  /** How big the Strange counter (the Stat Clock's module) is on this weapon, for a weapon made to take one (weapon_stattrak_module_scale). */
+  statClockScale?: number;
+  /** A canteen (the MvM canteens, a workshop item named one): its styles its looks used up (0) and charged; used in Play with the action key. */
+  canteen?: boolean;
+  /** A noise maker's sounds (the Duck Badge's quack): one at random with the action key in Play. */
+  noiseSounds?: string[];
+  /** Seconds after its sound before a noise maker can be used again. */
+  noiseDelay?: number;
   /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
   particleSuffix?: string;
   /** `anim_slot` (uppercase): the animation set a weapon uses (`MELEE_ALLCLASS`, `ITEM1`, ...); empty = by slot. */
@@ -351,6 +384,8 @@ export interface ItemInfo {
   materialOverride?: string;
   /** A workshop item: when its zip was last written (seconds since 1970), its place in a newest-first list. Unset for the game's items. */
   added?: number;
+  /** A workshop item: the file name of its zip (no `.zip`). */
+  zip?: string;
   /**
    * The particle effects the item always shows (a pipe's smoke, the Earbuds' notes): by the game's effect id (as the unusual effects are
    * numbered), or a particle system by name, at an attachment of the item's model.
@@ -364,10 +399,19 @@ export interface ItemInfo {
   medal: boolean;
   /** Worn only at Halloween or a full moon. */
   halloween?: boolean;
+  /** The item type's token (`tf_wearable_pocketbuddy`), lowercase without the `#`. */
+  typeToken?: string;
+  /** The seasonal events it belongs to (`halloween`, `smissmas`, `summer`, `birthday`: its holiday restriction, the event collections and
+   * cases that list it), for the search's themes. */
+  events?: string[];
+  /** It falls off its wearer when he dies (`drop_type` "drop"). */
+  drops?: boolean;
   /** Seen only in Pyroland (the Rainblower, the Lollichop, Balloonicorn). */
   pyroland?: boolean;
   /** Definition quality (`unique`, `vintage`, `selfmade`, ...), lowercase. */
   quality: string;
+  /** Its grade (`common` Civilian … `ancient` Elite): its `item_rarity`, or the grade a collection lists it under. */
+  grade?: string;
   /** The localized item type ("Hat", "Cosmetic Robot") and description, as the backpack shows them. */
   typeName?: string;
   description?: string;
@@ -389,6 +433,13 @@ export interface ItemInfo {
   tauntAttackPaths?: Record<string, string>;
   /** Taunts only: how a moving taunt (the Kazotsky Kick, the Rocket Jockey) moves the player. */
   tauntMove?: import("./play").TauntMove;
+  /** The scene its prop plays, per class (a tf_taunt_prop's own: its loop is the prop's). */
+  tauntPropScenePaths?: Record<string, string>;
+  /** A long taunt (press and hold: TAUNT_LONG), and the seconds it lasts at the least once stopped. */
+  /** The buttons that play other scenes of the taunt (`IN_ATTACK`, `IN_ATTACK2`, `IN_FORWARD`): per class, pressed and released. */
+  tauntRemaps?: { button: string; pressed: Record<string, string>; released: Record<string, string> }[];
+  tauntLong?: boolean;
+  tauntMinTime?: number;
   /**
    * The sounds the item plays while its wearer taunts (sound script names): a taunt's success sound and its loop, `offset` seconds after the
    * taunt starts, or a cosmetic's taunt sound (the Boombox, the Infernal Orchestrina).
@@ -543,9 +594,19 @@ export function styleLabel(item: ItemInfo, style: number): string {
   return item.styles[style]?.name || `Style ${style + 1}`;
 }
 
+/**
+ * A melee weapon that is the wearer's own arm (the Gunslinger: no model of its own, its player_bodygroups giving him the arm), which the
+ * game shows whenever it is equipped, not only while it is out (CTFWeaponBase::UpdateBodygroups for every weapon he has).
+ */
+export function isArmWeapon(item: ItemInfo): boolean {
+  return item.slot === "melee" && item.model === null && Object.keys(item.perClass).length === 0 && Object.keys(item.bodygroups ?? {}).length > 0;
+}
+
 export function itemUsableBy(item: ItemInfo, gameClass: string): boolean {
   // The only stock melee with no world model is Heavy's fists (the hands are on the player).
   if (item.baseItem && item.slot === "melee" && item.model === null && Object.keys(item.perClass).length === 0) return item.classes.includes(gameClass);
+  // nor the Gunslinger: the Engineer's own arm, its player_bodygroups taking his hand for the gauntlet
+  if (isArmWeapon(item)) return item.classes.includes(gameClass);
   // a taunt without a prop is only an animation: it needs no model, just a scene for the class
   if (item.slot === "taunt" && itemModelFor(item, gameClass) === null) return item.tauntScenes[gameClass] !== undefined && (item.classes.length === 0 || item.classes.includes(gameClass));
   if (item.classes.length === 0) return itemModelFor(item, gameClass) !== null;

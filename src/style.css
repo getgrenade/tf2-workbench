@@ -32,8 +32,11 @@ body { background: var(--bg); color: var(--fg); font: var(--ui-fw-body) var(--ui
 .particleCustom:empty { display: none; }
 .particleCustomRow { display: flex; align-items: center; gap: var(--ui-2); padding: 1px 2px 1px 6px; border-radius: var(--ui-radius); background: var(--ui-raised); font-size: var(--ui-fs-small); }
 .particleCustomRow > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.particlePickers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 10px 0; }
-.particlePickers label { display: flex; flex-direction: column; gap: 6px; }
+.particlePickers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 6px 0; }
+/* each effect its own section, with a line between them (and below the last, before the panel's other settings) */
+.particlePickers > div { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--ui-line); }
+.particlePickers > div:first-child { padding-top: 4px; }
+.particlePickers > div > label { display: flex; flex-direction: column; gap: 6px; }
 .particlePickers select { width: 100%; }
 .particlePickerRow { display: flex; align-items: stretch; gap: 6px; }
 .particlePickerRow select { flex: 1; min-width: 0; }
@@ -1017,6 +1020,10 @@ body.dockDragging * { cursor: grabbing !important; }
 /* post-processing: a list of the effects in the scene; the settings of the picked one are in the properties panel */
 .postPane { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1 1 auto; }
 .postHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.postHeadButtons { display: flex; gap: 6px; }
+.postHeadButtons #postHideAll.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+/* (all hidden: the list is faded, its effects kept as they are) */
+.postList.postAllHidden { opacity: .45; }
 .postList.entList.hier { flex: 1 1 auto; min-height: 60px; overflow: auto; }
 .propEffect [data-effect][hidden] { display: none !important; }
 .propEffect .lightCol { border-top: 0; padding-top: 0; }
@@ -1508,6 +1515,8 @@ body.dndActive.dndRefused * { cursor: no-drop !important; }
 .mapPanel h3:first-child { margin-top: 0; }
 .mapPanel h3 .accTitle { text-transform: none; letter-spacing: 0; color: var(--fg); }
 .mapPanel select { width: 100%; }
+.mapPanel h3 button + button { margin-left: 4px; }
+.mapPanel h3 button.on { background: var(--ui-accent-soft); border-color: var(--ui-accent-line); color: var(--ui-text); }
 .mapSpawnButtons { display: flex; gap: var(--ui-2); }
 /* a choice of the map's: joined buttons, only the outer ends rounded (as the view's modes and the icon studio's) */
 .mapChoice { display: flex; align-items: center; gap: var(--ui-2); min-width: 0; }
@@ -1719,6 +1728,14 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 /* the Halloween spell paints of the paint chart: a row of their own under the paint cans, each swatch its colour cycle in a ring */
 .paintMenu .paintSpellHead { margin: 8px 0 4px; font-size: var(--ui-fs-micro); text-transform: uppercase; letter-spacing: .06em; color: #b98cff; text-align: center; }
 .paintMenu .palette.spells { display: flex; justify-content: center; gap: 6px; }
+/* a cosmetic's other Halloween spells, under the spell paints: the footprints' label and picker in two columns, kept inside the popup's
+   width, and Voices From Below centred under them, set apart from the swatches by a rule */
+.paintMenu .cosmeticSpells { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 10px; row-gap: 8px; margin: 10px 4px 2px; padding-top: 10px; border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08)); }
+.paintMenu .cosmeticSpells .spellRow { display: contents; cursor: pointer; }
+.paintMenu .cosmeticSpells .spellRow > span { white-space: nowrap; color: var(--dim); font-size: var(--ui-fs-small); }
+.paintMenu .cosmeticSpells .spellRow select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.paintMenu .cosmeticSpells .spellCheck { display: flex; grid-column: 1 / -1; justify-content: center; align-items: center; gap: 6px; }
+.paintMenu .cosmeticSpells .spellCheck input { margin: 0; }
 .swatch.spell { border-radius: 50%; box-shadow: 0 0 0 1px #8650ac, 0 0 6px rgba(134, 80, 172, 0.8); }
 .swatch.spell.sel { box-shadow: 0 0 0 2px var(--accent), 0 0 8px rgba(134, 80, 172, 0.9); }
 
@@ -1808,9 +1825,21 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpWeaponPick img { width: 18px; height: 18px; object-fit: contain; }
 .wpWeaponPick span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wpWeaponPick .wpCaret { flex: 0 0 auto; color: var(--dim); }
-.wpBaseFind { display: flex; gap: 4px; min-width: 0; }
+/* the search box and the order side by side, the same height, centred on one line with the row's label */
+.wpBaseFind { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .wpBaseFind input { flex: 1; min-width: 0; }
+.wpBaseFind > input, .wpBaseSort, .wpBaseSort select { height: var(--ui-h); box-sizing: border-box; margin: 0; }
+.wpBaseSort { display: flex; align-items: center; }
 .wpBaseSort select { min-width: 0; }
+/* Made from: the paint, and the one above or below it in the list */
+.wpBaseStep { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.wpBaseStep > select { flex: 1; min-width: 0; }
+.wpBaseStep > .wpStep { flex: none; width: var(--ui-h); height: var(--ui-h); padding: 0; margin: 0; font-size: 9px; line-height: 1; }
+/* a war paint's wear: the game's five stops on a slider, the stop's name beside it */
+.wearSlider { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 0; height: var(--ui-h); }
+.wearSlider input[type="range"] { flex: 1; min-width: 40px; margin: 0; }
+.wearSlider .wearName { flex: none; min-width: 7.5em; font-size: 11px; white-space: nowrap; }
+.wearSlider.off { opacity: 0.5; }
 /* the preview's controls: "Show on the held weapon", then team and wear, then seed, Random and Inspect, each line filling the width */
 .wpPreviewRow { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .wpPreviewLine { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -1832,6 +1861,12 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 /* the Weapons panel's Festivized switch, under the slot buttons */
 #weaponFestive { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; cursor: pointer; }
 #weaponFestive[hidden] { display: none; }
+#weaponAttachSection #weaponFestive { margin: 0; }
+#weaponAttachSection { display: flex; flex-direction: column; gap: 6px; }
+#weaponAttachSection[hidden], #weaponStatClock[hidden] { display: none; }
+#weaponStatClock { display: flex; align-items: center; gap: 8px; }
+#weaponStatClock #statClockCount { width: 84px; min-width: 0; }
+#weaponStatClock #statClockCount:disabled { opacity: 0.5; }
 /* the held weapon's war paint, opened by a click on it in the view */
 /* the held weapon's options popup (tab.ts openWeaponOptions): war paint, killstreak, Festivizer, one section each */
 .weaponPop { width: 300px; padding: 10px 10px 8px; }
@@ -2006,6 +2041,7 @@ select optgroup { color: var(--fg); font-style: normal; }
 /* an item's restriction marks (browserView.ts makeTile): Halloween / Full Moon, Pyroland only (the Mann-ual's icons) */
 .tileMarks { position: absolute; top: 2px; left: 2px; display: flex; gap: 1px; pointer-events: auto; }
 .tileMarks img { width: 15px; height: 15px; object-fit: contain; filter: drop-shadow(0 1px 0 #000); }
+.tileMarks .tileUnobtainable { width: 15px; height: 15px; border-radius: 50%; background: #c8a03c; color: #1a1a1a; font: 700 11px/15px system-ui, sans-serif; text-align: center; box-shadow: 0 1px 0 #000; cursor: help; }
 .itemlist[data-view="list"] .tileMarks { top: 50%; transform: translateY(-50%); left: auto; right: 36px; }
 select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the first-person settings over the Animation panel's list */
@@ -2071,7 +2107,10 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* the 3D view's frame failed (see showFrameError in viewer.ts) */
 .viewFrameError { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); z-index: 20; max-width: min(640px, 90%); padding: 10px 12px; background: #2a1a1a; border: 1px solid #b04a4a; border-radius: 4px; color: #eee; font-size: 12px; }
 .viewFrameError pre { margin: 6px 0; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 11px; color: #f0b0b0; user-select: text; }
-.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.particleGenteel { display: flex; align-items: center; gap: 6px; margin: 0; }
+/* the Particles panel's other parts, a line between each */
+.particlesPane > .particleFind { padding-bottom: 6px; border-bottom: 1px solid var(--ui-line); }
+.particlesPane > .particleGenteel, .particlesPane > .row2 { padding: 8px 0; border-bottom: 1px solid var(--ui-line); }
 .particleGenteel[hidden] { display: none; }
 
 /* room under the browsers' search rows and the cosmetics' class / all-class / workshop row */
@@ -2080,3 +2119,223 @@ select.restrictedFilter { flex: none; max-width: 11em; font-size: 12px; }
 /* Remove all takes everything off: tinted red */
 #itemsRemoveAll { background: color-mix(in srgb, var(--ui-red) 22%, transparent); border-color: color-mix(in srgb, var(--ui-red) 60%, transparent); color: var(--ui-red-text); }
 #itemsRemoveAll:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-red) 38%, transparent); border-color: var(--ui-red); }
+
+/* the Engineer's build and demolish menus in Play mode, after the game's (hudmenuengybuild.res: a dark panel, the title in TF2 Build
+   with its icon, four cards of the scheme's ProgressOffWhite with the cost in TanDarker and the number key under each) */
+.engyPda { position: absolute; left: 50%; bottom: 18%; z-index: 30; transform: translateX(-50%); width: 450px; padding: 6px 12px 12px; background: rgba(46, 43, 42, 0.92); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); pointer-events: none; font-family: "TF2 Secondary", var(--ui-font); color: rgb(235, 227, 203); }
+.engyPdaHead { position: relative; display: flex; align-items: center; gap: 6px; height: 38px; border-bottom: 2px solid rgb(255, 222, 208); margin-bottom: 6px; }
+.engyPdaTitleIcon { width: 44px; height: 44px; margin-top: -14px; object-fit: contain; }
+.engyPdaTitle { font-family: "TF2 Build", var(--ui-font-head); font-size: 26px; font-weight: 700; text-transform: uppercase; text-shadow: 1px 1px 0 #000; }
+.engyPdaHint { margin-left: auto; align-self: flex-end; font-size: 10px; color: rgb(200, 187, 161); }
+.engyPdaItems { display: flex; justify-content: center; gap: 0; }
+.engyPdaItem { width: 100px; display: flex; flex-direction: column; align-items: stretch; }
+.engyPdaName { padding-left: 6px; height: 15px; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.engyPdaCard { position: relative; margin: 0 2px 0 4px; height: 105px; background: rgb(251, 235, 202); border-radius: 6px; color: rgb(46, 43, 42); }
+.engyPdaCost { position: absolute; left: 6px; top: 3px; font-size: 12px; font-weight: 700; padding-left: 13px; }
+.engyPdaCost:not(:empty)::before { content: ""; position: absolute; left: 0; top: 3px; width: 10px; height: 10px; border-radius: 2px; background: rgb(46, 43, 42); }
+.engyPdaSub { position: absolute; right: 6px; top: 4px; font-size: 9px; }
+.engyPdaPicture { position: absolute; left: 18px; top: 19px; width: 56px; height: 56px; object-fit: contain; }
+.engyPdaState { position: absolute; left: 0; right: 0; top: 30px; text-align: center; white-space: pre-line; font-size: 12px; font-weight: 700; text-transform: uppercase; color: rgb(189, 59, 59); text-shadow: 0 0 3px rgb(251, 235, 202); }
+.engyPdaKey { position: absolute; left: 37px; bottom: 4px; width: 18px; height: 18px; border-radius: 3px; background: rgb(235, 227, 203); border: 1px solid rgb(117, 107, 94); text-align: center; line-height: 18px; font-weight: 700; font-size: 12px; color: #000; }
+.engyPdaItem[data-state="built"] .engyPdaCard, .engyPdaItem[data-state="afford"] .engyPdaCard, .engyPdaItem[data-state="unavailable"] .engyPdaCard { background: rgb(130, 120, 106); }
+.engyPdaItem[data-state="built"] .engyPdaPicture, .engyPdaItem[data-state="afford"] .engyPdaPicture, .engyPdaItem[data-state="unavailable"] .engyPdaPicture { opacity: 0.35; }
+.engyPdaMetal { position: absolute; right: 12px; bottom: -20px; font-size: 12px; color: rgb(235, 227, 203); text-shadow: 1px 1px 0 #000; }
+
+/* the compiler's Taunt side (tauntImporterUi.ts): a taunt zip from the game's importer, its classes and what it plays, and Play mode with it */
+.cmpTaunt { display: flex; flex-direction: column; gap: 8px; }
+.cmpTaunt .tiHead { display: flex; align-items: center; gap: 8px; }
+.cmpTaunt .tiDrop { flex: 1; padding: 6px 8px; border: 1px dashed var(--ui-line); border-radius: var(--ui-radius); color: var(--dim); text-align: center; font-size: var(--ui-fs-small); }
+.cmpTaunt .tiStatus { padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); white-space: pre-line; margin: 0; }
+.cmpTaunt .tiStatus.error { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
+.cmpTaunt .tiList { display: flex; flex-direction: column; gap: 4px; }
+.cmpTaunt .tiTaunt { --q: #70b04a; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 8px; text-align: left; border: 1px solid color-mix(in srgb, var(--q) 55%, transparent); border-radius: var(--ui-radius-l); background: var(--ui-raised); }
+.cmpTaunt .tiTaunt.on { border-color: var(--q); box-shadow: 0 0 0 1px var(--q); }
+.cmpTaunt .tiTaunt.warn .tiName::after { content: " ⚠"; color: var(--ui-warn); }
+.cmpTaunt .tiName { color: var(--q); font-weight: 600; }
+.cmpTaunt .tiSub { color: var(--dim); font-size: var(--ui-fs-small); }
+.cmpTaunt h4 { margin: 4px 0 0; }
+.cmpTaunt .tiClasses { display: flex; flex-wrap: wrap; gap: 4px; }
+.cmpTaunt .tiClass { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); }
+.cmpTaunt .tiClass img { width: 18px; height: 18px; }
+.cmpTaunt .tiClass.on { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.cmpTaunt .tiClass.bad { opacity: .6; text-decoration: line-through; }
+.cmpTaunt .tiProblems { margin: 0; padding-left: 18px; color: var(--ui-warn); }
+.cmpTaunt .tiFacts { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 8px; margin: 0; font-size: var(--ui-fs-small); }
+.cmpTaunt .tiFacts dt { color: var(--dim); }
+.cmpTaunt .tiFacts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmpTaunt .tiRun { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cmpTaunt .tiMap { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.cmpTaunt .tiMap select { min-width: 0; flex: 1; }
+.tiSegs .tiSeg { display: grid; grid-template-columns: 64px 1fr auto 1fr; gap: 6px; align-items: center; margin: 3px 0; }
+.tiSegs .tiFrame { width: 100%; min-width: 0; }
+/* a taunt's own particles: the system, then its frame, speed, place and follow on a line */
+.tiParticle { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); }
+.tiParticleRow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tiParticleRow > label { font-size: 11px; }
+.tiParticleRow > .tiFrame { width: 52px; }
+.tiParticleRow > input.text:not(.tiFrame) { flex: 1; min-width: 70px; }
+/* the Taunt importer: the taunt's backpack icon beside its name and classes; its classes in its row; the particle picker */
+.cmpTaunt .tiHeader { display: flex; align-items: center; gap: 8px; }
+.cmpTaunt .tiIcon { width: 64px; height: 64px; flex: none; object-fit: contain; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-raised); }
+.cmpTaunt .tiHeaderText { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cmpTaunt .tiRowSub { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.cmpTaunt .tiRowClasses { display: inline-flex; gap: 2px; flex: none; }
+.cmpTaunt .tiRowClasses img { width: 16px; height: 16px; }
+.tiParticleRow > button { flex: none; }
+.tiWarn { color: var(--ui-warn); font-size: var(--ui-fs-small); }
+.tiWarn button.link { background: none; border: none; padding: 0; color: var(--ui-accent, #6cf); text-decoration: underline; cursor: pointer; font: inherit; }
+.tiBrowse { display: flex; flex-direction: column; gap: 4px; padding: 4px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+.tiBrowseHead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 120px); gap: 4px; }
+.tiBrowseList { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; }
+.tiBrowseItem { display: flex; justify-content: space-between; gap: 8px; text-align: left; padding: 2px 4px; background: none; border: none; border-radius: var(--ui-radius); cursor: pointer; color: var(--ui-text); }
+.tiBrowseItem:hover { background: var(--ui-accent-soft); }
+.tiBrowseItem > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tiBrowseItem .dim { flex: none; font-size: var(--ui-fs-small); }
+/* the hat and taunt effects moved by hand: Location and Rotation fields (as a selection's), and the gizmo's switch */
+.particleOffset { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.particleOffset[hidden] { display: none; }
+.particleOffset .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* a Scale block's link: its three axes keep their proportions (kept to the legend's height, so the columns' fields line up) */
+.cameraTransforms legend { display: flex; align-items: center; height: 18px; width: 100%; white-space: nowrap; overflow: hidden; }
+.cameraTransforms legend .scaleLink { margin-left: auto; padding: 0 4px; height: 16px; min-height: 0; line-height: 14px; font-size: 10px; opacity: .55; }
+.cameraTransforms legend .scaleLink.on { opacity: 1; border-color: var(--ui-accent-line); background: var(--ui-accent-soft); }
+.cameraTransforms fieldset { display: flex; flex-direction: column; gap: 2px; }
+
+/* the War Paint and Taunt importers: room between the parts of a section, and a line above each part after the first */
+.cmpWarPaint { gap: 10px; }
+.cmpWarPaint .cmpSection { gap: 8px; }
+.cmpWarPaint > .cmpSection { padding: 8px 10px 10px; }
+.cmpWarPaint .cmpSection > .cmpHead:not(:first-child),
+.cmpWarPaint .cmpSection .cmpSection,
+.cmpWarPaint > .cmpSection > :not(.wpButtons) + .row2.wpButtons,
+.cmpTaunt .tiDetail > .tiFacts,
+.cmpWarPaint > .cmpSection > .wpPreviewRow,
+.cmpTaunt .tiDetail > .tiPlayRow { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--ui-line); }
+.cmpWarPaint .cmpSection .cmpSection > .cmpHead { margin-top: 0; }
+.cmpTaunt .tiDetail > .tiFold { margin: 2px 0; }
+.cmpTaunt .tiDetail > .tiHeader { padding-bottom: 2px; }
+.cmpWarPaint .wpBoxBody { gap: 8px; }
+.cmpWarPaint .wpList { gap: 6px; }
+.cmpTaunt .tiDetail > .tiPlayRow + .row2.wpButtons { margin-top: 0; padding-top: 0; border-top: 0; }
+.cmpTaunt .tiSegs .cmpRow { grid-template-columns: 72px minmax(0, 1fr) auto; }
+/* the QC attachment finder (Particles panel): a section of its own, its rows label and field, its QC line in a code face */
+.cameraTransforms fieldset[hidden] { display: none; }
+.qcFinder { display: block; padding: 8px 0; border-bottom: 1px solid var(--ui-line); }
+.qcFinder > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; }
+.qcFinder > summary::-webkit-details-marker { display: none; }
+.qcFinder > summary::before { content: "▸"; color: var(--dim); }
+.qcFinder[open] > summary::before { content: "▾"; }
+.qcFinder .qcTitle { font-weight: 600; }
+.qcFinder .qcBody { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.qcFinder .qcRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 6px; }
+.qcFinder .qcRow > span:first-child { color: var(--dim); font-size: var(--ui-fs-small); }
+.qcFinder .qcRow select, .qcFinder .qcRow .text { min-width: 0; width: 100%; }
+.qcFinder .qcParticle, .qcFinder .qcOut { grid-template-columns: 72px minmax(0, 1fr) auto; }
+.qcFinder .qcLine { resize: none; width: 100%; box-sizing: border-box; }
+.qcFinder .qcLine, .qcFinder .qcList { font-family: ui-monospace, Consolas, monospace; font-size: var(--ui-fs-small); }
+.qcFinder .qcList { width: 100%; box-sizing: border-box; resize: vertical; }
+.qcFinder .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* a map setting's own settings, under it (mapPanel.ts: sub) */
+.mapSub { margin: var(--ui-row-gap) 0 0 6px; padding: 0 0 2px 10px; border-left: 2px solid var(--ui-line); }
+.mapSub > .ui-prop:first-child { margin-top: 0; }
+.mapSub:not(:has(> :not([hidden]))) { display: none; }
+.mapSub > .ui-prop { grid-template-columns: calc(var(--ui-label-col) - 18px) minmax(0, 1fr); }
+/* a menu entry's picture while the pointer rests on it (popMenu.ts: preview, the map list's thumbnails) */
+.popPreview { position: fixed; z-index: 2001; pointer-events: none; padding: 4px; background: var(--panel); border: 1px solid var(--ui-line-strong); border-radius: var(--ui-radius-l); box-shadow: 0 8px 22px var(--ui-shade-3); }
+.popPreview img { display: block; width: 256px; height: auto; border-radius: var(--ui-radius); }
+
+/* The effect browser (Add → Effect…): a grid of tiles that each play a short loop of their particle system */
+.uiModal.effectBrowser { width: min(900px, calc(100vw - 48px)); height: min(680px, calc(100vh - 64px)); }
+.effectTile canvas.failed { opacity: 0.35; }
+.effectTile .effectPic { position: relative; display: block; overflow: visible; white-space: normal; }
+.effectTile .effectPic canvas { display: block; }
+.effectTile .tfSpin { width: 36%; }
+.effectBrowserFoot { display: flex; align-items: center; gap: var(--ui-3); }
+.effectBrowserFoot .hint { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.effectBrowserFoot button { min-width: 76px; height: var(--ui-h-l); }
+.effectBrowserFoot button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); color: var(--fg); }
+/* A placed effect's properties */
+.placedEffectProps { display: flex; flex-direction: column; gap: var(--ui-3); }
+.placedEffectProps .peSystem { display: flex; gap: var(--ui-3); align-items: center; }
+.placedEffectProps .peSystem code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.placedEffectProps .peRow { display: grid; grid-template-columns: 64px 1fr 64px; gap: var(--ui-3); align-items: center; }
+.placedEffectProps .peRow input.text { width: 100%; }
+.placedEffectProps .peButtons { display: flex; gap: var(--ui-3); flex-wrap: wrap; }
+.placedEffectProps .peTimeline { display: flex; flex-direction: column; gap: var(--ui-2, 6px); padding: 8px; border: 1px solid var(--ui-line, var(--line)); border-radius: var(--ui-radius-l, 6px); background: var(--ui-shade-1, transparent); }
+.placedEffectProps .peTimeHead { display: flex; justify-content: space-between; gap: var(--ui-3); font-size: var(--ui-fs-small, 11px); }
+.placedEffectProps .peTimeText { font-variant-numeric: tabular-nums; white-space: pre; }
+.placedEffectProps .peTimeline input[type=range] { width: 100%; }
+.placedEffectProps .peProblem { color: var(--ui-danger, #e0645c); }
+.effectGridMore { grid-column: 1 / -1; height: 1px; }
+.effectGridWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--ui-3); }
+.effectPanelBar { display: flex; align-items: center; gap: var(--ui-3); }
+.effectPanelBar .effectStatus { flex: 1; }
+.effectPanelBar button.primary { border-color: var(--ui-accent-line); background: var(--ui-accent-soft); color: var(--fg); min-width: 76px; }
+.effectBrowserFoot .effectStatus { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.propBrowser .propWindow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.attrItemRow, .attrRow { display: flex; align-items: center; gap: var(--ui-3); }
+.attrItemRow label, .attrRow > span { min-width: 110px; color: var(--dim); }
+.attrItemRow select, .attrRow select { flex: 1; min-width: 0; }
+.attrRows { display: flex; flex-direction: column; gap: var(--ui-2); margin-bottom: var(--ui-3); }
+
+/* the Attributes panel: the item picked at the top, then its sections (unusual effects, the QC editor, the item's behavior, custom effects) */
+.particlesPane { padding: 6px 10px 12px; }
+.particlesPane .attrItemRow { position: sticky; top: -6px; z-index: 2; padding: 8px 0 12px; margin-bottom: 4px; background: var(--ui-panel, var(--panel, #1d1f23)); border-bottom: 1px solid var(--ui-line); }
+.particlesPane .attrItemRow[hidden], .attrSection[hidden] { display: none; }
+.attrEmpty { padding: 12px 2px; line-height: 1.5; }
+.attrEmpty[hidden] { display: none; }
+.attrSection { display: flex; flex-direction: column; gap: 12px; padding: 16px 0 18px; border-bottom: 1px solid var(--ui-line); }
+.attrSection:last-of-type { border-bottom: 0; }
+.attrSection > h3 { margin: 0; font-size: var(--ui-fs-small, 11px); text-transform: uppercase; letter-spacing: .07em; color: var(--dim); font-weight: 600; }
+.attrSection .particlePickers { margin: 0; gap: 14px; }
+.attrSection .particlePickers > div { padding: 0; border-bottom: 0; gap: 8px; }
+.attrSection .particlePickers label .dim { font-weight: normal; }
+.attrSection .attrRows { margin-bottom: 0; gap: 12px; }
+.attrSection .attrRow { min-height: 28px; }
+.attrSection > .row2, .attrSection > .particleGenteel { padding: 0; border-bottom: 0; }
+.attrQc:empty { display: none; }
+
+/* a play / pause button is its icon only */
+.playIconBtn { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; padding-left: 6px; padding-right: 6px; }
+.playIconBtn svg { width: 14px; height: 14px; }
+.playIconBtn svg polygon { fill: currentColor; }
+.playIconBtn svg rect { fill: currentColor; stroke: none; }
+.attrSection > h3.acc { display: flex; align-items: center; gap: 4px; }
+.attrSection > .accBody { display: flex; flex-direction: column; gap: 12px; padding-top: 0; }
+.attrSection:has(> h3.acc.closed) { gap: 0; padding-bottom: 14px; }
+.attrSection > h3 { border-bottom: 0; min-height: 22px; }
+/* the outliner's rows of what a character wears and holds, under it (folded with the arrow before its icon) */
+.hierEntity:has(> .hierItemsChevron) { padding-left: calc(var(--depth, 0) * 14px + 4px); }
+.hierItemsChevron { width: 14px; margin-right: -2px; cursor: pointer; }
+.hierItemsChevron.empty { cursor: default; }
+.hierItemsChevron:hover:not(.empty) { color: var(--fg); }
+.hierItem { height: 22px; }
+.hierItem .hierLabel { font-size: var(--ui-fs-small, 11px); }
+.hierItem .hierItemIcon { width: 18px; height: 18px; border-radius: var(--ui-radius-s, 3px); background: var(--ui-raised) no-repeat center / contain; }
+.hierItem.held .hierLabel { color: var(--fg); }
+.equip.flash { animation: equipFlash .9s ease-out; }
+@keyframes equipFlash { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
+/* a cosmetic's or weapon's properties (picked under its character in the outliner, or clicked in the view): what the Attributes panel was */
+.itemProps { display: flex; flex-direction: column; gap: 6px; }
+.itemProps[hidden] { display: none; }
+.itemPropsHead { display: flex; align-items: center; gap: 10px; padding: 6px 0 8px; border-bottom: 1px solid var(--ui-line); }
+.itemPropsIcon { flex: none; width: 44px; height: 44px; border-radius: var(--ui-radius, 4px); background: var(--ui-raised) no-repeat center / contain; }
+.itemPropsName { font-weight: 600; }
+.itemPropsOn { font-size: var(--ui-fs-small, 11px); }
+.particlesPane.inProps { flex: none; max-width: none; overflow: visible; padding: 0; }
+.particlesPane.inProps[hidden] { display: none; }
+.particlesPane.inProps .attrItemRow, .particlesPane.inProps #attrEmpty { display: none; }
+/* an item's own options in its properties: its paint chart or its weapon options, in place (not popups) */
+.itemPropsOptions:empty { display: none; }
+.paintMenu.docked, .weaponPop.docked { position: static; z-index: auto; width: auto; min-width: 0; box-shadow: none; border: 0; border-radius: 0; padding: 4px 0 8px; background: transparent; border-bottom: 1px solid var(--ui-line); }
+.weaponPop.docked .paintTitle { display: none; }
+.particlePickers > div[hidden] { display: none; }
+/* the Particles panel and the effect browser, laid out as the Props panel (its bar, its folders pane, its tiles) */
+.effectTile { font: inherit; height: auto; text-align: center; background: transparent; }
+.effectTile canvas.propThumb { display: block; background: #15171b; }
+.effectGridWrap > .propBar input.propSearch { flex: 1; min-width: 120px; }
+.effectGridWrap > .propBar select.propGame { max-width: 180px; }
+.effectGridWrap > .propBar select.propGame[hidden] { display: none; }
+/* the picked prop's or effect's file, exactly as the game has it: selectable, to copy */
+.itemFoot .pickedPath { margin-left: auto; min-width: 0; font: 11px/1.4 Consolas, monospace; color: var(--fg); user-select: text; overflow-wrap: anywhere; text-align: right; }
+.itemFoot .pickedPath:empty { display: none; }

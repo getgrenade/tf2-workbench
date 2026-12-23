@@ -205,6 +205,34 @@ pub fn refresh_workshop(state: State<'_, AppState>) -> Result<(), String> {
     state.refresh_workshop()
 }
 
+/// Copies an item zip (a taunt the game's importer built) into the importer's own folder, `tf/workshop/import_source`, beside the cosmetics:
+/// it stays, as the importer's own zips do (the next workshop refresh mounts it). Returns where it went and whether one of that name was
+/// replaced; a zip already there is left as it is.
+#[tauri::command]
+pub fn install_workshop_zip(state: State<'_, AppState>, path: String) -> Result<serde_json::Value, String> {
+    let src = PathBuf::from(&path);
+    if src.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some("zip") { return Err("an item zip is a .zip".into()); }
+    let name = src.file_name().ok_or("no file name")?.to_owned();
+    let dir = state.vpk()?.game_root().ok_or("TF2's game folder is unavailable")?.join("workshop").join("import_source");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(&name);
+    let same = std::fs::canonicalize(&src).ok().zip(std::fs::canonicalize(&dest).ok()).is_some_and(|(a, b)| a == b);
+    let replaced = !same && dest.exists();
+    if !same { std::fs::copy(&src, &dest).map_err(|e| format!("{}: {e}", dest.display()))?; }
+    Ok(serde_json::json!({ "path": dest.to_string_lossy(), "replaced": replaced, "already": same }))
+}
+
+/// Deletes a workshop item's zip (by its file name, no `.zip`) from the importer's folder, `tf/workshop/import_source`, and nothing outside
+/// it; the next workshop refresh forgets its item.
+#[tauri::command]
+pub fn delete_workshop_zip(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") { return Err("not a zip's name".into()); }
+    let dir = state.vpk()?.game_root().ok_or("TF2's game folder is unavailable")?.join("workshop").join("import_source");
+    let path = dir.join(format!("{name}.zip"));
+    if !path.is_file() { return Err(format!("{} is not in the importer's folder", path.display())); }
+    std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Takes dropped item zips to mount in place (read-only, this session only): the next workshop refresh mounts them, and their cosmetics
 /// show under Workshop without copying into the game folder.
 #[tauri::command]
@@ -216,6 +244,99 @@ pub fn mount_item_zips(state: State<'_, AppState>, paths: Vec<String>) -> Result
 #[tauri::command]
 pub async fn list_maps(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     workbench_core::map::list_maps(&state)
+}
+
+/// A map's picture beyond the game's own menu thumbnails (those the front end reads from the archives): another game's (Garry's Mod's
+/// `maps/thumb/<map>.png`), or a workshop map's preview picture, as the Steam Workshop shows it (asked of Steam once and kept on disk).
+/// The picture file's bytes (PNG or JPEG), or nothing (an empty body).
+#[tauri::command]
+pub async fn map_thumbnail(app: tauri::AppHandle, state: State<'_, AppState>, name: String) -> Result<tauri::ipc::Response, String> {
+    let vpk = state.vpk()?;
+    let cache = thumb_root(&app).ok().map(|d| d.join("workshop"));
+    let bytes = tauri::async_runtime::spawn_blocking(move || map_thumbnail_bytes(&vpk, cache.as_deref(), &name)).await.map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()))
+}
+
+fn map_thumbnail_bytes(vpk: &VpkSet, cache: Option<&std::path::Path>, name: &str) -> Option<Vec<u8>> {
+    let parts: Vec<&str> = name.trim_end_matches(".bsp").split('/').collect();
+    let is_image = |b: &[u8]| b.starts_with(b"\x89PNG") || b.starts_with(&[0xff, 0xd8]);
+    // another game's: Garry's Mod keeps a picture of each map in maps/thumb (older ones beside the map)
+    if let ["game", install, dir, map] = parts.as_slice() {
+        if let Some(maps) = vpk.game_maps_dir(install, dir) {
+            for p in [maps.join("thumb").join(format!("{map}.png")), maps.join(format!("{map}.png")), maps.join("thumb").join(format!("{map}.jpg"))] {
+                if let Ok(b) = std::fs::read(&p) { if is_image(&b) { return Some(b); } }
+            }
+        }
+        for p in [format!("maps/thumb/{map}.png"), format!("maps/{map}.png")] {
+            if let Ok(b) = vpk.read(&p) { if is_image(&b) { return Some(b); } }
+        }
+        return None;
+    }
+    let id = workshop_id(&parts)?;
+    workshop_preview(&id, cache).filter(|b| is_image(b))
+}
+
+/// The Steam Workshop item a map is of: its folder (`steam-workshop/<id>/…`, `sfm-workshop/<id>/…`, `maps/workshop/<id>/…`) or
+/// the `.ugc<id>` TF2 gives the file of a workshop map it downloaded.
+fn workshop_id(parts: &[&str]) -> Option<String> {
+    let numeric = |s: &str| s.len() >= 4 && s.bytes().all(|b| b.is_ascii_digit());
+    match parts {
+        ["steam-workshop" | "sfm-workshop", id, ..] if numeric(id) => Some(id.to_string()),
+        ["maps", "workshop", rest @ ..] => {
+            let last = rest.last()?.to_ascii_lowercase();
+            if let Some(i) = last.rfind(".ugc") {
+                let id = &last[i + 4..];
+                if numeric(id) { return Some(id.to_string()); }
+            }
+            rest.iter().rev().skip(1).find(|s| numeric(s)).map(|s| s.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// A Workshop item's preview picture: kept in `cache` once read; otherwise its address asked of Steam's Web API
+/// (ISteamRemoteStorage/GetPublishedFileDetails, which needs no key) and the picture downloaded, with Windows' own curl.
+/// An item asked of Steam without an answer is not asked again in this run.
+fn workshop_preview(id: &str, cache: Option<&std::path::Path>) -> Option<Vec<u8>> {
+    static MISSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let file = cache.map(|c| c.join(format!("{id}.img")));
+    if let Some(b) = file.as_ref().and_then(|f| std::fs::read(f).ok()) { return Some(b); }
+    if MISSED.lock().ok()?.iter().any(|m| m == id) { return None; }
+    let got = (|| {
+        let body = curl(&["-s", "-g", "-m", "10", "-d", "itemcount=1", "-d", &format!("publishedfileids[0]={id}"), "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"])?;
+        let json: serde_json::Value = serde_json::from_slice(&body).ok()?;
+        let url = json.pointer("/response/publishedfiledetails/0/preview_url")?.as_str()?.to_string();
+        // (only a picture of Steam's own)
+        let host = url.strip_prefix("https://")?.split('/').next()?.to_ascii_lowercase();
+        if !["steamusercontent.com", "akamaihd.net", "steamstatic.com", "steampowered.com"].iter().any(|h| host == *h || host.ends_with(&format!(".{h}"))) { return None; }
+        curl(&["-s", "-L", "-m", "20", &url])
+    })();
+    match got {
+        Some(b) if !b.is_empty() => {
+            if let Some(f) = &file {
+                if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+                let _ = std::fs::write(f, &b);
+            }
+            Some(b)
+        }
+        _ => {
+            if let Ok(mut m) = MISSED.lock() { m.push(id.to_string()); }
+            None
+        }
+    }
+}
+
+/// What curl prints for these arguments (Windows 10 and later have it in System32), or None when it fails.
+fn curl(args: &[&str]) -> Option<Vec<u8>> {
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
+    out.status.success().then_some(out.stdout)
 }
 
 /// A map's geometry, lightmap, props and spawn points (see `workbench_core::map::load_map`).
@@ -292,7 +413,10 @@ pub async fn map_materials_reflect(state: State<'_, AppState>, names: Vec<String
 /// game mode gives the players. Mounting a map again does nothing.
 #[tauri::command]
 pub fn mount_map(state: State<'_, AppState>, map: String) -> Result<(), String> {
-    state.vpk()?.mount_map(&map).map_err(|e| e.to_string())
+    state.vpk()?.mount_map(&map).map_err(|e| e.to_string())?;
+    // (its particle systems are found from now on)
+    state.forget_particle_files();
+    Ok(())
 }
 
 /// A value that changes when the importer's zips do, so the interface can tell when a refresh is due.
@@ -334,10 +458,14 @@ pub async fn index_tf2(app: tauri::AppHandle, state: State<'_, AppState>, tf_dir
     for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }
     // (the cache keeps only the copies this run uses)
     source_formats::VpkSet::prune_gmod_cache(&gmod_dirs, &gmod_cache);
+    // and Left 4 Dead 2's addons and workshop downloads (.vpk archives, each named by its addoninfo's title)
+    for dir in source_formats::steam::l4d2_addon_dirs(&PathBuf::from(&tf_dir)) { vpk.mount_custom_vpks_as(&dir, Some(L4D2_ADDON_LABEL)); }
     // and the other Source games installed (Team Fortress 2 Classified, Left 4 Dead 2, Garry's Mod's own content, source mods)
     mount_source_games(&vpk, &PathBuf::from(&tf_dir));
     for saved in saved_custom_content(&app) { let _ = vpk.mount_custom(&saved, false); }
     apply_disabled_content(&app, &vpk);
+    // (the custom folder's addons over the game's own files, as in the game, when the setting asks: models, animations, textures)
+    if crate::settings::load(&app).custom_overrides { vpk.set_custom_overrides(Some(&PathBuf::from(&tf_dir).join("custom"))); }
     state.set_vpk(vpk);
     Ok(IndexDto {
         tf_dir,
@@ -388,12 +516,14 @@ fn thumb_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// The state of the game's archives, worked out once for each game folder.
 fn archive_stamp(vpk: &VpkSet) -> u64 {
-    static STAMPS: std::sync::Mutex<Vec<(PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+    // (and once with tf/custom over them: what they show is not the same then)
+    static STAMPS: std::sync::Mutex<Vec<(PathBuf, bool, u64)>> = std::sync::Mutex::new(Vec::new());
     let root = vpk.game_root().map(PathBuf::from).unwrap_or_default();
+    let on = vpk.custom_overrides_on();
     let mut stamps = STAMPS.lock().unwrap();
-    if let Some((_, s)) = stamps.iter().find(|(r, _)| *r == root) { return *s; }
+    if let Some((_, _, s)) = stamps.iter().find(|(r, o, _)| *r == root && *o == on) { return *s; }
     let s = vpk.archive_stamp();
-    stamps.push((root, s));
+    stamps.push((root, on, s));
     s
 }
 
@@ -458,6 +588,7 @@ fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// folder brings by itself: read like the game's own files).
 fn source_kind(m: &source_formats::vpk::CustomInfo, tf: Option<&std::path::Path>) -> &'static str {
     if m.name.starts_with(GMOD_LABEL) { return "gmod"; }
+    if m.name.starts_with(L4D2_ADDON_LABEL) { return "l4d2"; }
     if m.game { return "game"; }
     if m.name.starts_with("Source Filmmaker") { return "sfm"; }
     let lower = |p: &std::path::Path| plain_path(p).to_string_lossy().replace('/', "\\").to_ascii_lowercase();
@@ -470,7 +601,7 @@ fn source_kind(m: &source_formats::vpk::CustomInfo, tf: Option<&std::path::Path>
     "tf2"
 }
 /// Whether a source starts off: everything found besides Team Fortress 2's own (the custom folder's addons, the other games' content).
-fn off_by_default(kind: &str) -> bool { matches!(kind, "custom" | "sfm" | "gmod" | "game") }
+fn off_by_default(kind: &str) -> bool { matches!(kind, "custom" | "sfm" | "gmod" | "l4d2" | "game") }
 
 /// Every content source found the last time the content was mounted, on or off (the list shows the ones switched off too).
 static FOUND_CONTENT: std::sync::Mutex<Vec<source_formats::vpk::CustomInfo>> = std::sync::Mutex::new(Vec::new());
@@ -504,10 +635,10 @@ fn save_custom_content(app: &tauri::AppHandle, roots: &[PathBuf]) -> Result<(), 
 }
 
 #[derive(Serialize)]
-pub struct CustomDto { name: String, root: String, auto: bool, files: usize, models: usize, game: bool }
+pub struct CustomDto { name: String, root: String, auto: bool, files: usize, models: usize, maps: usize, game: bool }
 
 fn custom_dto(i: source_formats::vpk::CustomInfo) -> CustomDto {
-    CustomDto { name: i.name, root: plain_path(&i.root).to_string_lossy().into_owned(), auto: i.auto, files: i.files, models: i.models, game: i.game }
+    CustomDto { name: i.name, root: plain_path(&i.root).to_string_lossy().into_owned(), auto: i.auto, files: i.files, models: i.models, maps: i.maps, game: i.game }
 }
 
 /// Remembers the folders that were mounted for the next launch, and forgets what was read from files that may have changed under them.
@@ -531,7 +662,9 @@ pub async fn game_icon(state: State<'_, AppState>, game: String) -> Result<tauri
     let vpk = state.vpk()?;
     let tf = vpk.game_root().map(|p| p.to_path_buf()).ok_or("no game folder")?;
     // another Source game's, by the name its content is mounted under
-    let mounted = game.strip_prefix("mount:").and_then(|name| vpk.custom_mounts().into_iter().find(|m| m.game && m.name == name)).map(|m| m.root);
+    let mounted = game.strip_prefix("mount:").and_then(|name| vpk.custom_mounts().into_iter().find(|m| m.game && m.name == name)).map(|m| m.root)
+        // (or by the folders its maps are listed under, `maps:<install>/<content folder>`: the map menu's games)
+        .or_else(|| game.strip_prefix("maps:").and_then(|g| g.split_once('/')).and_then(|(install, dir)| vpk.game_maps_dir(install, dir)).and_then(|m| m.parent().map(|p| p.to_path_buf())));
     let bytes = tauri::async_runtime::spawn_blocking(move || match mounted { Some(root) => source_formats::steam::content_icon(&root), None => source_formats::steam::game_icon(&tf, &game) }).await.map_err(|e| e.to_string())?;
     bytes.map(tauri::ipc::Response::new).ok_or_else(|| "no icon".to_string())
 }
@@ -553,6 +686,9 @@ fn mount_source_games(vpk: &source_formats::VpkSet, tf: &std::path::Path) {
     }
 }
 
+/// How Left 4 Dead 2's addons are named in the props browser (each `Left 4 Dead 2 addon · <its title>`).
+const L4D2_ADDON_LABEL: &str = "Left 4 Dead 2 addon";
+
 /// How Garry's Mod content is named in the props browser (each addon `Garry's Mod · <its title>`).
 const GMOD_LABEL: &str = "Garry's Mod";
 
@@ -560,6 +696,12 @@ const GMOD_LABEL: &str = "Garry's Mod";
 fn gmod_cache_dir(app: &tauri::AppHandle) -> PathBuf {
     use tauri::Manager;
     app.path().app_cache_dir().map(|d| d.join("gmod")).unwrap_or_else(|_| std::env::temp_dir().join("tf2-workbench-gmod"))
+}
+
+/// Forgets the models, materials and animations read so far (Reload models: files edited on disk are read again, as they are now).
+#[tauri::command]
+pub fn forget_read_files(state: State<'_, AppState>) {
+    state.forget_read_files();
 }
 
 /// Reads the folders of loose files again (the game's custom folder, Source Filmmaker's workshop items, the folders the user mounted): what
@@ -580,6 +722,7 @@ pub async fn refresh_custom_content(app: tauri::AppHandle, state: State<'_, AppS
             let gmod_dirs = source_formats::steam::gmod_dirs(&tf);
             for dir in &gmod_dirs { vpk.mount_gmod(dir, GMOD_LABEL, &gmod_cache); }
             source_formats::VpkSet::prune_gmod_cache(&gmod_dirs, &gmod_cache);
+            for dir in source_formats::steam::l4d2_addon_dirs(&tf) { vpk.mount_custom_vpks_as(&dir, Some(L4D2_ADDON_LABEL)); }
             mount_source_games(&vpk, &tf);
         }
         for dir in saved { let _ = vpk.mount_custom(&dir, false); }
@@ -600,10 +743,16 @@ pub async fn add_custom_content(app: tauri::AppHandle, state: State<'_, AppState
     Ok(added.into_iter().map(custom_dto).collect())
 }
 
+/// The models of one mounted folder or addon (by its name), to put in the scene (a .vpk dropped on the program: its models).
+#[tauri::command]
+pub fn custom_content_models(state: State<'_, AppState>, name: String) -> Result<Vec<String>, String> {
+    Ok(state.vpk()?.mount_models(&name))
+}
+
 /// A content source as the Content sources window lists it: what is mounted (as list_custom_content gives it) and what was switched off.
 #[derive(Serialize)]
 pub struct ContentSourceDto {
-    name: String, root: String, auto: bool, files: usize, models: usize, game: bool, enabled: bool,
+    name: String, root: String, auto: bool, files: usize, models: usize, maps: usize, game: bool, enabled: bool,
     /// What it is: `custom` (TF2's tf/custom folder), `sfm` (Source Filmmaker's workshop), `gmod` (Garry's Mod), `game` (another Source
     /// game), `added` (a folder you added), `tf2` (anything else of Team Fortress 2's own folder: on like the game's files).
     kind: String,
@@ -621,17 +770,18 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
     // (what a source is and the app it comes from)
     let kind_of = |c: &CustomDto| -> (String, Option<u32>) {
         let root = PathBuf::from(&c.root);
-        let info = source_formats::vpk::CustomInfo { name: c.name.clone(), root: root.clone(), auto: c.auto, files: c.files, models: c.models, game: c.game };
+        let info = source_formats::vpk::CustomInfo { name: c.name.clone(), root: root.clone(), auto: c.auto, files: c.files, models: c.models, maps: c.maps, game: c.game };
         let kind = source_kind(&info, tf.as_deref());
         let app = match kind {
             "game" | "gmod" => games.iter().find(|g| same_path(&g.dir, &root)).and_then(|g| tf.as_deref().and_then(|t| source_formats::steam::app_id_of_install(t, &g.install))).or(if kind == "gmod" { Some(4000) } else { None }),
             "sfm" => Some(1840),
+            "l4d2" => Some(550),
             "custom" | "tf2" => Some(440),
             _ => None,
         };
         (kind.to_string(), app)
     };
-    let dto = |c: CustomDto, enabled: bool| { let (kind, app_id) = kind_of(&c); ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, game: c.game, enabled, kind, app_id } };
+    let dto = |c: CustomDto, enabled: bool| { let (kind, app_id) = kind_of(&c); ContentSourceDto { name: c.name, root: c.root, auto: c.auto, files: c.files, models: c.models, maps: c.maps, game: c.game, enabled, kind, app_id } };
     let mut out: Vec<ContentSourceDto> = vpk.custom_mounts().into_iter().map(custom_dto).map(|c| dto(c, true)).collect();
     // (the ones found but switched off: as they were found, with what they would bring)
     for m in FOUND_CONTENT.lock().map(|l| l.clone()).unwrap_or_default() {
@@ -643,7 +793,7 @@ pub fn list_content_sources(app: tauri::AppHandle, state: State<'_, AppState>) -
         let text = plain_path(&root).to_string_lossy().into_owned();
         if out.iter().any(|c| c.root == text) { continue; }
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| text.clone());
-        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, game: false, enabled: false, kind: "tf2".into(), app_id: Some(440) });
+        out.push(ContentSourceDto { name, root: text, auto: true, files: 0, models: 0, maps: 0, game: false, enabled: false, kind: "tf2".into(), app_id: Some(440) });
     }
     Ok(out)
 }
@@ -728,8 +878,9 @@ pub struct ModelEntry { path: String, game: String }
 pub fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelEntry>, String> {
     let vpk = state.vpk()?;
     let mut out: Vec<ModelEntry> = vpk.search(".mdl", 400_000).into_iter().filter(|p| p.ends_with(".mdl")).map(|p| ModelEntry { path: p.to_string(), game: vpk.source_game(p).to_string() }).collect();
-    // and the models of the folders the user mounted, each under the name of its folder
-    out.extend(vpk.custom_models().into_iter().map(|(path, folder)| ModelEntry { path, game: format!("custom:{folder}") }));
+    // and the models of the folders, addons and games mounted, each under the name of its folder; a model several of them (or the game)
+    // have is listed once for each, by that one's own path (models/@<mount>/...): two addons replacing one model are both there
+    out.extend(vpk.custom_models_each().into_iter().map(|(path, folder)| ModelEntry { path, game: format!("custom:{folder}") }));
     Ok(out)
 }
 
@@ -762,10 +913,27 @@ pub async fn load_particle_asset(state: State<'_, AppState>, path: String) -> Re
     if !allowed || path.split('/').any(|part| part == "..") {
         return Err("Not a particle preview asset".into());
     }
+    // (a mounted Source game's particle file, `particles/@<game>/<path>`: read from that game)
+    if path.starts_with("particles/@") {
+        let bytes = state.read_particle_file(&path)?;
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
     let vpk = state.vpk()?;
     let bytes = tauri::async_runtime::spawn_blocking(move || vpk.read(&path).map_err(|e| e.to_string()))
         .await.map_err(|e| e.to_string())??;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Every particle system the game's particles/*.pcf define, with its file, sorted by name: what a taunt's own particles can name.
+#[tauri::command]
+pub async fn particle_system_names(app: tauri::AppHandle) -> Result<Vec<(String,String)>,String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let files=app.state::<AppState>().particle_files()?;
+        let mut out: Vec<(String,String)> = files.iter().map(|(n,f)|(n.clone(),f.clone())).collect();
+        out.sort_by(|a,b|a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+        Ok(out)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1119,7 +1287,17 @@ pub fn get_settings(app: tauri::AppHandle) -> crate::settings::Settings {
 
 /// Stores the app settings. Settings that are applied when the window opens need a restart.
 #[tauri::command]
-pub fn set_settings(app: tauri::AppHandle, settings: crate::settings::Settings) -> Result<(), String> {
+pub fn set_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: crate::settings::Settings) -> Result<(), String> {
+    // (tf/custom over the game's files, at once: what is read from now on is read through it, the models and animations read so far forgotten)
+    if let Ok(vpk) = state.vpk() {
+        if let Some(tf) = vpk.game_root().map(|p| p.to_path_buf()) {
+            let dir = tf.join("custom");
+            if vpk.custom_overrides_on() != settings.custom_overrides {
+                vpk.set_custom_overrides(settings.custom_overrides.then_some(dir.as_path()));
+                state.forget_everything_read();
+            }
+        }
+    }
     crate::settings::save(&app, &settings)
 }
 

@@ -22,7 +22,15 @@ export interface BuildingInfo {
   stage: BuildingStage;
   /** Teleporters only. */
   mode: TeleporterMode;
+  /** A mini-sentry. */
+  mini: boolean;
 }
+
+/** What the Buildable menu adds: a building, or the mini-sentry. */
+export type BuildingKey = BuildingKind | "minisentry";
+
+/** The mini-sentry's size (MINI_SENTRY_SCALE). */
+export const MINI_SENTRY_SCALE = 0.75;
 
 interface Level {
   finished: string;
@@ -53,14 +61,24 @@ export const BUILDINGS: Record<BuildingKind, { label: string; levels: Level[] }>
   },
 };
 
-/** The `cls` of a building at a level and stage. */
-export function buildingCls(kind: BuildingKind, level: number, stage: BuildingStage = "finished", mode: TeleporterMode = "entrance"): string {
+/**
+ * The `cls` of a building at a level and stage. The Gunslinger's mini-sentry is the level 1 sentry's models, kept at level 1
+ * (tf_obj_sentrygun.cpp, MakeMiniBuilding): its `cls` has `#mini` after the model.
+ */
+export function buildingCls(kind: BuildingKind, level: number, stage: BuildingStage = "finished", mode: TeleporterMode = "entrance", mini = false): string {
   const levels = BUILDINGS[kind].levels;
-  const n = Math.min(Math.max(level, 1), levels.length);
+  const n = mini ? 1 : Math.min(Math.max(level, 1), levels.length);
   const l = levels[n - 1];
   const model = stage === "building" ? l.building : l.finished;
+  if (kind === "sentry" && mini) return `${model}#mini`;
   return kind === "teleporter" ? `${model}#${mode}${n}` : model;
 }
+
+/** The `cls` a Buildable menu entry adds. */
+export const buildingKeyCls = (key: BuildingKey) => (key === "minisentry" ? buildingCls("sentry", 1, "finished", "entrance", true) : buildingCls(key, 1));
+
+/** The skin of a building in a team: a mini-sentry has its own pair after the team's (CBaseObject::StartBuilding). */
+export const buildingSkin = (info: BuildingInfo, team: number) => (info.mini ? team + 2 : team);
 
 /** A `cls` holding a path is a building (or another prop); a bare name is a player class. */
 /** The player classes' `cls` (their models' names under models/player). */
@@ -84,8 +102,8 @@ export function buildingOf(cls: string): BuildingInfo | null {
     for (const [i, l] of levels.entries()) {
       const stage = l.finished === model ? "finished" : l.building === model ? "building" : null;
       if (!stage) continue;
-      if (kind === "teleporter") return { kind, level: tele ? Number(tele[2]) : 1, stage, mode: tele ? (tele[1] as TeleporterMode) : "entrance" };
-      return { kind, level: i + 1, stage, mode: "entrance" };
+      if (kind === "teleporter") return { kind, level: tele ? Number(tele[2]) : 1, stage, mode: tele ? (tele[1] as TeleporterMode) : "entrance", mini: false };
+      return { kind, level: i + 1, stage, mode: "entrance", mini: kind === "sentry" && extra === "mini" };
     }
   }
   return null;
@@ -96,11 +114,13 @@ export function defaultBuildingSequence(cls: string): string {
   const b = buildingOf(cls);
   if (!b) return "";
   // always a sequence of the model, never the bind pose: the effects are anchored on the posed (Source space) skeleton
-  if (b.stage === "building") return b.kind === "sentry" ? (b.level === 1 ? "dummy" : "upgrade") : b.kind === "dispenser" && b.level > 1 ? "upgrade" : "build";
+  // going up: its construction (ACT_OBJ_ASSEMBLING, build) at level 1, its upgrade (ACT_OBJ_UPGRADING, upgrade) after; a teleporter has the one
+  if (b.stage === "building") return b.level > 1 && b.kind !== "teleporter" ? "upgrade" : "build";
   return b.kind === "sentry" ? "idle_off" : b.kind === "teleporter" ? "running" : "ref";
 }
 
 export function buildingLabel(info: BuildingInfo): string {
+  if (info.mini) return "Mini-Sentry";
   const { label, levels } = BUILDINGS[info.kind];
   const name = info.kind === "teleporter" ? `${label} ${info.mode === "exit" ? "exit" : "entrance"}` : label;
   return levels.length > 1 ? `${name} L${info.level}` : name;

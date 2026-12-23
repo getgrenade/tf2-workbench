@@ -7,7 +7,7 @@ import type { Actor } from "./actor";
 import { gazeAnglesForTarget, gazeTargetLocal } from "./gaze";
 import { rotationBetween, solveTwoBone } from "./ik";
 import { FINGER_AXIS, totalCurlRange } from "./fingers";
-import { LIMBS, controlsFor, fingerBaseControls, fingerBoneControls, fingerControls, fingerTipControls, mirrorId, propControls, prpControls, rotateBoneLocal, weaponControls, type ControlDef, type LimbDef } from "./poseRig";
+import { LIMBS, boneControls, controlsFor, fingerBaseControls, fingerBoneControls, fingerControls, fingerTipControls, mirrorId, propControls, prpControls, rotateBoneLocal, weaponControls, type ControlDef, type LimbDef } from "./poseRig";
 
 const COLORS = { L: 0x3a8dff, R: 0xff1414, C: 0xffc233 } as const;
 /** The diamond-shaped helper controls (poles, detail, weapon and prop bones, finger joints and bases) are drawn at this fraction of their radius. */
@@ -27,6 +27,10 @@ const EYE_DISTANCE = 14;
 
 const SPINE_DEF: ControlDef = { id: "spineAll", label: "Spine", group: "spine", side: "C", kind: "spine", bone: "bip_spine_3", aim: "bip_neck", radius: 12 };
 const EYE_DEF: ControlDef = { id: "eye", label: "Eye aim", group: "face", side: "C", kind: "eye", bone: "", aim: null, radius: 3 };
+/** What a sentry gun (anything aimed by its aim_yaw / aim_pitch) looks at: move it and the gun turns to it, as the game aims it. */
+const AIM_DEF: ControlDef = { id: "aim", label: "Aim target", group: "aim", side: "C", kind: "aim", bone: "", aim: null, radius: 5 };
+const AIM_COLOR = 0x6bff8a;
+const BONE_LINE_COLOR = 0xd8d8d8;
 
 /** A limb in IK: where its end bone goes and which way its middle joint points. */
 interface Limb {
@@ -44,6 +48,8 @@ interface Limb {
 interface RigState {
   limbs: Limb[];
   eye: { on: boolean; target: THREE.Vector3 };
+  /** Its aim target and the point it aims from (model space), when it is aimed by pose parameters (a sentry gun). */
+  aim: { pivot: THREE.Vector3; target: THREE.Vector3 } | null;
 }
 
 interface Control {
@@ -269,6 +275,24 @@ export class RigOverlay {
   onEdit: () => void = () => {};
   /** Called with the eye controller values (degrees) the eye aim target asks for. */
   onEyeAim: (upDown: number, rightLeft: number) => void = () => {};
+  /**
+   * Where a model aimed by pose parameters aims from and at, in model space (null: it is not aimed that way), read when the rig is put on it.
+   */
+  aimStart: (actor: Actor) => { pivot: THREE.Vector3; target: THREE.Vector3 } | null = () => null;
+  /** Called while its aim target moves: turn it to look from `pivot` at `target` (model space). */
+  onAim: (actor: Actor, pivot: THREE.Vector3, target: THREE.Vector3) => void = () => {};
+  /** The skeleton, drawn as lines from each bone to its parent (with the Bones group, or always on a skeleton with no body rig). */
+  private readonly boneLines = (() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+    const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: BONE_LINE_COLOR, depthTest: false, depthWrite: false, transparent: true, opacity: 0.55, toneMapped: false }));
+    l.renderOrder = 999;
+    l.frustumCulled = false;
+    l.visible = false;
+    return l;
+  })();
+  /** True when the skeleton has none of the TF2 body rig: every bone gets its own control, shown whatever the groups. */
+  private generic = false;
   /** The current eye controller values (degrees), read when eye aim is switched on. */
   eyeAngles: () => { upDown: number; rightLeft: number } = () => ({ upDown: 0, rightLeft: 0 });
   /** Repeat edits on the other side of the body. */
@@ -317,6 +341,7 @@ export class RigOverlay {
     this.root.matrixAutoUpdate = false;
     this.root.visible = false;
     this.root.add(this.pivot);
+    this.root.add(this.boneLines);
     this.pivot.add(this.centerDot);
     scene.add(this.root);
     // small gizmos, so they do not cover the controls around them; the rotation rings are still a little larger than the arrows
@@ -410,6 +435,16 @@ export class RigOverlay {
     return (this.state?.limbs ?? []).map((l) => ({ id: l.def.id, label: l.def.label, enabled: l.enabled }));
   }
 
+  /** Whether the posed skeleton has the TF2 body rig (false: its bones, each its own control, pose it). */
+  get hasBody(): boolean {
+    return !!this._actor && !this.generic;
+  }
+
+  /** Whether it has an aim target (a sentry gun). */
+  get hasAim(): boolean {
+    return !!this.state?.aim;
+  }
+
   get eyeAim(): boolean {
     return this.state?.eye.on ?? false;
   }
@@ -455,6 +490,7 @@ export class RigOverlay {
           l2: 1,
         })),
         eye: { on: false, target: new THREE.Vector3() },
+        aim: this.aimStart(actor),
       };
       this.states.set(actor, state);
       this.state = state;
@@ -501,7 +537,9 @@ export class RigOverlay {
       });
     };
 
-    for (const def of controlsFor(actor.boneNames)) {
+    const body = controlsFor(actor.boneNames);
+    this.generic = body.length === 0;
+    for (const def of body) {
       const limb = state.limbs.find((l) => l.def.rings.includes(def.id)) ?? null;
       const plate = def.id.startsWith("collar") ? this.shapes.shoulder : def.id.startsWith("toe") ? this.shapes.toe : null;
       add(def, plate ?? this.shapes.circle, limb, !plate);
@@ -530,6 +568,15 @@ export class RigOverlay {
       add({ ...base, id: `pole${cap}`, label: `${limb.def.label} pole`, kind: "pole", radius: 2.5 }, this.shapes.diamond, limb, true);
     }
     if (actor.eyeFrame()) add(EYE_DEF, this.shapes.cross, null, true);
+    // every other bone, its own control: with the Bones group, or always where there is no body rig to pose it by
+    const taken = new Set(this.controls.map((c) => c.def.bone.toLowerCase()).filter(Boolean));
+    for (const def of boneControls(actor.boneNames, actor.parents, taken)) add(def, this.shapes.diamond, null, false);
+    if (state.aim) add(AIM_DEF, this.shapes.cross, null, true);
+    {
+      // the skeleton's lines: two points per bone with a parent
+      const n = actor.parents.filter((p) => p >= 0).length;
+      this.boneLines.geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(Math.max(1, n) * 6), 3));
+    }
 
     this.root.visible = this.shown;
     this.applyVisibility();
@@ -549,11 +596,14 @@ export class RigOverlay {
   private baseColor(def: ControlDef): number {
     if (def.kind === "spine") return SPINE_COLOR;
     if (def.kind === "eye") return EYE_COLOR;
+    if (def.kind === "aim") return AIM_COLOR;
     return COLORS[def.side];
   }
 
   private isVisible(c: Control): boolean {
-    if (!this.groupsOn.has(c.def.group)) return false;
+    // (where there is no body rig, the bones and the aim target are what poses it: always shown)
+    const always = this.generic && (c.def.group === "bones" || c.def.group === "aim");
+    if (!always && !this.groupsOn.has(c.def.group)) return false;
     switch (c.def.kind) {
       case "fk":
         return !(c.limb?.enabled ?? false);
@@ -562,12 +612,15 @@ export class RigOverlay {
         return c.limb?.enabled ?? false;
       case "eye":
         return this.state?.eye.on ?? false;
+      case "aim":
+        return !!this.state?.aim;
       default:
         return true;
     }
   }
 
   private applyVisibility() {
+    this.boneLines.visible = !!this._actor && (this.generic || this.groupsOn.has("bones"));
     for (const c of this.controls) {
       const on = this.isVisible(c);
       c.obj.visible = on;
@@ -740,6 +793,20 @@ export class RigOverlay {
     this.root.matrix.copy(model);
     this.root.matrixWorldNeedsUpdate = true;
     const parents = actor.parents;
+    if (this.boneLines.visible) {
+      const attr = this.boneLines.geometry.getAttribute("position") as THREE.BufferAttribute;
+      let k = 0;
+      for (let b = 0; b < parents.length && b < worlds.length; b++) {
+        const p = parents[b];
+        if (p < 0 || k >= attr.count) continue;
+        _a.setFromMatrixPosition(worlds[b]);
+        _b.setFromMatrixPosition(worlds[p]);
+        attr.setXYZ(k++, _a.x, _a.y, _a.z);
+        attr.setXYZ(k++, _b.x, _b.y, _b.z);
+      }
+      attr.needsUpdate = true;
+      this.boneLines.geometry.setDrawRange(0, k);
+    }
     for (const c of this.controls) {
       if (!c.obj.visible) continue;
       switch (c.def.kind) {
@@ -945,6 +1012,14 @@ export class RigOverlay {
           c.quat.identity();
           this.setStem(c, this.worldPos(c.limb!.bones[1], _a), c.center);
           break;
+        case "aim": {
+          const aim = this.state!.aim!;
+          c.center.copy(aim.target);
+          c.anchor.copy(c.center);
+          c.quat.identity();
+          this.setStem(c, aim.pivot, c.center);
+          break;
+        }
         case "eye": {
           const st = this.state!;
           c.center.copy(st.eye.target);
@@ -1036,7 +1111,7 @@ export class RigOverlay {
     this.rotGizmo.showZ = kind !== "finger";
     this.applySpace();
     if (c) this.syncPivot();
-    const move = kind === "pelvis" || kind === "ik" || kind === "pole" || kind === "eye" || kind === "tip" || (kind === "fk" && !!c?.def.movable);
+    const move = kind === "pelvis" || kind === "ik" || kind === "pole" || kind === "eye" || kind === "aim" || kind === "tip" || (kind === "fk" && !!c?.def.movable);
     this.selectionCan = { rotate, view: rotate, move };
     this.applyParts();
     this.onSelect(c ? c.def.id : null);
@@ -1095,7 +1170,7 @@ export class RigOverlay {
     this.viewGizmo.enabled = view;
     this.moveGizmo.getHelper().visible = move;
     this.moveGizmo.enabled = move;
-    const scale = this.parts.scale && this.active && this.controls.some((c) => c.def.id === this.selectedId && c.bone >= 0 && c.def.kind !== "pole" && c.def.kind !== "eye");
+    const scale = this.parts.scale && this.active && this.controls.some((c) => c.def.id === this.selectedId && c.bone >= 0 && c.def.kind !== "pole" && c.def.kind !== "eye" && c.def.kind !== "aim");
     this.scaleGizmo.getHelper().visible = scale;
     this.scaleGizmo.enabled = scale;
     // the dot only needs the control to be movable (a pole helper has no rotation, so it gets the dot without the ring)
@@ -1169,6 +1244,7 @@ export class RigOverlay {
       }
     }
     if (c.def.kind === "eye") d.startTarget = st.eye.target.clone();
+    if (c.def.kind === "aim" && st.aim) d.startTarget = st.aim.target.clone();
     this.drag = d;
   }
 
@@ -1272,6 +1348,11 @@ export class RigOverlay {
         if (mode !== "translate") break;
         st.eye.target.copy(d.startTarget!).add(dp);
         break;
+      case "aim":
+        if (mode !== "translate" || !st.aim) break;
+        st.aim.target.copy(d.startTarget!).add(dp);
+        this.onAim(actor, st.aim.pivot, st.aim.target);
+        break;
     }
     this.solveAll();
     this.onEdit();
@@ -1364,7 +1445,7 @@ export class RigOverlay {
     const actor = this._actor;
     if (!c || !actor) return false;
     if (what === "scale") {
-      if (c.bone < 0 || c.def.kind === "pole" || c.def.kind === "eye") return false;
+      if (c.bone < 0 || c.def.kind === "pole" || c.def.kind === "eye" || c.def.kind === "aim") return false;
       actor.recordUndo();
       actor.setBoneScale(c.bone, new THREE.Vector3(1,1,1));
       const partnerId = this.mirror ? mirrorId(c.def.id) : null;
@@ -1406,9 +1487,9 @@ export class RigOverlay {
     const c = this.controls.find((x) => x.def.id === this.selectedId && this.isVisible(x));
     if (!c || !this._actor) return false;
     const kind = c.def.kind;
-    const canMove = kind === "pelvis" || kind === "ik" || kind === "pole" || kind === "eye" || kind === "tip" || (kind === "fk" && !!c.def.movable);
+    const canMove = kind === "pelvis" || kind === "ik" || kind === "pole" || kind === "eye" || kind === "aim" || kind === "tip" || (kind === "fk" && !!c.def.movable);
     const canTurn = kind === "fk" || kind === "spine" || kind === "ik" || kind === "pelvis" || kind === "finger" || kind === "tip";
-    if (mode === "scale" ? c.bone < 0 || kind === "pole" || kind === "eye" : mode === "translate" ? !canMove : !canTurn) return false;
+    if (mode === "scale" ? c.bone < 0 || kind === "pole" || kind === "eye" || kind === "aim" : mode === "translate" ? !canMove : !canTurn) return false;
     this.beginDrag();
     const d = this.drag;
     if (!d) return false;

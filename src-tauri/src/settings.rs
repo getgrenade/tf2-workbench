@@ -26,14 +26,38 @@ pub struct Settings {
     /// keeping the camera's own place (off by default).
     pub restore_viewport_on_camera_exit: bool,
     pub play_hit_reactions: bool,
-    /// Play mode fires the pellets of shotguns and scatterguns in the fixed pattern of Valve's casual and competitive servers
-    /// (tf_use_fixed_weaponspreads; on by default); off: at random, as a community server.
-    pub play_fixed_spread: bool,
     /// Play mode says over the view why a weapon does not fire and what its projectiles did (off by default: for finding faults).
     pub play_weapon_reports: bool,
     /// A player killed in Play mode waits out its team's respawn wave as well as the death and freeze cam before it is back on a spawn
     /// point (on by default, as the game: mp_respawnwavetime 10); off: the death and freeze cam alone (mp_disable_respawn_times 1).
     pub play_respawn_waves: bool,
+    /// How many seconds a bot (any character but the player) killed in Play mode stays dead before it is back where it was placed.
+    pub play_bot_respawn: f32,
+    /// Bots killed in Play mode stay dead: they do not come back, nor when Play mode is entered again (Reset damage brings them back).
+    pub play_keep_bots_dead: bool,
+    /// How many seconds the player killed in Play mode stays dead before coming back (on a map at a spawn point; default 3).
+    pub play_respawn: f32,
+    /// The player killed in Play mode stays dead (until he clicks to respawn or Play mode is left).
+    pub play_keep_player_dead: bool,
+    /// Dead in Play mode, a click brings the player back at once (Garry's Mod's way; on by default).
+    pub play_click_respawn: bool,
+    /// Play mode draws an arrow on the floor in front of the player, which way he faces, from a still view (off by default).
+    pub play_facing_arrow: bool,
+    /// Play mode's hit and kill sounds (the game's tf_dingalingaling, tf_dingalingaling_lasthit), and which of the game's sounds each is.
+    /// Play mode's attacks hurt teammates too (the game's mp_friendlyfire).
+    pub play_friendly_fire: bool,
+    /// tf/custom's addons (folders and .vpks) replace the game's own files, as in the game.
+    pub custom_overrides: bool,
+    /// Play mode hides the game's HUD over the view (crosshair, sniper scope).
+    pub play_hide_game_ui: bool,
+    /// The full-charge bell of a sniper rifle (tf_sniper_fullcharge_bell).
+    pub play_sniper_bell: bool,
+    /// A shot kicks the view up (the weapon script's PunchAngle), as in the game.
+    pub play_view_punch: bool,
+    pub play_hit_sounds: bool,
+    pub play_hit_sound_effect: u32,
+    pub play_kill_sounds: bool,
+    pub play_kill_sound_effect: u32,
     /// Mouse-wheel zoom multiplier (1 preserves the original strength).
     pub scroll_strength: f32,
     /// The camera behind a followed character: how far back (character heights), how much higher than its spine it looks (units), and
@@ -98,9 +122,23 @@ impl Default for Settings {
             orbit_inertia: false,
             restore_viewport_on_camera_exit: false,
             play_hit_reactions: true,
-            play_fixed_spread: true,
             play_weapon_reports: false,
             play_respawn_waves: true,
+            play_bot_respawn: 10.0,
+            play_keep_bots_dead: false,
+            play_respawn: 3.0,
+            play_keep_player_dead: false,
+            play_click_respawn: true,
+            play_facing_arrow: false,
+            play_friendly_fire: false,
+            custom_overrides: false,
+            play_hide_game_ui: false,
+            play_sniper_bell: true,
+            play_view_punch: true,
+            play_hit_sounds: true,
+            play_hit_sound_effect: 0,
+            play_kill_sounds: true,
+            play_kill_sound_effect: 0,
             scroll_strength: 1.0,
             behind_distance: 1.8,
             behind_height: 0.0,

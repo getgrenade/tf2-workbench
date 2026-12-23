@@ -14,7 +14,9 @@ import { addCustomContent, clearContentCache, contentCacheInfo, listContentSourc
 const kindOf = (s: ContentSource) => {
   switch (s.kind) {
     case "tf2": case "custom": return "Team Fortress 2";
-    case "gmod": return "Garry's Mod";
+    // (Garry's Mod's downloads in two: the maps, and the addons of models and the rest)
+    case "gmod": return s.game ? "Garry's Mod" : (s.maps ?? 0) > 0 ? "Garry's Mod maps" : "Garry's Mod addons";
+    case "l4d2": return "Left 4 Dead 2";
     case "sfm": return "Source Filmmaker";
     case "game": return s.name.split(" · ")[0];
     case "added": return "Added by you";
@@ -22,7 +24,7 @@ const kindOf = (s: ContentSource) => {
   }
 };
 /** What a source is within its game, shown beside its name (a TF2 custom folder addon, a Garry's Mod addon, a workshop item). */
-const tagOf = (s: ContentSource) => (s.kind === "custom" ? "custom folder" : s.kind === "gmod" && !s.game ? "addon" : s.kind === "sfm" ? "workshop" : "");
+const tagOf = (s: ContentSource) => (s.kind === "custom" ? "custom folder" : s.kind === "gmod" && !s.game ? ((s.maps ?? 0) > 0 ? `${s.maps} map${s.maps === 1 ? "" : "s"}` : "") : s.kind === "l4d2" && !s.game ? "addon" : s.kind === "sfm" ? "workshop" : "");
 
 /** The groups folded away (by their label), kept for the next time (a filter shows them all unfolded). */
 const COLLAPSED_KEY = "tf2workbench.contentSourcesCollapsed";
@@ -75,7 +77,7 @@ export function buildContentSources(changed: () => void = () => {}): HTMLElement
     const groups = new Map<string, ContentSource[]>();
     for (const s of shown) groups.set(kindOf(s), [...(groups.get(kindOf(s)) ?? []), s]);
     // (Team Fortress 2 first, then Garry's Mod and Source Filmmaker, the other games by name, your folders last)
-    const rank = (k: string) => (k === "Team Fortress 2" ? 0 : k === "Garry's Mod" ? 1 : k === "Source Filmmaker" ? 2 : k === "Added by you" ? 4 : 3);
+    const rank = (k: string) => (k === "Team Fortress 2" ? 0 : k === "Garry's Mod" ? 1 : k === "Garry's Mod addons" ? 1.1 : k === "Garry's Mod maps" ? 1.2 : k === "Source Filmmaker" ? 2 : k === "Added by you" ? 4 : 3);
     const ordered = [...groups].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
     for (const [kind, items] of ordered) {
       const head = document.createElement("button");

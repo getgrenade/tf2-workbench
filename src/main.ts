@@ -255,7 +255,18 @@ app.innerHTML = `
           <div class="weaponPopSection" id="tauntUnusualSection" hidden title="The taunt's unusual effect: it plays while the character taunts"><div class="weaponPopHead">Unusual effect</div><div class="particlePickerRow"><select id="unusualTaunt" aria-label="Taunt unusual effect"><option value="">None</option><option value="arctic">Arctic Delight</option></select><button id="unusualTauntClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div></div>
           <div id="hatUnusualSection" class="paintUnusual" hidden title="The unusual effect over this cosmetic (one per character)"><div class="weaponPopHead">Unusual effect</div><div class="particlePickerRow"><select id="unusualHat" aria-label="Hat unusual effect"><option value="">None</option><option value="silver">Silver Serenade</option></select><button id="unusualHatClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div></div>
           <div class="weaponPopSection" id="weaponStyleSection" hidden><div class="weaponPopHead">Style</div><select id="weaponStyle" aria-label="Style"></select></div>
-          <label id="weaponFestive" class="festiveRow weaponPopSection" hidden title="Put a Festivizer on the held weapon: its string of lights, as in game"><input type="checkbox" /> Festivized</label>
+          <div class="weaponPopSection" id="weaponAttachSection" hidden title="What can be put on the held weapon"><div class="weaponPopHead">Attachment</div>
+            <label id="weaponFestive" class="festiveRow" hidden title="Put a Festivizer on the held weapon: its string of lights, as in game"><input type="checkbox" /> Festivizer</label>
+            <div id="weaponStatClock" class="statClockRow" hidden title="Put a Strange counter on the held weapon (a Stat Clock: the counter on the weapon, its dials showing the count), as in game">
+              <label class="festiveRow"><input type="checkbox" /> Strange counter</label>
+              <input type="number" id="statClockCount" class="text" min="0" max="999999" step="1" value="0" aria-label="Strange counter count" title="The count its dials show (up to six digits)" />
+            </div>
+          </div>
+          <div class="weaponPopSection" id="weaponSpellSection" hidden title="The held weapon's Halloween spells, drawn as the game draws them during Halloween"><div class="weaponPopHead">Halloween spells</div>
+            <label id="weaponSpellPumpkin" class="festiveRow" title="Pumpkin Bombs (Squash Rockets, Gourd Grenades): its rockets, grenades and stickybombs explode in pumpkins, its rockets trail sparks"><input type="checkbox" /> Pumpkin Bombs</label>
+            <label id="weaponSpellFire" class="festiveRow" title="Halloween Fire (Spectral Flame): its flames are green, and what it sets alight burns in green"><input type="checkbox" /> Halloween Fire</label>
+            <label id="weaponSpellGhosts" class="festiveRow" title="Exorcism: whoever it kills leaves ghosts"><input type="checkbox" /> Exorcism</label>
+          </div>
           <label id="weaponPackOnly" class="festiveRow weaponPopSection" hidden title="Leave the held weapon out of the picture but keep the backpack that comes with it (the Quick-Fix's, the Vaccinator's, a banner's); the pose stays the weapon's"><input type="checkbox" /> Hide weapon, keep backpack</label>
         </div>
         <div id="weaponList" class="itemlist"></div>
@@ -265,17 +276,35 @@ app.innerHTML = `
     <aside id="dockBottom" class="panel dock" data-dock="bottom">
       <section id="lightSetupsPane" class="lightPane lightSetupsPane" hidden><section id="lightSetupsBody" class="lightCol lightSetups"></section></section>
       <div id="particlesPane" class="particlesPane" hidden>
-        <div id="unusualBar" class="particleFind"><input id="unusualSearch" class="text" placeholder="Filter unusual effects by name or ID…" aria-label="Filter unusual effects" /></div>
-        <div class="particlePickers">
-          <div><label for="unusualHatPane">Hat effect</label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div></div>
-          <div><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div></div>
-        </div>
-        <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
-        <div class="row2"><button id="unusualLoadZip" title="Adds an effect from a .zip (a folder tree with particles/*.pcf and the materials it uses). It is kept by the app and shows up in both pickers under Custom effects.">Load custom effect (.zip)…</button></div>
-        <div id="unusualCustom" class="particleCustom"></div>
-        <div id="unusualCatalog" class="dim hint">Loading the installed unusual catalog…</div>
-      
-        <div class="row2"><button id="unusualRestart">Restart effects</button></div>
+        <div class="attrItemRow" title="The item the settings below are set on: pick one, or open a cosmetic's card"><label for="attrItem">Item</label><select id="attrItem" aria-label="Item the attributes are set on"></select></div>
+        <div id="attrEmpty" class="dim hint attrEmpty" hidden>This character wears no items. Add a cosmetic to give it an unusual effect, a jingle or a canteen.</div>
+        <section class="attrSection" id="attrUnusualSection">
+          <h3>Unusual effects</h3>
+          <div id="unusualBar" class="particleFind"><input id="unusualSearch" class="text" placeholder="Filter the effects by name or ID…" aria-label="Filter unusual effects" /></div>
+          <div class="particlePickers">
+            <div><label for="unusualHatPane">Hat effect <span class="dim">(on the item picked above)</span></label><div class="particlePickerRow"><select id="unusualHatPane" aria-label="Hat unusual effect" title="The hat's unusual effect (on the first hat worn unless picked on another hat's card)"><option value="">None</option></select><button id="unusualHatPaneClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div><div id="unusualHatOffset" class="particleOffset"></div></div>
+            <div hidden><label for="unusualTauntPane">Taunt effect</label><div class="particlePickerRow"><select id="unusualTauntPane" aria-label="Taunt unusual effect"><option value="">None</option></select><button id="unusualTauntPaneClear" title="Remove taunt effect" aria-label="Remove taunt effect" disabled>×</button></div><div id="unusualTauntOffset" class="particleOffset"></div></div>
+          </div>
+          <label id="unusualNoGenteelRow" class="check particleGenteel" title="Puts out the Genteel Smoke (the pipe smoke, attached effect 28) of the pipes, cigars and cigarettes this character wears" hidden><input type="checkbox" id="unusualNoGenteel" /> Disable Genteel Smoke</label>
+          <div class="row2"><button id="unusualRestart" title="Starts every effect on this character again">Restart effects</button></div>
+        </section>
+        <section class="attrSection perItem">
+          <h3>QC editor</h3>
+          <div id="attrQc" class="attrQc"></div>
+        </section>
+        <section class="attrSection perItem">
+          <h3>Item behavior</h3>
+          <div class="attrRows">
+            <label class="attrRow" title="How its wearer's steps sound: the Jingle Belt's bells added to them, or the Ball-Kicking Boots' cleats or the Sprinting Cephalopod's tentacles in their place"><span>Footsteps</span><select id="attrJingle"><option value="">As in game</option><option value="normal">Normal</option><option value="jingle">Jingle bells</option><option value="jingle2">Higher jingle bells</option><option value="cleats">Soccer cleats</option><option value="octopus">Tentacles</option></select></label>
+            <label class="check attrRow" title="It works as a canteen: charged when Play starts, used with the action key (H); its looks are its styles, or else its BLU (charged) and RED (used) skins"><input type="checkbox" id="attrCanteen" /> Works as a canteen</label>
+          </div>
+        </section>
+        <section class="attrSection">
+          <h3>Custom effects</h3>
+          <div class="row2"><button id="unusualLoadZip" title="Adds an effect from a .zip (a folder tree with particles/*.pcf and the materials it uses). It is kept by the app and shows up in both pickers under Custom effects.">Load custom effect (.zip)…</button></div>
+          <div id="unusualCustom" class="particleCustom"></div>
+          <div id="unusualCatalog" class="dim hint">Loading the installed unusual catalog…</div>
+        </section>
         <div id="unusualStatus" class="dim hint" role="status"></div>
       </div>
       <div id="animPane" class="animPane">
@@ -284,7 +313,7 @@ app.innerHTML = `
         <select id="seqList" size="6"></select>
       </div>
       <div class="animCol">
-        <div class="row2"><button id="play">Pause</button> <button id="rewind" title="Back to frame 0 (Ctrl+click: every character)" aria-label="Back to frame 0">⏮</button> <select id="speed"><option value="0.1">0.1x</option><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select> <label class="inline"><input type="checkbox" id="loopAll" checked /> Loop</label> <label class="inline" title="Play taunts over the weapon pose, as the game does, so they blend in and out. Off: the animation exactly as its file holds it."><input type="checkbox" id="blendTaunts" checked /> Blend taunts</label><div id="frameLabel" class="dim hint"></div></div>
+        <div class="row2"><button id="play" class="playIconBtn" title="Play or pause the animation (Space). Ctrl+click: every character" aria-label="Pause"><svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg></button> <button id="rewind" title="Back to frame 0 (Ctrl+click: every character)" aria-label="Back to frame 0"></button> <select id="speed"><option value="0.1">0.1x</option><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select> <label class="inline"><input type="checkbox" id="loopAll" checked /> Loop</label> <label class="inline" title="Play taunts over the weapon pose, as the game does, so they blend in and out. Off: the animation exactly as its file holds it."><input type="checkbox" id="blendTaunts" checked /> Blend taunts</label><div id="frameLabel" class="dim hint"></div></div>
         <input type="range" id="scrub" min="0" max="1" step="0.01" value="0" />
         <div class="row2 faceRow"><label class="inline" title="The face of the scene that goes with the animation (a taunt's expressions, as the game plays them)"><input type="checkbox" id="sceneFaces" checked /> Scene face</label> <button id="voiceMute" title="Hear the lines the taunt's scene says (the selected character's)">🔊 Sound on</button> <select id="voicePick" title="Which line plays, for a sound the game picks at random from several" hidden></select> <button id="voiceLines" title="Voice lines: the class's lines, played on the selected character with their face and lip sync; scrub one for a face">Voice lines…</button> <button id="faceKeep" title="Put the face of this moment on the flex sliders, where it stays when the animation changes" disabled>Keep face</button> <span id="faceInfo" class="dim hint"></span></div>
         <h3>Pose parameters <span><button id="paramsReset" title="Engine defaults: zero state where the range spans zero, else the middle">Defaults</button> <button id="paramsZero" title="All parameters at the low end of their range, which is how hlmv starts">hlmv 0</button></span></h3>
@@ -308,6 +337,7 @@ app.innerHTML = `
         <div class="itemFoot" id="poseFoot"><span id="poseCount" class="dim hint"></span></div>
       </div>
       <div id="propsPane" class="propPane" hidden></div>
+      <div id="effectsPane" class="effectsPane" hidden></div>
       <div id="lightPane" class="lightPane" hidden>
         <section class="lightCol worldView" id="worldView">
           <h3>Scene</h3>
@@ -315,7 +345,8 @@ app.innerHTML = `
           <div id="worldBackdrop" class="worldBackdrop" title="What is behind the scene: a colour, a gradient or a picture (a skybox covers it)"></div>
           <label class="slider" title="How far apart the characters stand">Spacing <output></output><input type="range" id="entSpacing" min="30" max="200" step="1" value="37" /></label>
           <label class="slider" title="Horizontal field of view in degrees, as a camera's own setting">Field of view <output></output><input type="range" id="fov" min="10" max="100" step="1" value="30" /></label>
-          <div class="checks"><label title="The hair, scarves and other loose parts of the characters swing with their movement"><input type="checkbox" id="jiggle" checked /> Jiggle bones</label></div>
+          <div class="checks"><label title="The hair, scarves and other loose parts of the characters swing with their movement"><input type="checkbox" id="jiggle" checked /> Jiggle bones</label><label title="Each model drawn at the level of detail the game draws it at for its size on screen: the characters, their cosmetics and weapons, and props each switch at their own QC's $lod distances as the camera moves away"><input type="checkbox" id="worldLods" /> LODs</label></div>
+          <label class="colorRow" title="The holiday the game is celebrating: on a map, its health and ammo kits take the game's models for it (the birthday's, Halloween's medkits; Pyrovision shows the birthday's too), and at Christmas and in Pyrovision its ropes carry lights. A map's own custom kits stay as they are">Holiday <select id="worldHoliday"><option value="none">None</option><option value="birthday">TF2 Birthday</option><option value="halloween">Halloween</option><option value="christmas">Christmas</option></select></label>
         </section>
         <section class="lightCol" hidden>
           <h3>Light <button id="lightReset" title="Reset light">Reset</button></h3>
@@ -348,7 +379,7 @@ app.innerHTML = `
         </section>
       </div>
       <div id="postPane" class="postPane" hidden>
-        <div class="postHead"><span class="dim">Effects in the scene</span><button id="postAdd" aria-haspopup="menu" title="Add an effect to the scene">+ Add</button></div>
+        <div class="postHead"><span class="dim">Effects in the scene</span><span class="postHeadButtons"><button id="postHideAll" aria-pressed="false" title="Hides every post-processing effect at once, to see the scene without them (each keeps its settings and its own switch)">Hide all</button><button id="postAdd" aria-haspopup="menu" title="Add an effect to the scene">+ Add</button></span></div>
         <div id="postList" class="entList hier postList"></div>
       </div>
       <div id="flexPane" class="flexPane" hidden>
@@ -376,6 +407,8 @@ const viewTab = createViewTab({
   classes: $("cls"),
   wire: $<HTMLInputElement>("wire"),
   jiggle: $<HTMLInputElement>("jiggle"),
+  worldLods: $<HTMLInputElement>("worldLods"),
+  worldHoliday: $<HTMLSelectElement>("worldHoliday"),
   fov: $<HTMLInputElement>("fov"),
   info: $("info"),
   azimuth: $<HTMLInputElement>("azimuth"),
@@ -522,6 +555,8 @@ document.querySelectorAll<HTMLElement>("#lightPane .lightCol, #lightSetupsPane .
 accordify(document.querySelector<HTMLElement>(".animCol:last-child")!, "anim");
 for (const id of ["bodyBlock", "effectsBlock", "jiggleBlock"]) accordify(document.getElementById(id)!, "props");
 accordify(document.getElementById("iconPanel")!, "icon");
+// (the Attributes panel's sections fold too: unusual effects, the QC editor, the item's behavior, custom effects)
+document.querySelectorAll<HTMLElement>("#particlesPane .attrSection").forEach((section) => accordify(section, "attributes"));
 
 // The panels (outliner, properties, the browsers, the animation and lighting tabs ...) sit in three docks that are always there; they can be
 // dragged from one dock to another, split off into groups and tabbed together, hidden and brought back from the Layout menu.

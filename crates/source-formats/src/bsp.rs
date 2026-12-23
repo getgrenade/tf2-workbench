@@ -46,6 +46,9 @@ const LUMP_PLANES: usize = 1;
 const LUMP_VISIBILITY: usize = 4;
 const LUMP_NODES: usize = 5;
 const LUMP_LEAFS: usize = 10;
+const LUMP_AREAS: usize = 20;
+const LUMP_AREAPORTALS: usize = 21;
+const LUMP_CLIPPORTALVERTS: usize = 41;
 const LUMP_LEAFFACES: usize = 16;
 const LUMP_LEAF_BRUSHES: usize = 17;
 const LUMP_BRUSHES: usize = 18;
@@ -108,7 +111,9 @@ pub struct MapMesh {
     pub tex_size: Option<[f32; 2]>,
     /// Where in the lightmap atlas the vertex is (0..1); (-1, -1) for a face without a lightmap (fullbright).
     pub lightmap_uvs: Vec<f32>,
-    /// How much of a blend material's second texture shows (a displacement's painted alpha, 0..1); 0 elsewhere.
+    /// A displacement's painted alpha (0..1): how much of a blend material's second texture shows, and with `$vertexalpha` how much of a
+    /// single-texture material does (the vertex alpha the engine gives a displacement's vertices). -1 elsewhere (no painted alpha: the
+    /// first texture of a blend, a vertex alpha of 1).
     pub blend: Vec<f32>,
     /// The tangent frame the face's normal map and bump lightmaps are in (the game's: from its texture axes), xyz per vertex.
     pub tangents_s: Vec<f32>,
@@ -122,6 +127,11 @@ pub struct MapMesh {
     pub tint: Option<[f32; 3]>,
     /// Part of a rotating brush (an index into [`Map::spins`]): it turns with it.
     pub spin: Option<usize>,
+    /// The picture of an area portal window (an index into [`Map::windows`]): drawn fading in with distance, opaque once the portal shuts.
+    pub window: Option<usize>,
+    /// Part of a brush entity drawn with a render alpha (an index into [`Map::faders`]): as see-through as its alpha, which its
+    /// inputs change (`Alpha`).
+    pub fader: Option<usize>,
     /// What of it the game draws from where: runs of `indices` (start, count) and the visibility group (an index into
     /// [`Map::vis_groups`]: the clusters of the leaves they are in) of each; none when it is always drawn (a brush entity's, the 3D
     /// skybox's). The indices are ordered by group.
@@ -181,6 +191,21 @@ fn render_tint(e: &HashMap<String, String>) -> Option<[u8; 3]> {
     (c.len() >= 3 && c[..3] != [255, 255, 255]).then(|| [c[0], c[1], c[2]])
 }
 
+/// An entity's render alpha (`renderamt` / 255) when its `rendermode` uses it (any but Normal, 0, and None, 10): one at 0 is not drawn
+/// (C_BaseEntity's ShouldDraw: an alpha of 0 in a blended mode). None for an entity drawn whole.
+fn render_alpha(e: &HashMap<String, String>) -> Option<f32> {
+    let mode = e.get("rendermode").and_then(|m| m.trim().parse::<i32>().ok()).unwrap_or(0);
+    if mode == 0 || mode == 10 { return None; }
+    let amt = e.get("renderamt").and_then(|a| a.trim().parse::<f32>().ok()).unwrap_or(255.0);
+    Some((amt / 255.0).clamp(0.0, 1.0))
+}
+
+/// A brush entity drawn with a render alpha (see [`render_alpha`]): its name (lower case: what its `Alpha` inputs target) and alpha.
+pub struct MapFader {
+    pub name: String,
+    pub alpha: f32,
+}
+
 fn linear_tint(c: [u8; 3]) -> [f32; 3] {
     c.map(|v| (v as f32 / 255.0).powf(2.2))
 }
@@ -209,6 +234,23 @@ pub struct MapDoor {
     pub closed_at: f32,
     /// It stays where it is until something opens or closes it (a func_movelinear no input has moved yet); a door goes to its place.
     pub idle: bool,
+    /// A func_movelinear (Open, Close, SetPosition; OnFullyOpen / OnFullyClosed) rather than a func_door.
+    pub linear: bool,
+    /// func_door: seconds it stays open before it closes by itself (wait; -1 never), whether it waits for the next input at each end
+    /// instead (spawnflag 32, no auto return), starts locked (2048), opens on a player's touch (1024), never turns back when blocked
+    /// (forceclosed), or uses the obsolete start-open flag (1: its full open / closed outputs swapped).
+    pub wait: f32,
+    pub toggle: bool,
+    pub locked: bool,
+    pub touch: bool,
+    pub force_closed: bool,
+    pub obsolete_open: bool,
+    /// Something the viewer does not run (the round's logic, a button) opens it: open, as the round has begun.
+    pub opened_elsewhere: bool,
+    /// Its box where it is closed (map units), and its outputs.
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub outputs: Vec<MapOutput>,
 }
 
 #[derive(Clone, Debug)]
@@ -218,6 +260,47 @@ pub struct DoorSounds {
     pub moving_closed: Option<String>,
     pub arrived_closed: Option<String>,
     pub looping: bool,
+}
+
+/// One output of an entity (`OnStartTouch` → `door_red,Open,,0,-1`): the output's name (lower case), the entities it targets (a name,
+/// maybe ending in `*`, or `!self`/`!activator`/`!caller`; lower case), the input it sends (lower case), its parameter, its delay
+/// (seconds) and how many times it fires (-1: every time).
+#[derive(Clone, Debug)]
+pub struct MapOutput {
+    pub output: String,
+    pub target: String,
+    pub input: String,
+    pub param: String,
+    pub delay: f32,
+    pub times: i32,
+}
+
+/// An entity's outputs (its keys starting with `on`, each value one per line: `target,input,parameter,delay,times`, commas or ESC).
+pub fn entity_outputs(e: &HashMap<String, String>) -> Vec<MapOutput> {
+    let mut out = Vec::new();
+    for (k, v) in e {
+        if !k.starts_with("on") { continue; }
+        for line in v.lines() {
+            let parts: Vec<&str> = line.split([',', '\u{1b}']).collect();
+            if parts.len() < 2 { continue; }
+            out.push(MapOutput {
+                output: k.clone(),
+                target: parts[0].trim().to_ascii_lowercase(),
+                input: parts[1].trim().to_ascii_lowercase(),
+                param: parts.get(2).map(|s| s.trim().to_string()).unwrap_or_default(),
+                delay: parts.get(3).and_then(|s| s.trim().parse().ok()).unwrap_or(0.0),
+                times: parts.get(4).and_then(|s| s.trim().parse().ok()).unwrap_or(-1),
+            });
+        }
+    }
+    out
+}
+
+/// A `logic_relay` (its OnTrigger, OnSpawn outputs; whether it starts disabled) for the doors' inputs and outputs to go through.
+pub struct MapRelay {
+    pub name: String,
+    pub outputs: Vec<MapOutput>,
+    pub disabled: bool,
 }
 
 /// Whether an entity's name is what an output targets (a name, or the start of names ending in `*`; lower case).
@@ -258,6 +341,14 @@ pub struct MapTrigger {
     pub max: [f32; 3],
     pub open: Vec<String>,
     pub close: Vec<String>,
+    /// Its name, its brushes (planes: normal, distance), its outputs, whether its filter lets RED, BLU players in (one the viewer cannot
+    /// tell lets them), whether it starts disabled, its wait (trigger_multiple: 0.2 when not given; trigger_once: -1).
+    pub name: String,
+    pub brushes: Vec<Vec<[f32; 4]>>,
+    pub outputs: Vec<MapOutput>,
+    pub teams: [bool; 2],
+    pub disabled: bool,
+    pub wait: f32,
 }
 
 /// The 3D skybox: a small copy of the scenery around the map, built somewhere out of the way in the map. The game draws it first, seen
@@ -347,10 +438,15 @@ pub struct MapProp {
     pub solid: u8,
     /// The colour a prop entity tints it by (`rendercolor`, linear), when not white.
     pub tint: Option<[f32; 3]>,
+    /// A physics prop (prop_physics, _override, _multiplayer) that stands on its own: it falls and is knocked about.
+    pub physics: bool,
     /// The leaves a static prop is in (the map lists them: where its bounds reach, not only its origin; what the game draws it by).
     pub leaves: Vec<u16>,
     /// Where it fades out (min, max: Source units from the view; drawn whole nearer than min, not at all past max), when it does.
     pub fade: Option<[f32; 2]>,
+    /// A health or ammo kit drawn with the game's own model (`medkit_small`, `ammopack_large`...: what it is, for the model a holiday or
+    /// Pyrovision gives it); none for one the map gives a model of its own (powerup_model) and for anything else.
+    pub kit: Option<&'static str>,
 }
 
 /// A prop's fade distances as the game reads them (cdll_util.cpp ComputeDistanceFade): none when both are 0 or less; the smaller first;
@@ -417,6 +513,17 @@ pub struct MapHurt {
     pub teams: [bool; 2],
 }
 
+/// A resupply locker's zone (`func_regenerate`, CRegenerateZone): its brushes and their box, the team it serves (`TeamNum`: 0 both, 2 RED,
+/// 3 BLU), the locker it opens (`associatedmodel`, a prop's name, lower case), and whether it starts off (`StartDisabled`).
+pub struct MapRegen {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub brushes: Vec<Vec<[f32; 4]>>,
+    pub team: u8,
+    pub model: Option<String>,
+    pub disabled: bool,
+}
+
 pub struct Map {
     pub meshes: Vec<MapMesh>,
     pub props: Vec<MapProp>,
@@ -455,16 +562,24 @@ pub struct Map {
     /// Its sliding doors and the triggers that open them.
     pub doors: Vec<MapDoor>,
     pub triggers: Vec<MapTrigger>,
+    /// The logic_relays, and what logic_auto fires as the map starts.
+    pub relays: Vec<MapRelay>,
+    pub autos: Vec<MapOutput>,
     /// Its `trigger_hurt`s that hurt players (pits, the saws, the train tracks), as the map starts.
     pub hurts: Vec<MapHurt>,
+    /// Its resupply lockers' zones.
+    pub regens: Vec<MapRegen>,
     /// The world's water brushes (see MapLight::water_brushes): what a player swims in.
     pub water: Vec<MapWater>,
     /// Its rotating brushes, sprites and spotlight beams.
     pub spins: Vec<MapSpin>,
+    pub faders: Vec<MapFader>,
     pub sprites: Vec<MapSprite>,
     pub beams: Vec<MapBeam>,
     /// The clusters of each visibility group of the world's faces (see [`MapMesh::vis_runs`]).
     pub vis_groups: Vec<Vec<u32>>,
+    /// The area portal windows (func_areaportalwindow) whose picture it draws.
+    pub windows: Vec<MapWindow>,
 }
 
 impl Map {
@@ -493,6 +608,10 @@ pub struct MapLight {
     /// The potentially visible set (vvis): how many clusters, and per cluster a row of bits of those seen from it, decompressed.
     clusters: usize,
     pvs: Vec<u8>,
+    /// Each area's portals (dareaportal_t): the portal's key (its func_areaportal's portalnumber), the area on its other side, and where
+    /// its outline's points start and how many there are in `portal_verts`.
+    areas: Vec<Vec<[u32; 4]>>,
+    portal_verts: Vec<f32>,
     pub sun: Option<MapSun>,
     /// The solid displacements (the terrain, which blocks light as brushes do): their bounds and triangles.
     disps: Vec<([f32; 3], [f32; 3], Vec<[[f32; 3]; 3]>)>,
@@ -647,6 +766,11 @@ pub struct MapVis {
     pub clusters: usize,
     pub row: usize,
     pub pvs: Vec<u8>,
+    /// Each leaf's area (0: none, outside the map or in a solid), and each area's portals: (portal key, the area on its other side).
+    pub leaf_areas: Vec<u32>,
+    pub areas: Vec<Vec<[u32; 4]>>,
+    /// The portals' outlines (x, y, z each).
+    pub portal_verts: Vec<f32>,
 }
 
 /// The visibility lump: the cluster count, then per cluster the offsets of its PVS and PAS; each a row of bits run-length coded (a zero
@@ -703,6 +827,8 @@ impl MapLight {
             }
         }
         let mut brushes: Vec<(usize, usize)> = self.brushes.iter().enumerate().filter(|(i, b)| world[*i] && b.0 & MASK_PLAYERSOLID != 0).map(|(_, b)| (b.1, b.2)).collect();
+        // (the world's brushes with a sky face, by their place in the list: where a grappling hook is not let latch)
+        let sky: Vec<u32> = self.brushes.iter().enumerate().filter(|(i, b)| world[*i] && b.0 & MASK_PLAYERSOLID != 0).map(|(_, b)| b.3).enumerate().filter(|(_, s)| *s).map(|(k, _)| k as u32).collect();
         // the solid brush entities' brushes, where the entity puts them: their sides' planes turned and moved (added after the world's)
         let mut planes = self.planes.clone();
         let mut sides: Vec<usize> = self.sides.iter().map(|(p, _)| *p).collect();
@@ -742,6 +868,9 @@ impl MapLight {
         for b in &brushes { out.extend_from_slice(&(b.0 as u32).to_le_bytes()); out.extend_from_slice(&(b.1 as u32).to_le_bytes()); }
         for plane in &sides { out.extend_from_slice(&(*plane as u32).to_le_bytes()); }
         for t in tris { for p in t { for v in p { out.extend_from_slice(&v.to_le_bytes()); } } }
+        // then, a section the older readers stop before: the sky brushes, a count and their numbers
+        out.extend_from_slice(&(sky.len() as u32).to_le_bytes());
+        for b in &sky { out.extend_from_slice(&b.to_le_bytes()); }
         out
     }
 
@@ -832,6 +961,9 @@ impl MapLight {
             clusters: self.clusters,
             row: self.clusters.div_ceil(8),
             pvs: self.pvs.clone(),
+            leaf_areas: self.leaves.iter().map(|l| l.area as u32).collect(),
+            areas: self.areas.clone(),
+            portal_verts: self.portal_verts.clone(),
         })
     }
 
@@ -1293,7 +1425,14 @@ fn map_light(bsp: &Bsp, sun: Option<MapSun>, texinfo_flags: &[i32], disps: Vec<(
     // the sun: the map's sky light (its colour as the compile made it), else light_environment's
     let sun = lights.iter().find(|l| l.kind == EMIT_SKYLIGHT).map(|l| MapSun { dir: normalize(l.normal.map(|v| -v)), color: l.intensity }).or(sun);
     let (clusters, pvs) = decompress_pvs(&bsp.lump(LUMP_VISIBILITY).data);
-    MapLight { planes, nodes, head, leaves, clusters, pvs, leaf_brushes, brushes, sides, samples, lights, sun, disps, solid_models: Vec::new(), entity_tris: Vec::new(), props: Occluders::default() }
+    // the areas (darea_t: portal count, first portal) and their portals (dareaportal_t: key, other area, clip verts, plane: 12 bytes)
+    let portals: Vec<[u32; 4]> = bsp.lump(LUMP_AREAPORTALS).data.chunks_exact(12).map(|p| [0, 2, 4, 6].map(|o| u16_at(p, o).unwrap_or(0) as u32)).collect();
+    let areas = bsp.lump(LUMP_AREAS).data.chunks_exact(8).map(|a| {
+        let (n, first) = (i32_at(a, 0).unwrap_or(0).max(0) as usize, i32_at(a, 4).unwrap_or(0).max(0) as usize);
+        portals.get(first..first + n).map(<[[u32; 4]]>::to_vec).unwrap_or_default()
+    }).collect();
+    let portal_verts = bsp.lump(LUMP_CLIPPORTALVERTS).data.chunks_exact(4).map(|f| f32::from_le_bytes([f[0], f[1], f[2], f[3]])).collect();
+    MapLight { areas, portal_verts, planes, nodes, head, leaves, clusters, pvs, leaf_brushes, brushes, sides, samples, lights, sun, disps, solid_models: Vec::new(), entity_tris: Vec::new(), props: Occluders::default() }
 }
 
 /// A light's reach as the engine sets it when it loads the map (ComputeLightRadius): its own, else where it falls below the least light
@@ -1323,6 +1462,24 @@ struct Lump<'a> {
     data: std::borrow::Cow<'a, [u8]>,
 }
 
+/// Whether a map's lump directory has Left 4 Dead 2's order (each entry version, offset, length, uncompressed size: the l4d2 branch's
+/// lump_t) rather than Source's (offset, length, version, uncompressed size). Both are version 21 (Counter-Strike: Global Offensive's
+/// too, in Source's order), so it is told by the values: in Source's order every lump with data starts past the header (1036 bytes),
+/// in Left 4 Dead 2's the first field is a small lump version and the second the offset.
+fn l4d2_lump_order(head: &[u8]) -> bool {
+    if u32_at(head, 4) != Some(21) { return false; }
+    let entries: Vec<(u32, u32, u32)> = (0..64).filter_map(|i| Some((u32_at(head, 8 + i * 16)?, u32_at(head, 8 + i * 16 + 4)?, u32_at(head, 8 + i * 16 + 8)?))).collect();
+    let header = (8 + 64 * 16 + 4) as u32;
+    entries.iter().all(|&(a, _, _)| a < header) && entries.iter().any(|&(_, b, c)| b >= header && c > 0)
+}
+
+/// A map's lump `index`: its offset, length and the size it unpacks to (0 when stored), in either lump order (see `l4d2_lump_order`).
+pub fn lump_entry(head: &[u8], index: usize) -> (usize, usize, u32) {
+    let at = 8 + index * 16;
+    let f = |o: usize| u32_at(head, at + o).unwrap_or(0);
+    if l4d2_lump_order(head) { (f(4) as usize, f(8) as usize, f(12)) } else { (f(0) as usize, f(4) as usize, f(12)) }
+}
+
 /// The lumps of a map, uncompressed.
 struct Bsp<'a> {
     file: &'a [u8],
@@ -1338,12 +1495,7 @@ impl<'a> Bsp<'a> {
         if !(19..=21).contains(&version) {
             return Err(bad(&format!("version {version}")));
         }
-        let lumps = (0..64)
-            .map(|i| {
-                let at = 8 + i * 16;
-                (u32_at(file, at).unwrap_or(0) as usize, u32_at(file, at + 4).unwrap_or(0) as usize, u32_at(file, at + 12).unwrap_or(0))
-            })
-            .collect();
+        let lumps = (0..64).map(|i| lump_entry(file, i)).collect();
         Ok(Bsp { file, lumps })
     }
 
@@ -1450,6 +1602,12 @@ pub fn read(file: &[u8]) -> Result<Map> {
 /// `collision`: a model's collision triangles (its own units; wound counter-clockwise from outside) for a static prop's `m_Solid`: the
 /// static props block the light the props get, as the engine traces them.
 pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collision: &dyn Fn(&str, u8) -> Option<Vec<[[f32; 3]; 3]>>) -> Result<Map> {
+    read_with_extra(file, illum, collision, &[])
+}
+
+/// `read_with`, with entities the game adds to the map of its own after its entities (keys in lower case): the Soldier statue
+/// (CTFGameRules::CreateSoldierStatue), lit and solid as the map's props are.
+pub fn read_with_extra(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collision: &dyn Fn(&str, u8) -> Option<Vec<[[f32; 3]; 3]>>, extra: &[HashMap<String, String>]) -> Result<Map> {
     let bsp = Bsp::new(file)?;
     let planes = bsp.lump(LUMP_PLANES);
     let verts = bsp.lump(LUMP_VERTEXES);
@@ -1525,11 +1683,15 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     };
 
     // the entities: brush entities shown (by model number, with where they are) and the props and spawns
-    let entities = parse_entities(&String::from_utf8_lossy(&entities_lump.data));
+    let mut entities = parse_entities(&String::from_utf8_lossy(&entities_lump.data));
+    entities.extend(extra.iter().cloned());
     let mut props = Vec::new();
     let mut spawns = Vec::new();
+    // (another Source game's starts, for a map without team spawns: Left 4 Dead 2's survivors', its own maps' info_player_start)
+    let mut other_starts: Vec<(bool, MapSpawn)> = Vec::new();
     let mut sky = None;
-    let mut shown_models: Vec<(usize, [f32; 3], [f32; 3], Option<[u8; 3]>)> = vec![(0, [0.0; 3], [0.0; 3], None)];
+    let mut shown_models: Vec<(usize, [f32; 3], [f32; 3], Option<[u8; 3]>, Option<usize>)> = vec![(0, [0.0; 3], [0.0; 3], None, None)];
+    let mut faders: Vec<MapFader> = Vec::new();
     let mut solid_entity_models: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
     let mut sun = None;
     let mut sky_camera = None;
@@ -1539,8 +1701,16 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     // something other than a trigger opens
     let mut door_ents: Vec<(usize, String, [f32; 3], f32, f32, bool, Vec<(String, String, String)>, Option<DoorSounds>, [f32; 3])> = Vec::new();
     let mut trigger_ents: Vec<(usize, [f32; 3], Vec<String>, Vec<String>)> = Vec::new();
+    // (each door's and trigger's own keys for running their inputs and outputs, by brush model; the relays; logic_auto's map start)
+    #[allow(clippy::type_complexity)]
+    let mut door_extra: HashMap<usize, (f32, bool, bool, bool, bool, bool, Vec<MapOutput>)> = HashMap::new();
+    #[allow(clippy::type_complexity)]
+    let mut trigger_extra: HashMap<usize, (String, Vec<MapOutput>, Option<String>, bool, f32)> = HashMap::new();
+    let mut relays: Vec<MapRelay> = Vec::new();
+    let mut autos: Vec<MapOutput> = Vec::new();
     #[allow(clippy::type_complexity)]
     let mut hurt_ents: Vec<(usize, [f32; 3], f32, i32, f32, bool, bool, Option<String>)> = Vec::new();
+    let mut regen_ents: Vec<(usize, [f32; 3], u8, Option<String>, bool)> = Vec::new();
     let mut opened_elsewhere: std::collections::HashSet<String> = std::collections::HashSet::new();
     // the prop entities attached to something (by its name): the ones on a door move with it
     let mut prop_parents: Vec<(usize, String)> = Vec::new();
@@ -1559,6 +1729,20 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         .filter(|e| e.get("classname").is_some_and(|c| c == "func_areaportalwindow"))
         .filter_map(|e| e.get("target").map(|t| t.to_ascii_lowercase()))
         .collect();
+    // the windows, by the name of the brush they draw (its model's box filled in below)
+    let mut windows: Vec<MapWindow> = Vec::new();
+    let mut window_of_name: HashMap<String, usize> = HashMap::new();
+    // (the brush entities something shows, hides or fades in turn: their own meshes, see MapFader; by name, lower case)
+    let switched: std::collections::HashSet<String> = entities.iter().flat_map(entity_outputs)
+        .filter(|o| matches!(o.input.as_str(), "alpha" | "enable" | "disable" | "toggle" | "turnon" | "turnoff"))
+        .map(|o| o.target.clone()).collect();
+    for e in entities.iter().filter(|e| e.get("classname").is_some_and(|c| c == "func_areaportalwindow")) {
+        let num = |k: &str, d: f32| e.get(k).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(d);
+        let (Some(target), Some(key)) = (e.get("target"), e.get("portalnumber").and_then(|v| v.trim().parse::<u32>().ok())) else { continue };
+        window_of_name.insert(target.to_ascii_lowercase(), windows.len());
+        windows.push(MapWindow { key, mins: [f32::MAX; 3], maxs: [f32::MIN; 3], fade_start: num("fadestartdist", 128.0), fade_dist: num("fadedist", 512.0), limit: num("translucencylimit", 0.2) });
+    }
+    let mut window_models: HashMap<usize, usize> = HashMap::new();
     for e in &entities {
         // the outputs that set the auto exposure's limits (target, input, parameter, delay, times; split by commas or ESC): only those
         // fired as the map starts (logic_auto's), not a relay's (sd_doomsday's flash sets them to 8..10 for a moment)
@@ -1609,6 +1793,9 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 };
                 let color = rgb.map(|c| (c / 255.0).powf(2.2) * bright);
                 sun = Some(MapSun { dir: normalize(toward), color });
+            }
+            "info_survivor_position" | "info_player_start" => {
+                other_starts.push((class == "info_survivor_position", MapSpawn { origin, yaw: angles[1], team: 0, disabled: false, classes: 0, summary: false }));
             }
             "info_player_teamspawn" => {
                 let int = |k: &str| e.get(k).and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(0);
@@ -1702,6 +1889,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     looping: num("loopmovesound").is_some_and(|v| v != 0.0),
                 });
                 door_ents.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), num("lip").unwrap_or(0.0), start_open, anims, sounds, origin));
+                let flags = num("spawnflags").map_or(0, |f| f as i64);
+                door_extra.insert(n, (num("wait").unwrap_or(0.0), flags & 32 != 0, flags & 2048 != 0, flags & 1024 != 0, num("forceclosed").is_some_and(|v| v != 0.0), flags & 1 != 0, entity_outputs(e)));
             }
             // a func_movelinear (CFuncMoveLinear): along movedir by movedistance at speed, from its start position (startposition, 0..1);
             // its Open moves it to the far end, Close back; its StartSound / StopSound as a door's moving / arrived sounds
@@ -1726,6 +1915,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     looping: false,
                 });
                 movers.push((n, name, movedir, num("speed").filter(|v| *v > 0.0).unwrap_or(100.0), distance, start, cycle, sounds, origin));
+                door_extra.insert(n, (0.0, false, false, false, false, false, entity_outputs(e)));
+            }
+            ("func_regenerate", Some(n)) => {
+                let team = e.get("teamnum").and_then(|v| v.trim().parse::<i32>().ok()).filter(|t| *t == 2 || *t == 3).unwrap_or(0) as u8;
+                let model = e.get("associatedmodel").map(|m| m.trim().to_ascii_lowercase()).filter(|m| !m.is_empty());
+                let disabled = e.get("startdisabled").and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0) != 0;
+                regen_ents.push((n, origin, team, model, disabled));
             }
             ("trigger_hurt", Some(n)) => {
                 let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
@@ -1741,10 +1937,26 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             ("trigger_multiple" | "trigger_once", Some(n)) => {
                 let open = targets(&["onstarttouch", "ontrigger"], "open");
                 let close = targets(&["onendtouch"], "close");
-                if !open.is_empty() {
+                let num = |k: &str| e.get(k).and_then(|v| v.trim().parse::<f32>().ok());
+                let flags = num("spawnflags").unwrap_or(0.0) as i64;
+                let outputs = entity_outputs(e);
+                // (one players set off: SF_TRIGGER_ALLOW_CLIENTS or _ALL, not only those in vehicles)
+                if flags & (0x01 | 0x40) != 0 && flags & 0x20 == 0 && !outputs.is_empty() {
+                    let name = e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).unwrap_or_default();
+                    let filter = e.get("filtername").map(|f| f.trim().to_ascii_lowercase()).filter(|f| !f.is_empty());
+                    // (CTriggerMultiple::Spawn: no wait is 0.2; CTriggerOnce's -1)
+                    let wait = if class == "trigger_once" { -1.0 } else { num("wait").filter(|w| *w != 0.0).unwrap_or(0.2) };
+                    trigger_extra.insert(n, (name, outputs, filter, num("startdisabled").is_some_and(|v| v != 0.0), wait));
                     trigger_ents.push((n, origin, open, close));
                 }
             }
+            ("logic_relay", _) => {
+                let name = e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).unwrap_or_default();
+                relays.push(MapRelay { name, outputs: entity_outputs(e), disabled: e.get("startdisabled").is_some_and(|v| v.trim() != "0") });
+                opened_elsewhere.extend(targets(&["on"], "open"));
+            }
+            // (logic_auto: what it fires as a multiplayer map starts, OnMapSpawn, OnMultiNewMap, OnMultiNewRound; run by the viewer)
+            ("logic_auto", _) => autos.extend(entity_outputs(e).into_iter().filter(|o| matches!(o.output.as_str(), "onmapspawn" | "onmultinewmap" | "onmultinewround"))),
             _ => opened_elsewhere.extend(targets(&["on"], "open")),
         }
         // (the health and ammo kits have no model key: CTFPowerup::GetPowerupModel, its powerup_model, else the kit's own)
@@ -1757,7 +1969,12 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             "item_ammopack_small" => Some("models/items/ammopack_small.mdl"),
             _ => None,
         };
-        let kit = kit_model.map(|d| e.get("powerup_model").filter(|m| m.ends_with(".mdl")).cloned().unwrap_or_else(|| d.to_string()));
+        let custom_kit = e.get("powerup_model").filter(|m| m.ends_with(".mdl")).cloned();
+        let kit = kit_model.map(|d| custom_kit.clone().unwrap_or_else(|| d.to_string()));
+        let kit_kind = match (kit_model, &custom_kit) {
+            (Some(d), None) => d.strip_prefix("models/items/").and_then(|m| m.strip_suffix(".mdl")),
+            _ => None,
+        };
         // (the Intelligence: its flag_model, else TF_FLAG_MODEL (CCaptureFlag::GetFlagModel), at home in its team's skin (TeamNum - 2;
         // 2, neutral, for one of no team) playing "spin", as a flag that is not held does)
         let flag = class == "item_teamflag";
@@ -1781,9 +1998,28 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             }
             let portal_picture = e.get("targetname").is_some_and(|n| portal_pictures.contains(&n.to_ascii_lowercase()));
             if BRUSH_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && !portal_picture {
-                if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e))); }
+                // (one with a render alpha: its own meshes, as see-through as it is, its inputs fading it; Canaveral's projector slides,
+                // three func_brushes in one place at alpha 0 that its logic shows in turn)
+                // (and one that something switches on and off, func_brush's Enable / Disable / Toggle: its own meshes too, at alpha 1)
+                let name = e.get("targetname").map(|n| n.trim().to_ascii_lowercase()).unwrap_or_default();
+                let switched_here = !name.is_empty() && switched.iter().any(|t| name_matches(&name, t));
+                let fader = (render_alpha(e).is_some() || switched_here).then(|| {
+                    faders.push(MapFader { name, alpha: render_alpha(e).unwrap_or(1.0) });
+                    faders.len() - 1
+                });
+                if let Ok(n) = n.parse::<usize>() { shown_models.push((n, origin, angles, render_tint(e), fader)); }
             }
-        } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") {
+            // (a window's picture: drawn by the window, whatever the brush is; its box is the model's, where the brush stands)
+            if let (true, Some(w), Ok(m)) = (portal_picture, e.get("targetname").and_then(|t| window_of_name.get(&t.to_ascii_lowercase())).copied(), n.parse::<usize>()) {
+                if let Some(md) = bsp.lump(LUMP_MODELS).data.get(m * 48..m * 48 + 48) {
+                    let (lo, hi) = (vec3(md, 0), vec3(md, 12));
+                    windows[w].mins = [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]];
+                    windows[w].maxs = [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]];
+                    window_models.insert(m, w);
+                    shown_models.push((m, origin, angles, render_tint(e), None));
+                }
+            }
+        } else if model.ends_with(".mdl") && PROP_SHOWN.contains(&class) && e.get("rendermode").map_or(true, |m| m != "10") && render_alpha(e) != Some(0.0) {
             props.push(MapProp {
                 static_index: None,
                 model: model.replace('\\', "/").to_ascii_lowercase(),
@@ -1802,8 +2038,10 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 // (its Solid key: 6, VPhysics, unless it says; a prop_physics is always solid; one attached to something moves with it)
                 solid: if e.get("parentname").is_some_and(|p| !p.is_empty()) { 0 } else if class.starts_with("prop_physics") { 6 } else if class.starts_with("prop_dynamic") || class == "prop_static" { e.get("solid").and_then(|v| v.trim().parse().ok()).unwrap_or(6) } else { 0 },
                 tint: render_tint(e).map(linear_tint),
+                physics: class.starts_with("prop_physics") && !e.get("parentname").is_some_and(|p| !p.is_empty()),
                 fade: fade_range(e.get("fademindist").and_then(|v| v.trim().parse().ok()).unwrap_or(-1.0), e.get("fademaxdist").and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)),
                 leaves: Vec::new(),
+                kit: kit_kind,
             });
             if let Some(parent) = e.get("parentname").filter(|p| !p.is_empty()) {
                 prop_parents.push((props.len() - 1, parent.to_ascii_lowercase()));
@@ -2007,7 +2245,12 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             && !opened_by_trigger.iter().any(|t| name_matches(name, t));
         door_of.insert(*n, doors.len());
         let center = [(lo[0] + hi[0]) / 2.0 + origin[0], (lo[1] + hi[1]) / 2.0 + origin[1], (lo[2] + hi[2]) / 2.0 + origin[2]];
-        doors.push(MapDoor { name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false, closed_at: 0.0, idle: false });
+        let (wait, toggle, locked, touch, force_closed, obsolete_open, outputs) = door_extra.remove(n).unwrap_or_default();
+        doors.push(MapDoor {
+            name: name.clone(), dir, distance, speed: *speed, start_open: *start_open || gate, anims: anims.clone(), sounds: sounds.clone(), center, cycle: false, closed_at: 0.0, idle: false,
+            linear: false, wait, toggle, locked, touch, force_closed, obsolete_open, opened_elsewhere: gate,
+            min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], outputs,
+        });
     }
     for (n, name, movedir, speed, distance, start, cycle, sounds, origin) in &movers {
         let Some((lo, hi)) = model_box(*n) else { continue };
@@ -2023,6 +2266,9 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             closed_at: -distance * start,
             // (another's Open sends it to its far end at once: InputOpen's MoveTo(m_vecPosition2))
             idle: !opened,
+            linear: true, wait: 0.0, toggle: false, locked: false, touch: false, force_closed: false, obsolete_open: false, opened_elsewhere: opened,
+            min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]],
+            outputs: door_extra.remove(n).map(|x| x.6).unwrap_or_default(),
         });
     }
     for (n, parent) in prop_parents {
@@ -2032,7 +2278,30 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         .into_iter()
         .filter_map(|(n, origin, open, close)| {
             let (lo, hi) = model_box(n)?;
-            Some(MapTrigger { min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], open, close })
+            let head = models.data.get(n * 48..n * 48 + 48).and_then(|m| i32_at(m, 36))?;
+            let (name, outputs, filter, disabled, wait) = trigger_extra.remove(&n).unwrap_or_default();
+            // (a filter it names: which teams pass it; one the viewer cannot tell lets players in)
+            let teams = match &filter {
+                None => [true, true],
+                Some(f) => [2, 3].map(|team| filter_passes(&entities, f, team, 0).unwrap_or(true)),
+            };
+            Some(MapTrigger {
+                min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]], max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]], open, close,
+                name, brushes: light.model_brushes(head, origin), outputs, teams, disabled, wait,
+            })
+        })
+        .collect();
+    let regens: Vec<MapRegen> = regen_ents
+        .into_iter()
+        .filter_map(|(n, origin, team, model, disabled)| {
+            let (lo, hi) = model_box(n)?;
+            let head = models.data.get(n * 48..n * 48 + 48).and_then(|m| i32_at(m, 36))?;
+            Some(MapRegen {
+                min: [lo[0] + origin[0], lo[1] + origin[1], lo[2] + origin[2]],
+                max: [hi[0] + origin[0], hi[1] + origin[1], hi[2] + origin[2]],
+                brushes: light.model_brushes(head, origin),
+                team, model, disabled,
+            })
         })
         .collect();
     let hurts: Vec<MapHurt> = hurt_ents
@@ -2079,16 +2348,17 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     };
     let face_group: Vec<u32> = face_clusters.into_iter().map(|c| if c.is_empty() { BY_BOX } else { intern(c) }).collect();
     // the faces of the shown models, by material
-    let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>), MapMesh> = HashMap::new();
+    let mut by_material: HashMap<(String, bool, Option<usize>, Option<[u8; 3]>, Option<usize>, Option<usize>, Option<usize>), MapMesh> = HashMap::new();
     // the displacements of the world, by face: the overlays on them follow their surface
     let mut disp_grids: HashMap<usize, DispGrid> = HashMap::new();
     let mut bounds = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
-    for &(model, origin, angles, tint) in &shown_models {
+    for &(model, origin, angles, tint, fader) in &shown_models {
         let Some(m) = models.data.get(model * 48..model * 48 + 48) else { continue };
         let (first, count) = (i32_at(m, 40).unwrap_or(0).max(0) as usize, i32_at(m, 44).unwrap_or(0).max(0) as usize);
         let rotate = rotation(angles);
         let door = door_of.get(&model).copied();
         let spin = spin_models.iter().find(|(m, _)| *m == model).map(|(_, s)| *s);
+        let window = window_models.get(&model).copied();
         let place = |p: [f32; 3]| -> [f32; 3] {
             let r = mul3(&rotate, p);
             [r[0] + origin[0], r[1] + origin[1], r[2] + origin[2]]
@@ -2117,7 +2387,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     in_sky([c[0] + n[0] * 2.0, c[1] + n[1] * 2.0, c[2] + n[2] * 2.0])
                 }
             };
-            let mesh = by_material.entry((material.clone(), sky, door, tint, spin)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, ..Default::default() });
+            let mesh = by_material.entry((material.clone(), sky, door, tint, spin, window, fader)).or_insert_with(|| MapMesh { material: material.clone(), sky, door, tint: tint.map(linear_tint), spin, window, fader, ..Default::default() });
             // (the world's faces by the leaves they are in; a brush entity's always: the game draws those by the entity's box)
             mesh.marks.push((mesh.indices.len() as u32, if model == 0 && !sky && door.is_none() && spin.is_none() { face_group[i] } else { ALWAYS }));
             if !sky_face {
@@ -2243,7 +2513,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                     mesh.normals.extend_from_slice(&normal);
                     mesh.uvs.extend_from_slice(&uv(p));
                     mesh.lightmap_uvs.extend_from_slice(&lightmap_uv(i, f, t, p));
-                    mesh.blend.push(0.0);
+                    mesh.blend.push(-1.0);
                     let (ts, tt) = tangents(normal);
                     mesh.tangents_s.extend_from_slice(&ts);
                     mesh.tangents_t.extend_from_slice(&tt);
@@ -2261,6 +2531,13 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
     // the overlays (posters, signs, stripes on floors: info_overlay, compiled into the map): their quads, a hair off the surface, lit
     // by the lightmap of the face they lie on
     let overlays = bsp.lump(LUMP_OVERLAYS);
+    // (one on a face of a brush entity drawn with a render alpha fades with it: the engine draws a brush model's overlays with it)
+    let mut face_fader: HashMap<usize, usize> = HashMap::new();
+    for &(model, _, _, _, fader) in &shown_models {
+        let (Some(fader), Some(m)) = (fader, models.data.get(model * 48..model * 48 + 48)) else { continue };
+        let (first, count) = (i32_at(m, 40).unwrap_or(0).max(0) as usize, i32_at(m, 44).unwrap_or(0).max(0) as usize);
+        for i in first..first + count { face_fader.insert(i, fader); }
+    }
     for o in overlays.data.chunks_exact(352) {
         let texinfo = i16_at(o, 4).unwrap_or(-1);
         let Some(t) = texinfos.get(texinfo.max(0) as usize).filter(|_| texinfo >= 0) else { continue };
@@ -2282,7 +2559,8 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
             [p[0] + normal[0] * 0.25, p[1] + normal[1] * 0.25, p[2] + normal[2] * 0.25]
         }).collect();
         let uvs = [[u[0], v[0]], [u[0], v[1]], [u[1], v[1]], [u[1], v[0]]];
-        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, ..Default::default() });
+        let fader = usize::try_from(face).ok().and_then(|f| face_fader.get(&f).copied());
+        let mesh = by_material.entry((format!("{OVERLAY_PREFIX}{material}"), sky, None, None, None, None, fader)).or_insert_with(|| MapMesh { material: format!("{OVERLAY_PREFIX}{material}"), sky, fader, ..Default::default() });
         mesh.marks.push((mesh.indices.len() as u32, if sky { ALWAYS } else { BY_BOX }));
         let ts = bu;
         let tt = bv.map(|c| -c);
@@ -2347,7 +2625,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                         mesh.normals.extend_from_slice(vn);
                         mesh.uvs.extend_from_slice(uv);
                         mesh.lightmap_uvs.extend_from_slice(luv);
-                        mesh.blend.push(0.0);
+                        mesh.blend.push(-1.0);
                         mesh.tangents_s.extend_from_slice(&ts);
                         mesh.tangents_t.extend_from_slice(&tt);
                     }
@@ -2382,7 +2660,7 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
                 mesh.normals.extend_from_slice(&normal);
                 mesh.uvs.extend_from_slice(uv);
                 mesh.lightmap_uvs.extend_from_slice(&lit.map_or([-1.0, -1.0], |(fi, f, ft)| lightmap_uv(fi, f, ft, *p)));
-                mesh.blend.push(0.0);
+                mesh.blend.push(-1.0);
                 mesh.tangents_s.extend_from_slice(&ts);
                 mesh.tangents_t.extend_from_slice(&tt);
             }
@@ -2448,7 +2726,26 @@ pub fn read_with(file: &[u8], illum: &dyn Fn(&str) -> Option<[f32; 3]>, collisio
         Some(MapShadow { dir: [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()], color, distance })
     };
     let water = light.water_brushes();
-    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, water, spins, sprites, beams, vis_groups })
+    if spawns.is_empty() {
+        // (the survivors' positions when it has them: Left 4 Dead 2 starts its players there, not at info_player_start)
+        let survivors = other_starts.iter().any(|(s, _)| *s);
+        spawns.extend(other_starts.into_iter().filter(|(s, _)| *s == survivors).map(|(_, sp)| sp));
+    }
+    Ok(Map { meshes, props, spawns, lightmap_width: width, lightmap_height: height, lightmap, sky, bounds, sun, light, exposure_min, exposure_max, cubemaps, shadow, sky_camera, fog: fog_start.and_then(|i| fog_controllers[i].1), fog_controllers, fog_start, doors, triggers, hurts, regens, water, spins, faders, sprites, beams, vis_groups, windows, relays, autos })
+}
+
+/// An area portal window (func_areaportalwindow): its portal's key; the box of its picture (its target brush, which it draws in place of
+/// it), what the viewer's distance is measured to (CollisionProp()->CalcDistanceFromPoint); FadeStartDist and FadeDist, between which the
+/// picture goes from TranslucencyLimit to opaque (C_FuncAreaPortalWindow::GetDistanceBlend); past FadeDist (and 10 more) the portal shuts
+/// (CFuncAreaPortalWindow::IsWindowOpen).
+#[derive(Clone, Debug)]
+pub struct MapWindow {
+    pub key: u32,
+    pub mins: [f32; 3],
+    pub maxs: [f32; 3],
+    pub fade_start: f32,
+    pub fade_dist: f32,
+    pub limit: f32,
 }
 
 /// A displacement of the world: its flat quad (from the corner its grid starts at: the grid's y runs toward the second, x toward the
@@ -2712,10 +3009,10 @@ fn static_props(bsp: &Bsp) -> Vec<MapProp> {
             let flags = if version == 10 && stride == 72 { u32_at(p, 64).unwrap_or(0) } else { p[31] as u32 };
             out.push(MapProp { static_index: Some(k as u32), model: model.clone(), origin: vec3(p, 0), angles: vec3(p, 12), skin: i32_at(p, 32).unwrap_or(0), scale, ambient: [[0.0; 3]; 6], sunlit: false, key: None, door: None, name: None,
                 // (flag 2: STATIC_PROP_USE_LIGHTING_ORIGIN)
-                lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false, solid: p[30], tint: None,
+                lighting_origin: (flags & 2 != 0).then(|| vec3(p, 44)), animation: None, sky: false, solid: p[30], tint: None, physics: false,
                 leaves: { let (first, n) = (u16_at(p, 26).unwrap_or(0) as usize, u16_at(p, 28).unwrap_or(0) as usize); leaf_list.get(first..first + n).map(<[u16]>::to_vec).unwrap_or_default() },
                 // (m_FadeMinDist, m_FadeMaxDist: after the skin in every version)
-                fade: fade_range(f32_at(p, 36).unwrap_or(0.0), f32_at(p, 40).unwrap_or(0.0)) });
+                fade: fade_range(f32_at(p, 36).unwrap_or(0.0), f32_at(p, 40).unwrap_or(0.0)), kit: None });
         }
     }
     out
@@ -2739,6 +3036,26 @@ mod tests {
         assert_eq!([2, 3].map(|t| filter_passes(&e, "either", t, 0)), [Some(true), Some(true)]);
         assert_eq!(filter_passes(&e, "by_name", 2, 0), None);
         assert_eq!(filter_passes(&e, "missing", 2, 0), None);
+    }
+
+    #[test]
+    fn left_4_dead_2s_lump_order_is_read_too() {
+        // a header with lump 0 at 2000 (100 bytes) and lump 40 at 3000 (50 bytes), in Source's order and in Left 4 Dead 2's
+        let head = |l4d2: bool| {
+            let mut h = b"VBSP".to_vec();
+            h.extend_from_slice(&21u32.to_le_bytes());
+            h.resize(8 + 64 * 16 + 4, 0);
+            for (i, ofs, len) in [(0usize, 2000u32, 100u32), (40, 3000, 50)] {
+                let fields = if l4d2 { [1, ofs, len, 0] } else { [ofs, len, 1, 0] };
+                for (k, f) in fields.iter().enumerate() { h[8 + i * 16 + k * 4..8 + i * 16 + k * 4 + 4].copy_from_slice(&f.to_le_bytes()); }
+            }
+            h
+        };
+        for l4d2 in [false, true] {
+            let h = head(l4d2);
+            assert_eq!(l4d2_lump_order(&h), l4d2);
+            assert_eq!((lump_entry(&h, 0), lump_entry(&h, 40)), ((2000, 100, 0), (3000, 50, 0)));
+        }
     }
 
     #[test]
@@ -2829,8 +3146,11 @@ pub struct MapMaterial {
     pub hdr_env: Vec<(u32, u32, Vec<u16>)>,
 }
 
-/// The most frames of an animated map texture kept.
-const MAP_ANIMATION_FRAMES: usize = 64;
+/// The most frames of an animated map texture kept (the game's run to 120 and more: Canaveral's shoreline foam).
+const MAP_ANIMATION_FRAMES: usize = 256;
+/// What an animated map texture's frames may take in all (RGBA bytes): a long one is kept at a smaller mip, every frame of it, so that
+/// it loops whole as the game's does.
+const MAP_ANIMATION_BYTES: usize = 48 << 20;
 
 /// The cubemap nearest a point (an index into `cubemaps`), as the engine gives a model the one nearest its lighting origin.
 pub fn nearest_cubemap(cubemaps: &[[i32; 3]], at: [f32; 3]) -> Option<usize> {
@@ -2915,8 +3235,23 @@ pub fn map_material_compressed(vpk: &crate::VpkSet, name: &str, max_size: u32, l
         let var = keys[0];
         let animated = vmt.proxies.iter().any(|p| p.name == "animatedtexture" && p.params.get("animatedtexturevar").is_some_and(|v| v.eq_ignore_ascii_case(var)));
         if animated && info.frames > 1 && (slot == "base" || slot == "bump") {
-            if let Ok(frames) = crate::vtf::decode_frames(&bytes, mip, MAP_ANIMATION_FRAMES) {
-                textures.extend(frames.into_iter().enumerate().skip(1).map(|(i, img)| (format!("{slot}_f{i}"), img)));
+            let count = (info.frames as usize).min(MAP_ANIMATION_FRAMES);
+            let mut anim_mip = mip;
+            while anim_mip + 1 < info.mip_count
+                && count * ((info.width as usize >> anim_mip).max(1) * (info.height as usize >> anim_mip).max(1) * 4) > MAP_ANIMATION_BYTES
+            {
+                anim_mip += 1;
+            }
+            if let Ok(frames) = crate::vtf::decode_frames(&bytes, anim_mip, count) {
+                // (kept smaller: its first frame too, the same size as the others)
+                if anim_mip != mip {
+                    blocks_out.retain(|(s, _)| s != slot);
+                    textures.retain(|(s, _)| s != slot);
+                }
+                for (i, img) in frames.into_iter().enumerate() {
+                    if i == 0 { if anim_mip != mip { textures.push((slot.to_string(), img)); } continue; }
+                    textures.push((format!("{slot}_f{i}"), img));
+                }
             }
         }
     }
@@ -3093,4 +3428,79 @@ mod sawmill_probe {
         let blades = map.props.iter().filter(|p| p.model.contains("sawblade_moving") && p.door.is_some()).count();
         assert_eq!(blades, 2);
     }
+}
+
+/// A map's detail sprites (the game lump `dprp`, version 4: CDetailObjectSystem::LevelInitPreEntity), the grass and flowers its
+/// detail.vbsp scattered over its displacements: the sprites of its sheet (DetailSpriteDictLump_t: the corners of each, in units, and
+/// its texture coordinates) and the instances (DetailObjectLump_t) of sprite types, each with its lighting (TexLightToLinear).
+#[derive(Debug, Clone, Default)]
+pub struct DetailSprites {
+    /// Each sprite of the sheet: [ul.x, ul.y, lr.x, lr.y, texul.x, texul.y, texlr.x, texlr.y].
+    pub sprites: Vec<[f32; 8]>,
+    pub objects: Vec<DetailObject>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DetailObject {
+    pub origin: [f32; 3],
+    pub angles: [f32; 3],
+    pub sprite: u16,
+    pub light: [f32; 3],
+    /// DetailPropOrientation_t: 0 as its angles, 1 facing the view, 2 turned to the view about the vertical.
+    pub orientation: u8,
+    /// DetailPropType_t: 1 a sprite, 2 a cross of two, 3 three in a triangle.
+    pub kind: u8,
+    pub scale: f32,
+    pub shape_angle: u8,
+    pub shape_size: u8,
+}
+
+pub fn detail_sprites(file: &[u8]) -> DetailSprites {
+    let mut out = DetailSprites::default();
+    let Ok(bsp) = Bsp::new(file) else { return out };
+    let game = bsp.lump(LUMP_GAME_LUMP);
+    let g = &game.data[..];
+    let Some(count) = i32_at(g, 0) else { return out };
+    for i in 0..count.max(0) as usize {
+        let h = 4 + i * 16;
+        let (Some(id), Some(flags), Some(version), Some(ofs), Some(len)) = (u32_at(g, h), u16_at(g, h + 4), u16_at(g, h + 6), i32_at(g, h + 8), i32_at(g, h + 12)) else { break };
+        if id != u32::from_be_bytes(*b"dprp") || version != 4 {
+            continue;
+        }
+        let Some(raw) = bsp.file.get(ofs.max(0) as usize..(ofs.max(0) + len.max(0)) as usize) else { continue };
+        let data = if flags & 1 != 0 || raw.starts_with(b"LZMA") { std::borrow::Cow::Owned(lzma(raw).unwrap_or_default()) } else { std::borrow::Cow::Borrowed(raw) };
+        let d = &data[..];
+        // (the models' names first: detail models are not drawn here)
+        let models = i32_at(d, 0).unwrap_or(0).max(0) as usize;
+        let mut at = 4 + models * 128;
+        let sprites = i32_at(d, at).unwrap_or(0).max(0) as usize;
+        at += 4;
+        for k in 0..sprites {
+            let s = at + k * 32;
+            let f = |o: usize| f32_at(d, s + o).unwrap_or(0.0);
+            out.sprites.push(std::array::from_fn(|j| f(j * 4)));
+        }
+        at += sprites * 32;
+        let objects = i32_at(d, at).unwrap_or(0).max(0) as usize;
+        at += 4;
+        for k in 0..objects {
+            let o = at + k * 52;
+            let Some(b) = d.get(o..o + 52) else { break };
+            let f = |x: usize| f32_at(b, x).unwrap_or(0.0);
+            let kind = b[44];
+            if kind == 0 { continue; }
+            out.objects.push(DetailObject {
+                origin: [f(0), f(4), f(8)],
+                angles: [f(12), f(16), f(20)],
+                sprite: u16_at(b, 24).unwrap_or(0),
+                light: rgbe(&b[28..32]),
+                orientation: b[40],
+                kind,
+                scale: f(48),
+                shape_angle: b[38],
+                shape_size: b[39],
+            });
+        }
+    }
+    out
 }

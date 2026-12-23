@@ -12,12 +12,17 @@ use crate::state::AppState;
 
 /// What is read once: the scenes, the sound scripts and the voice lines' lip sync; the expression files as they are asked for.
 pub struct VoiceData {
-    image: Option<choreo::SceneImage>,
-    sounds: BTreeMap<String, soundscript::SoundEntry>,
+    image: Arc<Option<choreo::SceneImage>>,
+    sounds: Arc<BTreeMap<String, soundscript::SoundEntry>>,
     /// The voice lines' sentences (`scripts/game_sounds_vo_phonemes.txt`), by wave path from `sound/`.
-    sentences: HashMap<String, sentence::Sentence>,
+    sentences: Arc<HashMap<String, sentence::Sentence>>,
     /// Expression files by path (`player/heavy/emotion/emotion`), parsed when first asked for.
-    expressions: Mutex<HashMap<String, Option<Arc<vfe::ExpressionFile>>>>,
+    expressions: Arc<Mutex<HashMap<String, Option<Arc<vfe::ExpressionFile>>>>>,
+    /// The mounted maps' own sound scripts (`maps/<map>_level_sounds.txt`, which the game loads with the map), by map: what a map's
+    /// VScript plays (Versus Saxton Hale's `saxton_hale.kill_generic`, each Hale map its own Hale's). Ask for one as `<map>|<name>`.
+    level: HashMap<String, BTreeMap<String, soundscript::SoundEntry>>,
+    /// The level sound scripts read into `level` (their paths): read again once another map with one is mounted.
+    level_files: Vec<String>,
 }
 
 impl VoiceData {
@@ -31,16 +36,58 @@ impl VoiceData {
                 }
             }
         }
+        // the workshop importer's sound scripts packed in the item zips (a taunt's sounds: scripts/game_sounds_taunt_workshop.txt), each
+        // zip's own, as the game's item test loads them (what the game has of the same name stays the game's)
+        for zip in vpk.workshop_archives() {
+            for file in zip.paths().filter(|p| p.starts_with("scripts/game_sounds") && p.ends_with(".txt")).map(str::to_string).collect::<Vec<_>>() {
+                if let Some(b) = zip.read(&file) {
+                    let mut own = BTreeMap::new();
+                    soundscript::parse_script(&String::from_utf8_lossy(&b), &mut own);
+                    for (k, v) in own { sounds.entry(k).or_insert(v); }
+                }
+            }
+        }
+        // a taunt's sounds as the game's importer names them: its animation's exported sounds (the DMX's `exportedSounds`, wave files of
+        // the game's own) written to scripts/game_sounds_taunt_workshop.txt as `<class>_<taunt>_<wave name>`, which the zip does not carry
+        for zip in vpk.workshop_archives() {
+            for (key, entry) in taunt_dmx_sounds(vpk, &zip) { sounds.entry(key).or_insert(entry); }
+        }
         let sentences = vpk
             .read("scripts/game_sounds_vo_phonemes.txt")
             .map(|b| sentence::parse_phoneme_script(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
-        Self { image, sounds, sentences, expressions: Mutex::new(HashMap::new()) }
+        Self { image: Arc::new(image), sounds: Arc::new(sounds), sentences: Arc::new(sentences), expressions: Arc::new(Mutex::new(HashMap::new())), level: HashMap::new(), level_files: Vec::new() }
     }
 
-    /// A sound script entry by name (`Ambient.Waterfall`, any case).
+    /// The level sound scripts of the mounted maps (`maps/<map>_level_sounds.txt`).
+    fn level_files(vpk: &VpkSet) -> Vec<String> {
+        let mut files: Vec<String> = vpk.map_packed_paths("maps/").into_iter().filter(|p| p.ends_with("_level_sounds.txt")).collect();
+        files.sort();
+        files
+    }
+
+    /// The same, with the level sound scripts of the maps mounted now.
+    fn with_level(&self, vpk: &VpkSet, files: Vec<String>) -> Self {
+        let mut level = HashMap::new();
+        for file in &files {
+            let Some(b) = vpk.map_packed(file) else { continue };
+            let map = file.trim_start_matches("maps/").trim_end_matches("_level_sounds.txt").to_string();
+            let mut own = BTreeMap::new();
+            soundscript::parse_script(&String::from_utf8_lossy(&b), &mut own);
+            level.insert(map, own);
+        }
+        Self { image: self.image.clone(), sounds: self.sounds.clone(), sentences: self.sentences.clone(), expressions: self.expressions.clone(), level, level_files: files }
+    }
+
+    /// A sound script entry by name (`Ambient.Waterfall`, any case): the game's, else a mounted map's. `<map>|<name>`: that map's own
+    /// first (a map's level sounds override the game's while it is loaded), then the game's.
     pub fn sound(&self, name: &str) -> Option<&soundscript::SoundEntry> {
-        self.sounds.get(&name.to_ascii_lowercase())
+        let name = name.to_ascii_lowercase();
+        if let Some((map, n)) = name.split_once('|') {
+            let map = map.rsplit('/').next().unwrap_or(map).trim_end_matches(".bsp");
+            return self.level.get(map).and_then(|l| l.get(n)).or_else(|| self.sounds.get(n));
+        }
+        self.sounds.get(&name).or_else(|| self.level.values().find_map(|l| l.get(&name)))
     }
 
     fn expression_file(&self, vpk: &VpkSet, path: &str) -> Option<Arc<vfe::ExpressionFile>> {
@@ -57,11 +104,17 @@ impl VoiceData {
 impl AppState {
     pub fn voice(&self) -> Result<Arc<VoiceData>, String> {
         let mut cache = self.voice.lock().unwrap();
-        if let Some(v) = &*cache {
-            return Ok(v.clone());
-        }
         let vpk = self.vpk()?;
-        let data = Arc::new(VoiceData::load(&vpk));
+        let files = VoiceData::level_files(&vpk);
+        if let Some(v) = &*cache {
+            if v.level_files == files { return Ok(v.clone()); }
+            // (another map with sounds of its own mounted: its level sounds read in, the rest kept)
+            let data = Arc::new(v.with_level(&vpk, files));
+            *cache = Some(data.clone());
+            return Ok(data);
+        }
+        let base = VoiceData::load(&vpk);
+        let data = Arc::new(if files.is_empty() { base } else { base.with_level(&vpk, files) });
         *cache = Some(data.clone());
         Ok(data)
     }
@@ -76,8 +129,7 @@ fn samples(list: &[choreo::Sample]) -> Value {
 pub fn scene(state: &AppState, path: &str) -> Result<Value, String> {
     let v = state.voice()?;
     let vpk = state.vpk()?;
-    let Some(image) = &v.image else { return Ok(Value::Null) };
-    let Some(scene) = image.scene(path).map_err(|e| e.to_string())? else { return Ok(Value::Null) };
+    let Some(scene) = find_scene(&v, &vpk, path) else { return Ok(Value::Null) };
     let mut expressions = serde_json::Map::new();
     let mut sounds = serde_json::Map::new();
     let mut events = Vec::new();
@@ -95,7 +147,10 @@ pub fn scene(state: &AppState, path: &str) -> Result<Value, String> {
             choreo::SPEAK => {
                 // a speak event names a sound script entry, or (rarely) a wave itself
                 let waves = waves_of(&v, &e.params);
-                sounds.insert(e.params.to_ascii_lowercase(), json!({ "name": e.params, "waves": waves }));
+                // (on the entry's channel: CSceneEntity::DispatchStartSpeak asks CHAN_VOICE, which a script entry's own channel
+                // overrides in the sound emitter; a wave named itself stays on CHAN_VOICE)
+                let channel = v.sound(&e.params).map_or("CHAN_VOICE", |s| s.channel.as_str());
+                sounds.insert(e.params.to_ascii_lowercase(), json!({ "name": e.params, "waves": waves, "channel": channel }));
             }
             _ => {}
         }
@@ -120,13 +175,29 @@ pub fn scene(state: &AppState, path: &str) -> Result<Value, String> {
 /// none of them.
 pub fn scene_playing(state: &AppState, paths: &[String], sequence: &str) -> Result<Option<String>, String> {
     let v = state.voice()?;
-    let Some(image) = &v.image else { return Ok(None) };
+    let vpk = state.vpk()?;
     Ok(paths
         .iter()
-        .find(|p| {
-            image.scene(p).ok().flatten().is_some_and(|s| s.all_events().any(|e| e.kind == choreo::SEQUENCE && e.params.eq_ignore_ascii_case(sequence)))
-        })
+        .find(|p| find_scene(&v, &vpk, p).is_some_and(|s| s.all_events().any(|e| e.kind == choreo::SEQUENCE && e.params.eq_ignore_ascii_case(sequence))))
         .cloned())
+}
+
+/// A scene by its path: the game's (scenes.image), else an item zip's, as the importer packs a taunt's: a scenes.image of its own, or the
+/// text VCD itself (`scenes/workshop/player/<class>/low/<taunt>.vcd`).
+pub fn find_scene(v: &VoiceData, vpk: &VpkSet, path: &str) -> Option<choreo::Scene> {
+    if let Some(scene) = (*v.image).as_ref().and_then(|i| i.scene(path).ok().flatten()) { return Some(scene); }
+    let norm = path.replace('\\', "/").to_ascii_lowercase();
+    let file = if norm.ends_with(".vcd") { norm.clone() } else { format!("{norm}.vcd") };
+    let file = if file.starts_with("scenes/") { file } else { format!("scenes/{file}") };
+    for zip in vpk.workshop_archives() {
+        if let Some(image) = zip.read("scenes/scenes.image").and_then(|b| choreo::SceneImage::parse(b).ok()) {
+            if let Some(scene) = image.scene(&file).ok().flatten() { return Some(scene); }
+        }
+        if let Some(text) = zip.read(&file) {
+            if let Ok(scene) = choreo::parse_text_vcd(&String::from_utf8_lossy(&text)) { return Some(scene); }
+        }
+    }
+    None
 }
 
 /// "PlayerCloakedSpyDemomanHeavy" -> "Cloaked spy demoman" (the words split, "Player" and the speaker's own class left out).
@@ -157,7 +228,7 @@ pub fn voice_lines(state: &AppState, class: &str, robot: Option<&str>) -> Result
     let v = state.voice()?;
     let vpk = state.vpk()?;
     let class = if class == "demo" { "demoman" } else { class }.to_ascii_lowercase();
-    let Some(image) = &v.image else { return Ok(json!([])) };
+    let Some(image) = &*v.image else { return Ok(json!([])) };
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for file in [format!("scripts/talker/{class}.txt"), format!("scripts/talker/{class}_auto.txt")] {
@@ -181,7 +252,7 @@ pub fn voice_lines(state: &AppState, class: &str, robot: Option<&str>) -> Result
             }
             let Ok(Some(scene)) = image.scene(path) else { continue };
             let Some(speak) = scene.all_events().find(|e| e.kind == choreo::SPEAK) else { continue };
-            let Some(entry) = v.sounds.get(&speak.params.to_ascii_lowercase()) else { continue };
+            let Some(entry) = v.sound(&speak.params) else { continue };
             let end = scene.all_events().map(|e| e.end).fold(0.0f32, f32::max);
             let waves: Vec<String> = match robot {
                 Some(kind) => entry.waves.iter().filter_map(|w| robot_wave(&vpk, w, &class, kind)).collect(),
@@ -216,7 +287,8 @@ pub fn npc_voice_lines(state: &AppState, sounds: &[String], skip: &[String], fol
     let mut out = Vec::new();
     let prefixes: Vec<String> = sounds.iter().map(|s| s.to_ascii_lowercase()).collect();
     let skip: Vec<String> = skip.iter().map(|s| s.to_ascii_lowercase()).collect();
-    for (key, entry) in &v.sounds {
+    // (the mounted maps' own entries too: a Hale's lines, from his map's level sounds)
+    for (key, entry) in v.sounds.iter().chain(v.level.values().flat_map(|l| l.iter())) {
         if !prefixes.iter().any(|p| key.starts_with(p.as_str())) || skip.iter().any(|s| key.contains(s.as_str())) {
             continue;
         }
@@ -245,7 +317,7 @@ pub fn npc_voice_lines(state: &AppState, sounds: &[String], skip: &[String], fol
 /// The lip sync of a wave (from `sound/`): the voice lines' phoneme script, else the wave's own `VDAT` chunk. Null when it has none.
 pub fn lip_sync(state: &AppState, wave: &str) -> Result<Value, String> {
     let v = state.voice()?;
-    let key = soundscript::clean_wave(wave);
+    let key = other_extension(&*state.vpk()?, &soundscript::clean_wave(wave));
     let from_file = || {
         let bytes = state.vpk().ok()?.read(&format!("sound/{key}")).ok()?;
         sentence::parse_vdat(sentence::wav_vdat(&bytes)?).ok()
@@ -261,7 +333,17 @@ pub fn lip_sync(state: &AppState, wave: &str) -> Result<Value, String> {
 
 /// A sound file's bytes (`vo/heavy_taunts05.mp3`, from `sound/`).
 pub fn read_sound(state: &AppState, wave: &str) -> Result<Vec<u8>, String> {
-    state.vpk()?.read(&format!("sound/{}", soundscript::clean_wave(wave))).map_err(|e| e.to_string())
+    let vpk = state.vpk()?;
+    let wave = other_extension(&*vpk, &soundscript::clean_wave(wave));
+    vpk.read(&format!("sound/{wave}")).map_err(|e| e.to_string())
+}
+
+/// A wave named with the other extension when only that one is there, as the engine finds it: a `.wav` the game has as an `.mp3` (the
+/// voice lines are mp3s; a taunt animation names them `vo\spy_painsevere03.wav`, and the game's importer writes that into its script).
+fn other_extension(vpk: &VpkSet, wave: &str) -> String {
+    if vpk.contains(&format!("sound/{wave}")) { return wave.to_string(); }
+    let swapped = if let Some(stem) = wave.strip_suffix(".wav") { format!("{stem}.mp3") } else if let Some(stem) = wave.strip_suffix(".mp3") { format!("{stem}.wav") } else { return wave.to_string() };
+    if vpk.contains(&format!("sound/{swapped}")) { swapped } else { wave.to_string() }
 }
 
 /// The class's phoneme mouth shapes, as two sets: `plain` (`expressions/player/<class>/phonemes/phonemes*.vfe`, which drive the class
@@ -295,7 +377,7 @@ pub fn phoneme_classes(state: &AppState, class: &str) -> Result<Value, String> {
 
 /// The waves of a sound script entry, or of a wave named directly (`player/taunt_x.wav`); empty when the game has neither.
 fn waves_of(v: &VoiceData, name: &str) -> Vec<String> {
-    match v.sounds.get(&name.to_ascii_lowercase()) {
+    match v.sound(name) {
         Some(entry) => entry.waves.clone(),
         None if name.contains('.') && name.contains(['/', '\\']) => vec![soundscript::clean_wave(name)],
         None => Vec::new(),
@@ -307,7 +389,7 @@ pub fn sound_entries(state: &AppState, names: &[String]) -> Result<Value, String
     let v = state.voice()?;
     let mut out = serde_json::Map::new();
     for name in names {
-        let entry = v.sounds.get(&name.to_ascii_lowercase());
+        let entry = v.sound(name);
         out.insert(name.to_ascii_lowercase(), json!({ "name": name, "waves": waves_of(&v, name),
             "volume": entry.map_or(1.0, |e| e.volume), "channel": entry.map_or("", |e| e.channel.as_str()), "pitch": entry.map_or([1.0, 1.0], |e| [e.pitch.0, e.pitch.1]), "soundlevel": entry.map_or(75.0, |e| e.soundlevel) }));
     }
@@ -329,7 +411,8 @@ pub fn sequence_events(state: &AppState, path: &str, sequence: usize) -> Result<
         .map(|e| {
             let options = e.options.trim().to_string();
             if e.name == "AE_CL_PLAYSOUND" && !options.is_empty() {
-                sounds.entry(options.to_ascii_lowercase()).or_insert_with(|| json!({ "name": options, "waves": waves_of(&v, &options) }));
+                let channel = v.sound(&options).map_or("", |s| s.channel.as_str());
+                sounds.entry(options.to_ascii_lowercase()).or_insert_with(|| json!({ "name": options, "waves": waves_of(&v, &options), "channel": channel }));
             }
             json!({ "time": e.time, "name": e.name, "options": options })
         })
@@ -346,11 +429,14 @@ pub fn impact_data(state: &AppState) -> Result<Value, String> {
         .filter(|f| !f.is_empty()).unwrap_or_else(|| vec!["scripts/surfaceproperties.txt".into()]);
     let texts: Vec<String> = files.iter().filter_map(|f| text(f)).collect();
     let surfaces = source_formats::surface::parse_surfaces(&texts.iter().map(String::as_str).collect::<Vec<_>>());
-    let decals = text("scripts/decals_subrect.txt").map(|t| source_formats::surface::impact_decals(&t)).unwrap_or_default();
+    let decal_text = text("scripts/decals_subrect.txt");
+    let decals = decal_text.as_deref().map(source_formats::surface::impact_decals).unwrap_or_default();
+    let groups = decal_text.as_deref().map(source_formats::surface::decal_groups).unwrap_or_default();
     let surfaces: serde_json::Map<String, Value> = surfaces.into_iter().map(|(k, s)| (k, json!({
-        "material": s.game_material.to_string(), "stepLeft": s.step_left, "stepRight": s.step_right, "bulletImpact": s.bullet_impact }))).collect();
+        "material": s.game_material.to_string(), "stepLeft": s.step_left, "stepRight": s.step_right, "bulletImpact": s.bullet_impact,
+        "impactHard": s.impact_hard, "impactSoft": s.impact_soft, "hardness": s.hardness, "hardThreshold": s.hard_threshold, "hardVelocity": s.hard_velocity }))).collect();
     let decals: serde_json::Map<String, Value> = decals.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
-    Ok(json!({ "surfaces": surfaces, "decals": decals }))
+    Ok(json!({ "surfaces": surfaces, "decals": decals, "groups": groups }))
 }
 
 /// A model's surface property (its QC's `$surfaceprop`: studiohdr_t's surfacepropindex), "" when it has none.
@@ -388,7 +474,7 @@ pub fn speak_concept(state: &AppState, concept: &str, criteria: &[(String, Strin
     let Some(answer) = sys.find(&set, &mut rng) else { return Ok(Value::Null) };
     drop(guard);
     let duration = if answer.kind == "scene" {
-        state.voice().ok().and_then(|v| v.image.as_ref().and_then(|i| i.scene(&answer.value).ok().flatten()).map(|s| s.all_events().map(|e| e.end).fold(0.0f32, f32::max))).unwrap_or(0.0)
+        state.voice().ok().and_then(|v| (*v.image).as_ref().and_then(|i| i.scene(&answer.value).ok().flatten()).map(|s| s.all_events().map(|e| e.end).fold(0.0f32, f32::max))).unwrap_or(0.0)
     } else {
         0.0
     };
@@ -429,4 +515,55 @@ pub fn voice_menus(state: &AppState) -> Result<Value, String> {
         menus.push(Value::Array(list));
     }
     Ok(Value::Array(menus))
+}
+
+/// The sound entries the game's importer writes for the taunt animations in a workshop zip (`content/models/workshop/player/animations/
+/// <class>/<taunt>/*.dmx`): each wave file the animation names, as `<class>_<taunt>_<its file name>` (the speak events of its scene).
+fn taunt_dmx_sounds(vpk: &VpkSet, served: &source_formats::zipfs::ZipFile) -> Vec<(String, soundscript::SoundEntry)> {
+    let mut out = Vec::new();
+    // (its content/ side, which the game is not served from)
+    let Ok(zip) = source_formats::zipfs::ZipFile::open_all(&served.path) else { return out };
+    let dmxs: Vec<String> = zip
+        .paths()
+        .filter(|p| p.starts_with("content/models/workshop/player/animations/") && p.ends_with(".dmx"))
+        .map(str::to_string)
+        .collect();
+    for path in dmxs {
+        let parts: Vec<&str> = path.split('/').collect();
+        let (Some(cls), Some(taunt)) = (parts.get(5), parts.get(6)) else { continue };
+        let Some(bytes) = zip.read(&path) else { continue };
+        for wave in dmx_waves(&bytes) {
+            let file = wave.rsplit('/').next().unwrap_or(&wave);
+            let stem = file.rsplit_once('.').map_or(file, |(a, _)| a);
+            let name = format!("{cls}_{taunt}_{stem}");
+            // (as the importer writes them, by what the game's own imported taunts have in scripts/game_sounds_taunt_workshop.txt: a voice
+            // line on CHAN_VOICE, where the next one cuts it off, anything else on CHAN_STATIC, on top; VOL_NORM, SNDLVL_95dB)
+            let channel = if wave.starts_with("vo/") { "CHAN_VOICE" } else { "CHAN_STATIC" };
+            out.push((name.clone(), soundscript::SoundEntry { name, waves: vec![other_extension(vpk, &wave)], volume: 1.0, channel: channel.into(), pitch: (1.0, 1.0), soundlevel: 95.0 }));
+        }
+    }
+    out
+}
+
+/// The wave files a DMX names (its strings ending .wav or .mp3, binary or text), as paths from `sound/` in lower case.
+fn dmx_waves(bytes: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for run in bytes.split(|&b| b == 0 || b == b'"' || b == b'\n' || b == b'\r') {
+        let Ok(text) = std::str::from_utf8(run) else { continue };
+        let t = text.trim().replace('\\', "/").to_ascii_lowercase();
+        if (t.ends_with(".wav") || t.ends_with(".mp3")) && t.len() < 260 && !t.contains(' ') {
+            let t = t.strip_prefix("sound/").unwrap_or(&t).trim_start_matches(|c: char| "*#@)(^<>!?}$&%".contains(c)).to_string();
+            if !out.contains(&t) { out.push(t); }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod dmx_sound_tests {
+    #[test]
+    fn a_dmx_names_its_waves() {
+        let b = b"<!-- dmx -->\0exportedSounds\0vo\\spy_painsevere03.wav\0physics\\body\\body_medium_impact_soft7.wav\0name\0";
+        assert_eq!(super::dmx_waves(b), vec!["vo/spy_painsevere03.wav", "physics/body/body_medium_impact_soft7.wav"]);
+    }
 }

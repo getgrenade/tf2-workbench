@@ -1,10 +1,10 @@
 import { openMenu, type MenuItem } from "./popMenu";
 import { spinWhile } from "../loadingSpinner";
 import { editedItems, EDITED_TITLE } from "./editedItems";
-import { isRobotOnlyItem } from "./robotItems";
+import { isRobotOnlyItem, isUnobtainableItem } from "./robotItems";
 import { loadItemDb, reloadItemDb } from "./itemCatalog";
 import { itemMatches } from "./itemSearch";
-import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
+import { attachItemTooltip, itemColor, itemTooltipLines } from "./itemTooltip";
 import { spellPaints, spellSwatch } from "./spellPaints";
 import { onSettingsChange, settings } from "../settingsStore";
 import { itemIcon } from "./itemIcons";
@@ -80,8 +80,12 @@ export interface ItemsHooks {
   paintTemporary?: (paint: PaintInfo | null) => void;
   /** Opens just this item, alone, in a scene of its own. */
   inspect: (item: ItemInfo) => void;
+  /** Makes a worn item a model of its own where it is on the character (a prop to move and pose), before it is taken off him. */
+  detach?: (item: ItemInfo) => void;
   /** More of one worn cosmetic's popup (its unusual effect), or null. */
   itemSection?: (item: number) => HTMLElement | null;
+  /** The Halloween spells of a worn cosmetic besides its paint (its footprints, Voices From Below), put at the end with the spell paints. */
+  itemSpells?: (item: number) => HTMLElement | null;
   /** The name of the unusual effect over a worn cosmetic, or null (its card shows the unusual icon). */
   unusualOf?: (item: number) => string | null;
   /** Opens the Styles panel of a workshop item (its styles, and the zips linked to it as styles) at a screen position. */
@@ -110,22 +114,6 @@ const CLASS_LABEL: Record<string, string> = { scout: "Scout", soldier: "Soldier"
 
 /** "whole_head" -> "Whole head". */
 const regionLabel = (r: string) => (r.charAt(0).toUpperCase() + r.slice(1)).replace(/_/g, " ");
-
-/** Border colours of the item qualities (the game's ClientScheme colours). */
-const QUALITY_COLOR: Record<string, string> = {
-  unique: "#ffd700",
-  vintage: "#476291",
-  genuine: "#4d7455",
-  strange: "#cf6a32",
-  unusual: "#8650ac",
-  haunted: "#38f3ab",
-  collectors: "#aa0000",
-  community: "#70b04a",
-  selfmade: "#70b04a",
-  valve: "#a50f79",
-  normal: "#b2b2b2",
-  decorated: "#7d6d00",
-};
 
 const hex = (packed: number) => `#${packed.toString(16).padStart(6, "0")}`;
 
@@ -216,6 +204,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     for (const e of shown) {
       const card = document.createElement("div");
       card.className = "equip" + (selection.has(e.item.id) ? " active" : "") + (e.hidden ? " off" : "");
+      card.dataset.item = String(e.item.id);
       const dot = e.paint ? `<i class="dot" style="background:${paintFill(e.paint)}" title="${escapeHtml(e.paint.displayName)}"></i>` : "";
       // the eye: the item is taken off for the moment and stays in the loadout (the ✕ takes it out)
       const eye = `<b class="eye" title="${e.hidden ? "Show it again" : "Hide it (it stays in the loadout)"}">${e.hidden ? "◌" : "●"}</b>`;
@@ -258,7 +247,15 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
       }
       card.oncontextmenu = (ev) => {
         ev.preventDefault();
-        openMenu({ x: ev.clientX, y: ev.clientY }, itemMenu(e.item, ev.clientX, ev.clientY));
+        // (a worn item can come off as a model of its own, a prop where it was on him: it is taken out of the loadout)
+        const detach: MenuItem[] = hooks.detach && !e.hidden ? [{ label: "Detach as a prop", hint: "a model of its own", run: () => {
+          hooks.detach!(e.item);
+          loadout = loadout.filter((x) => x.item.id !== e.item.id);
+          selection.delete(e.item.id);
+          if (activeId === e.item.id) activeId = visible().at(-1)?.item.id ?? null;
+          changed();
+        } }] : [];
+        openMenu({ x: ev.clientX, y: ev.clientY }, [...itemMenu(e.item, ev.clientX, ev.clientY), ...detach.map((d, i) => (i === 0 ? { ...d, separator: true } : d))]);
       };
       card.onclick = (ev) => {
         if ((ev.target as HTMLElement).classList.contains("x")) {
@@ -364,21 +361,41 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
   let paintMenu: HTMLElement | null = null;
   const selection = new Set<number>();
   let paintOpenedAt = 0;
+  /** The chart is in the Properties panel (the item picked in the outliner or the view), not a popup: a click elsewhere leaves it. */
+  let paintDocked: number | null = null;
 
   function closePaintMenu() {
     const had = paintMenu !== null || selection.size > 0;
     paintMenu?.remove();
     paintMenu = null;
+    paintDocked = null;
     selection.clear();
     if (had) renderEquipped();
   }
   window.addEventListener("click", (ev) => {
-    if (!paintMenu || performance.now() - paintOpenedAt < 80 || paintMenu.contains(ev.target as Node)) return;
+    if (!paintMenu || paintDocked !== null || performance.now() - paintOpenedAt < 80 || paintMenu.contains(ev.target as Node)) return;
     closePaintMenu();
   });
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") closePaintMenu();
+    if (ev.key === "Escape" && paintDocked === null) closePaintMenu();
   });
+  /** The chart of one item put in `host` (the Properties panel), with everything its popup has: its paint, team skin, style, war paint ... */
+  function dockPaintMenu(itemId: number, host: HTMLElement) {
+    if (paintDocked === itemId && paintMenu?.parentElement === host) return;
+    // (a chart open as a popup, from a card, stays: the panel has it again once it is closed)
+    if (paintMenu && paintDocked === null) return;
+    closeStyleMenu();
+    closePaintMenu();
+    if (!paintTargets().some((e) => e.item.id === itemId)) return;
+    const menu = document.createElement("div");
+    menu.className = "paintMenu docked";
+    host.appendChild(menu);
+    paintMenu = menu;
+    paintDocked = itemId;
+    selection.add(itemId);
+    renderPaintMenu();
+    renderEquipped();
+  }
 
   /**
    * Opens the paint chart for an equipped item near a screen position (nothing when the item is not equipped). With `extend` the item
@@ -477,7 +494,13 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     if (wearing.length) menu.appendChild(skinRow);
     const extra = chosen.length === 1 && wearing.length === 1 ? hooks.itemSection?.(wearing[0].item.id) ?? null : null;
     if (extra) menu.appendChild(extra);
-    if (paintable.length === 0) return;
+    // (its Halloween spells, at the end: under the spell paints, else under a heading of their own)
+    const itemSpells = chosen.length === 1 && wearing.length === 1 ? hooks.itemSpells?.(wearing[0].item.id) ?? null : null;
+    const spellHead = document.createElement("div");
+    spellHead.className = "paintSpellHead";
+    spellHead.textContent = "Halloween spells";
+    const endSpells = (withHead: boolean) => { if (itemSpells) { if (withHead) menu.appendChild(spellHead); menu.appendChild(itemSpells); } };
+    if (paintable.length === 0) return endSpells(true);
     const palette = document.createElement("div");
     palette.className = "palette";
     const swatch = (paint: PaintInfo | null) => {
@@ -513,14 +536,12 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     menu.style.width = `${cols * 22 + 14}px`;
     menu.appendChild(palette);
     // the Halloween spell paints, apart from the paint cans: their colour moves through a cycle (when offered: Settings, General)
-    if (!settings().spellPaints) return;
-    const spellHead = document.createElement("div");
-    spellHead.className = "paintSpellHead";
-    spellHead.textContent = "Halloween spells";
+    if (!settings().spellPaints) return endSpells(true);
     const spells = document.createElement("div");
     spells.className = "palette spells";
     for (const p of spellPaints()) spells.appendChild(swatch(p));
     menu.append(spellHead, spells);
+    endSpells(false);
   }
 
   function renderList() {
@@ -565,7 +586,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     for (const it of matches.slice(0, MAX_ROWS)) {
       const tile = makeTile({
         title: `${it.displayName}\n${it.name} (#${it.id}) · ${it.slot}`,
-        quality: QUALITY_COLOR[it.quality] ?? QUALITY_COLOR.unique,
+        quality: itemColor(it),
         on: equipped.has(it.id),
         name: it.displayName,
         sub: it.slot,
@@ -573,6 +594,7 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
         edited: editedItems.has(it.id),
         halloween: it.halloween,
         pyroland: it.pyroland,
+        unobtainable: isUnobtainableItem(it),
       });
       if (picking) {
         const ok = picking.accept(it);
@@ -704,6 +726,35 @@ export function createItemsUi(els: ItemsEls, hooks: ItemsHooks) {
     /** What a character wears: the loadout and the item the palette paints. */
     /** Redraws the equipped list (the temporary item came or went). */
     refreshEquipped: renderEquipped,
+    /** The item's chart in the Properties panel (null: taken away when it is the one there). */
+    dockPaint(itemId: number | null, host: HTMLElement) {
+      if (itemId === null) { if (paintDocked !== null) closePaintMenu(); return; }
+      dockPaintMenu(itemId, host);
+    },
+    /** An equipped item hidden or shown, as its card's eye does (the outliner's eye on its row). */
+    setHidden(id: number, hidden: boolean) {
+      if (!loadout.some((x) => x.item.id === id)) return;
+      loadout = loadout.map((x) => (x.item.id === id ? { ...x, hidden } : x));
+      changed();
+      hooks.restyled?.([{ item: id, hidden }]);
+    },
+    /** An equipped item taken off, as its card's × does (the outliner's × on its row). */
+    remove(id: number) {
+      if (!loadout.some((x) => x.item.id === id)) return;
+      loadout = loadout.filter((x) => x.item.id !== id);
+      selection.delete(id);
+      if (activeId === id) activeId = visible().at(-1)?.item.id ?? null;
+      changed();
+    },
+    /** An equipped item's card scrolled to and flashed (picked in the outliner). */
+    reveal(id: number) {
+      const card = els.equipped.querySelector<HTMLElement>(`.equip[data-item="${id}"]`);
+      if (!card) return;
+      card.scrollIntoView({ block: "nearest" });
+      card.classList.remove("flash");
+      void card.offsetWidth;
+      card.classList.add("flash");
+    },
     getState: () => ({ loadout, activeId }),
     /** Opens the paint chart for an equipped item at a screen position, or in a box's bottom left corner (a click on the model). */
     openPaint: openPaintMenu,

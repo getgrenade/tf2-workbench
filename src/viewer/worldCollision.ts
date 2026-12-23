@@ -5,6 +5,8 @@
  * up to 18 units, StayOnGround, CategorizePosition). Everything in map units and axes (z up).
  */
 
+import { GRAPPLE, grappleVelocity, type GrappleTargetPlace } from "./grapple";
+
 export type Vec3 = [number, number, number];
 
 export interface Trace {
@@ -13,6 +15,8 @@ export interface Trace {
   normal: Vec3;
   startSolid: boolean;
   allSolid: boolean;
+  /** It stopped on a brush with a sky face (SURF_SKY / SURF_SKY2D): what a hook aimed at goes into (see grapple.ts). */
+  sky?: boolean;
 }
 
 /** CONTENTS_SLIME, CONTENTS_WATER (bspflags.h): what a player swims in. */
@@ -40,6 +44,8 @@ export class WorldCollision {
   private big: number[] = [];
   private stamp: Uint32Array;
   private stampId = 0;
+  /** The brushes with a sky face (the blob's optional section after its triangles). */
+  private skyBrush = new Uint8Array(0);
 
   /** From the blob of `map_collision` (see MapLight::player_collision). */
   constructor(buffer: ArrayBuffer) {
@@ -63,6 +69,10 @@ export class WorldCollision {
     // the triangles each become a thin brush (a slab a unit thick under the face) with every plane that can part it from a box: its two
     // faces, its edges' sides, the six of its bounds, and the bevels of each of its edges with each axis (as the game's box tests have)
     const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    // (after the triangles, when there: the sky brushes, a count and their numbers)
+    const triEnd = at + nTris * 36;
+    const skyList: number[] = [];
+    if (triEnd + 4 <= dv.byteLength) { const nSky = u(triEnd); for (let i = 0; i < nSky && triEnd + 8 + i * 4 <= dv.byteLength; i++) skyList.push(u(triEnd + 4 + i * 4)); }
     for (let t = 0; t < nTris; t++, at += 36) {
       const a: Vec3 = [f(at), f(at + 4), f(at + 8)], b: Vec3 = [f(at + 12), f(at + 16), f(at + 20)], c: Vec3 = [f(at + 24), f(at + 28), f(at + 32)];
       const n = norm(cross(sub(b, a), sub(c, a)));
@@ -93,6 +103,8 @@ export class WorldCollision {
     this.brushCount = Uint32Array.from(counts);
     this.brushPlanes = Uint32Array.from(list);
     const n = starts.length;
+    this.skyBrush = new Uint8Array(n);
+    for (const b of skyList) if (b < n) this.skyBrush[b] = 1;
     this.bounds = new Float32Array(n * 6);
     this.stamp = new Uint32Array(n);
     for (let b = 0; b < n; b++) {
@@ -175,7 +187,7 @@ export class WorldCollision {
       const t = m.collision.traceOwn([start[0] - o[0], start[1] - o[1], start[2] - o[2]], [end[0] - o[0], end[1] - o[1], end[2] - o[2]], mins, maxs);
       tr.startSolid ||= t.startSolid;
       tr.allSolid ||= t.allSolid;
-      if (t.fraction < tr.fraction) { tr.fraction = t.fraction; tr.normal = t.normal; }
+      if (t.fraction < tr.fraction) { tr.fraction = t.fraction; tr.normal = t.normal; tr.sky = t.sky; }
     }
     if (this.movers.length) for (let k = 0; k < 3; k++) tr.end[k] = start[k] + (end[k] - start[k]) * tr.fraction;
     return tr;
@@ -238,6 +250,7 @@ export class WorldCollision {
     if (enter < leave && enter > -1 && enter < tr.fraction && clipPlane >= 0) {
       tr.fraction = Math.max(0, enter);
       tr.normal = [p[clipPlane], p[clipPlane + 1], p[clipPlane + 2]];
+      tr.sky = this.skyBrush[b] === 1;
     }
   }
 }
@@ -345,11 +358,20 @@ export interface WorldInput {
   maxSpeed: number;
   /** Air dashes the class has (tf_scout_air_dash_count: 1 for the Scout). */
   airJumps: number;
+  /** A moving taunt's forward move (units: CTFGameMovement::TauntMove's m_flForwardMove), in place of the keys'; no side move. */
+  forwardMove?: number;
   /** Where the view faces, pitch and all (AngleVectors of the view angles: what swimming goes along), and its right. Flat when left out. */
   viewForward?: Vec3;
   viewRight?: Vec3;
   /** The eyes' height over the feet (GetViewOffset().z). */
   eyeHeight?: number;
+  /**
+   * The Grappling Hook's target this tick (GetGrapplingHookTarget, see grapple.ts), and the pull's speed: CTFGameMovement::GrapplingHookMove
+   * takes the player off the ground and sets his velocity toward it; null or left out: not hooked.
+   */
+  hook?: (GrappleTargetPlace & { maxSpeed: number }) | null;
+  /** The Heavy (no jump off a hook). */
+  heavy?: boolean;
 }
 
 export const newWorldPlayer = (pos: Vec3): WorldPlayer => ({
@@ -378,6 +400,9 @@ interface Move {
   viewForward: Vec3;
   viewRight: Vec3;
   eyeHeight: number;
+  /** Hooked this tick (GetGrapplingHookTarget() != NULL), and the Heavy. */
+  hooked: boolean;
+  heavy: boolean;
 }
 
 const trace = (m: Move, from: Vec3, to: Vec3, maxs = hullMax(m.p), mins: Vec3 = HULL_MIN) => m.w.trace(from, to, mins, maxs);
@@ -624,6 +649,14 @@ function airMove(m: Move) {
 function checkJumpButton(m: Move) {
   const p = m.p;
   if (!checkWaterJumpButton(m)) return;
+  // CTFGameMovement::CheckJumpButton: off a hook (not the Heavy), up by tf_grapplinghook_jump_up_speed, no faster than GetAirSpeedCap
+  // (the hook's speed while hooked); the weapon lets go of the hook after this tick's move
+  if (m.hooked && !m.heavy) {
+    p.vel[2] = Math.min(p.vel[2] + GRAPPLE.jumpUpSpeed, GRAPPLE.moveSpeed);
+    finishGravity(m);
+    p.oldJump = true;
+    return;
+  }
   const onGround = p.onGround;
   if (p.ducked && !(m.airDashes > 0 && !onGround)) return;
   if ((p.ducking && p.ducked)) return;
@@ -913,12 +946,21 @@ export function tickPlayer(w: WorldCollision, p: WorldPlayer, input: WorldInput,
   p.time += dt;
   const m: Move = {
     w, p, dt,
-    forwardMove: input.forward * KEY_SPEED, sideMove: input.right * KEY_SPEED,
+    forwardMove: input.forwardMove ?? input.forward * KEY_SPEED, sideMove: input.forwardMove !== undefined ? 0 : input.right * KEY_SPEED,
     maxSpeed: TF_MAX_SPEED, forward: input.forwardDir, right: input.rightDir,
     jump: input.jump, duck: input.crouch, airDashes: input.airJumps,
     clientMaxSpeed: input.maxSpeed, speedCropped: false,
     viewForward: input.viewForward ?? input.forwardDir, viewRight: input.viewRight ?? input.rightDir, eyeHeight: input.eyeHeight ?? (p.ducked ? 45 : 68),
+    hooked: !!input.hook, heavy: !!input.heavy,
   };
+  // CTFGameMovement::GrapplingHookMove (before PlayerMove): off the ground, the pull's velocity, no keys' move
+  if (input.hook) {
+    p.onGround = false;
+    const height = p.ducked ? DUCK_HULL_MAX[2] : HULL_MAX[2];
+    p.vel = grappleVelocity(p.pos, [p.pos[0], p.pos[1], p.pos[2] + height / 2], input.hook, input.hook.maxSpeed, dt);
+    m.maxSpeed = input.hook.maxSpeed;
+    m.forwardMove = m.sideMove = 0;
+  }
   // CheckParameters: the command's speed cut to the class's
   if (m.clientMaxSpeed !== 0) m.maxSpeed = Math.min(m.clientMaxSpeed, m.maxSpeed);
   const spd = m.forwardMove ** 2 + m.sideMove ** 2;

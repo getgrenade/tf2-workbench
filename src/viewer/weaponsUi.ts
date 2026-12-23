@@ -1,6 +1,6 @@
 import { editedItems } from "./editedItems";
 import { spinWhile } from "../loadingSpinner";
-import { isRobotOnlyItem } from "./robotItems";
+import { isRobotOnlyItem, isUnobtainableItem } from "./robotItems";
 import { onSettingsChange, settings } from "../settingsStore";
 import { showContextMenu } from "./contextMenu";
 import { itemIcon, trimmedItemIcon } from "./itemIcons";
@@ -127,7 +127,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     // (the Objective tab's flags are everyone's: Hide multi-class leaves them; they are found by their map's name too)
     const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w) || w.slot === OBJECTIVE_SLOT) && (!noReskins || !w.reskin) && (!q || w.displayName.toLowerCase().includes(q) || w.name.toLowerCase().includes(q) || (w.typeName ?? "").toLowerCase().includes(q) && w.slot === OBJECTIVE_SLOT);
     const matches = (category === "taunt"
-      ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(order)
+      // (your imported taunts first, as your War Paints are above the game's; each group in the order picked)
+      ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop) || order(a, b))
       : db.weapons
       .filter((w) => itemUsableBy(w, cls) && loadoutCategory(w, cls) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
             // (the flags in the order of their groups, as the wiki lists them)
@@ -169,6 +170,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
         edited: editedItems.has(w.id),
         halloween: w.halloween,
         pyroland: w.pyroland,
+        unobtainable: isUnobtainableItem(w),
       });
       if (category === "taunt") tile.classList.add("tauntTile");
       tile.onclick = () => pick(w);

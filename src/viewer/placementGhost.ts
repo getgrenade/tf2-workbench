@@ -84,10 +84,41 @@ export class PlacementGhost {
   hide() {
     this.token++;
     this.group.visible = false;
+    if (this.markerGroup) this.markerGroup.visible = false;
+  }
+
+  /** The marker of an effect being dragged in (it has no model): a ring on the ground and a post up to where it starts. */
+  private markerGroup: THREE.Group | null = null;
+  showMarker(point: THREE.Vector3 | null) {
+    this.token++;
+    this.group.visible = false;
+    if (!point) { if (this.markerGroup) this.markerGroup.visible = false; return; }
+    if (!this.markerGroup) {
+      const g = new THREE.Group();
+      g.name = "placementMarker";
+      g.renderOrder = 10;
+      const solid = new THREE.MeshBasicMaterial({ color: 0x7cc4ff, transparent: true, opacity: 0.6, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+      solid.userData.noShadow = true;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(9, 11, 40), solid);
+      ring.rotation.x = -Math.PI / 2;
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(2.5, 20), solid);
+      dot.rotation.x = -Math.PI / 2;
+      const faint = new THREE.MeshBasicMaterial({ color: 0x7cc4ff, transparent: true, opacity: 0.15, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+      faint.userData.noShadow = true;
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(9, 40), faint);
+      disc.rotation.x = -Math.PI / 2;
+      for (const m of [ring, dot, disc]) { m.renderOrder = 10; m.position.y = 0.3; g.add(m); }
+      this.markerGroup = g;
+      this.group.parent?.add(g);
+    }
+    if (!this.markerGroup.parent) this.group.parent?.add(this.markerGroup);
+    this.markerGroup.position.copy(point);
+    this.markerGroup.visible = true;
   }
 
   dispose() {
     this.group.removeFromParent();
+    this.markerGroup?.removeFromParent();
     this.material.dispose();
   }
 }

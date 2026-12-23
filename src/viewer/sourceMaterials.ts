@@ -305,7 +305,9 @@ export class SourceMaterials {
     // The proxies (ItemTintColor -> SelectFirstIfNonZero -> ... -> $color2) decide the tint: an item's paint,
     // else its $colortint_base. The shader gets $color * $color2 in linear space.
     const now = performance.now() / 1000;
-    const vars = evaluateMaterialVars(p, m?.proxies ?? [], { paint, time: now, fx });
+    // (a model's own $color is not drawn: studiorender sets the material's colour modulation to the entity's render colour before each draw,
+    // over it (IMaterial::ColorModulate); only a proxy writing $color as it binds changes it. The Spirit of Giving's screen stays green)
+    const vars = evaluateMaterialVars(withoutStaticColor(p), m?.proxies ?? [], { paint, time: now, fx });
     const modulation = modulationColor(vars);
     if (refract && p["$refracttint"]) {
       const t = parseColor(p["$refracttint"], [1, 1, 1]);
@@ -463,6 +465,18 @@ export class SourceMaterials {
         frames.push(t);
       }
     }
+    // A Strange counter's dial (StatTrakDigit): its $basetexture's ten frames are the digits 0 to 9; the digit it shows (`displayDigit`,
+    // counted from the right) is set by setStatTrakCount, from the count the character's weapon has
+    const digit = m?.proxies.find((x) => x.name === "stattrakdigit");
+    if (m && digit) {
+      const digits: THREE.Texture[] = [];
+      for (let i = 0; i < 10; i++) {
+        const t = this.texture(m, i === 0 ? "base" : `base_f${i}`);
+        if (!t) break;
+        digits.push(t);
+      }
+      material.userData.statDigit = { place: Math.max(0, Math.floor(Number(digit.params["displaydigit"] ?? 0)) || 0), trimZeros: Number(digit.params["trimzeros"] ?? 0) !== 0, frames: digits };
+    }
     // The burn: $detail (an animated fire texture) added after lighting, its strength driven by BurnLevel (blend mode 6). The
     // frames are read only for a character that is on fire; everyone else's materials do not carry them.
     const detail = m && fx?.burn && num("$detailblendmode", 0) === 6 && p["$detail"] ? p["$detail"] : undefined;
@@ -510,7 +524,7 @@ export class SourceMaterials {
       if (bumpAnim && bumpFrames && bumpFrames.length > 1) material.uniforms.tBump.value = bumpFrames[animationFrame(bumpAnim, time, bumpFrames.length)];
       // a spell paint moves through its colour cycle (RemapOverridePaintIndexToRGB)
       const painted = fx?.spell ? spellColor(fx.spell[0], fx.spell[1] === 1, time) : paint;
-      const vars = evaluateMaterialVars(data.params, data.proxies, { paint: painted, time, fx });
+      const vars = evaluateMaterialVars(withoutStaticColor(data.params), data.proxies, { paint: painted, time, fx });
       const u = material.uniforms;
       const mod = modulationColor(vars);
       u.uModulation.value.set(mod[0], mod[1], mod[2]);
@@ -567,4 +581,27 @@ function makeTexture(data: TextureData, kind: "srgb" | "linear" | "warp"): THREE
   }
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Shows a Strange counter's count on a dial material of the Stat Clock's module (see `statDigit` above): CStatTrakDigitProxy, its
+ * `displayDigit`-th digit from the right (a digit past the count's own is a 0, unless the dial trims zeros: then it shows nothing).
+ * True when the material is such a dial.
+ */
+export function setStatTrakCount(material: THREE.Material, count: number): boolean {
+  const d = material.userData.statDigit as { place: number; trimZeros: boolean; frames: THREE.Texture[] } | undefined;
+  const u = (material as THREE.ShaderMaterial).uniforms;
+  if (!d || !d.frames.length || !u?.tBase) return false;
+  const n = Math.max(0, Math.floor(count));
+  const value = Math.floor(n / 10 ** d.place) % 10;
+  const blank = d.trimZeros && d.place > 0 && n < 10 ** d.place;
+  u.tBase.value = d.frames[blank ? 0 : Math.min(value, d.frames.length - 1)];
+  material.visible = !blank;
+  return true;
+}
+
+/** A model material's parameters without its own $color (see makeMaterial: the render colour, white, stands in its place). */
+function withoutStaticColor(params: Record<string, string>): Record<string, string> {
+  if (!Object.keys(params).some((k) => k.toLowerCase() === "$color")) return params;
+  return Object.fromEntries(Object.entries(params).filter(([k]) => k.toLowerCase() !== "$color"));
 }

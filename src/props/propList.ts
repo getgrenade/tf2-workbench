@@ -35,15 +35,17 @@ export function parsePropPaths(files: readonly PropFile[], everything = false): 
     if (!/^models\/.+\.mdl$/i.test(path)) continue;
     const below = path.slice("models/".length, -".mdl".length);
     const lower = below.toLowerCase();
+    // (one mount's own copy, models/@<mount>/...: of a model others have too; its folders are those of the path below it)
+    const plain = below.replace(/^@[^/]+\//, "");
     // the game's props are those of its prop folders; whatever is in a folder the user mounted is a prop, if it is in a folder of its own
     // (a model straight in models/ would be taken for a class)
     const custom = game.startsWith("custom:");
-    if (!everything && (custom ? !below.includes("/") : !PROP_ROOTS.some((r) => lower.startsWith(r)))) continue;
+    if (!everything && (custom ? !plain.includes("/") : !PROP_ROOTS.some((r) => lower.startsWith(r)))) continue;
     if (seen.has(lower)) continue;
     seen.add(lower);
-    const at = below.lastIndexOf("/");
-    const folder = at < 0 ? "" : below.slice(0, at);
-    const name = below.slice(at + 1);
+    const at = plain.lastIndexOf("/");
+    const folder = at < 0 ? "" : plain.slice(0, at);
+    const name = plain.slice(at + 1);
     out.push({ path, cls: below, name, folder, key: lower, game });
   }
   return out.sort((a, b) => (a.folder === b.folder ? a.name.localeCompare(b.name) : a.folder.localeCompare(b.folder)));
@@ -105,9 +107,12 @@ export const isCustomGame = (game: string) => game.startsWith("custom:");
 /** What the content of other programs is named when it is mounted (each item `<label> · <its name>`): see the app's mounting. */
 export const SFM_LABEL = "Source Filmmaker workshop";
 export const GMOD_LABEL = "Garry's Mod";
+export const L4D2_LABEL = "Left 4 Dead 2 addon";
+/** Left 4 Dead 2's own content, mounted as a game. */
+export const L4D2_GAME = "Left 4 Dead 2";
 
 /** Which program a source of props belongs to, for its icon and its place in the list: a game's own, or one program's many addons. */
-export type GameFamily = "tf2" | "hl2" | "sfm" | "gmod" | "folder" | "game";
+export type GameFamily = "tf2" | "hl2" | "sfm" | "gmod" | "l4d2" | "folder" | "game";
 
 /** The family of a source of props (`tf2`, `custom:Garry's Mod · Buff Pyro`, ...). */
 export function familyOf(game: string): GameFamily {
@@ -117,6 +122,8 @@ export function familyOf(game: string): GameFamily {
   const name = game.slice(7);
   const of = (label: string) => name === label || name.startsWith(`${label} · `) || new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
   if (of(GMOD_LABEL)) return "gmod";
+  // (Left 4 Dead 2 itself goes with its addons, as Garry's Mod's base game does with its)
+  if (of(L4D2_LABEL) || name === L4D2_GAME || name.startsWith(`${L4D2_GAME} · `)) return "l4d2";
   if (of(SFM_LABEL)) return "sfm";
   return "folder";
 }

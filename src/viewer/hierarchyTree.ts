@@ -14,7 +14,7 @@ export interface HierarchyGroup {
   rig?: SceneLightRig;
 }
 
-export type NodeKind = "character" | "light" | "camera";
+export type NodeKind = "character" | "light" | "camera" | "particle";
 
 /** One thing in the tree: a character, a light or a camera. */
 export interface TreeNode {

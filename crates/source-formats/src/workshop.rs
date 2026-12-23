@@ -150,7 +150,8 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
     let mut hash = DefaultHasher::new();
     fs::read(&zip.path).map_err(|e| e.to_string())?.hash(&mut hash);
     class.hash(&mut hash);
-    "workbench-taunt-compiler-v1".hash(&mut hash);
+    // (v3: the prop's own bones kept in the animation, see below; v4: only when it moves them: the older caches are made again)
+    "workbench-taunt-compiler-v4".hash(&mut hash);
     let key = format!("{:016x}", hash.finish());
     // Source's compiler predates Windows verbatim paths returned by canonicalize.
     let cache_text = cache.to_string_lossy();
@@ -177,7 +178,19 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
             }).collect::<String>()
         };
         let qc = dmx.with_extension("qc");
-        fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n{bones}\n$include {}\n", animation.trim_start_matches("models/"), quoted(&qci_file)?)).map_err(|e| e.to_string())?;
+        // the prop's mesh in the animation model too: its bones (a prop's own, `prop_bone`, not the class's) are then kept, with their
+        // animation, where the compiler drops a bone nothing is skinned to and no $definebone names; the prop is posed by them, by name
+        // (as a bonemerged prop is in the game), and without them it stood in its bind pose, its pieces strewn about the body
+        // Only when the animation moves bones of the prop's own: a prop whose bones it leaves where they were exported (Smouldering
+        // Standee's board: every key at rest under the pelvis) stays in its own bind pose, as in the game, and its bones are left out.
+        let class_bones: Vec<String> = bones.lines().filter_map(|l| l.trim().strip_prefix("$definebone \"")?.split('"').next().map(str::to_ascii_lowercase)).collect();
+        let moves_prop = crate::dmx::animated_bones(&fs::read(&dmx).map_err(|e| e.to_string())?)
+            .is_some_and(|moved| moved.iter().any(|b| !class_bones.contains(&b.to_ascii_lowercase())));
+        let prop_body = match prop.as_ref().filter(|_| moves_prop).and_then(|_| block(class_data, "LOD0")).and_then(|b| string(b, "file")) {
+            Some(source) => format!("$cdmaterials \"\"\n$body \"prop\" {}\n", quoted(&extract(&zip, source, &root)?)?),
+            None => String::new(),
+        };
+        fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n{bones}\n{prop_body}$include {}\n", animation.trim_start_matches("models/"), quoted(&qci_file)?)).map_err(|e| e.to_string())?;
         compile(&exe, &game, &qc)?;
         if let Some(prop_path) = &prop {
             let source = block(class_data, "LOD0").and_then(|b| string(b, "file")).ok_or("Taunt prop is missing its LOD0 source")?;
@@ -185,7 +198,19 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
             let qc = dmx.with_extension("qc");
             // Importer DMXs already contain game-relative material names. Empty cdmaterials
             // preserves them without prepending the directory a second time.
-            fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n$body \"default\" {}\n$cdmaterials \"\"\n$sequence \"ref\" {}\n", prop_path.trim_start_matches("models/"), quoted(&dmx)?, quoted(&dmx)?)).map_err(|e| e.to_string())?;
+            // a team-coloured prop (the importer's skin_type 1): its BLU materials, `<material>_blue`, as a second skin family, as the
+            // importer's QC has them (itemcompile.rs), so the BLU team's prop is drawn in them
+            let source_bytes = fs::read(&dmx).map_err(|e| e.to_string())?.to_ascii_lowercase();
+            let names = String::from_utf8_lossy(&source_bytes).into_owned();
+            let blues: Vec<String> = zip.paths()
+                .filter_map(|p| p.strip_prefix("materials/")?.strip_suffix("_blue.vmt").map(str::to_string))
+                .filter(|base| zip.contains(&format!("materials/{base}.vmt")) && (names.contains(base.as_str()) || names.contains(&base.replace('/', "\\"))))
+                .collect();
+            let skins = if blues.is_empty() { String::new() } else {
+                let family = |blue: bool| blues.iter().map(|b| format!("\"{b}{}\"", if blue { "_blue" } else { "" })).collect::<Vec<_>>().join(" ");
+                format!("$texturegroup skinfamilies\n{{\n    {{ {} }}\n    {{ {} }}\n}}\n", family(false), family(true))
+            };
+            fs::write(&qc, format!("$upaxis Y\n$modelname \"{}\"\n$body \"default\" {}\n$cdmaterials \"\"\n{skins}$sequence \"ref\" {}\n", prop_path.trim_start_matches("models/"), quoted(&dmx)?, quoted(&dmx)?)).map_err(|e| e.to_string())?;
             compile(&exe, &game, &qc)?;
         }
         if !game.join(&animation).is_file() { return Err("Compiler did not produce the taunt animation".into()); }
@@ -208,7 +233,10 @@ pub fn prepare(vpk: &VpkSet, item_id: u32, class: &str, cache: &Path) -> Result<
     vpk.mount_compiled(files);
     let set = AnimSet::load(vpk, &animation).map_err(|e| e.to_string())?;
     let sequences = set.sequences();
-    let wanted = item.taunt_scenes.get(class).map(String::as_str).unwrap_or("");
+    // the sequence the taunt's scene plays (the zip's own VCD, as the item test reads it), else one named as the scene is
+    let from_scene = item.taunt_scene_paths.get(class).and_then(|p| zip.read(p)).and_then(|text| crate::choreo::parse_text_vcd(&String::from_utf8_lossy(&text)).ok())
+        .and_then(|scene| scene.all_events().find(|e| e.kind == crate::choreo::SEQUENCE).map(|e| e.params.clone()));
+    let wanted = from_scene.as_deref().or_else(|| item.taunt_scenes.get(class).map(String::as_str)).unwrap_or("");
     let sequence = sequences.iter().find(|s| s.name.eq_ignore_ascii_case(wanted))
         .or_else(|| sequences.iter().find(|s| !s.hidden && s.frames > 1))
         .ok_or("Compiled taunt has no playable sequence")?.name.clone();

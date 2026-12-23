@@ -127,8 +127,28 @@ pub struct Item {
     pub vm_extra_models: Vec<String>,
     /// `visuals/attached_models_festive`: what a Festivizer adds to the weapon (its string of lights), for the weapons that can be festivized.
     pub festive_models: Vec<String>,
+    /// `weapon_stattrak_module_scale`: the size of the Strange counter (the Stat Clock's StatTrak module, stattrack.mdl) on the weapon, for
+    /// the weapons made to take one (CTFWeaponBase::AddStatTrakModel: it is merged to the weapon's `c_weapon_stattrack` bone).
+    pub stat_clock_scale: Option<f32>,
+    /// A canteen (an MvM Power Up Canteen, or a workshop item with "canteen" in its name): its styles are its looks charged and used up,
+    /// and in Play it starts charged and is used with the action key (CTFPowerupBottle::Use).
+    pub canteen: bool,
+    /// A noise maker's sounds (enable_misc2_noisemaker: its visuals' `custom_sound0`..., the Duck Badge's Duck.Quack): one at random is
+    /// played with the action key (CTFPlayer::DoNoiseMaker). Empty for anything else.
+    pub noise_sounds: Vec<String>,
+    /// How long after its sound a noise maker can be used again (DoNoiseMaker: 5 s for the Duck Badge, its "duck badge level", else 1 s).
+    pub noise_delay: f32,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
     pub halloween: bool,
+    /// The seasonal events the item belongs to, as the game's data tells (lowercase: `halloween`, `smissmas`, `summer`, `birthday`): its
+    /// `holiday_restriction`, and the events' collections (`item_collections`) and cases' loot lists (`client_loot_lists`: their names
+    /// say the event, `halloween2019_collection`, `winter2016_cosmetic_case_loot_list_105`) that list it.
+    pub events: Vec<String>,
+    /// Its grade (`common` Civilian … `ancient` Elite): its definition's `item_rarity`, else the grade a collection lists it under
+    /// (`item_collections`: the case and event cosmetic collections). The backpack shows a graded item in its grade's colour.
+    pub grade: Option<String>,
+    /// It falls off its wearer when he dies (`drop_type` "drop": ITEM_DROP_TYPE_DROP, C_TFPlayer::CreatePlayerGibs' wearable gibs).
+    pub drops: bool,
     /// Seen only in Pyroland (`vision_filter_flags` with the Pyro filter: the Rainblower, the Lollichop, Balloonicorn), not the
     /// Pyrovision Goggles that let one see it.
     pub pyroland: bool,
@@ -178,6 +198,15 @@ pub struct Item {
     pub taunt_attack_paths: BTreeMap<String, String>,
     /// Taunts only: how the player moves while taunting (a moving taunt: the Kazotsky Kick, the Rocket Jockey), none for one that holds him still.
     pub taunt_move: Option<TauntMove>,
+    /// Taunts only: class -> the scene its prop plays (`custom_taunt_prop_scene_per_class`, the path; its loop is the prop's own).
+    pub taunt_prop_scene_paths: BTreeMap<String, String>,
+    /// Taunts only: the buttons that play other scenes of it (`custom_taunt_input_remap`, in its order: the Bumper Car's honk on IN_ATTACK,
+    /// the Boxtrot's walk on IN_FORWARD pressed and hide on its release).
+    pub taunt_remaps: Vec<TauntRemap>,
+    /// Taunts only: a long taunt (`taunt is press and hold`: TAUNT_LONG), which goes on until stopped, and the seconds it lasts at the least
+    /// once stopped (`min_taunt_time`, 2 when not given: CTFTauntInfo).
+    pub taunt_long: bool,
+    pub taunt_min_time: f32,
     /// The sounds the item plays while its wearer taunts (see [`ItemSound`]).
     pub taunt_sounds: Vec<ItemSound>,
     /// `visuals/playback_activity`: the activity the item's own model plays while its wearer taunts (`start_taunting`, the Infernal
@@ -191,6 +220,8 @@ pub struct Item {
     pub workshop: bool,
     /// A workshop item: when its zip was last written (seconds since 1970), its place in a newest-first list. 0 for the game's items.
     pub added: u64,
+    /// A workshop item: the file name of its zip, without `.zip` (what manages it: shown, revealed, deleted).
+    pub zip: String,
 }
 
 impl Item {
@@ -267,6 +298,52 @@ pub fn update_order(update: &str) -> u32 {
         _ => 0,
     }
 }
+
+/// The seasonal event a collection's or loot list's key names (`halloween2019_collection`, `Winter2016_Cosmetics_collection`,
+/// `winter2017_cosmetic_loot_list_117`, `Summer2021Cosmetics_collection`).
+fn event_of_key(key: &str) -> Option<&'static str> {
+    let k = key.to_ascii_lowercase();
+    [("halloween", "halloween"), ("smissmas", "smissmas"), ("winter", "smissmas"), ("xmas", "smissmas"), ("christmas", "smissmas"), ("summer", "summer")]
+        .into_iter().find(|(word, _)| k.contains(word)).map(|(_, event)| event)
+}
+
+/// Adds the events of the collections and cases' loot lists that list an item (by its name) to its `events`.
+fn add_event_tags(game: &[Node], items: &mut [Item]) {
+    let mut by_name: HashMap<String, Vec<&'static str>> = HashMap::new();
+    for block in ["item_collections", "client_loot_lists"] {
+        for list in get_block(game, block).unwrap_or(&[]) {
+            let (Some(event), Some(b)) = (event_of_key(&list.key), list.block()) else { continue };
+            // (a collection lists its items under its grades; a loot list right in it, beside other loot lists' names)
+            let mut stack: Vec<&Node> = b.iter().collect();
+            while let Some(n) = stack.pop() {
+                if let Some(inner) = n.block() { stack.extend(inner.iter()); continue; }
+                let names = by_name.entry(n.key.to_ascii_lowercase()).or_default();
+                if !names.contains(&event) { names.push(event); }
+            }
+        }
+    }
+    for item in items.iter_mut() {
+        for event in by_name.get(&item.name.to_ascii_lowercase()).into_iter().flatten() {
+            if !item.events.iter().any(|e| e == event) { item.events.push(event.to_string()); }
+        }
+    }
+    // the grades the collections list items under (any collection, not only an event's: Gun Mettle's cosmetics, the cases')
+    let mut grades: HashMap<String, String> = HashMap::new();
+    for list in get_block(game, "item_collections").unwrap_or(&[]) {
+        let Some(items) = list.block().and_then(|b| get_block(b, "items")) else { continue };
+        for grade in items {
+            let key = grade.key.to_ascii_lowercase();
+            let (true, Some(listed)) = (GRADE_KEYS.contains(&key.as_str()), grade.block()) else { continue };
+            for n in listed { grades.entry(n.key.to_ascii_lowercase()).or_insert_with(|| key.clone()); }
+        }
+    }
+    for item in items.iter_mut() {
+        if item.grade.is_none() { item.grade = grades.get(&item.name.to_ascii_lowercase()).cloned(); }
+    }
+}
+
+/// The grades, lowest first, by the game's names for them (Civilian, Freelance, Mercenary, Commando, Assassin, Elite).
+const GRADE_KEYS: [&str; 6] = ["common", "uncommon", "rare", "mythical", "legendary", "ancient"];
 
 /// The update a collection of the game came in, by its key in `item_collections` (`Halloween2018Paintkits_collection`: Scream Fortress
 /// 2018; `Campaign3Paintkits_case1_collection`: Jungle Inferno, the third campaign).
@@ -382,11 +459,15 @@ fn extra_models(nodes: &[Node]) -> Vec<String> {
     out
 }
 
-/// The models a Festivizer attaches to a weapon (`visuals/attached_models_festive`).
+/// The models a Festivizer attaches to a weapon (`attached_models_festive` of its `visuals`, or of its team's, `visuals_red` /
+/// `visuals_blu`: the weapons festivizable since the December 2026 update, the Atomizer, the C.A.P.P.E.R, keep theirs there; the two
+/// teams' are the same models).
 fn festive_models(nodes: &[Node]) -> Vec<String> {
-    get_block(nodes, "visuals")
-        .and_then(|v| get_block(v, "attached_models_festive"))
-        .map(|block| block.iter().filter_map(|n| n.block().and_then(|b| get_str(b, "model"))).filter(|m| !m.is_empty()).map(|m| m.replace('\\', "/")).collect())
+    ["visuals", "visuals_red", "visuals_blu"]
+        .into_iter()
+        .filter_map(|key| get_block(nodes, key).and_then(|v| get_block(v, "attached_models_festive")))
+        .map(|block| block.iter().filter_map(|n| n.block().and_then(|b| get_str(b, "model"))).filter(|m| !m.is_empty()).map(|m| m.replace('\\', "/")).collect::<Vec<_>>())
+        .find(|models| !models.is_empty())
         .unwrap_or_default()
 }
 
@@ -477,12 +558,21 @@ fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     }
     // the other canteens: their two skins are two of its looks (an imported item has two skins at most: they stand for its styles)
     if styles.is_empty() && class == "tf_powerup_bottle" && !model.is_empty() {
-        styles = ["Default", "Charged"].into_iter().enumerate().map(|(k, name)| ItemStyle { skin_red: Some(k as i32), skin_blu: Some(k as i32), ..plain(name) }).collect();
+        styles = canteen_styles();
     }
     if class == "tf_wearable_campaign_item" && styles.len() == 4 && styles.iter().all(|s| s.name.is_empty()) {
         for (s, name) in styles.iter_mut().zip(["Default", "Bronze", "Silver", "Gold"]) { s.name = name.to_string(); }
     }
     styles
+}
+
+/// A canteen's two looks: its skin 0 (used up) and its skin 1 (charged), whatever the team.
+fn canteen_styles() -> Vec<ItemStyle> {
+    ["Default", "Charged"]
+        .into_iter()
+        .enumerate()
+        .map(|(k, name)| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: Some(k as i32), skin_blu: Some(k as i32), image: None, bodygroups: BTreeMap::new(), held_body: None, no_smoke: false })
+        .collect()
 }
 
 /// An item's skin for a team (CEconItemView::GetSkin): its `visuals_red` / `visuals_blu` block's `skin`, else its `visuals` one.
@@ -521,6 +611,19 @@ fn taunt_item(item: &mut Item, nodes: &[Node]) -> bool {
     let attack = get_block(taunt, "custom_taunt_input_remap").and_then(|b| get_block(b, "IN_ATTACK")).and_then(|b| get_block(b, "pressed"));
     item.taunt_attack_paths = class_map(attack, path);
     item.taunt_move = taunt_move(nodes);
+    item.taunt_remaps = get_block(taunt, "custom_taunt_input_remap")
+        .map(|b| {
+            b.iter()
+                .filter_map(|n| {
+                    let block = n.block()?;
+                    Some(TauntRemap { button: n.key.to_ascii_uppercase(), pressed: class_map(get_block(block, "pressed"), path), released: class_map(get_block(block, "released"), path) })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    item.taunt_prop_scene_paths = class_map(get_block(taunt, "custom_taunt_prop_scene_per_class"), path);
+    item.taunt_long = attribute_text(nodes, "enable_misc2_holdtaunt").and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| v != 0.0);
+    item.taunt_min_time = get_str(taunt, "min_taunt_time").and_then(|v| v.parse().ok()).unwrap_or(2.0);
     if item.classes.is_empty() {
         item.classes = item.taunt_scenes.keys().chain(props.keys()).cloned().collect();
         item.classes.sort();
@@ -531,6 +634,14 @@ fn taunt_item(item: &mut Item, nodes: &[Node]) -> bool {
         item.model = None;
     }
     true
+}
+
+/// A button a taunt remaps (`IN_ATTACK`, `IN_ATTACK2`, `IN_FORWARD`): class -> the scene it plays pressed (and held), and released.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TauntRemap {
+    pub button: String,
+    pub pressed: BTreeMap<String, String>,
+    pub released: BTreeMap<String, String>,
 }
 
 /// The movement of a moving taunt (its `taunt move speed` and the attributes that go with it; CTFGameMovement while taunting).
@@ -646,6 +757,10 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         taunt_outro_paths: BTreeMap::new(),
         taunt_attack_paths: BTreeMap::new(),
         taunt_move: None,
+        taunt_prop_scene_paths: BTreeMap::new(),
+        taunt_remaps: Vec::new(),
+        taunt_long: false,
+        taunt_min_time: 2.0,
         taunt_sounds: item_sounds(nodes),
         taunt_activity: get_block(nodes, "visuals")
             .and_then(|v| get_block(v, "playback_activity"))
@@ -659,11 +774,25 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             .unwrap_or_default(),
         workshop: false,
         added: 0,
+        zip: String::new(),
         extra_models: extra_models(nodes),
         vm_extra_models: vm_extra_models(nodes),
         festive_models: festive_models(nodes),
+        stat_clock_scale: attribute_number(nodes, "weapon_stattrak_module_scale").map(|s| s as f32).filter(|s| *s > 0.0),
+        canteen: get_str(nodes, "item_class") == Some("tf_powerup_bottle"),
+        noise_sounds: noise_sounds(nodes),
+        // (a badge's level is on each one owned, not its definition: a duck-upgradable item is a badge that has one)
+        noise_delay: if attribute_number(nodes, "duck badge level").is_some() || get_block(nodes, "capabilities").and_then(|c| get_str(c, "duck_upgradable")).is_some_and(|v| v.trim() == "1") { 5.0 } else { 1.0 },
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
         halloween: get_str(nodes, "holiday_restriction").is_some_and(|h| h.trim().to_ascii_lowercase().starts_with("halloween")),
+        events: match get_str(nodes, "holiday_restriction").map(|h| h.trim().to_ascii_lowercase()).as_deref() {
+            Some(h) if h.starts_with("halloween") => vec!["halloween".to_string()],
+            Some("christmas") => vec!["smissmas".to_string()],
+            Some("birthday") => vec!["birthday".to_string()],
+            _ => Vec::new(),
+        },
+        drops: get_str(nodes, "drop_type").is_some_and(|d| d.trim().eq_ignore_ascii_case("drop")),
+        grade: get_str(nodes, "item_rarity").map(|r| r.trim().to_ascii_lowercase()).filter(|r| GRADE_KEYS.contains(&r.as_str())),
         pyroland: get_str(nodes, "vision_filter_flags").and_then(|v| v.trim().parse::<i64>().ok()).is_some_and(|f| f & 1 != 0)
             // (or the attribute that says so: "pyrovision only", the Rainblower's; the goggles' is "pyrovision opt in")
             || ["attributes", "static_attrs"].iter().filter_map(|b| get_block(nodes, b)).flatten().any(|n| {
@@ -752,6 +881,13 @@ fn localized(nodes: &[Node], field: &str, names: &HashMap<String, String>) -> St
     }
 }
 
+/// A noise maker's sounds: its visuals' `custom_sound0`, `custom_sound1`, ... (only when it is one: enable_misc2_noisemaker).
+fn noise_sounds(nodes: &[Node]) -> Vec<String> {
+    if !has_attribute_class(nodes, "enable_misc2_noisemaker") { return Vec::new(); }
+    let Some(visuals) = get_block(nodes, "visuals") else { return Vec::new() };
+    (0..10).filter_map(|i| get_str(visuals, &format!("custom_sound{i}")).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect()
+}
+
 /// Whether an item's `attributes` / `static_attrs` block has an attribute of this class that is not zero.
 fn has_attribute_class(nodes: &[Node], class: &str) -> bool {
     ["attributes", "static_attrs"].iter().filter_map(|block| get_block(nodes, block)).flatten().any(|n| match &n.value {
@@ -825,6 +961,8 @@ pub fn load_english(vpk: &VpkSet) -> HashMap<String, String> {
 fn is_held_weapon(item: &Item) -> bool {
     // Stock fists use the Heavy's own hands, without a separate world model.
     if item.base_item && item.item_class == "tf_weapon_fists" { return true; }
+    // The Gunslinger is the Engineer's own arm (its player_bodygroups rightarm), with no model of its own either.
+    if item.item_class == "tf_weapon_robot_arm" { return true; }
     if item.item_class.starts_with("tf_wearable") {
         return false;
     }
@@ -1076,6 +1214,12 @@ fn workshop_item(zip_name: &str, manifest: &str, prefabs: &HashMap<String, Vec<N
         .join(" ");
     item.quality = "community".to_string();
     item.workshop = true;
+    // a workshop item named a canteen is one: its two team skins are its looks, its RED one used up and its BLU one charged (as the game's
+    // canteens show their charge by their skin, CTFPowerupBottle::GetSkin), styles as the other canteens have them
+    if import.to_ascii_lowercase().contains("canteen") || item.display_name.to_ascii_lowercase().contains("canteen") {
+        item.canteen = true;
+        if item.styles.is_empty() { item.styles = canteen_styles(); }
+    }
     // FNV-1a of the import name
     let mut h: u32 = 0x811c9dc5;
     for b in import.to_ascii_lowercase().bytes() {
@@ -1207,6 +1351,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     for (zip_name, manifest, modified) in workshop {
         if let Some(mut item) = workshop_item(zip_name, manifest, &prefabs, names) {
             item.added = *modified;
+            item.zip = zip_name.clone();
             if seen.insert(item.id) { from_zips.push(item); }
         }
     }
@@ -1238,6 +1383,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
     }
     drop_promo_copies(&mut items);
     add_pyroland_looks(&mut items);
+    add_event_tags(game, &mut items);
 
     let mut equip_conflicts = BTreeMap::new();
     if let Some(block) = get_block(game, "equip_conflicts") {

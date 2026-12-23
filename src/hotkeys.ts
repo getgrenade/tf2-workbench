@@ -5,7 +5,7 @@
  * (`hotkeys`); everything else is the default. This file has no imports so that it can be tested alone.
  */
 
-export type HotkeyGroup = "Tools" | "Selection and view" | "Editing" | "Outliner" | "Mouse navigation";
+export type HotkeyGroup = "Tools" | "Selection and view" | "Play mode" | "Editing" | "Outliner" | "Mouse navigation";
 
 export interface HotkeyDef {
   id: string;
@@ -15,8 +15,11 @@ export interface HotkeyDef {
   hint: string;
   /** The default binding; "" is none. */
   default: string;
-  /** "tool": a key alone (the same key with Shift or Alt does the by-mouse edit and the reset); "key": any key with modifiers; "mouse": a mouse button. */
-  kind: "tool" | "key" | "mouse";
+  /**
+   * "tool": a key alone (the same key with Shift or Alt does the by-mouse edit and the reset); "key": any key with modifiers; "mouse": a mouse
+   * button; "play": a key of Play mode, alone, held or pressed as the game's binds are (Ctrl or Shift themselves can be one: crouch).
+   */
+  kind: "tool" | "key" | "mouse" | "play";
 }
 
 export const HOTKEYS = [
@@ -33,6 +36,41 @@ export const HOTKEYS = [
   { id: "view.fullscreen", label: "Hide the panels", group: "Selection and view", hint: "", default: "Tab", kind: "key" },
   { id: "play.toggle", label: "Play / pause", group: "Selection and view", hint: "", default: "Space", kind: "key" },
   { id: "play.toggleAll", label: "Play / pause everyone", group: "Selection and view", hint: "", default: "Ctrl+Space", kind: "key" },
+  { id: "play.mode", label: "Play mode on / off", group: "Play mode", hint: "Starts play mode with the selected character, and leaves it.", default: "KeyP", kind: "key" },
+  { id: "play.forward", label: "Move forward", group: "Play mode", hint: "The arrow keys move too.", default: "KeyW", kind: "play" },
+  { id: "play.back", label: "Move back", group: "Play mode", hint: "", default: "KeyS", kind: "play" },
+  { id: "play.left", label: "Move left", group: "Play mode", hint: "", default: "KeyA", kind: "play" },
+  { id: "play.right", label: "Move right", group: "Play mode", hint: "", default: "KeyD", kind: "play" },
+  { id: "play.jump", label: "Jump", group: "Play mode", hint: "", default: "Space", kind: "play" },
+  { id: "play.crouch", label: "Crouch", group: "Play mode", hint: "Either Ctrl (or Shift, or Alt) key, when it is one.", default: "ControlLeft", kind: "play" },
+  { id: "play.reload", label: "Reload", group: "Play mode", hint: "", default: "KeyR", kind: "play" },
+  { id: "play.nextWeapon", label: "Next weapon", group: "Play mode", hint: "The mouse wheel too.", default: "KeyQ", kind: "play" },
+  { id: "play.slot1", label: "Weapon slot 1", group: "Play mode", hint: "", default: "Digit1", kind: "play" },
+  { id: "play.slot2", label: "Weapon slot 2", group: "Play mode", hint: "", default: "Digit2", kind: "play" },
+  { id: "play.slot3", label: "Weapon slot 3", group: "Play mode", hint: "", default: "Digit3", kind: "play" },
+  { id: "play.slot4", label: "Weapon slot 4", group: "Play mode", hint: "", default: "Digit4", kind: "play" },
+  { id: "play.taunt", label: "Taunt", group: "Play mode", hint: "Opens the taunt menu; again in it: the weapon's own taunt.", default: "KeyG", kind: "play" },
+  { id: "play.inspect", label: "Inspect weapon", group: "Play mode", hint: "", default: "KeyF", kind: "play" },
+  { id: "play.action", label: "Use action slot item", group: "Play mode", hint: "The Grappling Hook: held, it is taken out and fired; let go, the weapon before comes back.", default: "KeyH", kind: "play" },
+  { id: "play.medic", label: "Call for a medic", group: "Play mode", hint: "", default: "KeyE", kind: "play" },
+  { id: "play.voice1", label: "Voice menu 1", group: "Play mode", hint: "A number picks from the menu open; the same key again or Esc closes it.", default: "KeyZ", kind: "play" },
+  { id: "play.voice2", label: "Voice menu 2", group: "Play mode", hint: "", default: "KeyX", kind: "play" },
+  { id: "play.voice3", label: "Voice menu 3", group: "Play mode", hint: "", default: "KeyC", kind: "play" },
+  { id: "play.noclip", label: "Noclip", group: "Play mode", hint: "", default: "KeyV", kind: "play" },
+  { id: "play.kill", label: "Kill", group: "Play mode", hint: "", default: "KeyK", kind: "play" },
+  { id: "play.explode", label: "Explode", group: "Play mode", hint: "", default: "KeyJ", kind: "play" },
+  { id: "play.resetDamage", label: "Reset damage", group: "Play mode", hint: "", default: "KeyL", kind: "play" },
+  { id: "play.toggleDamage", label: "Damage on / off", group: "Play mode", hint: "", default: "Digit9", kind: "play" },
+  { id: "play.class1", label: "Change class: Scout", group: "Play mode", hint: "", default: "F1", kind: "play" },
+  { id: "play.class2", label: "Change class: Soldier", group: "Play mode", hint: "", default: "F2", kind: "play" },
+  { id: "play.class3", label: "Change class: Pyro", group: "Play mode", hint: "", default: "F3", kind: "play" },
+  { id: "play.class4", label: "Change class: Demoman", group: "Play mode", hint: "", default: "F4", kind: "play" },
+  { id: "play.class5", label: "Change class: Heavy", group: "Play mode", hint: "", default: "F5", kind: "play" },
+  { id: "play.class6", label: "Change class: Engineer", group: "Play mode", hint: "", default: "F6", kind: "play" },
+  { id: "play.class7", label: "Change class: Medic", group: "Play mode", hint: "", default: "F7", kind: "play" },
+  { id: "play.class8", label: "Change class: Sniper", group: "Play mode", hint: "", default: "F8", kind: "play" },
+  { id: "play.class9", label: "Change class: Spy", group: "Play mode", hint: "", default: "F9", kind: "play" },
+  { id: "play.exit", label: "Leave play mode", group: "Play mode", hint: "", default: "Escape", kind: "play" },
   { id: "edit.copy", label: "Copy", group: "Editing", hint: "", default: "Ctrl+KeyC", kind: "key" },
   { id: "edit.paste", label: "Paste", group: "Editing", hint: "", default: "Ctrl+KeyV", kind: "key" },
   { id: "edit.undo", label: "Undo", group: "Editing", hint: "", default: "Ctrl+KeyZ", kind: "key" },
@@ -46,7 +84,7 @@ export const HOTKEYS = [
 ] as const satisfies readonly HotkeyDef[];
 
 export type HotkeyId = (typeof HOTKEYS)[number]["id"];
-export const HOTKEY_GROUPS: HotkeyGroup[] = ["Tools", "Selection and view", "Editing", "Outliner", "Mouse navigation"];
+export const HOTKEY_GROUPS: HotkeyGroup[] = ["Tools", "Selection and view", "Play mode", "Editing", "Outliner", "Mouse navigation"];
 
 export interface Binding { code: string; ctrl: boolean; alt: boolean; shift: boolean }
 
@@ -56,6 +94,8 @@ export const isModifierCode = (code: string) => MODIFIER_CODES.test(code);
 /** "Ctrl+Shift+KeyZ" → its parts (null for "" or what is not a binding). */
 export function parseBinding(text: string): Binding | null {
   if (!text) return null;
+  // (a modifier key on its own: a key of Play mode, Ctrl to crouch)
+  if (isModifierCode(text)) return { code: text, ctrl: false, alt: false, shift: false };
   const parts = text.split("+");
   const code = parts.pop() ?? "";
   if (!code || isModifierCode(code)) return null;
@@ -78,6 +118,7 @@ const NAMES: Record<string, string> = {
   ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", PageUp: "Page Up", PageDown: "Page Down", Home: "Home", End: "End",
   Minus: "-", Equal: "=", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", BracketLeft: "[", BracketRight: "]",
   NumpadAdd: "Num +", NumpadSubtract: "Num -", NumpadMultiply: "Num *", NumpadDivide: "Num /", NumpadDecimal: "Num .",
+  ControlLeft: "Left Ctrl", ControlRight: "Right Ctrl", ShiftLeft: "Left Shift", ShiftRight: "Right Shift", AltLeft: "Left Alt", AltRight: "Right Alt",
   Mouse0: "LMB", Mouse1: "MMB", Mouse2: "RMB", Mouse3: "Mouse 4", Mouse4: "Mouse 5",
 };
 
@@ -130,8 +171,8 @@ export function validFor(def: HotkeyDef, text: string): boolean {
   if (!b) return false;
   if (def.kind === "mouse") return /^Mouse[0-2]$/.test(b.code) && !b.ctrl && !b.alt && !b.shift && text === b.code;
   if (/^Mouse\d$/.test(b.code)) return false;
-  if (def.kind === "tool") return !b.ctrl && !b.alt && !b.shift;
-  return true;
+  if (def.kind === "tool" || def.kind === "play") return !b.ctrl && !b.alt && !b.shift;
+  return !isModifierCode(b.code);
 }
 
 /** The binding of an action now ("" for none). */
@@ -149,6 +190,19 @@ const same = (b: Binding | null | undefined, e: Binding) => !!b && b.code === e.
 export function hotkeyMatches(id: HotkeyId, e: { code: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
   return same(parsed.get(id), bindingOfKey(e));
 }
+
+/** The same key on either side (ControlRight is ControlLeft): what a Play mode key is matched by. */
+const sideless = (code: string) => (isModifierCode(code) ? code.replace(/(Left|Right)$/, "") : code);
+
+/** The Play mode action a key is (by the key alone, the modifiers held with it or not), or null. */
+export function playKeyOf(code: string): HotkeyId | null {
+  const key = sideless(code);
+  for (const h of HOTKEYS) if (h.kind === "play" && parsed.get(h.id) && sideless(parsed.get(h.id)!.code) === key) return h.id;
+  return null;
+}
+
+/** Whether a key is the one of a Play mode action. */
+export const isPlayKey = (id: HotkeyId, code: string) => { const b = parsed.get(id); return !!b && sideless(b.code) === sideless(code); };
 
 /** Redo is its own key, or the undo key with Shift. */
 export function redoMatches(e: { code: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
@@ -179,8 +233,18 @@ export function conflictsOf(id: HotkeyId, text: string): HotkeyId[] {
   const def = hotkeyDef(id);
   const mine = parseBinding(text);
   if (!mine) return [];
-  const scope = (d: HotkeyDef) => (d.group === "Outliner" ? "outliner" : d.kind === "mouse" ? "mouse" : "viewport");
-  return HOTKEYS.filter((h) => h.id !== id && scope(h) === scope(def) && same(parsed.get(h.id), mine)).map((h) => h.id);
+  // (Play mode's keys are read only while playing, with the follow camera's and the one that leaves it: they clash among themselves)
+  const PLAYING = new Set(["play.mode", "view.followMode", "view.stopFollow"]);
+  const scopes = (d: HotkeyDef) => d.kind === "play" ? ["play"] : PLAYING.has(d.id) ? ["viewport", "play"] : [d.group === "Outliner" ? "outliner" : d.kind === "mouse" ? "mouse" : "viewport"];
+  const mineScopes = scopes(def);
+  const clash = (h: HotkeyDef) => {
+    const b = parsed.get(h.id);
+    if (!b) return false;
+    // (a key of Play mode is the key whatever is held with it)
+    if (h.kind === "play" || def.kind === "play") return sideless(b.code) === sideless(mine.code);
+    return same(b, mine);
+  };
+  return HOTKEYS.filter((h) => h.id !== id && scopes(h).some((s) => mineScopes.includes(s)) && clash(h)).map((h) => h.id);
 }
 
 rebuild();

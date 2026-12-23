@@ -35,15 +35,21 @@ export interface MapSettings {
    */
   pyroland: boolean;
   pyrolandForce: boolean;
+  /** Pyrovision's painted border around the view (and its rippling edges), as the game draws it (pyro_vignette; off: none). */
+  pyroBorder: boolean;
   /** Props fade out with distance where the map says they do, as in the game (off: every prop drawn, however far). */
   propFade: boolean;
   /** Props drawn only where the map's visibility (its PVS, compiled by vvis) says the view can see them, as in the game (off: all of them). */
   propVis: boolean;
   /** The map's brush faces drawn only where its PVS says the view can see them, as in the game (off: all of them). */
   worldVis: boolean;
+  /** The map's colour correction (its color_correction entities' lookups, weighed by where the view is), as in the game (off: none). */
+  colorCorrection: boolean;
+  /** The Soldier statue (in memory of Rick May) the game puts up on its own maps in the Soldier's holiday: put up here (off: as the rest of the year). */
+  soldierStatue: boolean;
 }
 
-export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", fogController: null, customFog: null, doors: "auto", pyroland: false, pyrolandForce: false, propFade: true, propVis: true, worldVis: true };
+export const DEFAULT_MAP_SETTINGS: MapSettings = { world: "baked", unlitBrightness: 1, characters: "map", lightScale: 1, exposure: 1, fog: "map", fogController: null, customFog: null, doors: "auto", pyroland: false, pyrolandForce: false, pyroBorder: true, propFade: true, propVis: true, worldVis: true, colorCorrection: true, soldierStatue: false };
 
 /** What the panel shows of the map in the scene (null: none). */
 export interface MapPanelInfo {
@@ -68,6 +74,8 @@ export function createMapPanel(host: {
   /** A change: `final` once a drag or a typed number ends (the step to undo), not for each step of a slider. */
   set: (s: MapSettings, final: boolean) => void;
   info: () => MapPanelInfo | null;
+  /** Whether the settings are kept when another map is loaded (off: each map starts as the game shows it). */
+  keep: { get: () => boolean; set: (on: boolean) => void };
   /** Looks at a spawn point (its number in `spawns`), from behind and above where a character stands on it. */
   viewSpawn: (n: number) => void;
   /** Puts the selected characters on a spawn point (none selected: false, and the button says so). */
@@ -213,8 +221,14 @@ export function createMapPanel(host: {
   reset.type = "button";
   reset.title = "The map as the game shows it: its baked light, auto exposure, fog and doors, not Pyroland";
   reset.onclick = () => { host.set(structuredClone(DEFAULT_MAP_SETTINGS), true); refresh(); };
+  const keep = make("button", "", "Keep");
+  keep.type = "button";
+  keep.title = "Keep these settings when you load another map (off: each map starts as the game shows it)";
+  const showKeep = () => keep.classList.toggle("on", host.keep.get());
+  keep.onclick = () => { host.keep.set(!host.keep.get()); showKeep(); };
+  showKeep();
   const tools = make("span");
-  tools.append(reset);
+  tools.append(keep, reset);
   head.append(title, tools);
 
   // --- light ------------------------------------------------------------------------------------------------------------------
@@ -278,9 +292,11 @@ export function createMapPanel(host: {
   // --- prop fades -------------------------------------------------------------------------------------------------------------
   const propFadeRow = chips("Prop fade", "Props the map sets a fade distance on fade out far from the view and are not drawn past it, as in the game (it saves drawing them)", [["on", "On", "As the game: props fade out past the distance the map sets for them"], ["off", "Off", "Every prop drawn, however far"]], (s) => (s.propFade ? "on" : "off"), (s, v) => (s.propFade = v === "on"));
 
-  const propVisRow = chips("Prop visibility", "Props are drawn only where the map's visibility data (its PVS) says the view can see them, as in the game: the ones behind walls, in rooms that cannot be seen from here, are not drawn (from outside the map, all of them are)", [["on", "PVS", "As the game: only props in the parts of the map visible from the view"], ["off", "All", "Every prop drawn, wherever the view is"]], (s) => (s.propVis ? "on" : "off"), (s, v) => (s.propVis = v === "on"));
+  const propVisRow = chips("Prop visibility", "Props are drawn only where the map's visibility data (its PVS) and its area portals say the view can see them, as in the game: the ones behind walls, in rooms that cannot be seen from here, are not drawn (from outside the map, all of them are)", [["on", "PVS", "As the game: only props in the parts of the map visible from the view"], ["off", "All", "Every prop drawn, wherever the view is"]], (s) => (s.propVis ? "on" : "off"), (s, v) => (s.propVis = v === "on"));
 
-  const worldVisRow = chips("Brush visibility", "The map's brush faces (walls, floors, terrain) are drawn only where its visibility data (its PVS) says the view can see them, as in the game (from outside the map, all of them are)", [["on", "PVS", "As the game: only the faces in the parts of the map visible from the view"], ["off", "All", "Every face drawn, wherever the view is"]], (s) => (s.worldVis ? "on" : "off"), (s, v) => (s.worldVis = v === "on"));
+  const ccRow = chips("Colour correction", "The map's colour correction (its color_correction entities: the colour lookups it grades the picture with, weighed by how near the view is), as in the game", [["on", "On", "As the game: the picture graded by the map's colour correction"], ["off", "Off", "The picture as rendered, ungraded"]], (s) => (s.colorCorrection ? "on" : "off"), (s, v) => (s.colorCorrection = v === "on"));
+  const statueRow = chips("Soldier statue", "The statue of the Soldier the game puts up on its own maps in the Soldier's holiday, in memory of Rick May, his voice (he speaks to a player standing still near him). Only on the maps the game puts it on", [["on", "On", "The statue put up where the game puts it"], ["off", "Off", "No statue (as the game the rest of the year)"]], (s) => (s.soldierStatue ? "on" : "off"), (s, v) => (s.soldierStatue = v === "on"));
+  const worldVisRow = chips("Brush visibility", "The map's brush faces (walls, floors, terrain) are drawn only where its visibility data (its PVS) says the view can see them, and only in the areas seen through its area portals (a closed door's, a window's past its fade distance, or one off the screen shuts what is behind it), as in the game (from outside the map, all of them are)", [["on", "PVS", "As the game: only the faces in the parts of the map visible from the view"], ["off", "All", "Every face drawn, wherever the view is"]], (s) => (s.worldVis ? "on" : "off"), (s, v) => (s.worldVis = v === "on"));
 
   // --- Pyroland ---------------------------------------------------------------------------------------------------------------
   const pyroRow = chips("Pyroland", "The map as Pyrovision shows it (the Pyro's view: pastel colours, its own sky), as the game draws it with the Pyrovision Goggles", [["off", "Off", "The map as everyone sees it"], ["on", "On", "The map as Pyrovision shows it"]], (s) => (s.pyroland ? "on" : "off"), (s, v) => (s.pyroland = v === "on"));
@@ -291,6 +307,7 @@ export function createMapPanel(host: {
   forceLabel.append(forceBox, document.createTextNode(" Force on unsupported maps"));
   forceLabel.title = "The game only makes Pyroland of the maps it lists (2Fort, Badlands, Dustbowl, Gravel Pit, Viaduct, Hightower, Badwater, Gold Rush, Doomsday). Forced, this map's materials that have a Pyroland look (the game's shared textures) get it too; its own custom textures stay as they are";
   const forceRow = row("", "", forceLabel);
+  const borderRow = chips("Border", "Pyrovision's painted border around the view, with its rippling edges, as the game draws it (pyro_vignette)", [["on", "On", "The painted border, as in the game"], ["off", "Off", "No border"]], (s) => (s.pyroBorder ? "on" : "off"), (s, v) => (s.pyroBorder = v === "on"));
   const pyroNote = make("div", "mapNote", "TF2 doesn't make Pyroland of this map.");
   const pyroNoteRow = row("", "", pyroNote);
   updaters.push(() => { forceBox.checked = host.get().pyrolandForce; });
@@ -314,13 +331,18 @@ export function createMapPanel(host: {
 
   // (a row names itself: the groups are parted by a line, not headed by their one row's name again)
   const spawnGap = make("div", "mapGap");
+  // (the settings that belong to the one above them, indented under it with a line down their side: hidden with it)
+  const sub = (...rows: HTMLElement[]) => { const g = make("div", "mapSub"); g.append(...rows); return g; };
+  const [worldRow, ...otherLightRows] = lightRows;
   el.append(
     head,
-    ...lightRows, exposureRow, brightnessRow,
+    worldRow, sub(exposureRow, brightnessRow), ...otherLightRows,
     make("div", "mapGap"),
-    fogMode, controllerRow, ...fogRows, doorsRow, propFadeRow, propVisRow, worldVisRow,
+    fogMode, sub(controllerRow, ...fogRows), doorsRow, propFadeRow, propVisRow, worldVisRow, ccRow,
     make("div", "mapGap"),
-    pyroRow, pyroNoteRow, forceRow,
+    statueRow,
+    make("div", "mapGap"),
+    pyroRow, sub(pyroNoteRow, forceRow, borderRow),
     spawnGap, spawnRow, spawnButtonsRow,
   );
 
@@ -342,6 +364,7 @@ export function createMapPanel(host: {
     doorsRow.hidden = !info.hasDoors;
     // (an unsupported map: a note, and the choice to force it)
     pyroNoteRow.hidden = forceRow.hidden = info.pyrolandSupported || !s.pyroland;
+    borderRow.hidden = !s.pyroland || !(info.pyrolandSupported || s.pyrolandForce);
     const key = info.name + info.spawns.length;
     if (key !== spawnKey) {
       spawnKey = key;
@@ -389,8 +412,11 @@ export function parseMapSettings(raw: unknown): Partial<MapSettings> | undefined
   if (doors) out.doors = doors;
   if (typeof r.pyroland === "boolean") out.pyroland = r.pyroland;
   if (typeof r.pyrolandForce === "boolean") out.pyrolandForce = r.pyrolandForce;
+  if (typeof r.pyroBorder === "boolean") out.pyroBorder = r.pyroBorder;
   if (typeof r.propFade === "boolean") out.propFade = r.propFade;
   if (typeof r.propVis === "boolean") out.propVis = r.propVis;
   if (typeof r.worldVis === "boolean") out.worldVis = r.worldVis;
+  if (typeof r.colorCorrection === "boolean") out.colorCorrection = r.colorCorrection;
+  if (typeof r.soldierStatue === "boolean") out.soldierStatue = r.soldierStatue;
   return Object.keys(out).length ? out : undefined;
 }

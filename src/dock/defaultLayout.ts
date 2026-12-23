@@ -13,7 +13,7 @@ export const PANEL_DEFS: { id: string; title: string; element: string }[] = [
   { id: "lighting", title: "World", element: "lightPane" },
   { id: "lightsetups", title: "Light", element: "lightSetupsPane" },
   { id: "post", title: "Post-processing", element: "postPane" },
-  { id: "particles", title: "Particles", element: "particlesPane" },
+  { id: "effects", title: "Particles", element: "effectsPane" },
   { id: "props", title: "Props", element: "propsPane" },
 ];
 
@@ -22,17 +22,17 @@ export function defaultLayout({ props = true }: { props?: boolean } = {}): DockL
   const l = emptyLayout();
   l.docks.left.groups = [
     { tabs: ["outliner"], active: "outliner", weight: 0.73 },
-    { tabs: ["properties"], active: "properties", weight: 1.33 },
-    { tabs: ["lighting", "lightsetups", "textures"], active: "lighting", weight: 0.94 },
+    { tabs: ["properties", "textures"], active: "properties", weight: 1.33 },
+    { tabs: ["lighting", "lightsetups", "post"], active: "lighting", weight: 0.94 },
   ];
   l.docks.right.groups = [
     { tabs: ["cosmetics"], active: "cosmetics", weight: 1.34 },
-    { tabs: props ? ["weapons", "props"] : ["weapons"], active: "weapons", weight: 0.66 },
+    { tabs: ["weapons"], active: "weapons", weight: 0.66 },
   ];
+  // (the browsers of what is put in the scene, the particles and the props, next to the animation)
   l.docks.bottom.groups = [
     { tabs: ["animation", "flex", "poses"], active: "flex", weight: 1.8 },
-    { tabs: ["particles"], active: "particles", weight: 0.72 },
-    { tabs: ["post"], active: "post", weight: 0.48 },
+    { tabs: props ? ["effects", "props"] : ["effects"], active: "effects", weight: 1.2 },
   ];
   for (const dock of ["left", "right", "bottom"] as const) for (const g of l.docks[dock].groups) for (const id of g.tabs) l.lastDock[id] = dock;
   return l;

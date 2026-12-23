@@ -7,6 +7,8 @@ export interface MenuItem {
   icon?: IconName;
   /** A picture shown before the label in place of an icon (a game's app icon): its URL. */
   image?: string;
+  /** Such a picture still being read: shown when it comes, while the entry is still shown (null: none). */
+  imageLater?: () => Promise<string | null | undefined>;
   /** Dim text after the label. */
   hint?: string;
   /** Sub-menu: opens beside the entry. */
@@ -39,8 +41,41 @@ export interface MenuItem {
   remove?: () => MenuItem[] | void;
   /** What the × says when the pointer rests on it. */
   removeTitle?: string;
+  /**
+   * Its sub-menu's search box looks through the entries of all the sub-menus under it (the map list's: the maps, not their game
+   * modes), listing what it finds in place of the panel's entries.
+   */
+  deepSearch?: boolean;
   /** The entry can also be dragged out of the menu (into the view, to put what it adds where it is dropped): the drag carries this. */
   drag?: { type: string; data: string };
+  /** A picture shown beside the menu while the pointer rests on the entry (a map's thumbnail): its URL, null when it has none. */
+  preview?: () => Promise<string | null>;
+}
+
+/** The picture of the entry the pointer rests on (MenuItem.preview), beside its panel. */
+let previewBox: HTMLElement | null = null;
+let previewAsk = 0;
+function hidePreview() { previewAsk++; previewBox?.remove(); previewBox = null; }
+async function showPreview(item: MenuItem, row: HTMLElement, panel: HTMLElement) {
+  const ask = ++previewAsk;
+  const url = await item.preview?.().catch(() => null);
+  if (ask !== previewAsk || !url || !row.isConnected) return;
+  previewBox?.remove();
+  const box = document.createElement("div");
+  box.className = "popPreview";
+  const img = document.createElement("img");
+  img.src = url;
+  img.alt = "";
+  // (the picture alone: the entry beside it already names it)
+  box.append(img);
+  document.body.append(box);
+  previewBox = box;
+  // (beside the panel, on the side with room, level with the entry; a folder's on the side its entries do not open to, when there is room)
+  const p = panel.getBoundingClientRect(), r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+  const right = p.right + 6 + b.width <= window.innerWidth, left = p.left - 6 - b.width >= 4;
+  const x = (item.children ? left || !right : !right) ? Math.max(4, p.left - 6 - b.width) : p.right + 6;
+  box.style.left = `${x}px`;
+  box.style.top = `${Math.max(4, Math.min(window.innerHeight - b.height - 4, r.top + r.height / 2 - b.height / 2))}px`;
 }
 
 const OPEN_DELAY = 140;
@@ -58,6 +93,7 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
 
   const close = () => {
     clearTimeout(timer);
+    hidePreview();
     root.remove();
     window.removeEventListener("pointerdown", onDown, true);
     window.removeEventListener("keydown", onKey, true);
@@ -73,27 +109,51 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
     if (!levels.some((l) => l.contains(e.target as Node))) close();
   };
 
-  /** Shows the panel for `list` at depth `depth` (closing the deeper ones), beside `side` or at the point. */
-  const show = (list: MenuItem[], depth: number, place: { x: number; y: number; flipX?: number }) => {
+  /** The entries under `list` that have no sub-menu, each with where it is (the labels of the sub-menus it is in) as its hint when it has none. */
+  const leaves = (list: MenuItem[], path: string[] = []): MenuItem[] =>
+    list.flatMap((item) => item.children
+      ? leaves(item.children, [...path, item.label])
+      : item.chips || item.disabled ? [] : [{ ...item, separator: false, section: undefined, hint: item.hint ?? (path.slice(0, -1).join(" · ") || undefined) }]);
+
+  /**
+   * Shows the panel for `list` at depth `depth` (closing the deeper ones), beside `side` or at the point. `deep`: its search looks through
+   * its sub-menus' entries (see MenuItem.deepSearch); `query`: what is typed in it, the entries found shown.
+   */
+  const show = (list: MenuItem[], depth: number, place: { x: number; y: number; flipX?: number }, deep = false, query = "") => {
     for (const deeper of levels.splice(depth)) deeper.remove();
     const panel = document.createElement("div");
     panel.className = "popMenu";
     panel.setAttribute("role", "menu");
     panel.dataset.depth = String(depth);
-    if (list.length > SEARCH_AT) {
+    const all = deep ? leaves(list) : list;
+    let shown = list;
+    if (all.length > SEARCH_AT) {
       // a long list: a box that narrows it to the entries whose name holds what is typed
       const search = document.createElement("input");
       search.className = "text popSearch";
-      search.placeholder = `Search ${list.length}…`;
+      search.placeholder = `Search ${all.length}…`;
       search.spellcheck = false;
+      search.value = query;
+      const wordsOf = (v: string) => v.toLowerCase().split(/\s+/).filter(Boolean);
       search.oninput = () => {
-        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const words = wordsOf(search.value);
+        if (deep) {
+          // (the panel again, with the entries found under it, or its own when the box is emptied)
+          show(list, depth, { x: parseFloat(panel.style.left), y: parseFloat(panel.style.top) }, true, search.value);
+          return;
+        }
         for (const row of panel.querySelectorAll<HTMLElement>(".popItem")) row.hidden = !words.every((w) => (row.dataset.label ?? "").includes(w));
         for (const line of panel.querySelectorAll<HTMLElement>(".popSep")) line.hidden = words.length > 0;
       };
       panel.append(search);
+      const words = wordsOf(query);
+      if (deep && words.length) {
+        const found = all.filter((item) => words.every((w) => item.label.toLowerCase().includes(w)));
+        shown = found.length ? found.slice(0, 500) : [{ label: "No matches", disabled: true }];
+      }
+      if (query) requestAnimationFrame(() => { search.focus({ preventScroll: true }); search.setSelectionRange(search.value.length, search.value.length); });
     }
-    for (const item of list) {
+    for (const item of shown) {
       if (item.separator) {
         const line = document.createElement("div");
         line.className = "popSep";
@@ -166,6 +226,16 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         } else if (item.icon) icon.innerHTML = svgIcon(item.icon);
       };
       mark();
+      if (!item.image && item.checked === undefined && item.imageLater) {
+        void item.imageLater().then((url) => {
+          if (!url || !row.isConnected) return;
+          const img = document.createElement("img");
+          img.src = url;
+          img.alt = "";
+          img.draggable = false;
+          icon.replaceChildren(img);
+        }).catch(() => undefined);
+      }
       const label = document.createElement("span");
       label.className = "popLabel";
       label.textContent = item.label;
@@ -207,13 +277,15 @@ export function openMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         }
         row.classList.add("open");
         const r = row.getBoundingClientRect();
-        show(item.children, depth + 1, { x: r.right - 2, y: r.top - 5, flipX: r.left + 2 });
+        show(item.children, depth + 1, { x: r.right - 2, y: r.top - 5, flipX: r.left + 2 }, !!item.deepSearch);
       };
       row.onpointerenter = () => {
         clearTimeout(timer);
         row.focus({ preventScroll: true });
         timer = setTimeout(openChildren, item.children ? OPEN_DELAY : 0);
+        if (item.preview) void showPreview(item, row, panel); else hidePreview();
       };
+      if (item.preview) row.addEventListener("pointerleave", hidePreview);
       if (item.drag && !item.disabled) {
         const drag = item.drag;
         row.draggable = true;

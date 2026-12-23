@@ -1,6 +1,7 @@
 import { bakeSequence, listSequences } from "../api";
+import { setPlayButton, setTransportButton } from "./playButton";
 import type { Actor } from "./actor";
-import { parseAnimInfo, parseClip, type AnimInfo, type ClipData } from "./payload";
+import { parseAnimInfo, parseClip, type AnimInfo, type ClipData, type SequenceInfo } from "./payload";
 import type { Viewer } from "./viewer";
 import { isJunkSequence, isTauntOnlySequence } from "./sequenceFilter";
 import { poseToClip, sampleClip } from "./poseRig";
@@ -26,6 +27,12 @@ export interface AnimEls {
 }
 
 const BIND_POSE = -1;
+
+/** Keeps marked sequences after the rest without changing the order of either group. */
+export function sequenceListOrder<T extends { sortLast?: boolean }>(sequences: readonly T[]): T[] {
+  return [...sequences.filter((s) => !s.sortLast), ...sequences.filter((s) => s.sortLast)];
+}
+
 /**
  * A pose the program adds to a class's list (the TF2 website pose, the main menu pose): its number in the list (under -1, the bind pose),
  * its name, the pose, and what it is (its tooltip).
@@ -87,6 +94,18 @@ export function removeFavorite(f: FavoriteSequence) {
 /** First match wins; classes differ in which weapon slot they idle with (the Spy has no primary). */
 const DEFAULT_SEQUENCES = ["stand_primary", "stand_secondary", "stand_melee"];
 
+/**
+ * The standing idle of a model of another game (a Left 4 Dead survivor's Idle_Standing_*, a Garry's Mod player model's idle_all_01, a
+ * Half-Life 2 citizen's idle): a looping animation of more than one frame whose activity is an idle (ACT_IDLE, ACT_MP_STAND_IDLE...), or
+ * else whose name is; none (the model's reference pose) when it has none.
+ */
+export function idleSequence(sequences: SequenceInfo[]): SequenceInfo | undefined {
+  const moving = sequences.filter((s) => s.looping && s.frames > 1 && !s.hidden);
+  const byActivity = (re: RegExp) => moving.find((s) => re.test(s.activity ?? ""));
+  const byName = (re: RegExp) => moving.find((s) => re.test(s.name));
+  return byActivity(/^ACT_IDLE$/i) ?? byActivity(/^ACT_(MP_STAND_IDLE|IDLE_STANDING|IDLE_RELAXED|IDLE_ANGRY|IDLE)/i) ?? byName(/^idle_standing/i) ?? byName(/^idle(_all)?(_0?1)?$/i) ?? byName(/^idle/i);
+}
+
 /** The animation selection of one character (its playback clock lives in the actor). */
 export interface AnimState {
   modelPath: string;
@@ -112,6 +131,8 @@ export const newAnimState = (): AnimState => ({ modelPath: "", info: null, seq: 
 /** Baked clips are immutable, so characters playing the same sequence (and a re-picked one) share them. */
 const CLIP_CACHE_SIZE = 64;
 const clipCache = new Map<string, ClipData>();
+/** The animations baked so far forgotten (Reload models: baked again from the files as they are now). */
+export function forgetClips() { clipCache.clear(); }
 
 /** Whether taunts are baked over the weapon pose (as the game plays them) or alone. Remembered. */
 let blendTaunts = true;
@@ -254,11 +275,8 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     const q = els.search.value.trim().toLowerCase();
     markTabs();
     if (!cur.tabs && gameTab === "animation") els.list.add(new Option("(bind pose)", String(BIND_POSE)));
-    for (const s of info.sequences) {
-      // (each tab its own: the game's animations, the taunts, the poses; or the hands' of each slot)
-      if (tabFor(s) !== tabNow()) continue;
-      if (hiddenInList(s)) continue;
-      if (q && !s.name.toLowerCase().includes(q)) continue;
+    const sequences = info.sequences.filter((s) => tabFor(s) === tabNow() && !hiddenInList(s) && (!q || s.name.toLowerCase().includes(q)));
+    for (const s of sequenceListOrder(sequences)) {
       // (a still pose, one of an unofficial set's listed on its own, needs no frame count)
       const label = s.unofficial && s.frames === 1 ? s.name : `${s.name}${s.looping ? " ↻" : ""}  ·  ${s.frames}f`;
       const option = new Option(label, String(s.index));
@@ -350,7 +368,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   function syncPlayback(actor: Actor | null) {
     const pb = actor?.playback;
     if (!pb) return;
-    els.play.textContent = pb.playing ? "Pause" : "Play";
+    setPlayButton(els.play, pb.playing);
     els.speed.value = String(pb.speed);
     els.loop.checked = pb.loopAll;
     const frames = pb.clip?.frames ?? 1;
@@ -395,7 +413,10 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     state.encoded = info.poseParams.map((p) => p.default);
     const lower = info.sequences.map((s) => s.name.toLowerCase());
     const wanted = DEFAULT_SEQUENCES.find((n) => lower.includes(n)) ?? lower.find((n) => n.startsWith("stand_"));
-    const def = wanted ? info.sequences[lower.indexOf(wanted)] : undefined;
+    // (another game's character, a Left 4 Dead survivor, a Garry's Mod player model: its standing idle, an animation of more than one
+    // frame that loops, by its activity (ACT_IDLE...) or its name)
+    const idle = wanted ? undefined : idleSequence(info.sequences);
+    const def = wanted ? info.sequences[lower.indexOf(wanted)] : idle;
     state.seq = def ? def.index : BIND_POSE;
     if (keep) {
       // a copy of another character, or a restored scene: play what was playing
@@ -410,7 +431,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       els.search.value = "";
       fillList();
       buildParams();
-      els.play.textContent = "Pause";
+      setPlayButton(els.play, true);
     }
     await bake(actor, state, false);
   }
@@ -439,7 +460,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     if (seq?.note) {
       actor.playback.playing = false;
       actor.playback.time = 0;
-      if (state === cur) els.play.textContent = "Play";
+      if (state === cur) setPlayButton(els.play, false);
     }
     if (seq) rememberSequence(seq.name);
     onPicked(actor, seq?.name ?? "");
@@ -464,13 +485,13 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       // the whole scene follows the shown character: playing ones pause everyone, a paused one starts everyone
       const play = !getActor()?.playback.playing;
       for (const actor of getAllActors()) if (actor.playback.clip) actor.playback.playing = play;
-      els.play.textContent = play ? "Pause" : "Play";
+      setPlayButton(els.play, !!play);
       return;
     }
     const pb = getActor()?.playback;
     if (!pb) return;
     pb.playing = !pb.playing;
-    els.play.textContent = pb.playing ? "Pause" : "Play";
+    setPlayButton(els.play, pb.playing);
   };
   els.rewind.onclick = (event) => {
     const actors = event.ctrlKey || event.metaKey ? getAllActors() : [getActor()];
@@ -481,6 +502,29 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
       els.frameLabel.textContent = `${cur.seqName}  ·  frame 0.0 / ${pb.clip.frames - 1}`;
     }
   };
+  // the timeline's buttons, as every timeline has them: to the start, a frame back, play / pause, a frame on
+  setTransportButton(els.rewind, "start");
+  const frameStep = (by: number, title: string, kind: "back" | "forward") => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    setTransportButton(b, kind);
+    b.onclick = () => {
+      const pb = getActor()?.playback;
+      if (!pb?.clip) return;
+      pb.playing = false;
+      setPlayButton(els.play, false);
+      const f = Math.max(0, Math.min(pb.clip.frames - 1, Math.round(pb.frame()) + by));
+      pb.setFrame(f);
+      els.scrub.value = String(f);
+      els.frameLabel.textContent = `${cur.seqName}  ·  frame ${f.toFixed(1)} / ${pb.clip.frames - 1}`;
+    };
+    return b;
+  };
+  const back = frameStep(-1, "One frame back", "back"), forward = frameStep(1, "One frame on", "forward");
+  els.play.before(els.rewind, back);
+  els.play.after(forward);
   els.blend.checked = blendTaunts;
   els.blend.onchange = () => {
     blendTaunts = els.blend.checked;
@@ -500,7 +544,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
     if (!pb) return;
     scrubbing = true;
     pb.playing = false;
-    els.play.textContent = "Play";
+    setPlayButton(els.play, false);
     pb.setFrame(Number(els.scrub.value));
     els.frameLabel.textContent = `frame ${Number(els.scrub.value).toFixed(1)}`;
   };
@@ -527,7 +571,7 @@ export function createAnimUi(els: AnimEls, getViewer: () => Viewer | null, getAc
   /** Plays the selected sequence again (after posing, which replaced it with a frozen pose). */
   function refresh(actor: Actor, state: AnimState) {
     actor.playback.playing = true;
-    if (state === cur) els.play.textContent = "Pause";
+    if (state === cur) setPlayButton(els.play, true);
     void bake(actor, state, false);
   }
 

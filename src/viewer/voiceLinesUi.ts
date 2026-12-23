@@ -3,6 +3,7 @@
  * character with its scene's face and its lip sync, on a timeline of its own to scrub for a good face, which can be kept on the flex
  * sliders.
  */
+import { setPlayButton, setTransportButton } from "./playButton";
 import type { VoiceLine } from "../api";
 
 export interface VoiceLinesHost {
@@ -41,13 +42,13 @@ export function openVoiceLines(host: VoiceLinesHost) {
       <div class="voiceNow">
         <div class="voiceTitle dim">Pick a line to play it on the selected character.</div>
         <input type="range" class="voiceScrub" min="0" max="1" step="0.001" value="0" disabled aria-label="Where in the line" />
-        <div class="btns"><button class="voicePlay" disabled>Play</button><label class="inline"><input type="checkbox" class="voiceLoop" /> Loop</label><button class="voiceKeep" disabled title="Put the face of this moment on the flex sliders (it stays when the line is let go)">Keep this face</button><button class="voiceRelease" disabled title="Take the line off: the animation's own face comes back">Let go</button></div>
+        <div class="btns"><button class="voiceStart" disabled title="Back to the start of the line" aria-label="Back to the start of the line"></button><button class="voicePlay playIconBtn" disabled title="Play" aria-label="Play"><svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg></button><label class="inline"><input type="checkbox" class="voiceLoop" /> Loop</label><button class="voiceKeep" disabled title="Put the face of this moment on the flex sliders (it stays when the line is let go)">Keep this face</button><button class="voiceRelease" disabled title="Take the line off: the animation's own face comes back">Let go</button></div>
       </div>
       <p class="chartInfo" role="status"></p>
     </div>`;
   const $ = <T extends HTMLElement>(sel: string) => win.querySelector(sel) as T;
   const head = $(".chartHead"), search = $<HTMLInputElement>(".voiceSearch"), list = $(".voiceList"), title = $(".voiceTitle");
-  const scrub = $<HTMLInputElement>(".voiceScrub"), playBtn = $<HTMLButtonElement>(".voicePlay"), loop = $<HTMLInputElement>(".voiceLoop");
+  const scrub = $<HTMLInputElement>(".voiceScrub"), playBtn = $<HTMLButtonElement>(".voicePlay"), startBtn = $<HTMLButtonElement>(".voiceStart"), loop = $<HTMLInputElement>(".voiceLoop");
   const keep = $<HTMLButtonElement>(".voiceKeep"), release = $<HTMLButtonElement>(".voiceRelease"), status = $(".chartInfo");
 
   let lines: VoiceLine[] = [];
@@ -106,7 +107,7 @@ export function openVoiceLines(host: VoiceLinesHost) {
     render();
     length = await host.play(l);
     const on = !!l && length > 0;
-    scrub.disabled = playBtn.disabled = keep.disabled = release.disabled = !on;
+    scrub.disabled = playBtn.disabled = startBtn.disabled = keep.disabled = release.disabled = !on;
     scrub.max = String(Math.max(0.01, length));
     scrub.value = "0";
     title.textContent = on ? `${l!.group}: ${waveName(l!.sound.waves[0] ?? l!.sound.name)} (${length.toFixed(1)} s)` : "Pick a line to play it on the selected character.";
@@ -124,11 +125,13 @@ export function openVoiceLines(host: VoiceLinesHost) {
       else host.seek((t = length), false);
     }
     if (document.activeElement !== scrub) scrub.value = String(t);
-    playBtn.textContent = host.position().playing ? "Pause" : "Play";
+    setPlayButton(playBtn, host.position().playing);
   }
 
   search.oninput = render;
   scrub.oninput = () => host.seek(Number(scrub.value), false);
+  setTransportButton(startBtn, "start");
+  startBtn.onclick = () => { host.seek(0, host.position().playing); scrub.value = "0"; };
   playBtn.onclick = () => {
     const p = host.position();
     host.seek(p.time >= length ? 0 : p.time, !p.playing);

@@ -111,3 +111,22 @@ fn the_workshop_schema_file_lays_over_a_zip_s_item() {
     let plain = items::parse_with(game, &HashMap::new(), &manifests).unwrap();
     assert!(plain.items.iter().find(|i| i.name == "cighat").unwrap().styles.is_empty());
 }
+
+/// A workshop item named a canteen is one: its skins (RED used up, BLU charged) become its two looks, as the game's canteens have them.
+#[test]
+fn a_workshop_canteen_is_a_canteen() {
+    let game = r#""items_game" { "prefabs" { "misc" { "item_slot" "misc" "item_class" "tf_wearable" } } "items" {} }"#;
+    let manifest = r#""asset" { "ImportSession" { "name" "my_canteen"
+        "ItemSchema" { "prefab" "misc" "import_name" "my_canteen" "model_player" "models/workshop/player/items/all_class/my_canteen/my_canteen.mdl" "used_by_classes" { "pyro" "1" } }
+    } }"#;
+    let other = r#""asset" { "ImportSession" { "name" "a_hat"
+        "ItemSchema" { "prefab" "misc" "import_name" "a_hat" "model_player" "models/workshop/player/items/pyro/a_hat/a_hat.mdl" "used_by_classes" { "pyro" "1" } }
+    } }"#;
+    let manifests = vec![("my_canteen".into(), manifest.into(), 0), ("a_hat".into(), other.into(), 0)];
+    let db = items::parse_with_schema(game, &HashMap::new(), &manifests, None).unwrap();
+    let canteen = db.items.iter().find(|i| i.name == "my_canteen").unwrap();
+    assert!(canteen.canteen);
+    assert_eq!(canteen.styles.iter().map(|s| (s.name.as_str(), s.skin_red, s.skin_blu)).collect::<Vec<_>>(), vec![("Default", Some(0), Some(0)), ("Charged", Some(1), Some(1))]);
+    let hat = db.items.iter().find(|i| i.name == "a_hat").unwrap();
+    assert!(!hat.canteen && hat.styles.is_empty());
+}

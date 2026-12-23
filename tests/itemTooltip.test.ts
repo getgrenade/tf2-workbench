@@ -9,7 +9,7 @@ const item = (over: Partial<ItemInfo>) => ({ displayName: "Hat of Undeniable Wea
 
 test("the tooltip reads as the backpack's: name in the quality's colour, level and type, then the description", () => {
   const lines = itemTooltipLines(item({}));
-  assert.deepEqual(lines.map((l) => [l.kind, l.text]), [["name", "Hat of Undeniable Wealth and Respect"], ["level", "Level 28 Hat"], ["neutral", "Earned by completing 28 objectives."]]);
+  assert.deepEqual(lines.map((l) => [l.kind, l.text]), [["name", "Hat of Undeniable Wealth and Respect"], ["level", "Level 28 Hat"], ["neutral", "Earned by completing 28 objectives."], ["hint", "Tags: Promotional"]]);
   assert.equal(lines[0].color, "#ffd700");
 });
 
@@ -25,4 +25,12 @@ test("a worn item says its paint, a spell as the game says it", () => {
   assert.equal(itemTooltipLines(item({}), { paint })[2].text, "Paint Color: Team Spirit");
   const spell = itemTooltipLines(item({}), { paint: spellPaints()[0] })[2];
   assert.deepEqual([spell.kind, spell.text], ["halloween", "Halloween: Die Job (spell only active during event)"]);
+});
+
+test("a graded item is named in its grade's colour, its type with its grade", () => {
+  const lines = itemTooltipLines(item({ displayName: "Flak Jack", grade: "rare", typeName: "Cosmetic Item", level: [1, 100] }));
+  assert.equal(lines[0].color, "#4b69ff");
+  assert.equal(lines[1].text, "Mercenary Grade Cosmetic Item");
+  // (a Strange keeps its own colour)
+  assert.equal(itemTooltipLines(item({ grade: "ancient", quality: "strange" }))[0].color, "#cf6a32");
 });

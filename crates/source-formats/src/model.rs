@@ -88,6 +88,22 @@ pub struct Eyeball {
     pub iris_scale: f32,
     /// tan of the QC yaw offset (opposite sign for the two eyes): turns the eye outward from the gaze direction.
     pub zoffset: f32,
+    /// The eyeball's own forward in the bone's space (the gaze when there is no "eyes" attachment).
+    pub bone_forward: [f32; 3],
+    /// FACS eyelids (`R_StudioEyelidFACS`), absent when the lids are not driven this way (`m_bNonFACS`).
+    pub lids: Option<EyeLids>,
+}
+
+/// An eyeball's FACS lids: from the raiser / neutral / lowerer weights (flex descriptors) and their heights the engine works out each lid's
+/// angle, then sets the lid flex to that angle's height along the eye's up seen from where the eye looks.
+#[derive(Debug, Clone)]
+pub struct EyeLids {
+    pub upper_desc: [i32; 3],
+    pub lower_desc: [i32; 3],
+    pub upper_target: [f32; 3],
+    pub lower_target: [f32; 3],
+    pub upper_lid: i32,
+    pub lower_lid: i32,
 }
 
 /// The "eyes" attachment: the gaze target is 32 units in front of it (hlmv `StudioModel::SetViewTarget`).
@@ -128,6 +144,9 @@ pub struct Model {
     /// The LOD these meshes are (0 is the full model) and how many the model has; a request past the last one gets the last.
     pub lod: usize,
     pub lod_count: usize,
+    /// Each world LOD's switch point ($lod's distance in the QC, ModelLODHeader_t::switchPoint; the first is 0): the LOD metric past which
+    /// it is drawn (studiohwdata_t::GetLODForMetric).
+    pub lod_switch: Vec<f32>,
 }
 
 /// Loads `models/.../x.mdl` with its `.vvd` and `.dx90.vtx` from the VPKs.
@@ -140,6 +159,12 @@ pub fn load(vpk: &VpkSet, mdl_path: &str) -> Result<Model, ModelError> {
 /// `bonetreecollapse` and `replacebone` moved the weights of the collapsed bones onto their parents, and `nofacial` left
 /// the flexes off its strip groups (so a mesh keeps its flexes only while the LOD still flexes it).
 pub fn load_lod(vpk: &VpkSet, mdl_path: &str, lod: usize) -> Result<Model, ModelError> {
+    // one mount's own copy (models/@<addon>/...): its files, and the materials it names as that mount has them, come first
+    let scope = crate::vpk::split_scope(mdl_path).map(|(s, _)| s);
+    crate::vpk::with_scope(scope.as_deref(), || load_lod_scoped(vpk, mdl_path, lod))
+}
+
+fn load_lod_scoped(vpk: &VpkSet, mdl_path: &str, lod: usize) -> Result<Model, ModelError> {
     let stem = mdl_path
         .strip_suffix(".mdl")
         .or_else(|| mdl_path.strip_suffix(".MDL"))
@@ -157,13 +182,15 @@ pub fn load_lod(vpk: &VpkSet, mdl_path: &str, lod: usize) -> Result<Model, Model
     let vvd = vvd::parse(&vvd_bytes, 0).map_err(parse_err(&format!("{stem}.vvd")))?;
     // the LODs drawn in the world: a shadow LOD (negative switch point) comes last and is left out
     let total = vtx::lod_count(&vtx_bytes).map_err(parse_err(&vtx_path))?.max(1);
-    let lod_count = vtx::lod_switch_points(&vtx_bytes).map(|p| p.iter().take_while(|s| **s >= 0.0).count()).unwrap_or(total).clamp(1, total);
+    let switch = vtx::lod_switch_points(&vtx_bytes).ok();
+    let lod_count = switch.as_ref().map(|p| p.iter().take_while(|s| **s >= 0.0).count()).unwrap_or(total).clamp(1, total);
     let lod = lod.min(lod_count - 1);
     let vtx = vtx::parse(&vtx_bytes, lod).map_err(parse_err(&vtx_path))?;
     let resolve = |name: &str, cds: &[String]| resolve_material(vpk, name, cds);
     let mut model = build(mdl_path, &mdl, &vvd, &vtx, &resolve).map_err(parse_err(mdl_path))?;
     model.lod = lod;
     model.lod_count = lod_count;
+    model.lod_switch = switch.map(|p| p.into_iter().take(lod_count).collect()).unwrap_or_else(|| vec![0.0]);
     if lod > 0 { drop_unflexed(&mut model, &vtx); }
     Ok(model)
 }
@@ -216,7 +243,8 @@ fn resolve_material(vpk: &VpkSet, name: &str, cd_textures: &[String]) -> String 
         }
         let path = collapse_dots(&format!("materials/{dir}{name}.vmt").replace('\\', "/").to_ascii_lowercase());
         if vpk.contains(&path) {
-            return path;
+            // (a mount's own model: its materials by that mount's path, so they are its own too when it has them, read later on their own)
+            return match crate::vpk::current_scope() { Some(s) => crate::vpk::scoped(&s, &path), None => path };
         }
     }
     name.to_string()
@@ -249,6 +277,7 @@ pub fn build(
                         .and_then(|s| s.get(mesh.material as usize))
                         .map(|&t| t as usize)
                         .unwrap_or(mesh.material.max(0) as usize);
+                    let tex = family.map_or(tex, |f| swapped_by_name(&mdl.textures, mdl.skin_families.first(), f, mesh.material.max(0) as usize, tex));
                     resolve(mdl.textures.get(tex).map(String::as_str).unwrap_or(""), &mdl.cd_textures)
                 };
                 let materials: Vec<String> = if mdl.skin_families.is_empty() {
@@ -340,6 +369,7 @@ pub fn build(
             .map(|a| EyeAttachment { bone: a.bone, local: a.local }),
         lod: 0,
         lod_count: 1,
+        lod_switch: vec![0.0],
     })
 }
 
@@ -425,6 +455,15 @@ fn eyeball_state(e: &crate::mdl::MdlEyeball, bone: &Bone, material: String) -> E
         bone_up: e.up,
         iris_scale: e.iris_scale,
         zoffset: e.zoffset,
+        bone_forward: e.forward,
+        lids: (!e.non_facs).then(|| EyeLids {
+            upper_desc: e.upper_flex_desc,
+            lower_desc: e.lower_flex_desc,
+            upper_target: e.upper_target,
+            lower_target: e.lower_target,
+            upper_lid: e.upper_lid_desc,
+            lower_lid: e.lower_lid_desc,
+        }),
     }
 }
 
@@ -434,5 +473,31 @@ mod collapse_tests {
     fn parent_folders_are_taken_out() {
         assert_eq!(super::collapse_dots("materials/models/props_trainyard/../props_forest/train_gate002_forest.vmt"), "materials/models/props_forest/train_gate002_forest.vmt");
         assert_eq!(super::collapse_dots("materials/./models//a.vmt"), "materials/models/a.vmt");
+    }
+}
+
+/// A skin family's texture for a mesh whose own column the family leaves as it is, when another column of the first family names the same
+/// texture and the family swaps that one: a model whose `$texturegroup` named its textures as new ones (studiomdl adds a texture it cannot
+/// match to the model's, as for full-path material names under an empty `$cdmaterials`, which is how the workshop taunt props are compiled
+/// here), so the swap is on a copy no mesh uses. Otherwise the family's own.
+fn swapped_by_name(textures: &[String], first: Option<&Vec<i16>>, family: &[i16], column: usize, tex: usize) -> usize {
+    let Some(first) = first else { return tex };
+    if first.get(column).map(|&t| t as usize) != Some(tex) { return tex; }
+    let Some(name) = textures.get(tex) else { return tex };
+    first.iter().zip(family).enumerate()
+        .find(|&(k, (&a, &b))| k != column && a != b && textures.get(a as usize).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        .map_or(tex, |(_, (_, &b))| b as usize)
+}
+
+#[cfg(test)]
+mod skin_name_tests {
+    #[test]
+    fn a_texturegroup_on_copies_still_swaps_the_meshes() {
+        let t: Vec<String> = ["a", "a_1", "a_1", "a", "a_1_blue", "a_blue"].iter().map(|s| s.to_string()).collect();
+        let first = vec![0i16, 1, 2, 3, 4, 5];
+        let blue = vec![0i16, 1, 4, 5, 4, 5];
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &blue, 0, 0), 5);
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &blue, 1, 1), 4);
+        assert_eq!(super::swapped_by_name(&t, Some(&first), &first, 0, 0), 0);
     }
 }

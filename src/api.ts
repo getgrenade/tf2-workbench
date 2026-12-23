@@ -26,12 +26,38 @@ export interface Settings {
   /** Leaving a camera's view puts the viewport back where it was before entering it. */
   restoreViewportOnCameraExit: boolean;
   playHitReactions:boolean;
-  /** Play mode: buckshot pellets in the fixed pattern of Valve's matches (tf_use_fixed_weaponspreads), not at random. */
-  playFixedSpread:boolean;
   /** Play mode tells why a weapon does not fire and what its projectiles did (in the status line and over the view). */
   playWeaponReports:boolean;
   /** A player killed in Play mode waits for its team's respawn wave too, as in the game (off: the death and freeze cam alone). */
   playRespawnWaves:boolean;
+  /** Seconds a bot (any character but the player) killed in Play mode stays dead before it is back where it was placed. */
+  playBotRespawn:number;
+  /** Seconds the player stays dead in Play mode before coming back (on a map, at one of its team's spawn points). */
+  playRespawn:number;
+  /** The player killed in Play mode stays dead (until Play mode is left). */
+  playKeepPlayerDead:boolean;
+  /** A click while dead in Play mode brings the player back at once (Garry's Mod's way). */
+  playClickRespawn:boolean;
+  /** Bots killed in Play mode stay dead, through leaving and entering Play mode again (Reset damage brings them back). */
+  playKeepBotsDead:boolean;
+  /** Play mode shows an arrow on the floor in front of the player, which way he faces, when the view is not behind him or in his eyes. */
+  playFacingArrow:boolean;
+  /** Play mode plays the game's hit sound when the player hurts another character (tf_dingalingaling), and which one (tf_dingalingaling_effect). */
+  /** Play mode's attacks hurt teammates too (mp_friendlyfire 1). */
+  playFriendlyFire:boolean;
+  /** tf/custom's addons (its folders and .vpks) replace the game's own models, animations and textures, as in the game. */
+  customOverrides:boolean;
+  /** Play mode hides the game's own HUD drawn over the view (the crosshair, the sniper scope and its meter), as cl_drawhud 0. */
+  playHideGameUi:boolean;
+  /** The bell of a sniper rifle fully charged (tf_sniper_fullcharge_bell). */
+  playSniperBell:boolean;
+  /** A shot kicks the view up (the weapon's PunchAngle), as in the game. */
+  playViewPunch:boolean;
+  playHitSounds:boolean;
+  playHitSoundEffect:number;
+  /** ... and its kill sound when he kills one (tf_dingalingaling_lasthit, tf_dingalingaling_last_effect). */
+  playKillSounds:boolean;
+  playKillSoundEffect:number;
   /** Mouse-wheel zoom multiplier, 0.1–10; 1 retains the original strength. */
   scrollStrength: number;
   /** The camera behind a followed character: distance (character heights), vertical offset (units), horizontal field of view (degrees). */
@@ -132,15 +158,19 @@ export const startNativeParticles = (cp: number[], generation: number, file: str
 export const stepNativeParticles = (handle: number, ticks: number, cp: number[], boxes: number[][] = [], action = 0, flame: number[] = [], colors: number[] = [], instances: number[][] = [], target: number[] = [], floor: number | null = null, oriented = false) =>
   invoke<ArrayBuffer>("native_particle_step", { handle, ticks, cp, boxes, action, flame, colors, instances, target, floor, oriented });
 export interface ProjectileProfile {
-  kind: "rocket" | "grenade" | "energy" | "syringe" | "sticky" | "cannon" | "arrow" | "jar" | "cleaver" | "plate";
+  kind: "rocket" | "grenade" | "energy" | "syringe" | "sticky" | "cannon" | "arrow" | "jar" | "cleaver" | "plate" | "flare";
   model: string; trail: string; speed: number; gravity: number; lifetime: number; spin: boolean; team: number;
-  impact?: string; impactAir?: string; damageRadius?:number; /** The weapon script's Damage (a rocket's 90): what its blast does at its centre. */ damage?: number; speedMax?: number; gravityMin?: number; /** A factor on the model's size (the healing bolt is the syringe, three times as big). */ scale?: number; armTime?: number; maxActive?: number; detonateMode?: number; spriteTrail?: string;
+  impact?: string; impactAir?: string; damageRadius?:number; /** The weapon script's Damage (a rocket's 90): what its blast does at its centre. */ damage?: number; speedMax?: number; gravityMin?: number; /** A factor on the model's size (the healing bolt is the syringe, three times as big). */ scale?: number; armTime?: number; maxActive?: number; detonateMode?: number; spriteTrail?: string; /** A flare gun's kind (set_weapon_mode, GetFlareGunType): 0 the Flare Gun's, 1 the Detonator's, 2 the Manmelter's, 3 the Scorch Shot's. */ flareType?: number;
 }
 /** A weapon's first-person view: the arms model (the class's, or the weapon's own v_model), whether the weapon goes on them, and the arms' sequence for each action. */
 export interface ViewmodelInfo {
   hands: string;
   attached: boolean;
-  sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd" | "spinUp" | "spinDown", string>>;
+  /**
+   * (The Grappling Hook's: its fire and pull starts with their loops, fireIdle and pullIdle, and the pull's end: ACT_GRAPPLE_*. The
+   * Huntsman's: its pull into its drawn loop, charge and chargeIdle, its strain into its loop, chargeStrain and chargeStrainIdle, and dryfire.)
+   */
+  sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2" | "reload" | "reloadStart" | "reloadEnd" | "inspectStart" | "inspectIdle" | "inspectEnd" | "spinUp" | "spinDown" | "fireIdle" | "pullStart" | "pullIdle" | "pullEnd" | "charge" | "chargeIdle" | "chargeStrain" | "chargeStrainIdle" | "dryfire", string>>;
   /** The Sandman's and the Wrap Assassin's ball: its model on the arms while it has one, the sequences with it in hand, how long a new one takes (s). */
   ball?: { model: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "throw" | "grab", string>>; recharge: number } | null;
 }
@@ -164,11 +194,19 @@ export interface SpreadInfo {
 
 export interface WeaponProfile {
   viewmodel?: ViewmodelInfo;
+  /** The item's flip_viewmodel: its first-person model drawn mirrored (the Huntsman: the bow in the left hand). */
+  flipViewmodel?: boolean;
   hurt?: HurtInfo;
   spread?: SpreadInfo;
   /** Its sound script entries by kind (single_shot, burst, reload, empty, melee_miss, melee_hit, melee_hit_world, special1..3, explode). */
   sounds?: Record<string, string>;
-  itemId: number; weaponClass: string; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
+  itemId: number; weaponClass: string;
+  /** Its script's PunchAngle: how many degrees a shot kicks the view up (CTFWeaponBaseGun::UpdatePunchAngles; 0: none). */
+  punchAngle?: number;
+  /** Its script's DontDrop: not dropped when its holder dies (the PDAs, the watches, the builders). */
+  dontDrop?: boolean;
+  /** Its crosshair: a part of a sprite sheet (the weapon script's TextureData "crosshair"), in the sheet's pixels. */
+  crosshair?: { file: string; x: number; y: number; width: number; height: number } | null; melee?:{range:number;hull:number;delay:number}|null; hitscan?:boolean;range?:number; clipSize: number; reserve: number; ammoPerShot: number; fireDelay: number;
   reloadSingly: boolean; reloadStart: number; reloadTime: number; reloadEnd: number;
   reloadPlaybackRate?: number;
   /** Seconds after a shot at which the fire animation puts the next round in the clip (the Huntsman has no reload). */
@@ -190,12 +228,18 @@ export interface WeaponProfile {
   consumable?: { kind: "food" | "drink"; type: number; recharge: number; heal?: number; firstBiteBuff?: string; buffSeconds: number; keepsMelee?: boolean; stays?: boolean; drinkAt?: number; buff?: string; splash?: string } | null;
   projectile?: ProjectileProfile | null;
   muzzle: string; brass: string; ejectTimes: number[]; continuous: boolean;
+  /** The flamethrower's flame when its fire is critical (CTFFlameThrower::FlameCritEffectName); empty for other weapons. */
+  muzzleCrit?: string;
+  /** Its Halloween spells, as the character's weapon has them (see viewer/halloweenSpells.ts: set on the front end, not read). */
+  spells?: import("./viewer/halloweenSpells").ItemSpells;
 }
 /** A character's most health in the game (its class's, with what its items add or take away). */
 export const maxHealth = (className: string, items: number[]) => invoke<number>("max_health", { class: className, items });
 export const getWeaponProfile = (itemId: number, className: string, team: number) =>
   invoke<WeaponProfile>("get_weapon_profile", { itemId, class: className, team });
 export const particleSystemFile = (system: string) => invoke<string>("particle_system_file", { system });
+/** Every particle system of the game's particles/*.pcf, with its file, by name. */
+export const particleSystemNames = () => invoke<[string, string][]>("particle_system_names");
 export const stopNativeParticles = (handle: number) => invoke<void>("native_particle_stop", { handle });
 
 /** Sequence list and pose parameters (JSON bytes); decode with `parseAnimInfo`. */
@@ -246,7 +290,7 @@ export const sequenceEvents = (path: string, sequence: number) =>
 /** Sound script entries by name, keyed by the lower case name. */
 export const soundEntries = (names: string[]) => invoke<Record<string, SoundEntry>>("sound_entries", { names });
 /** A surface property's game material (a letter: C concrete, M metal, W wood...) and its step and bullet impact sounds. */
-export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string }
+export interface SurfaceInfo { material: string; stepLeft: string; stepRight: string; bulletImpact: string; impactHard?: string; impactSoft?: string; hardness?: number; hardThreshold?: number; hardVelocity?: number }
 /** Every surface property (lower case) and each game material's impact decal materials. */
 export const impactData = () => invoke<{ surfaces: Record<string, SurfaceInfo>; decals: Record<string, string[]> }>("impact_data");
 /** A model's surface property (its QC's $surfaceprop; "" none). */
@@ -307,16 +351,22 @@ export interface CustomContent { name: string; root: string; auto: boolean; file
 export const listCustomContent = () => invoke<CustomContent[]>("list_custom_content");
 /** Reads the folders of loose files again (tf/custom, Source Filmmaker's workshop items, the user's folders): whether anything changed. */
 export const refreshCustomContent = () => invoke<boolean>("refresh_custom_content");
+/** Forgets the models, materials and animations read so far: read again from the files as they are now (Reload models). */
+export const forgetReadFiles = () => invoke<void>("forget_read_files");
 /** A game's app icon (`tf2`, `hl2`, `sfm`, `gmod`) as the bytes of an .ico file, read from its install. */
 export const gameIcon = (game: string) => invoke<ArrayBuffer>("game_icon", { game });
 /** Mounts a folder of loose files (or a folder of such folders); the mounts it made. */
 export const addCustomContent = (path: string) => invoke<CustomContent[]>("add_custom_content", { path });
+/** The models (models/....mdl) of one mounted folder or addon, by its name. */
+export const customContentModels = (name: string) => invoke<string[]>("custom_content_models", { name });
 export const removeCustomContent = (root: string) => invoke<void>("remove_custom_content", { root });
 /** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
 export interface ContentSource {
   name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean;
+  /** How many maps (maps/*.bsp) it has. */
+  maps?: number;
   /** custom (TF2's tf/custom), sfm, gmod, game (another Source game), added (by you), tf2 (the rest of TF2's own folder: on like the game). */
-  kind: "custom" | "sfm" | "gmod" | "game" | "added" | "tf2";
+  kind: "custom" | "sfm" | "gmod" | "l4d2" | "game" | "added" | "tf2";
   /** The Steam app it comes from (its icon). */
   appId?: number | null;
 }
@@ -404,8 +454,14 @@ export const refreshWorkshop = () => invoke<void>("refresh_workshop");
 
 /** Takes dropped item zips to mount in place (read-only, this session only): the next workshop refresh shows them under the Workshop filter. */
 export const mountItemZips = (paths: string[]) => invoke<void>("mount_item_zips", { paths });
+/** Copies an item zip into tf/workshop/import_source (beside the importer's own): where it went, whether one of its name was replaced. */
+export const installWorkshopZip = (path: string) => invoke<{ path: string; replaced: boolean; already: boolean }>("install_workshop_zip", { path });
+/** Deletes a workshop item's zip (its file name, no .zip) from tf/workshop/import_source. */
+export const deleteWorkshopZip = (name: string) => invoke<void>("delete_workshop_zip", { name });
 /** The maps in the game's maps folder (names without .bsp). */
 export const listMaps = () => invoke<string[]>("list_maps");
+/** A map's picture that is not one of the game's menu thumbnails (Garry's Mod's `maps/thumb`, a workshop map's Workshop preview): a PNG or JPEG file's bytes, empty when there is none. */
+export const mapThumbnail = (name: string) => invoke<ArrayBuffer>("map_thumbnail", { name });
 /** A map's geometry, lightmap, props and spawn points (binary; see mapScene.ts). */
 export const loadMap = (name: string) => invoke<ArrayBuffer>("load_map", { name });
 /** The light of the loaded map at points (map units): per point its ambient cube (+X -X +Y -Y +Z -Z) and its key light. */

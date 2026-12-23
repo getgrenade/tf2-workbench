@@ -57,6 +57,8 @@ pub fn list_maps(state: &AppState) -> Result<Vec<String>, String> {
         let maps = m.root.join("maps");
         out.extend(bsps(&maps).into_iter().filter(|n| readable(&maps.join(format!("{n}.bsp")))).map(|n| format!("game/{install}/{dir}/{n}")));
     }
+    // Garry's Mod's addons' maps (its workshop downloads), of a version the map reader reads
+    out.extend(vpk.gmod_maps());
     if let Some(steam) = source_formats::vpk::steam_workshop(root) {
         for id in subdirs(&steam) {
             out.extend(bsps(&steam.join(&id)).into_iter().map(|n| format!("steam-workshop/{id}/{n}")));
@@ -80,6 +82,35 @@ fn box_triangles(lo: [f32; 3], hi: [f32; 3]) -> Vec<[[f32; 3]; 3]> {
     [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
         .iter()
         .flat_map(|q| [[c(q[0]), c(q[1]), c(q[2])], [c(q[0]), c(q[2]), c(q[3])]])
+        .collect()
+}
+
+/// A map's area portals as their entities say (func_areaportal, func_areaportalwindow): the portal's key (its portalnumber, what vbsp gave
+/// the portal between two areas), the door it opens and closes with (its target: CBaseDoor's UpdateAreaPortals opens it as the door opens
+/// and closes it once the door is shut), whether it starts open (StartOpen, 1 unless it says), whether something else opens or closes it
+/// (an output of the map's aimed at its name: what it does then is not known here) and whether it is a window (open or not by the
+/// distance of the one looking).
+fn map_area_portals(ents: &[std::collections::HashMap<String, String>]) -> Vec<Value> {
+    let get = |e: &std::collections::HashMap<String, String>, k: &str| e.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    // the names the map's outputs are aimed at ("target,input,..." with commas or ESC between)
+    let mut aimed = std::collections::HashSet::new();
+    for e in ents {
+        for (k, v) in e {
+            if !k.starts_with("on") { continue; }
+            for line in v.lines() {
+                if let Some(t) = line.split(|c| c == ',' || c == '\u{1b}').next() { aimed.insert(t.trim().to_ascii_lowercase()); }
+            }
+        }
+    }
+    ents.iter()
+        .filter_map(|e| {
+            let class = get(e, "classname")?.to_ascii_lowercase();
+            let window = match class.as_str() { "func_areaportal" => false, "func_areaportalwindow" => true, _ => return None };
+            let key: u32 = get(e, "portalnumber")?.parse().ok()?;
+            let name = get(e, "targetname").map(|n| n.to_ascii_lowercase());
+            let toggled = name.as_ref().is_some_and(|n| aimed.contains(n) || aimed.iter().any(|a| a.ends_with('*') && n.starts_with(&a[..a.len() - 1])));
+            Some(json!({ "key": key, "door": get(e, "target").map(|t| t.to_ascii_lowercase()), "startOpen": get(e, "startopen").map_or(true, |v| v != "0"), "toggled": toggled, "window": window }))
+        })
         .collect()
 }
 
@@ -163,11 +194,69 @@ fn map_particles(ents: &[std::collections::HashMap<String, String>], in_sky: &dy
 
 /// A fog for the viewer. The game makes the fogs of its official maps (Valve's and the community ones it ships) radial whatever the
 /// map says (CFogSystem::LevelInitPostEntity and CSkyCamera::Activate, `IsOfficialMap`).
+/// The map's colour corrections (C_ColorCorrection): each `color_correction`'s lookup (its `filename`, a .raw of 32×32×32 RGB bytes,
+/// red fastest, read from the game or the map's pakfile) put in the blob, with where it is and how it weighs: `maxweight` at most,
+/// in full within `minfalloff` of it and none past `maxfalloff` (both -1: everywhere), and whether it starts disabled.
+fn map_color_corrections(ents: &[std::collections::HashMap<String, String>], vpk: &source_formats::VpkSet, blob: &mut Vec<u8>) -> Vec<Value> {
+    let get = |e: &std::collections::HashMap<String, String>, k: &str| e.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
+    let num = |e: &std::collections::HashMap<String, String>, k: &str, d: f32| get(e, k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+    ents.iter().filter(|e| get(e, "classname").is_some_and(|c| c.eq_ignore_ascii_case("color_correction"))).filter_map(|e| {
+        let file = get(e, "filename")?.replace('\\', "/");
+        let lut = vpk.read(&file).ok().filter(|b| b.len() >= 32 * 32 * 32 * 3)?;
+        while blob.len() % 4 != 0 { blob.push(0); }
+        let at = blob.len();
+        blob.extend_from_slice(&lut[..32 * 32 * 32 * 3]);
+        let o: Vec<f32> = get(e, "origin").map(|o| o.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+        Some(json!({ "name": get(e, "targetname").unwrap_or_default(), "file": file, "lut": at,
+            "origin": if o.len() >= 3 { [o[0], o[1], o[2]] } else { [0.0; 3] },
+            "minFalloff": num(e, "minfalloff", -1.0), "maxFalloff": num(e, "maxfalloff", -1.0), "maxWeight": num(e, "maxweight", 1.0),
+            "disabled": get(e, "StartDisabled").is_some_and(|v| v == "1") }))
+    }).collect()
+}
+
 fn fog_json(f: &source_formats::bsp::EntityFog, official: bool) -> Value {
     json!({
         "color": f.color, "start": f.start, "end": f.end, "max": f.max, "radial": f.radial || official,
         "blend": f.blend.map(|(color2, dir)| json!({ "color": color2, "dir": dir })),
     })
+}
+
+/// A door (or func_movelinear) as the viewer moves it: where and how it goes, its sounds, the props its opening animates, and what it
+/// needs to run its inputs and outputs as the game's.
+fn door_json(d: &source_formats::bsp::MapDoor) -> Value {
+    let mut v = json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "center": d.center, "cycle": d.cycle, "closedAt": d.closed_at, "idle": d.idle,
+        "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>(),
+        "sounds": d.sounds.as_ref().map(|s| json!({ "moving": s.moving, "arrived": s.arrived, "movingClosed": s.moving_closed, "arrivedClosed": s.arrived_closed, "loop": s.looping })) });
+    let more = json!({ "linear": d.linear, "wait": d.wait, "toggle": d.toggle, "locked": d.locked, "touch": d.touch, "forceClosed": d.force_closed, "obsoleteOpen": d.obsolete_open, "openedElsewhere": d.opened_elsewhere, "min": d.min, "max": d.max, "outputs": outputs_json(&d.outputs) });
+    if let (Some(a), Value::Object(b)) = (v.as_object_mut(), more) { a.extend(b); }
+    v
+}
+
+/// Entity outputs as the viewer runs them (see source_formats::bsp::MapOutput).
+fn outputs_json(outputs: &[source_formats::bsp::MapOutput]) -> Value {
+    Value::Array(outputs.iter().map(|o| json!({ "output": o.output, "target": o.target, "input": o.input, "param": o.param, "delay": o.delay, "times": o.times })).collect())
+}
+
+const SOLDIER_STATUE_MODEL: &str = "models/soldier_statue/soldier_statue.mdl";
+/// The statue's name among the map's props (what the view knows it by).
+const SOLDIER_STATUE_NAME: &str = "__soldier_statue";
+
+/// Where the game puts the Soldier statue on a map of its own (s_StatueMaps in tf_gamerules.cpp): its origin and yaw.
+fn soldier_statue(map: &str) -> Option<([f32; 3], f32)> {
+    const MAPS: &[(&str, [f32; 3], f32)] = &[
+        ("ctf_2fort", [483.0, 613.0, 0.0], 180.0), ("cp_dustbowl", [-596.0, 2650.0, -256.0], 180.0), ("cp_granary", [-544.0, -510.0, -416.0], 180.0),
+        ("cp_well", [1255.0, 515.0, -512.0], 180.0), ("cp_foundry", [-85.0, 912.0, 0.0], -90.0), ("cp_gravelpit", [-4624.0, 660.0, -512.0], 0.0),
+        ("ctf_well", [1000.0, -240.0, -512.0], 180.0), ("cp_badlands", [808.0, -1079.0, 64.0], 135.0), ("pl_goldrush", [-2780.0, -650.0, 0.0], 90.0),
+        ("pl_badwater", [2690.0, -416.0, 131.0], -90.0), ("plr_pipeline", [220.0, -2527.0, 128.0], 90.0), ("cp_gorge", [-6970.0, 5920.0, -42.0], 0.0),
+        ("ctf_doublecross", [1304.0, -206.0, 8.0], 180.0), ("pl_thundermountain", [-720.0, -1058.0, 128.0], -90.0), ("cp_mountainlab", [-2930.0, 1606.0, -1069.0], 90.0),
+        ("cp_degrootkeep", [-1000.0, 4580.0, -255.0], -25.0), ("pl_barnblitz", [3415.0, -2144.0, -54.0], 90.0), ("pl_upward", [-736.0, -2275.0, 63.0], 0.0),
+        ("plr_hightower", [5632.0, 7747.0, 8.0], 0.0), ("koth_viaduct", [-979.0, 0.0, 240.0], 180.0), ("koth_king", [715.0, -395.0, -224.0], 135.0),
+        ("sd_doomsday", [-1025.0, 675.0, 128.0], 90.0), ("cp_mercenarypark", [-2800.0, -775.0, -40.0], 0.0), ("ctf_turbine", [718.0, 0.0, -256.0], 180.0),
+        ("koth_harvest_final", [-1428.0, 220.0, -15.0], 0.0), ("pl_swiftwater_final1", [706.0, -2785.0, -934.0], 0.0), ("pl_frontier_final", [3070.0, -3013.0, -193.0], -90.0),
+        ("cp_process_final", [650.0, -980.0, 535.0], 90.0), ("cp_gullywash_final1", [200.0, 83.0, 47.0], -102.0), ("cp_sunshine", [-4725.0, 5860.0, 65.0], 180.0),
+    ];
+    let stem = map.rsplit(['/', '\\']).next().unwrap_or(map).trim_end_matches(".bsp");
+    MAPS.iter().find(|(m, _, _)| m.eq_ignore_ascii_case(stem)).map(|&(_, o, y)| (o, y))
 }
 
 fn push_f32(blob: &mut Vec<u8>, v: &[f32]) -> usize {
@@ -202,7 +291,18 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         let phy = vpk.read(&format!("{}.phy", model.strip_suffix(".mdl")?)).ok()?;
         Some(source_formats::phy::triangles(&phy)).filter(|t| !t.is_empty())
     };
-    let map = source_formats::bsp::read_with(&bytes, &illum, &collision).map_err(|e| e.to_string())?;
+    // (the Soldier statue the game puts up on its maps in the Soldier's holiday, there but hidden till asked for: see soldier_statue)
+    let statue: Vec<_> = soldier_statue(name).into_iter().map(|(o, yaw)| {
+        std::collections::HashMap::from([
+            ("classname".to_string(), "prop_dynamic".to_string()),
+            ("model".to_string(), SOLDIER_STATUE_MODEL.to_string()),
+            ("origin".to_string(), format!("{} {} {}", o[0], o[1], o[2])),
+            ("angles".to_string(), format!("0 {yaw} 0")),
+            ("solid".to_string(), "2".to_string()),
+            ("targetname".to_string(), SOLDIER_STATUE_NAME.to_string()),
+        ])
+    }).collect();
+    let map = source_formats::bsp::read_with_extra(&bytes, &illum, &collision, &statue).map_err(|e| e.to_string())?;
     // (the game's own maps, in its maps folder, stand for its official ones: their fogs are radial, see fog_json)
     let official = !name.contains('/');
     let mut blob = Vec::new();
@@ -227,12 +327,12 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
             for i in &m.indices {
                 blob.extend_from_slice(&i.to_le_bytes());
             }
-            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "texSize": m.tex_size, "visRuns": vis_runs, "visRunCount": m.vis_runs.len() })
+            json!({ "material": m.material, "vertexCount": m.positions.len() / 3, "indexCount": m.indices.len(), "pos": pos, "normal": normal, "uv": uv, "lightmap": lightmap, "blend": blend, "tangentS": tangent_s, "tangentT": tangent_t, "index": index, "sky": m.sky, "door": m.door, "tint": m.tint, "spin": m.spin, "window": m.window, "fader": m.fader, "texSize": m.tex_size, "visRuns": vis_runs, "visRunCount": m.vis_runs.len() })
         })
         .collect();
     let lightmap = blob.len();
     blob.extend_from_slice(&map.lightmap);
-    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "fade": p.fade, "clusters": (!p.leaves.is_empty()).then(|| map.light.clusters_of(&p.leaves)), "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
+    let props: Vec<_> = map.props.iter().map(|p| json!({ "index": p.static_index, "model": p.model, "origin": p.origin, "angles": p.angles, "skin": p.skin, "scale": p.scale, "ambient": p.ambient, "sunlit": p.sunlit, "key": p.key.map(|(dir, color)| json!({ "dir": dir, "color": color })), "animation": p.animation, "sky": p.sky, "door": p.door, "name": p.name, "tint": p.tint, "physics": p.physics, "solid": p.solid, "kit": p.kit, "fade": p.fade, "clusters": (!p.leaves.is_empty()).then(|| map.light.clusters_of(&p.leaves)), "cubemap": source_formats::bsp::nearest_cubemap(&map.cubemaps, p.lighting_origin.unwrap_or(p.origin)) })).collect();
     // what the game draws from where (its PVS): the tree, the leaves' clusters and the rows of the PVS (little-endian f32 / i32 / bytes)
     let vis = map.light.vis().map(|v| {
         let planes = push_f32(&mut blob, &v.planes);
@@ -249,7 +349,11 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         blob.extend_from_slice(&at.to_le_bytes());
         let group_clusters = blob.len();
         for g in &map.vis_groups { for c in g { blob.extend_from_slice(&c.to_le_bytes()); } }
-        json!({ "groups": map.vis_groups.len(), "groupStarts": group_starts, "groupClusters": group_clusters, "planes": planes, "planeCount": v.planes.len() / 4, "nodes": nodes, "nodeCount": v.nodes.len() / 3, "head": v.head, "leaves": leaves, "leafCount": v.leaf_clusters.len(), "clusters": v.clusters, "row": v.row, "pvs": pvs })
+        // each leaf's area (u32), and each area's portals as JSON (portal key, the other area)
+        let leaf_areas = blob.len();
+        for a in &v.leaf_areas { blob.extend_from_slice(&a.to_le_bytes()); }
+        let portal_verts = push_f32(&mut blob, &v.portal_verts);
+        json!({ "leafAreas": leaf_areas, "areas": v.areas, "portalVerts": portal_verts, "portalVertCount": v.portal_verts.len() / 3, "groups": map.vis_groups.len(), "groupStarts": group_starts, "groupClusters": group_clusters, "planes": planes, "planeCount": v.planes.len() / 4, "nodes": nodes, "nodeCount": v.nodes.len() / 3, "head": v.head, "leaves": leaves, "leafCount": v.leaf_clusters.len(), "clusters": v.clusters, "row": v.row, "pvs": pvs })
     });
     // the average light of the lit faces (linear), to set the exposure by, as the game's auto exposure does
     let page = (map.lightmap_width * map.lightmap_height * 4) as usize;
@@ -266,10 +370,43 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
     let spawns: Vec<_> = map.spawns.iter().map(|s| json!({ "origin": s.origin, "yaw": s.yaw, "team": s.team, "disabled": s.disabled, "classes": s.classes, "summary": s.summary })).collect();
     let ents = source_formats::bsp::entities(&bytes).unwrap_or_default();
     let ropes = map_ropes(&ents);
+    let area_portals = map_area_portals(&ents);
+    // (whether its ropes may carry holiday lights: tf_gamerules' ropes_holiday_lights_allowed, 1 unless the map says)
+    let rope_lights = !ents.iter().any(|e| e.get("classname").is_some_and(|c| c.eq_ignore_ascii_case("tf_gamerules"))
+        && e.iter().any(|(k, v)| k.eq_ignore_ascii_case("ropes_holiday_lights_allowed") && v.trim() == "0"));
     let particles = map_particles(&ents, &|p| map.in_skybox(p));
+    let color_corrections = map_color_corrections(&ents, &vpk, &mut blob);
+    // the detail sprites: their sheet's sprites, and each one as 16 f32 in the blob (origin, angles, sprite, light, orientation, kind,
+    // scale, shape angle and size), with the sheet's material (worldspawn's detailmaterial) and how far they are drawn (cl_detaildist and
+    // cl_detailfade, or less by an env_detail_controller)
+    let details = {
+        let d = source_formats::bsp::detail_sprites(&bytes);
+        let get = |e: &std::collections::HashMap<String, String>, k: &str| e.iter().find(|(key, _)| key.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
+        let class = |e: &std::collections::HashMap<String, String>, c: &str| get(e, "classname").is_some_and(|v| v.eq_ignore_ascii_case(c));
+        let material = ents.iter().find(|e| class(e, "worldspawn")).and_then(|e| get(e, "detailmaterial")).filter(|m| !m.is_empty()).unwrap_or_else(|| "detail/detailsprites".to_string());
+        let controller = ents.iter().find(|e| class(e, "env_detail_controller"));
+        let num = |k: &str| controller.and_then(|e| get(e, k)).and_then(|v| v.parse::<f32>().ok());
+        let (fade, dist) = (num("fademindist").map_or(400.0, |v| v.min(400.0)), num("fademaxdist").map_or(1200.0, |v| v.min(1200.0)));
+        if d.objects.is_empty() { Value::Null } else {
+            while blob.len() % 4 != 0 { blob.push(0); }
+            let at = blob.len();
+            for o in &d.objects {
+                let v = [o.origin[0], o.origin[1], o.origin[2], o.angles[0], o.angles[1], o.angles[2], o.sprite as f32, o.light[0], o.light[1], o.light[2],
+                    o.orientation as f32, o.kind as f32, o.scale, o.shape_angle as f32, o.shape_size as f32, 0.0];
+                push_f32(&mut blob, &v);
+            }
+            json!({ "material": material.replace('\\', "/"), "sprites": d.sprites, "objects": at, "count": d.objects.len(), "fade": fade, "dist": dist })
+        }
+    };
+    let faders: Vec<_> = map.faders.iter().map(|f| json!({ "name": f.name, "alpha": f.alpha })).collect();
     let header = serde_json::to_vec(&json!({
         "ropes": ropes,
+        "ropeLights": rope_lights,
+        "areaPortals": area_portals,
+        "windows": map.windows.iter().map(|w| json!({ "key": w.key, "mins": w.mins, "maxs": w.maxs, "fadeStart": w.fade_start, "fadeDist": w.fade_dist, "limit": w.limit })).collect::<Vec<_>>(),
         "particles": particles,
+        "colorCorrections": color_corrections,
+        "details": details,
         "name": name,
         "meshes": meshes,
         "props": props,
@@ -284,9 +421,13 @@ pub fn load_map(state: &AppState, name: &str) -> Result<Vec<u8>, String> {
         "fog": map.fog.map(|f| fog_json(&f, official)),
         "fogControllers": map.fog_controllers.iter().map(|(name, f)| json!({ "name": name, "fog": f.map(|f| fog_json(&f, official)) })).collect::<Vec<_>>(),
         "fogStart": map.fog_start,
-        "doors": map.doors.iter().map(|d| json!({ "name": d.name, "dir": d.dir, "distance": d.distance, "speed": d.speed, "startOpen": d.start_open, "anims": d.anims.iter().map(|(on, target, sequence)| json!({ "on": on, "target": target, "sequence": sequence })).collect::<Vec<_>>(), "center": d.center, "cycle": d.cycle, "closedAt": d.closed_at, "idle": d.idle, "sounds": d.sounds.as_ref().map(|s| json!({ "moving": s.moving, "arrived": s.arrived, "movingClosed": s.moving_closed, "arrivedClosed": s.arrived_closed, "loop": s.looping })) })).collect::<Vec<_>>(),
-        "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close })).collect::<Vec<_>>(),
+        "doors": map.doors.iter().map(door_json).collect::<Vec<_>>(),
+        "triggers": map.triggers.iter().map(|t| json!({ "min": t.min, "max": t.max, "open": t.open, "close": t.close, "name": t.name, "brushes": t.brushes, "outputs": outputs_json(&t.outputs), "teams": t.teams, "disabled": t.disabled, "wait": t.wait })).collect::<Vec<_>>(),
+        "faders": faders,
+        "relays": map.relays.iter().map(|r| json!({ "name": r.name, "outputs": outputs_json(&r.outputs), "disabled": r.disabled })).collect::<Vec<_>>(),
+        "autos": outputs_json(&map.autos),
         "water": map.water.iter().map(|w| json!({ "planes": w.planes, "slime": w.slime })).collect::<Vec<_>>(),
+        "regens": map.regens.iter().map(|r| json!({ "min": r.min, "max": r.max, "brushes": r.brushes, "team": r.team, "model": r.model, "disabled": r.disabled })).collect::<Vec<_>>(),
         "hurts": map.hurts.iter().map(|h| json!({ "min": h.min, "max": h.max, "brushes": h.brushes, "damage": h.damage, "damageType": h.damage_type, "damageCap": h.damage_cap, "doubling": h.doubling, "noForce": h.no_force, "teams": h.teams })).collect::<Vec<_>>(),
         "spins": map.spins.iter().map(|s| json!({ "origin": s.origin, "axis": s.axis, "speed": s.speed })).collect::<Vec<_>>(),
         "sprites": map.sprites.iter().map(|s| json!({ "origin": s.origin, "material": s.material, "scale": s.scale, "color": s.color, "alpha": s.alpha, "mode": s.mode, "fx": s.fx, "proxy": s.proxy, "sky": s.sky, "spin": s.spin })).collect::<Vec<_>>(),
@@ -368,7 +509,12 @@ pub fn map_material(state: &AppState, name: &str, max_size: u32, level_cubemap: 
         textures.push(json!({ "slot": format!("env{i}"), "width": w, "height": h, "hdr": true, "offset": put(&bytes) }));
     }
     let proxies: Vec<_> = m.proxies.iter().map(|p| json!({ "name": p.name, "params": p.params })).collect();
-    let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies, "mapping": m.mapping })).map_err(|e| e.to_string())?;
+    // its base texture's reflectivity: the colour the game gives the debris a bullet knocks off it (GetColorForSurface)
+    let reflectivity = m.params.get("$basetexture").and_then(|t| {
+        let t = t.replace('\\', "/").to_lowercase();
+        vpk.read(&format!("materials/{}.vtf", t.trim_end_matches(".vtf"))).ok()
+    }).and_then(|b| source_formats::vtf::reflectivity(&b));
+    let header = serde_json::to_vec(&json!({ "shader": m.shader, "params": m.params, "textures": textures, "proxies": proxies, "mapping": m.mapping, "reflectivity": reflectivity })).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(8 + header.len() + blob.len());
     out.extend_from_slice(&(header.len() as u32).to_le_bytes());
     out.extend_from_slice(&header);

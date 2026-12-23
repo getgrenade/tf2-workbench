@@ -100,6 +100,15 @@ pub struct VtfInfo {
     pub format: Format,
 }
 
+/// A VTF's reflectivity (its header's: the average colour of its image, linear), what the engine gives as a surface's colour
+/// (IMaterial::GetReflectivity) for its impact debris and the light it bounces.
+pub fn reflectivity(data: &[u8]) -> Option<[f32; 3]> {
+    if data.len() < 44 || &data[..4] != b"VTF\0" { return None; }
+    let f = |o: usize| f32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+    let r = [f(32), f(36), f(40)];
+    r.iter().all(|v| v.is_finite()).then_some(r)
+}
+
 struct Layout {
     info: VtfInfo,
     faces: usize,

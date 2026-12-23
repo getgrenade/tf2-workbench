@@ -22,6 +22,7 @@ const BONE_FIXED_ALIGNMENT: i32 = 0x0010_0000;
 pub const STUDIO_LOOPING: i32 = 0x0001;
 pub const STUDIO_SNAP: i32 = 0x0002;
 pub const STUDIO_DELTA: i32 = 0x0004;
+const STUDIO_FRAMEANIM: i32 = 0x0040;
 pub const STUDIO_POST: i32 = 0x0010;
 pub const STUDIO_ALLZEROS: i32 = 0x0020;
 pub const STUDIO_CYCLEPOSE: i32 = 0x0080;
@@ -233,6 +234,26 @@ fn quat48(d: &[u8], o: usize) -> Quat {
     [qx, qy, qz, if wneg { -w } else { w }]
 }
 
+/// `Quaternion48S`: the three smallest components in 15 bits each (scaled by 23168 about 16384), which one is left out (two bits, the
+/// top bits of the first two shorts) and its sign (the top bit of the third): the largest, rebuilt as the square root.
+fn quat48s(d: &[u8], o: usize) -> Quat {
+    let (u0, u1, u2) = (u16at(d, o), u16at(d, o + 2), u16at(d, o + 4));
+    let ia = (((u0 >> 15) & 1) * 2 + ((u1 >> 15) & 1)) as usize;
+    let v = |u: u16| ((u & 0x7fff) as i32 - 16384) as f32 * (1.0 / 23168.0);
+    let mut q = [0.0f32; 4];
+    q[ia] = v(u0);
+    q[(ia + 1) % 4] = v(u1);
+    q[(ia + 2) % 4] = v(u2);
+    let id = (ia + 3) % 4;
+    let w = (1.0 - q[ia] * q[ia] - q[(ia + 1) % 4] * q[(ia + 1) % 4] - q[(ia + 2) % 4] * q[(ia + 2) % 4]).max(0.0).sqrt();
+    q[id] = if u2 & 0x8000 != 0 { -w } else { w };
+    q
+}
+
+fn vec3at(d: &[u8], o: usize) -> Vec3 {
+    [f32at(d, o), f32at(d, o + 4), f32at(d, o + 8)]
+}
+
 fn quat64(d: &[u8], o: usize) -> Quat {
     let v = d.get(o..o + 8).map_or(0u64, |b| u64::from_le_bytes(b.try_into().unwrap()));
     let x = (v & 0x1f_ffff) as i64;
@@ -297,9 +318,16 @@ struct Group {
     /// The name an unofficial file's sequence is listed by (see `unofficial_poses::Unofficial`): its sequences and animations are named
     /// after it, so they come besides the game's of the same name instead of standing for them.
     rename: Option<&'static str>,
+    /// The only sequences of an unofficial file that are its own (lowercase names in the file); the others keep their names and are the
+    /// game's.
+    only: Option<&'static [&'static str]>,
 }
 
 impl Group {
+    /// Whether the file's sequence `i` is one it brings (not one left to the game's: see `only`).
+    fn brings(&self, i: usize) -> bool {
+        self.only.is_none_or(|only| { let b = self.seq_base(i); let n = cstr(&self.data, rel(b, i32at(&self.data, b + 4))).to_ascii_lowercase(); only.contains(&n.as_str()) })
+    }
     fn seq_base(&self, i: usize) -> usize {
         self.seq_index + i * SIZEOF_SEQDESC
     }
@@ -310,6 +338,7 @@ impl Group {
         let b = self.seq_base(i);
         let name = cstr(&self.data, rel(b, i32at(&self.data, b + 4)));
         match self.rename {
+            Some(_) if !self.brings(i) => name,
             // (the layer an item preview comes with besides its sequence)
             Some(to) if name.to_ascii_lowercase().starts_with("layer_") => format!("{to} (layer)"),
             Some(to) => to.to_string(),
@@ -374,6 +403,7 @@ fn parse_group_header(data: Vec<u8>) -> Result<(Group, Vec<String>)> {
         bone_map: Vec::new(),
         master_bone: Vec::new(),
         rename: None,
+        only: None,
         master_seq: Vec::new(),
         master_anim: Vec::new(),
         master_pose: Vec::new(),
@@ -412,12 +442,15 @@ pub struct AnimSet {
     poses: Vec<(usize, usize)>,
     pub pose_params: Vec<PoseParam>,
     autoplay: Vec<usize>,
-    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial, with a note on their frames.
-    unofficial: Vec<(usize, &'static str)>,
+    /// The groups that are not the game's (see `unofficial_poses`): their sequences are listed as unofficial, with notes.
+    unofficial: Vec<(usize, &'static str, bool, Option<u32>)>,
     /// (while loading) the unofficial animation models to read once the game's files are in
     pending_unofficial: Vec<crate::unofficial_poses::Unofficial>,
     /// The model's IK chains (`$ikchain`): what its animations' IK rules move (see [`IkRule`]).
     ik_chains: Vec<IkChain>,
+    /// For a class's player model (`models/player/heavy.mdl`, its HWM one too): its name (`heavy`), whose own poses it lists (see
+    /// `unofficial_poses::Hold::class`).
+    class: Option<String>,
 }
 
 /// An IK chain of the model (`mstudioikchain_t`): its three bones (the thigh, the knee and the foot; for an arm the upper arm, the forearm
@@ -555,14 +588,21 @@ impl AnimSet {
             unofficial: Vec::new(),
             pending_unofficial: Vec::new(),
             ik_chains: Vec::new(),
+            class: {
+                let p = mdl_path.replace('\\', "/").to_ascii_lowercase();
+                p.strip_prefix("models/").unwrap_or(&p).strip_prefix("player/")
+                    .map(|f| f.strip_prefix("hwm/").unwrap_or(f))
+                    .filter(|f| !f.contains('/'))
+                    .and_then(|f| f.strip_suffix(".mdl")).map(str::to_string)
+            },
         };
         let data = vpk.read(mdl_path).map_err(|e| ParseError(e.to_string()))?;
         set.add_group(vpk, data, true)?;
         // the unofficial poses, after all of the game's (whose sequences keep their places)
         for extra in std::mem::take(&mut set.pending_unofficial) {
             let gi = set.groups.len();
-            if set.add_group_with(vpk, extra.bytes.to_vec(), false, false, extra.name).is_ok() {
-                set.unofficial.push((gi, extra.note));
+            if set.add_group_only(vpk, extra.bytes.to_vec(), extra.name, extra.only).is_ok() {
+                set.unofficial.push((gi, extra.note, extra.sort_last, extra.weapon));
             }
         }
         set.ik_chains = set.read_ik_chains();
@@ -573,6 +613,22 @@ impl AnimSet {
             }
         }
         Ok(set)
+    }
+
+    /// An unofficial file's group (see `unofficial_poses::Unofficial`): `only`, the sequences of it listed (the rest are left to the
+    /// game's of their names).
+    fn add_group_only(&mut self, vpk: &VpkSet, data: Vec<u8>, rename: Option<&'static str>, only: Option<&'static [&'static str]>) -> Result<()> {
+        let (mut group, _) = parse_group_header(data)?;
+        group.rename = rename;
+        group.only = only;
+        attach_animation_blocks(vpk, &mut group);
+        let gi = self.groups.len();
+        self.groups.push(group);
+        self.append_sequences(gi);
+        self.append_animations(gi);
+        self.append_bonemap(gi, false);
+        self.append_pose_params(gi);
+        Ok(())
     }
 
     fn add_group(&mut self, vpk: &VpkSet, data: Vec<u8>, is_root: bool) -> Result<()> {
@@ -611,27 +667,41 @@ impl AnimSet {
 
     /// Whether a sequence is not the game's (an unofficial pose shipped with the program).
     pub fn is_unofficial(&self, seq: usize) -> bool {
-        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _)| u == g))
+        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _, _, _)| u == g))
     }
 
     /// An unofficial sequence's note on its frames (which weapons each pose is for), or "".
     pub fn unofficial_note(&self, seq: usize) -> &'static str {
-        self.seqs.get(seq).and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _)| u == g)).map_or("", |&(_, note)| note)
+        self.seqs.get(seq).and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _, _, _)| u == g)).map_or("", |&(_, note, _, _)| note)
+    }
+
+    /// Whether an unofficial sequence belongs after the rest of the animation list.
+    pub fn unofficial_sort_last(&self, seq: usize) -> bool {
+        self.seqs.get(seq).is_some_and(|&(g, _)| self.unofficial.iter().any(|&(u, _, sort_last, _)| u == g && sort_last))
+    }
+
+    /// The weapon a bundled unofficial animation is for.
+    pub fn unofficial_weapon(&self, seq: usize) -> Option<u32> {
+        self.seqs
+            .get(seq)
+            .and_then(|&(g, _)| self.unofficial.iter().find(|&&(u, _, _, _)| u == g))
+            .and_then(|&(_, _, _, weapon)| weapon)
     }
 
     /// The unofficial poses of this model listed on their own, with the sequence each holds a frame of.
     /// Whether a sequence is an unofficial set whose poses are listed on their own (see `pose_holds`: AndyO's sets, the WAR! item
     /// previews): the whole of it is left out.
     pub fn is_held_set(&self, seq: usize) -> bool {
-        self.pose_holds().iter().any(|&(_, s)| s == seq)
+        self.pose_holds().iter().any(|&(h, s)| s == seq && !h.game)
     }
 
     pub fn pose_holds(&self) -> Vec<(&'static crate::unofficial_poses::Hold, usize)> {
         let seqs = self.sequences();
         crate::unofficial_poses::HOLDS
             .iter()
+            .filter(|h| h.class.is_none_or(|c| self.class.as_deref() == Some(c)))
             .filter_map(|h| {
-                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(h.sequence) && self.is_unofficial(s.index))?;
+                let s = seqs.iter().find(|s| s.name.eq_ignore_ascii_case(h.sequence) && (h.game || self.is_unofficial(s.index)))?;
                 Some((h, s.index))
             })
             .collect()
@@ -647,6 +717,10 @@ impl AnimSet {
         let mut master = Vec::with_capacity(n);
         for j in 0..n {
             let name = self.groups[gi].seq_name(j).to_ascii_lowercase();
+            // (a sequence of an unofficial whole file that it does not bring is the game's of that name)
+            if !self.groups[gi].brings(j) {
+                if let Some(&k) = index.get(&name) { master.push(k); continue; }
+            }
             let found = index.get(&name).copied().filter(|&k| k < num_check);
             let k = match found {
                 None => {
@@ -1328,6 +1402,12 @@ impl AnimSet {
 
         let Some(mut p) = anim.panim(&mut local_frame) else { return };
         let d = &anim_group.data;
+        // (Left 4 Dead 2's and later games' animations, STUDIO_FRAMEANIM: frame by bone, not RLE bone by frame)
+        if anim.flags() & STUDIO_FRAMEANIM != 0 {
+            self.calc_frame_animation(pose, anim_group, seq_group, &sv, d, p, local_frame, s, delta);
+            self.calc_local_hierarchy(pose, &anim, cycle, i_frame, s);
+            return;
+        }
         let mut guard = 0;
         loop {
             let bone_id = u8at(d, p);
@@ -1352,6 +1432,61 @@ impl AnimSet {
             p = rel(p, next as i32);
         }
         self.calc_local_hierarchy(pose, &anim, cycle, i_frame, s);
+    }
+
+    /// `CalcBoneQuaternion` / `CalcBonePosition` of a frame animation (`mstudio_frame_anim_t`, STUDIO_FRAMEANIM, model version 49: Left 4
+    /// Dead 2, Portal 2): a flag a bone after the header, then each bone's constant rotation and position (`constantsoffset`), then the
+    /// frames, `framelength` bytes each, each bone's animated rotation and position in turn. Quaternion48 / Quaternion48S, Vector48 /
+    /// Vector; the values are the bone's own (not added to its rest pose), a delta animation's its delta. A bone with neither keeps its
+    /// rest (or, delta, nothing).
+    #[allow(clippy::too_many_arguments)]
+    fn calc_frame_animation(&self, pose: &mut Pose, anim_group: &Group, seq_group: &Group, sv: &Seq, d: &[u8], p: usize, frame: i32, s: f32, delta: bool) {
+        const CONST_POS: u8 = 0x01;
+        const CONST_ROT: u8 = 0x02;
+        const ANIM_POS: u8 = 0x04;
+        const ANIM_ROT: u8 = 0x08;
+        const ANIM_POS2: u8 = 0x10;
+        const CONST_POS2: u8 = 0x20;
+        const CONST_ROT2: u8 = 0x40;
+        const ANIM_ROT2: u8 = 0x80;
+        let constants = i32at(d, p);
+        let frames_at = i32at(d, p + 4);
+        let length = i32at(d, p + 8).max(0) as usize;
+        if constants <= 0 || frames_at <= 0 { return; }
+        let n = anim_group.bones.len();
+        let mut cp = p + constants as usize;
+        let frame = frame.max(0) as usize;
+        let mut fp = p + frames_at as usize + frame * length;
+        let next = if s > 0.001 && fp + 2 * length <= d.len() { length } else { 0 };
+        for b in 0..n {
+            let flags = u8at(d, p + 24 + b);
+            let mut q: Option<Quat> = None;
+            let mut v: Option<Vec3> = None;
+            if flags & CONST_ROT != 0 { q = Some(quat48(d, cp)); cp += 6; } else if flags & CONST_ROT2 != 0 { q = Some(quat48s(d, cp)); cp += 6; }
+            if flags & CONST_POS != 0 { v = Some(vec48(d, cp)); cp += 6; } else if flags & CONST_POS2 != 0 { v = Some(vec3at(d, cp)); cp += 12; }
+            if flags & (ANIM_ROT | ANIM_ROT2) != 0 {
+                let read = |o: usize| if flags & ANIM_ROT != 0 { quat48(d, o) } else { quat48s(d, o) };
+                let q1 = read(fp);
+                q = Some(if next > 0 { q_blend(q1, read(fp + next), s) } else { q1 });
+                fp += 6;
+            }
+            if flags & ANIM_POS != 0 {
+                let (a, c) = (vec48(d, fp), if next > 0 { vec48(d, fp + next) } else { vec48(d, fp) });
+                v = Some([a[0] + (c[0] - a[0]) * s, a[1] + (c[1] - a[1]) * s, a[2] + (c[2] - a[2]) * s]);
+                fp += 6;
+            } else if flags & ANIM_POS2 != 0 {
+                let (a, c) = (vec3at(d, fp), if next > 0 { vec3at(d, fp + next) } else { vec3at(d, fp) });
+                v = Some([a[0] + (c[0] - a[0]) * s, a[1] + (c[1] - a[1]) * s, a[2] + (c[2] - a[2]) * s]);
+                fp += 12;
+            }
+            let j = anim_group.master_bone.get(b).copied().unwrap_or(-1);
+            if j < 0 { continue; }
+            let k = seq_group.bone_map.get(j as usize).copied().unwrap_or(-1);
+            if k < 0 || sv.weight(k as usize) <= 0.0 { continue; }
+            let ab = &anim_group.bones[b];
+            pose.quat[j as usize] = q.unwrap_or(if delta { [0.0, 0.0, 0.0, 1.0] } else { ab.quat });
+            pose.pos[j as usize] = v.unwrap_or(if delta { [0.0; 3] } else { ab.pos });
+        }
     }
 
     /// `CalcLocalHierarchyAnimation`: an animation done with a bone under another parent than its own (`$localhierarchy`, kept in the

@@ -1,19 +1,27 @@
+import { pyrovision, setPyrovision, visionParticle } from "./vision";
 import { projectileReport } from "./particles/projectiles";
+import { SpellStamps } from "./particles/spellStamps";
 import { Precipitation, type WeatherState } from "./weather";
 import type { MapParticles } from "./particles/mapParticles";
 import { OVERLAY_GLSL, ScreenOverlay, overlayUniforms } from "./screenOverlay";
+import { PYRO_GLSL, PyroPost, pyroUniforms, pyroFrameMesh } from "./pyroPost";
 import type { MapSurface } from "./mapScene";
 import { BloodDecals, loadDecalAssets } from "./particles/decals";
-import { impactDecalsOf, playSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
+import { decalGroup, impactDecalsOf, playSoundEntry, startSoundEntry, surfaceNamed, surfaceOf } from "./surfaces";
+import { soundGain } from "./mapSounds";
 import {HitReactions} from "./hitReactions";
 import {rangeDamage,blastDamage,blastForce,BULLET_FORCE,MELEE_FORCE} from "./damage";
 import { bulletDirections } from "./spread";
+import { ImpactDebris } from "./particles/impactDebris";
+/** The engine's r_decals: how many decals the world keeps (the oldest go first). */
+const R_DECALS = 2048;
 import { SOURCE_TO_VIEWER } from "./animator";
 
 const VIEWER_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
 import * as THREE from "three";
 import { rectsOverlap, type BoxHits, type BoxRect } from "./boxSelect";
 import { keyboardScaleFactor } from "./scaleGizmo";
+import { scaleLinked } from "./scaleLink";
 import { PlacementHistory, type PlacementSnapshot } from "./placementHistory";
 import { editHistory } from "./editHistory";
 import { CameraRig } from "./cameraRig";
@@ -80,6 +88,9 @@ export interface PaintChartOpts {
  * Fades each cell of a chart picture out toward its edges over `fade` of its smaller side (smoothly): to nothing on a transparent
  * picture, to the background colour on one with a background.
  */
+/** An Engineer's building (its model one of models/buildables, not a blueprint being placed). */
+export const isBuildingActor = (a: Actor) => /^models\/buildables\//i.test(a.modelPath ?? "") && !/_blueprint\.mdl$/i.test(a.modelPath ?? "");
+
 export function fadeCells(px: Uint8ClampedArray, width: number, rects: { x: number; y: number; w: number; h: number }[], fade: number, background: number | null) {
   const br = background === null ? 0 : (background >> 16) & 255, bgG = background === null ? 0 : (background >> 8) & 255, bb = background === null ? 0 : background & 255;
   for (const r of rects) {
@@ -117,7 +128,7 @@ import { BloomPass, LOOK_GLSL, applyLookUniforms, createLookUniforms, grainSeed,
 import { DofPass, MotionAccumulator, subframeOffsets } from "./lookPasses";
 import { FloorReflection } from "./floorReflection";
 import { DEFAULT_RIM_LIGHT, MAX_RIM_LIGHTS, parseRimLight, type RimLightState } from "./rimLight";
-import { ActorEffects, cosmeticHitboxes, nativeHitboxes } from "./particles/effects";
+import { ActorEffects, cosmeticHitboxes, nativeHitboxes, placeByHand } from "./particles/effects";
 import { ConditionParticles, type LaneWant } from "./particles/conditionLanes";
 import { loadParticleModel } from "./particles/assets";
 import { CONDITION_SECONDS, conditionParticles, type ConditionKey, type Conditions } from "./conditions";
@@ -138,6 +149,8 @@ import { LAYER_GLSL, adaptAlpha, planLayers, rimLayerName, rimLayerPixels, scene
 import { resolveCaptureEmission } from "./captureAlpha";
 import { setVisDevUniforms, visDevUniforms, type VisDevSettings } from "./visDev";
 import { VisDevNormalsPass } from "./visDevPass";
+import { PlacedEffects, type PlacedEffect } from "./particles/placedEffects";
+import { ParticleThumbs } from "./particles/particleThumbs";
 
 export type { CosmeticSpec } from "./actor";
 
@@ -254,7 +267,33 @@ export class Viewer {
   private readonly conditionParticles = new ConditionParticles();
   /** The particle systems of what the characters play (a taunt's events, the Shred Alert's lightning), on lanes of their own (see setTauntParticles). */
   private readonly tauntParticles = new ConditionParticles();
+  /** The QC attachment finder's particle, at the attachment being placed (see setAttachmentProbe). */
+  private readonly probeParticles = new ConditionParticles(undefined, (error) => this.onProbeError(error), 2);
   private readonly tauntTokens = new Map<Actor, number>();
+  /** The particles gibs carry (their trails of blood), on lanes of their own: enough for a few bursts' worth of pieces. */
+  private readonly gibParticles = new ConditionParticles(undefined, undefined, 24);
+  /** Each burst's gib particles: a stand-in for a character (lanes go to one) put in the scene, and where each one is now. */
+  private readonly gibEffects = new Map<object, { owner: Actor; effects: { system: string; follow: boolean; frame: () => THREE.Matrix4 | null }[]; alive: number }>();
+  private gibEffectsOf(key: object, effects: { system: string; follow: boolean; frame: () => THREE.Matrix4 | null }[]) {
+    // (the lanes want a character to put their group on: this one puts it in the scene, where the frames are)
+    const scene = this.scene;
+    const owner = { attachParticles(group: THREE.Group) { if (group.parent !== scene) scene.add(group); group.matrixAutoUpdate = false; group.matrix.identity(); group.matrixWorldNeedsUpdate = true; } } as unknown as Actor;
+    this.gibEffects.set(key, { owner, effects, alive: -1 });
+  }
+  /** The gib particles to where their gibs are; a gone gib's let go (its trail fades out). */
+  private stepGibEffects() {
+    for (const [key, g] of this.gibEffects) {
+      const live = g.effects.map((e, i) => ({ e, i })).filter(({ e }) => !!e.frame());
+      if (live.length !== g.alive) {
+        g.alive = live.length;
+        this.gibParticles.sync(g.owner, live.map(({ e, i }) => ({ system: e.system, id: `${e.system}:${i}`, key: "0", target: () => {
+          const start = e.follow ? null : e.frame();
+          return { actor: g.owner, cp: () => (start ?? e.frame() ?? new THREE.Matrix4()).clone(), boxes: () => [] };
+        } })));
+      }
+      if (!live.length) this.gibEffects.delete(key);
+    }
+  }
   /** Characters that are buildings: their particles are the building's (setBuildingFx), not those of player conditions. */
   private readonly buildingActors = new Set<Actor>();
   private readonly buildingTokens = new Map<Actor, number>();
@@ -290,27 +329,75 @@ export class Viewer {
   private readonly health=new Map<Actor,number>();
   /** A character's most health (null: not known yet: 125, the least a class has). */
   maxHealthOf:(actor:Actor)=>number|null=()=>null;
+  /** Its health back to its most (a resupply locker: CTFPlayer::Regenerate's InitClass), an overheal kept (`bBoosted`). */
+  refillHealth(actor:Actor){const left=this.health.get(actor);if(left===undefined)return;const most=this.maxHealthOf(actor)??125;if(left<most)this.health.delete(actor);}
   /** How much health a character has left (its most while it has not been hurt). */
   healthOf(actor:Actor){return this.health.get(actor) ?? this.maxHealthOf(actor) ?? 125;}
   /**
    * Damage to a character (CTFPlayer::OnTakeDamage): its health goes down; at 0 it dies (Event_Killed): burst by a blast that leaves it at
    * -10 or less (CTFPlayer::ShouldGib), else ragdolled under the hit's force on the bone it struck. Ubercharged: nothing.
    */
-  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean;group?:number;burn?:boolean;throughUber?:boolean;velocity?:THREE.Vector3}):boolean{
+  hurtActor(victim:Actor,amount:number,hit:{kind:"generic"|"melee"|"blast";direction:THREE.Vector3;point?:THREE.Vector3;force?:THREE.Vector3;bone?:number;floor:number;load?:ShellLoader;blood?:boolean;group?:number;burn?:boolean;throughUber?:boolean;velocity?:THREE.Vector3;attacker?:Actor}):boolean{
     // (a trigger_hurt kills through an ÜberCharge: CTFPlayer::OnTakeDamage's bAllowDamage, TF_DMG_CUSTOM_TRIGGER_HURT)
     if(!this.hitReactionsEnabled || (victim.conditions.uber && !hit.throughUber) || amount<=0)return false;
+    // (a teammate's attack does nothing with friendly fire off: CTFGameRules::FPlayerCanTakeDamage; his own blast hurts him)
+    if(hit.attacker && hit.attacker!==victim && this.canHurt && !this.canHurt(hit.attacker,victim))return false;
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
+    // (who killed him: the death camera turns to face them, C_TFPlayer::CalcDeathCamView's observer target)
+    if(left<=0)this.killers.set(victim,hit.attacker && hit.attacker!==victim ? hit.attacker : null);
+    // (a crit boosted attacker's hit is critical: "CRITICAL HIT!!!" over the head of who it hit and its sound, to the attacker,
+    // C_TFPlayer's TFPlayer.CritHit / crit_text; not for the afterburn, nor on himself)
+    if(hit.attacker && hit.attacker!==victim && hit.attacker.conditions?.crit && !hit.burn){
+      void this.waterEffect(victim,"crit_text",{height:Math.max(1,victim.bindHeight)*0.95,seconds:2});
+      void startSoundEntry("TFPlayer.CritHit");
+    }
+    this.onDamageDealt?.(victim,amount,left<=0);
+    // an Engineer's building does not bleed (CBaseObject: DONT_BLEED), and is not a body when it goes: it explodes (Killed, Explode)
+    if(isBuildingActor(victim)){
+      if(left>0){this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
+      this.onBuildingDestroyed(victim,hit.direction);
+      return true;
+    }
     if(left>0){if(hit.point && hit.blood!==false)reactions.bleed(hit.point,hit.direction);this.onCharacterHurt(victim,amount,{group:hit.group,burn:hit.burn});return false;}
     if(hit.kind==="blast" && left<=-10 && hit.load)reactions.burst(victim,hit.direction,hit.floor,hit.load,hit.blood!==false);
     else reactions.ragdoll(victim,hit.direction,hit.floor,hit.blood===false?undefined:hit.point,hit.kind==="melee"?"melee":"generic",hit.force,hit.bone ?? -1,hit.velocity);
     return true;
   }
+  /** Sets a character's (or a building's) health, as a repair does. */
+  setHealth(actor:Actor,value:number){this.health.set(actor,value);}
+  /** A building's health ran out: it explodes (the tab takes it away, with its sound, its effect and what it leaves). */
+  onBuildingDestroyed:(actor:Actor,direction:THREE.Vector3)=>void=()=>{};
+  /** A building blown to its gibs (its model's break pieces, metal: no blood), where it stood. */
+  explodeBuilding(actor:Actor,direction:THREE.Vector3,load:ShellLoader){this.reactionSystem().explodeActor(actor,direction,actor.offset.y,load,false);}
+  /**
+   * A melee swing struck a building (CTFWrench::Smack: one of the swinger's team, with a wrench, is a wrench hit, OnFriendlyBuildingHit):
+   * true when the tab took it as one (repair, upgrade, construction), so it does no harm; else it is struck as anything else is.
+   */
+  onBuildingStruck:(attacker:Actor,building:Actor,point:THREE.Vector3,profile:WeaponProfile)=>boolean=()=>false;
+  /** A system played once at a point in Source space (a wrench's nuts and bolts, a building's explosion). */
+  burstAt(system:string,point:THREE.Vector3,seconds=3){this.spellBurst(system,{frame:SOURCE_TO_VIEWER.clone().multiply(new THREE.Matrix4().makeTranslation(point.x,point.y,point.z))},seconds);}
+  /** Whether one character's attacks hurt another (enemies, or anyone with friendly fire on). */
+  canHurt:(attacker:Actor,victim:Actor)=>boolean=()=>true;
+  /** Damage done to a character (its amount; whether it killed him): the hit and kill sounds of whoever did it. */
+  onDamageDealt:(victim:Actor,amount:number,killed:boolean)=>void=()=>{};
   /** A character is hurt and lives (its pain). */
   onCharacterHurt:(actor:Actor,amount:number,hit:{group?:number;burn?:boolean})=>void=()=>{};
   /** Where a character's middle is (WorldSpaceCenter, Source space): what the game measures a hit's distance from. */
   private centreOf(actor:Actor){return this.reactionSystem().blastHull(actor).getCenter(new THREE.Vector3());}
+  /** The muzzle of the weapon a character holds, as it is drawn (the viewmodel's from his eyes), in the view; null: none. */
+  weaponMuzzle(actor:Actor){const p=this.weaponEffects.get(actor)?.effect?.drawnMuzzlePosition;return p ? p.clone().applyMatrix4(SOURCE_TO_VIEWER) : null;}
+  /** A character's middle and feet in the view (its hull's centre, WorldSpaceCenter; its origin): what a Grappling Hook pulls toward. */
+  characterPlace(actor:Actor){
+    const hull=this.reactionSystem().blastHull(actor);
+    return {centre:hull.getCenter(new THREE.Vector3()).applyMatrix4(SOURCE_TO_VIEWER),feet:new THREE.Vector3((hull.min.x+hull.max.x)/2,(hull.min.y+hull.max.y)/2,hull.min.z).applyMatrix4(SOURCE_TO_VIEWER)};
+  }
+  /** The first character other than `owner` (and those `skip` passes over) along a segment of the view, and where it is struck (view space): a Grappling Hook's hook. */
+  characterAlong(owner:Actor,start:THREE.Vector3,end:THREE.Vector3,skip?:(actor:Actor)=>boolean):{actor:Actor;point:THREE.Vector3}|null{
+    const hit=this.reactionSystem().trace(owner,start.clone().applyMatrix4(VIEWER_TO_SOURCE),end.clone().applyMatrix4(VIEWER_TO_SOURCE),0,skip);
+    return hit ? {actor:hit.actor,point:hit.point.clone().applyMatrix4(SOURCE_TO_VIEWER)} : null;
+  }
   freezeHitReactions(){this.reactions?.freeze();}
   /** What bullets, blasts and flames treat as a character: not the props (they have a physics of their own). */
   private characters(){return this.actorList.filter(a=>!a.sourceBind);}
@@ -318,18 +405,147 @@ export class Viewer {
    * A player's water effect, as C_TFPlayer::OnDataChanged starts it (PATTACH_ABSORIGIN_FOLLOW, control point 1 at his middle): the splash and
    * bubbles of "water_playerdive" going under, the drips of "water_playeremerge" coming up. Spread over his hitboxes; let die out after a while.
    */
-  async waterEffect(actor: Actor, system: string) {
+  async waterEffect(actor: Actor, system: string, at?: { height: number; seconds: number }) {
     const path = actor.particleModel?.path;
     const model = path ? await loadParticleModel(path).catch(() => null) : null;
     if (!model || !this.actorList.includes(actor)) return;
-    const middle = Math.max(1, actor.bindHeight) / 2;
+    const middle = at?.height ?? Math.max(1, actor.bindHeight) / 2;
     this.waterParticles.sync(actor, [{ system, key: `${system}:${++this.waterShots}`, target: () => ({ actor, cp: () => new THREE.Matrix4(), boxes: () => nativeHitboxes(actor, model), target: () => [0, 0, middle] }) }]);
-    this.waterTimers.set(actor, system === "water_playeremerge" ? 4 : 2);
+    this.waterTimers.set(actor, at?.seconds ?? (system === "water_playeremerge" ? 4 : 2));
   }
+  /**
+   * How the local player sees gibs (HitReactions.vision): in Pyrovision every gib is a silly one, on the birthday most are party gibs;
+   * either way a burst throws confetti ("bday_confetti" 32 units over the feet), and on the birthday plays its song (C_TFRagdoll::CreateTFGibs).
+   */
+  setGibVision(pyro: boolean, birthday: boolean) {
+    // (and the particles and sounds Pyrovision swaps: see vision.ts; a weapon's effects made for the other look are made again)
+    if (pyro !== pyrovision()) {
+      setPyrovision(pyro);
+      for (const list of this.storedWeaponEffects.values()) for (const effect of list) effect.dispose();
+      this.storedWeaponEffects.clear();
+      this.onPyrovisionChange?.();
+    }
+    this.gibVision = { pyro, birthday };
+    if (this.reactions) this.reactions.vision = { pyro, birthday };
+  }
+  private gibVision = { pyro: false, birthday: false };
+  /** Pyrovision turned on or off: Play mode makes the held weapon's effects again, as it sees them now. */
+  onPyrovisionChange: (() => void) | null = null;
+  /** The items that fall off their wearer when he dies (`drop_type` "drop"), by id. */
+  droppingItems: ReadonlySet<number> = new Set();
+  /** The weapon a character drops from his hand when he dies (its item; null: none), as the tab knows what he holds. */
+  droppingWeapon: ((actor: Actor) => number | null) | null = null;
   private readonly waterParticles = new ConditionParticles();
+  /**
+   * The Halloween spells' bursts (halloweenSpells.ts): a footprint, an Exorcism's ghosts where the dead fell, Halloween Fire's flying bits on
+   * the burning. Each on a stand-in put in the scene, its control point where it was when it started (a footprint stays where it was left),
+   * or on the character (`follow`). Let go after `seconds`.
+   */
+  private readonly spellParticles = new ConditionParticles(undefined, undefined, 12);
+  /** The particles a character's model's keyvalues start on it: whom they're on, with their wants and whether they're out. */
+  private readonly modelParticles = new ConditionParticles(undefined, undefined, 32);
+  private readonly modelEffectOwners = new Map<Actor, { token: number; wants: LaneWant[] | null; out: boolean; synced?: boolean }>();
+  /**
+   * Starts (or puts out) the particles its model's keyvalues ask for on a character, as C_BaseAnimating::DelayedInitModelEffects
+   * does for any model: a Zombie Infection zombie's eye flares and body glow (`particles { effect { zombie_eyeflare ... eye_particle_R } }`).
+   * They're out while he's down (his ragdoll has none, m_bNoModelParticles) and come back with him.
+   */
+  async setModelEffects(actor: Actor, on: boolean, wears: string[] = []) {
+    const was = this.modelEffectOwners.get(actor), token = (was?.token ?? 0) + 1;
+    if (!on) { this.modelParticles.sync(actor, []); this.modelEffectOwners.delete(actor); return; }
+    // (what runs goes on running until the new list is known: the same effects keep their lanes)
+    this.modelEffectOwners.set(actor, { token, wants: was?.wants ?? null, out: was?.out ?? false, synced: was?.synced });
+    // the body's, and what is worn's (a wearable is a C_BaseAnimating too: a Hale's auras)
+    const path = actor.particleModel?.path;
+    // (`wears`: models with no meshes, never drawn, only bonemerged for their particles: on the body's bones of their bones' names)
+    const sources: { path: string; itemId: number | null; worn: boolean; merged?: boolean }[] = [
+      ...(path ? [{ path, itemId: null, worn: false }] : []),
+      ...actor.particleCosmetics().map((c) => ({ path: c.data.path, itemId: c.itemId, worn: true })),
+      ...wears.map((w) => ({ path: w, itemId: null, worn: false, merged: true })),
+    ];
+    const infos = await Promise.all(sources.map(async (src) => ({ ...src, model: await loadParticleModel(src.path).catch(() => null) })));
+    const entry = this.modelEffectOwners.get(actor);
+    if (!entry || entry.token !== token) return;
+    const wants: LaneWant[] = [];
+    const names = actor.boneNames.map((n) => n.toLowerCase());
+    for (const { path: from, itemId, worn, merged, model } of infos) {
+      if (!model?.effects?.length) continue;
+      // (a merged model's bone: the wearer's of its name; its root the first it has, as CBoneMergeCache::GetRootBone)
+      const toBody = (bone: number) => names.indexOf((model.boneNames?.[bone] ?? "").toLowerCase());
+      const mergedRoot = merged ? (model.boneNames ?? []).map((_, i) => toBody(i)).find((b) => b >= 0) ?? 0 : 0;
+      const boneFrame = (bone: number) => (worn ? actor.particleCosmeticBoneFrame(itemId, from, bone) : merged ? (toBody(bone) >= 0 ? actor.particleBoneFrame(toBody(bone)) : null) : actor.particleBoneFrame(bone));
+      const bodyModel = merged ? await loadParticleModel(path ?? "").catch(() => null) : null;
+      if (entry.token !== token) return;
+      const boxes = worn ? cosmeticHitboxes(actor, itemId as number, from, model) : merged ? () => (bodyModel ? nativeHitboxes(actor, bodyModel) : []) : () => nativeHitboxes(actor, model);
+      model.effects.forEach((effect, i) => {
+        const attachment = effect.attachment ? model.attachments.find((a) => a.name.toLowerCase() === effect.attachment!.toLowerCase()) : null;
+        if (effect.attachment && !attachment) return; // (the game warns and starts nothing)
+        const frame = new THREE.Matrix4();
+        // (at its attachment; follow_rootbone: on its root bone, a wearable's the bone it is merged to)
+        const at = () => {
+          frame.identity();
+          const bone = attachment ? boneFrame(attachment.bone) : effect.root ? (worn ? actor.particleCosmeticRootFrame(itemId, from) : actor.particleBoneFrame(mergedRoot)) : null;
+          if (bone) frame.copy(bone);
+          if (bone && attachment) frame.multiply(attachment.local);
+          return frame.clone();
+        };
+        let start: THREE.Matrix4 | null = null;
+        wants.push({ system: visionParticle(effect.name), id: `${from}:${effect.name}:${i}`, key: `${from}:${i}`, target: () => {
+          if (!effect.follow) start ??= at();
+          // (and the hitboxes, for what spreads over the body: zombie_body_parent's Position on Model Random)
+          return { actor, cp: () => start ? start.clone() : at(), boxes };
+        } });
+      });
+    }
+    entry.wants = wants;
+    entry.synced = false;
+  }
+  private stepModelEffects() {
+    for (const [actor, entry] of this.modelEffectOwners) {
+      if (!entry.wants) continue;
+      const out = !!this.reactions?.has(actor);
+      if (entry.synced && out === entry.out) continue;
+      entry.out = out; entry.synced = true;
+      this.modelParticles.sync(actor, out ? [] : entry.wants);
+    }
+  }
+  private readonly spellTimers = new Map<Actor, number>();
+  spellBurst(system: string, where: { frame: THREE.Matrix4 } | { follow: Actor }, seconds: number, cp1?: number[]) {
+    if ("follow" in where) {
+      if (!this.actorList.includes(where.follow)) return;
+      const owner = where.follow;
+      this.spellParticles.sync(owner, [{ system, id: system, key: `${system}:${++this.waterShots}`, target: () => ({ actor: owner, cp: () => new THREE.Matrix4(), boxes: () => [], ...(cp1 ? { target: () => cp1 } : {}) }) }]);
+      this.spellTimers.set(owner, seconds);
+      return;
+    }
+    // (left where it was: a stamp of the system's own helper, which keeps a slot for each of the last ones)
+    const frame = where.frame.clone();
+    let made = this.spellStamps.get(system);
+    if (!made) {
+      made = SpellStamps.create(system).then((stamps) => { this.spellStampsMade.push(stamps); return stamps; }, (error) => { console.error("Spell effect unavailable", error); return null; });
+      this.spellStamps.set(system, made);
+    }
+    void made.then((stamps) => {
+      if (!stamps) return;
+      if (stamps.group.parent !== this.scene) this.scene.add(stamps.group);
+      stamps.stamp(frame, cp1);
+    });
+  }
+  private readonly spellStamps = new Map<string, Promise<SpellStamps | null>>();
+  private readonly spellStampsMade: SpellStamps[] = [];
+  /** The characters burning in Halloween Fire (a flamethrower with the spell set them alight): their burning throws its flying bits. */
+  private readonly greenBurning = new Set<Actor>();
   private readonly waterTimers = new Map<Actor, number>();
   private waterShots = 0;
-  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
+  private reactionSystem(){if(!this.reactions){this.reactions=new HitReactions(this.scene,()=>this.characters(),this.mats);this.reactions.passes=(owner,actor)=>!this.canHurt(owner,actor);this.reactions.setEnabled(this.hitReactionsEnabled);this.reactions.onDown=(a,how)=>this.onCharacterDown(a,how);
+    this.reactions.vision={...this.gibVision};
+    this.reactions.onGibEffects=(key,effects)=>this.gibEffectsOf(key,effects);
+    this.reactions.dropsItem=(id)=>this.droppingItems.has(id);
+    this.reactions.dropsWeapon=(a)=>this.droppingWeapon?.(a) ?? null;
+    this.reactions.onPartyGib=(a,birthday)=>{
+      void this.waterEffect(a,"bday_confetti",{height:32,seconds:5});
+      if(birthday){const at=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());void startSoundEntry("Game.HappyBirthday",(level)=>soundGain(level,this.camera.position.distanceTo(at)));}
+    };
     // (a body falls to the map's floor under it, not the scene's: one standing below it was thrown up out of the ground)
     this.reactions.worldOf=()=>this.projectileWorld();
     this.reactions.groundOf=(a)=>{const feet=new THREE.Vector3().setFromMatrixPosition(a.particleRootFrame());const y=this.groundAt(feet.x,feet.y+44,feet.z);return y===null?null:Math.min(y,feet.y+1);};}return this.reactions;}
@@ -883,6 +1099,11 @@ void main() {
         uLookRes: { value: this.lookRes },
         tBloom: { value: null },
         ...overlayUniforms,
+        ...pyroUniforms,
+        tCC: { value: null },
+        uCCCount: { value: 1 },
+        uCCIndex: { value: new THREE.Vector2(0, 0) },
+        uCCWeight: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
       // While a character is flashing, a ring around its silhouette (taken from the mask target) is mixed over the picture.
@@ -903,14 +1124,35 @@ ${AO_APPLY_GLSL}
 ${FOG_GLSL}
 ${LOOK_GLSL}
 ${OVERLAY_GLSL}
+${PYRO_GLSL}
+// (the final pass may read at most 16 textures on some GPUs, Direct3D's: the lookups are stacked in one, uCCCount of them)
+uniform highp sampler3D tCC;
+uniform float uCCCount;
+uniform vec2 uCCIndex;
+uniform vec2 uCCWeight;
+// the map's colour correction (its color_correction entities' lookups, 32 steps a side, read on the picture as the screen shows it)
+vec3 ccSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+vec3 ccLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 colorCorrect(vec3 c) {
+  if (uCCWeight.x + uCCWeight.y <= 0.0) return c;
+  vec3 g = ccSrgb(c);
+  vec3 at = g * (31.0 / 32.0) + 0.5 / 32.0;
+  vec3 o = g * (1.0 - uCCWeight.x - uCCWeight.y);
+  if (uCCWeight.x > 0.0) o += texture(tCC, vec3(at.xy, (uCCIndex.x + at.z) / uCCCount)).rgb * uCCWeight.x;
+  if (uCCWeight.y > 0.0) o += texture(tCC, vec3(at.xy, (uCCIndex.y + at.z) / uCCCount)).rgb * uCCWeight.y;
+  return ccLinear(o);
+}
 varying vec2 vUv;
 void main() {
   vec2 su = lookDistort(vUv);
-  vec3 c = lookScene(tScene, overlayUv(vUv)).rgb;
+  vec2 pu = pyroUv(vUv);
+  vec3 c = lookScene(tScene, scopeUv(overlayUv(pu))).rgb;
+  c = pyroDof(tScene, tDepth, pu, c);
   c = aoApply(c, su);
   vec3 fogOver;
   float fogA = fogLayers(su, fogOver) * (1.0 - fogFree(su));
   c = c * (1.0 - fogA) + fogOver * (1.0 - fogFree(su));
+  c = colorCorrect(c);
   c = lookColor(c, vUv, 1.0);
   if (uOutline > 0.0) {
     float m = texture2D(tMask, su).a;
@@ -933,6 +1175,9 @@ void main() {
     c = mix(c, uOutlineColor, clamp(n * (1.0 - m) * uSelOutline, 0.0, 1.0));
   }
   c = overlayColor(c, vUv);
+  c = scopeColor(c, vUv);
+  c = meterColor(c, vUv);
+  c = crosshairColor(c, vUv);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += lookDither(vUv);
@@ -943,6 +1188,8 @@ void main() {
     const present = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.presentMaterial);
     present.frustumCulled = false;
     this.presentScene.add(present);
+    // (Pyrovision's painted frame: over the picture, in a pass of its own)
+    this.presentScene.add(pyroFrameMesh());
     this.scene.background = new THREE.Color(HLMV_BACKGROUND);
     this.buildGizmo();
     this.buildPointGizmo();
@@ -997,14 +1244,35 @@ void main() {
         }
       }
       if (!moved && this.reactions?.animating) moved = true;
-      for (const entry of this.unusualEffects.values()) entry.effect?.step(dt, this.camera);
-      if (this.world?.visible) this.mapParticles?.step(dt, this.camera);
+      // (the particles stop with the scene: while every character's animation is paused they hold where they are, as a frame does)
+      const pdt = this.particlesPausedNow() ? 0 : dt;
+      for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) entry.effect?.step(pdt, this.camera);
+      this.placeEffectGizmo();
+      this.placeProbe();
+      if (this.world?.visible) this.mapParticles?.step(pdt, this.camera);
+      if (!this.placedEffects.group.parent) this.scene.add(this.placedEffects.group);
+      this.placedEffects.step(pdt, this.camera);
+      this.placePlacedGizmo();
       if (this.doorDecals.length) this.moveDoorDecals();
-      this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : dt, this.camera);
-      this.tauntParticles.step(dt, this.camera);
-      this.waterParticles.step(dt, this.camera);
+      this.conditionParticles.step(this.conditionsPaused && this.conditionTimers.size ? 0 : pdt, this.camera);
+      this.tauntParticles.step(pdt, this.camera);
+      this.probeParticles.step(pdt, this.camera);
+      this.stepGibEffects();
+      this.gibParticles.step(pdt, this.camera);
+      this.waterParticles.step(pdt, this.camera);
+      this.spellParticles.step(pdt, this.camera);
+      this.stepModelEffects();
+      this.modelParticles.step(pdt, this.camera);
+      for (const stamps of this.spellStampsMade) stamps.step(pdt, this.camera);
+      for (const [owner, left] of [...this.spellTimers]) {
+        if (left - pdt > 0) { this.spellTimers.set(owner, left - pdt); continue; }
+        this.spellTimers.delete(owner);
+        this.spellParticles.sync(owner, []);
+      }
+      if (!this.impactDebris.group.parent) this.scene.add(this.impactDebris.group);
+      this.impactDebris.step(pdt, this.camera);
       for (const [actor, left] of [...this.waterTimers]) {
-        if (left - dt > 0) { this.waterTimers.set(actor, left - dt); continue; }
+        if (left - pdt > 0) { this.waterTimers.set(actor, left - pdt); continue; }
         this.waterTimers.delete(actor);
         this.waterParticles.sync(actor, []);
       }
@@ -1056,6 +1324,9 @@ void main() {
       if (this.floorGrid.visible) this.floorGrid.update(this.center.x, this.center.z, floorY, this.radius);
       this.facingMarker.position.y = floorY + 0.14;
       this.ground.update(world ? { ...this.groundState, enabled: false } : this.groundState, this.center.x, this.center.z, floorY, Math.max(1, this.actorList.reduce((h, a) => Math.max(h, a.bindHeight), 0)));
+      // (the rain lands on the map's roofs and floors, where one is shown)
+      const rainGround = this.world?.visible && this.worldRaycast ? this.rainGround : null;
+      if (this.precipitation.ground !== rainGround) { this.precipitation.ground = rainGround; this.precipitation.resetGround(); }
       this.precipitation.update(this.camera, dt, floorY);
       // (seen from his eyes, the player's own body casts its shadow, not the viewmodel's arms: see shadowPass)
       this.shadowView(() => this.updateShadows(floorY, moved));
@@ -1070,7 +1341,7 @@ void main() {
       else this.reflection.mesh.visible = false;
       this.shadowView(() => this.renderLightShadows(moved));
       this.collectParticleDepthUsers();
-      this.ensureSceneDepth(this.fogOn || this.ao.enabled || this.look.dof?.enabled === true || this.particleDepthSeen);
+      this.ensureSceneDepth((this.pyroland && this.pyroDof) || this.fogOn || this.ao.enabled || this.look.dof?.enabled === true || this.particleDepthSeen);
       this.sortEditorAfterFloor();
       this.renderer.setRenderTarget(this.sceneTarget);
       this.motionTexture = this.renderLiveScene();
@@ -1092,6 +1363,7 @@ void main() {
     this.stepFrame = frame;
     const tick = () => {
       this.raf = requestAnimationFrame(tick);
+      this.followGizmoActor();
       const now = performance.now();
       const dt = Math.min((now - this.lastTime) / 1000, 0.1);
       this.lastTime = now;
@@ -1194,13 +1466,19 @@ void main() {
   private collectParticleDepthUsers() {
     const effects = this.depthUsers;
     effects.length = 0;
-    for (const entry of this.unusualEffects.values()) if (entry.effect) effects.push(entry.effect);
+    for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) if (entry.effect) effects.push(entry.effect);
     for (const lane of this.conditionParticles.all) effects.push(lane);
     for (const lane of this.tauntParticles.all) effects.push(lane);
+    for (const lane of this.probeParticles.all) effects.push(lane);
+    for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
+    for (const lane of this.spellParticles.all) effects.push(lane);
+    for (const lane of this.modelParticles.all) effects.push(lane);
+    for (const stamps of this.spellStampsMade) effects.push(stamps);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) effects.push(effect);
     if (this.mapParticles && this.world?.visible) effects.push(this.mapParticles);
+    effects.push(this.placedEffects);
     let depth = false, color = false;
     for (const effect of effects) {
       if (!effect.group.visible) continue;
@@ -1369,6 +1647,8 @@ void main() {
   viewmodelOn = false;
   /** The viewmodel's field of view (Source's viewmodel_fov: horizontal degrees at 4:3). */
   viewmodelFov = 54;
+  /** The viewmodel drawn mirrored across the view (the held item's flip_viewmodel, C_BaseCombatWeapon::m_bFlipViewModel). */
+  viewmodelFlipped = false;
   /** The viewmodel's own character (not one of the scene's: it is in no list), made at first use. */
   viewmodelActor(): Actor {
     if (!this.vmActor) {
@@ -1416,6 +1696,11 @@ void main() {
   }
   /** Whether the viewmodel shows now (in first person, with the hands on). */
   viewmodelShown = false;
+  /**
+   * The viewmodel is being changed to another weapon's (its arms in, their sequences and the weapon not yet): not drawn meanwhile, so the
+   * new arms are not seen for a moment in the old weapon's pose, or the other way round from a mirrored weapon (the Huntsman's).
+   */
+  viewmodelSwapping = false;
   /** The viewmodel came into the view or left it (the animation panel goes over to it, or back). */
   onViewmodelShown: (shown: boolean) => void = () => {};
   /** Carries the viewmodel with the camera (at its eye, turned as it looks) and moves its animation on. */
@@ -1423,6 +1708,9 @@ void main() {
   private inViewmodelDepth(mesh: THREE.Object3D) {
     if (mesh.userData.vmDepth) return;
     mesh.userData.vmDepth = true;
+    // (and after everything else, as the game draws the viewmodel after the world: a see-through part of it, a Jarate jar, is not drawn
+    // under the map's see-through overlays, which come after the other see-through things)
+    mesh.renderOrder = 1000;
     const gl = this.renderer.getContext(), viewer = this;
     // (along with the hooks it has: the map's light on it sets one too, and either may come first)
     const before = mesh.onBeforeRender, after = mesh.onAfterRender;
@@ -1448,11 +1736,15 @@ void main() {
   }
   private updateViewmodel(dt: number) {
     this.updateScreenOverlay(dt);
+    // (the zoom easing in or out: the lens each frame until it is there)
+    if (this.zoomMoving) { this.applyFov(); this.zoomMoving = (performance.now() - this.zoom.at) / 1000 < this.zoom.rate; if (!this.zoomMoving) this.applyFov(); }
     const a = this.vmActor;
-    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam;
+    // (not while dead, watching his body from the death camera)
+    const dead = !!this.firstPersonActor && this.firstPersonActor === this.deathCamActor && this.isDamaged(this.firstPersonActor);
+    const shown = !!a && a.hasModel && this.viewmodelOn && !!this.firstPersonActor && !this.cameras.active && !this.tauntCam && !this.zoomHidesViewmodel && !dead;
     if (shown !== this.viewmodelShown) { this.viewmodelShown = shown; this.onViewmodelShown(shown); }
     if (!a || !a.hasModel) return;
-    a.setFirstPersonHidden(!shown);
+    a.setFirstPersonHidden(!shown || this.viewmodelSwapping);
     if (!shown) return;
     // the player's conditions on his first-person arms and weapon too (the Ubercharge material, Jarate's yellow, the crit glow, the fire,
     // the cloak), as the viewmodel's materials take them from the player in the game
@@ -1466,9 +1758,11 @@ void main() {
     // the bob of walking (CTFWeaponBase::CalcViewmodelBob / AddViewmodelBob)
     const bob = this.viewmodelBob(dt, this.firstPersonActor!.liveSpeed);
     // (the model's forward is the view's -z, its left the view's -x: half a turn about the vertical)
-    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k, k, -1));
+    // (a weapon whose item has flip_viewmodel, the Huntsman, is drawn mirrored across the view: C_BaseViewModel::ShouldFlipViewModel)
+    const flip = this.viewmodelFlipped ? -1 : 1;
+    a.rootOverride!.copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-k * flip, k, -1));
     // (its jiggle bones swing in the world, the Holy Mackerel's fish with the player's running and turning: the same place, unsqueezed)
-    (a.jiggleWorld ??= new THREE.Matrix4()).copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-1, 1, -1));
+    (a.jiggleWorld ??= new THREE.Matrix4()).copy(this.camera.matrixWorld).multiply(bob).multiply(_vmTurn.makeScale(-flip, 1, -1));
     a.step(dt);
     a.poseBones();
     const pb = a.playback;
@@ -1480,7 +1774,7 @@ void main() {
     const slot = freeSlot(this.slots.values());
     this.slots.set(actor, slot);
     this.actorList.push(actor);
-    actor.setPlacement(this.slotX(slot), 0, 0, 0);
+    actor.setPlacement(this.slotX(slot), this.rowY(this.slotX(slot)), 0, 0);
     this.select(actor);
     return actor;
   }
@@ -1490,6 +1784,25 @@ void main() {
     let slot = this.slots.get(actor);
     if (slot === undefined) { slot = freeSlot(this.slots.values()); this.slots.set(actor, slot); }
     return slot;
+  }
+
+  /** Whether the particles follow the scene's pause (false: they always run). */
+  particlesFollowPause = true;
+  /**
+   * Whether the scene is paused for its particles: there are characters with an animation and none of them plays (the play button, or a
+   * pose held), and no one is steered in Play mode.
+   */
+  /** Whether the scene is paused (every character's animation stopped: what particles follow). */
+  scenePaused(): boolean { return this.particlesPausedNow(); }
+  private particlesPausedNow(): boolean {
+    if (!this.particlesFollowPause) return false;
+    let any = false;
+    for (const a of this.actorList) {
+      if (a.sourceBind || a.hiddenInList || !a.playback.clip) continue;
+      if (a.playback.playing || a.isLive) return false;
+      any = true;
+    }
+    return any;
   }
 
   /** Removes a character from the scene. */
@@ -1502,6 +1815,8 @@ void main() {
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
+    this.modelParticles.forget(actor);
+    this.modelEffectOwners.delete(actor);
     this.tauntTokens.delete(actor);
     this.conditionTokens.delete(actor);
     this.conditionTimers.delete(actor);
@@ -1577,7 +1892,8 @@ void main() {
   private soak(owner: Actor, position: THREE.Vector3, radius: number, key: ConditionKey) {
     const reactions = this.reactionSystem();
     for (const target of this.characters()) {
-      if (target === owner || reactions.has(target) || target.conditions.uber) continue;
+      // (a teammate is only put out, not drenched: JarExplode's InSameTeam)
+      if (target === owner || reactions.has(target) || target.conditions.uber || !this.canHurt(owner, target)) continue;
       if (reactions.blastHull(target).distanceToPoint(position) <= radius) this.addTimedCondition(target, key);
     }
   }
@@ -1588,9 +1904,14 @@ void main() {
     for (const [actor, timers] of [...this.conditionTimers]) {
       if (timers.has("burning") && this.hitReactionsEnabled) {
         let clock = (this.burnClock.get(actor) ?? 0) + dt;
-        while (clock >= 0.5) { clock -= 0.5; this.hurtActor(actor, 4, { kind: "generic", direction: new THREE.Vector3(0, 0, -1), force: new THREE.Vector3(), floor: this.floorLevel(), blood: false, burn: true }); }
+        while (clock >= 0.5) {
+          clock -= 0.5;
+          // (Halloween Fire: each tick of its afterburn throws "halloween_burningplayer_flyingbits" off him, CTFPlayerShared::ConditionThink)
+          if (this.greenBurning.has(actor)) this.spellBurst("halloween_burningplayer_flyingbits", { follow: actor }, 1);
+          this.hurtActor(actor, 4, { kind: "generic", direction: new THREE.Vector3(0, 0, -1), force: new THREE.Vector3(), floor: this.floorLevel(), blood: false, burn: true });
+        }
         this.burnClock.set(actor, clock);
-      } else this.burnClock.delete(actor);
+      } else { this.burnClock.delete(actor); this.greenBurning.delete(actor); }
       let ended = false;
       for (const [key, left] of [...timers]) {
         if (left - dt > 0) { timers.set(key, left - dt); continue; }
@@ -1675,7 +1996,7 @@ void main() {
    * Runs the particle systems of what a character plays (see tauntFx.ts): each at the class model's attachment it names or at the origin,
    * following it or left where it started. A system it no longer has is let die out; one whose key changed (the taunt started over) starts again.
    */
-  setTauntParticles(actor: Actor, running: { id: string; key: string; system: string; attachment: string | null; follow: boolean }[]) {
+  setTauntParticles(actor: Actor, running: { id: string; key: string; system: string; attachment: string | null; follow: boolean; bone?: boolean; timeScale?: number }[]) {
     const token = (this.tauntTokens.get(actor) ?? 0) + 1;
     this.tauntTokens.set(actor, token);
     if (!running.length) { this.tauntParticles.sync(actor, []); return; }
@@ -1685,26 +2006,37 @@ void main() {
       if (this.tauntTokens.get(actor) !== token || !this.actorList.includes(actor)) return;
       const wants: LaneWant[] = [];
       for (const p of running) {
-        const attachment = p.attachment ? model.attachments.find((a) => a.name.toLowerCase() === p.attachment!.toLowerCase()) : null;
-        if (p.attachment && !attachment) continue; // this model has no such attachment: the game would not start it either
+        const named = p.attachment?.toLowerCase();
+        const attachment = named ? model.attachments.find((a) => a.name.toLowerCase() === named) : null;
+        // (a taunt maker's own particle may name a bone of the class model, prop_bone_3 say, where it has no such attachment)
+        const boneIndex = named && !attachment && p.bone ? (actor.particleModel?.bones.findIndex((b) => b.name.toLowerCase() === named) ?? -1) : -1;
+        if (p.attachment && !attachment && boneIndex < 0) continue; // this model has no such attachment: the game would not start it either
         const at = () => {
           const frame = new THREE.Matrix4();
-          const bone = attachment ? actor.particleBoneFrame(attachment.bone) : null;
+          const bone = attachment ? actor.particleBoneFrame(attachment.bone) : boneIndex >= 0 ? actor.particleBoneFrame(boneIndex) : null;
           if (attachment && bone) frame.copy(bone).multiply(attachment.local);
+          else if (bone) frame.copy(bone);
           return frame;
         };
-        wants.push({ system: p.system, id: p.id, key: p.key, target: () => {
+        // (as Pyrovision sees it: the balloons of the Pyro's taunts, TranslateEffectForVisionFilter)
+        wants.push({ system: visionParticle(p.system), id: p.id, key: `${p.key}|${visionParticle(p.system)}`, target: () => {
           const start = p.follow ? null : at(); // a system that does not follow stays where it started
-          return { actor, cp: () => start ? start.clone() : at(), boxes: () => [] };
+          return { actor, cp: () => start ? start.clone() : at(), boxes: () => [], ...(p.timeScale && p.timeScale !== 1 ? { timeScale: p.timeScale } : {}) };
         } });
       }
       this.tauntParticles.sync(actor, wants);
     }).catch((error) => console.error("Taunt effects unavailable", error));
   }
 
+  /** Puts out a character's taunt particles at once, what is in the air too (its own particles were changed in the Taunt importer). */
+  cutTauntParticles(actor: Actor) {
+    this.tauntTokens.set(actor, (this.tauntTokens.get(actor) ?? 0) + 1);
+    this.tauntParticles.sync(actor, [], true);
+  }
+
   /** Builds lanes for a system ahead of the moment a taunt starts it (starting a helper takes longer than a frame). */
   warmTauntParticles(systems: string[]) {
-    for (const system of new Set(systems)) this.tauntParticles.warm(system, 1);
+    for (const system of new Set(systems.map((x) => visionParticle(x)))) this.tauntParticles.warm(system, 1);
   }
 
   private async conditionWants(actor: Actor): Promise<LaneWant[]> {
@@ -1734,10 +2066,33 @@ void main() {
           if (vmFor !== w.path) { vmFor = w.path; vmBoxes = cosmeticHitboxes(v, w.itemId, w.path, weaponModel); }
           return { v, w };
         };
+        // (the lane hangs under the character, so the viewmodel's frames, which are the camera's, are given in the character's space:
+        // the system's control point with the viewmodel's mirroring and squeeze taken out, the hitboxes as the weapon is drawn)
+        const vmToActor = (v: Actor) => actor.particleRootFrame().invert().multiply(v.particleRootFrame());
+        const upright = (m: THREE.Matrix4) => {
+          const world = actor.particleRootFrame().multiply(m), pos = new THREE.Vector3().setFromMatrixPosition(world);
+          const forward = new THREE.Vector3().setFromMatrixColumn(world, 0).normalize(), up = new THREE.Vector3().setFromMatrixColumn(world, 2).normalize();
+          const left = up.clone().cross(forward).normalize(); up.copy(forward).cross(left).normalize();
+          return actor.particleRootFrame().invert().multiply(new THREE.Matrix4().makeBasis(forward, left, up).setPosition(pos));
+        };
         wants.push({ system: spec.system, key: held.path, target: () => ({
           actor,
-          cp: () => { const x = vmWeapon(); return (x ? x.v.particleCosmeticRootFrame(x.w.itemId, x.w.path) : actor.particleCosmeticRootFrame(held.itemId, held.path)) ?? new THREE.Matrix4(); },
-          boxes: () => (vmWeapon() && vmBoxes ? vmBoxes() : boxes()),
+          cp: () => {
+            const x = vmWeapon(), local = x ? x.v.particleCosmeticRootFrame(x.w.itemId, x.w.path) : null;
+            if (x && local) return upright(vmToActor(x.v).multiply(local));
+            return actor.particleCosmeticRootFrame(held.itemId, held.path) ?? new THREE.Matrix4();
+          },
+          boxes: () => {
+            const x = vmWeapon();
+            if (!x || !vmBoxes) return boxes();
+            const m = vmToActor(x.v), row = (b: number[]) => {
+              // (each box: min, max, then its bone's 3x4 frame by rows; put in the character's space)
+              const bone = new THREE.Matrix4().set(b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15], b[16], b[17], 0, 0, 0, 1).premultiply(m), f = bone.elements;
+              return [...b.slice(0, 6), f[0], f[4], f[8], f[12], f[1], f[5], f[9], f[13], f[2], f[6], f[10], f[14]];
+            };
+            return vmBoxes().map(row);
+          },
+          viewmodel: () => !!vm(),
         }) });
       }
     }
@@ -1747,24 +2102,44 @@ void main() {
   private clearUnusuals(actor: Actor) {
     this.unusualEffects.get(actor)?.effect?.dispose();
     this.unusualEffects.delete(actor);
+    this.heldUnusualEffects.get(actor)?.effect?.dispose();
+    this.heldUnusualEffects.delete(actor);
   }
 
+  /**
+   * A character's unusual effects, in two parts made apart: what comes with the weapon in his hands (its unusual effect, its own, a
+   * killstreak's eyes) and the rest (the hat's, the taunt's, what the worn items show). A weapon switch makes the first again and leaves the
+   * rest running, as the game's hat effect plays on through it.
+   */
   async setUnusuals(actor: Actor, settings: UnusualSettings, restart = false, seed = 0): Promise<void> {
-    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { this.clearUnusuals(actor); return; }
+    const items = settings.items ?? [];
+    const { weaponEffect, weaponItem, weaponSuffix, ...rest } = settings;
+    const mainItems = items.filter((x) => !x.held), heldItems = items.filter((x) => x.held);
+    const main: UnusualSettings = { ...rest, ...(mainItems.length ? { items: mainItems } : { items: undefined }) };
+    const held: UnusualSettings = { silver: false, arctic: false, hatItem: null, ...(weaponEffect && weaponItem ? { weaponEffect, weaponItem, weaponSuffix } : {}), ...(heldItems.length ? { items: heldItems } : {}) };
+    await Promise.all([this.setEffectsPart(this.unusualEffects, actor, main, restart, seed), this.setEffectsPart(this.heldUnusualEffects, actor, held, restart, seed)]);
+  }
+  /** The effects that come with the weapon in the hands (see setUnusuals). */
+  private readonly heldUnusualEffects = new Map<Actor, { key: string; settings: UnusualSettings; effect: ActorEffects | null; pending: Promise<void> }>();
+  private setEffectsPart(map: Map<Actor, { key: string; settings: UnusualSettings; effect: ActorEffects | null; pending: Promise<void> }>, actor: Actor, settings: UnusualSettings, restart: boolean, seed: number): Promise<void> {
+    const clear = () => { map.get(actor)?.effect?.dispose(); map.delete(actor); };
+    if (!settings.silver && !settings.arctic && !settings.hatEffect && !settings.tauntEffect && !(settings.weaponEffect && settings.weaponItem) && !settings.items?.length) { clear(); return Promise.resolve(); }
     // (the model each item with an effect of its own wears too: a style is another model, and its effect is made again on it)
-    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), settings]);
-    const previous = this.unusualEffects.get(actor);
-    if (previous?.key === key && !restart) return previous.pending;
-    this.clearUnusuals(actor);
+    // (the offsets set by hand move the running effects: they are read live, not made again)
+    const { hatOffset, tauntOffset, hatRotation, tauntRotation, ...made } = settings;
+    const key = JSON.stringify([actor.particleModel?.path, actor.particleTeam, actor.particleCosmetic(settings.hatItem)?.path, settings.weaponItem ? actor.particleCosmetic(settings.weaponItem)?.path : null, (settings.items ?? []).map((x) => actor.particleCosmetic(x.item)?.path), made]);
+    const previous = map.get(actor);
+    if (previous?.key === key && !restart) { Object.assign(previous.settings, { hatOffset, tauntOffset, hatRotation, tauntRotation }); return previous.pending; }
+    clear();
     const entry = { key, settings: { ...settings }, effect: null as ActorEffects | null, pending: Promise.resolve() };
-    this.unusualEffects.set(actor, entry);
-    entry.pending = ActorEffects.create(actor, { ...settings }, (error) => {
-      if (this.unusualEffects.get(actor) === entry) this.onUnusualError(actor, error);
+    map.set(actor, entry);
+    entry.pending = ActorEffects.create(actor, entry.settings, (error) => {
+      if (map.get(actor) === entry) this.onUnusualError(actor, error);
     }, () => this.floorLevel(), seed).then((effect) => {
-      if (this.unusualEffects.get(actor) !== entry) effect.dispose();
+      if (map.get(actor) !== entry) effect.dispose();
       else entry.effect = effect;
     }).catch((err) => {
-      if (this.unusualEffects.get(actor) === entry) this.unusualEffects.delete(actor);
+      if (map.get(actor) === entry) map.delete(actor);
       throw err;
     });
     return entry.pending;
@@ -1775,24 +2150,234 @@ void main() {
    * same every time it is taken. `holdEffects(actor, false)` lets them run on. Nothing happens for a character without effects.
    */
   async restartEffects(actor: Actor, seed: number, seconds: number): Promise<void> {
-    const entry = this.unusualEffects.get(actor);
-    if (!entry) return;
-    await this.setUnusuals(actor, entry.settings, true, seed);
-    const effect = this.unusualEffects.get(actor)?.effect;
-    if (!effect) return;
-    effect.hold = true;
-    await effect.advance(seconds);
+    const entry = this.unusualEffects.get(actor), held = this.heldUnusualEffects.get(actor);
+    if (!entry && !held) return;
+    // (both parts again, as one: see setUnusuals)
+    const base: UnusualSettings = entry?.settings ?? { silver: false, arctic: false, hatItem: null };
+    const h = held?.settings;
+    await this.setUnusuals(actor, { ...base, ...(h?.weaponEffect ? { weaponEffect: h.weaponEffect, weaponItem: h.weaponItem, weaponSuffix: h.weaponSuffix } : {}), items: [...(base.items ?? []), ...(h?.items ?? [])] }, true, seed);
+    const effects = [this.unusualEffects.get(actor)?.effect, this.heldUnusualEffects.get(actor)?.effect].filter((x): x is ActorEffects => !!x);
+    for (const effect of effects) effect.hold = true;
+    await Promise.all(effects.map((effect) => effect.advance(seconds)));
   }
 
   holdEffects(actor: Actor, on: boolean) {
-    const effect = this.unusualEffects.get(actor)?.effect;
-    if (effect) effect.hold = on;
+    for (const effect of [this.unusualEffects.get(actor)?.effect, this.heldUnusualEffects.get(actor)?.effect]) if (effect) effect.hold = on;
   }
 
   /** The floor of the scene (the lowest of the characters'), which is also z in Source space. */
   private floorLevel(): number {
     const floor = this.actorList.reduce((y, a) => Math.min(y, a.floorY), Infinity);
     return Number.isFinite(floor) ? floor : 0;
+  }
+
+  /** The hat or taunt effect of a character being placed by hand with a gizmo (move and turn), and the gizmo's pivot. */
+  private effectEdit: { actor: Actor; kind: "hat" | "taunt" } | null = null;
+  private readonly effectPivot = new THREE.Object3D();
+  private effectGizmos: GizmoSet | null = null;
+  /** The effect was moved or turned with its gizmo: its offset and turn as they now are (for the panel and the scene to keep). */
+  onEffectPlaced: (actor: Actor, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number]) => void = () => {};
+  /** A drag of a particle gizmo (a hat or taunt effect's, the QC attachment finder's, a placed effect's) starts or ends: one undo step for each. */
+  onGizmoDrag: (which: "effect" | "probe" | "placed", dragging: boolean) => void = () => {};
+
+  // --- effects placed in the scene by hand (Add → Effect): their simulations, the browser's pictures, and the gizmo of the one selected ---
+  readonly placedEffects = new PlacedEffects();
+  readonly particleThumbs = new ParticleThumbs(() => this.renderer);
+  /** A placed effect was moved or turned with its gizmo (its place in the view, its turn in degrees). */
+  onPlacedEffectMoved: (id: string, position: [number, number, number], rotation: [number, number, number]) => void = () => {};
+  private placedGizmoOn: PlacedEffect | null = null;
+  private readonly placedPivot = new THREE.Object3D();
+  private placedGizmos: GizmoSet | null = null;
+  private placedDragging = false;
+  /** Puts the move and turn gizmo on a placed effect (as it is now), or takes it away. */
+  setPlacedEffectGizmo(effect: PlacedEffect | null) {
+    this.placedGizmoOn = effect ? { ...effect } : null;
+    if (effect && !this.placedGizmos) {
+      if (!this.placedPivot.parent) this.scene.add(this.placedPivot);
+      const set = this.placedGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.placedPivot, space: { move: "world", rotate: "local" } });
+      set.on("dragging-changed", (_role, _control, e) => {
+        this.controls.enabled = !e.value;
+        if (this.placedDragging !== !!e.value) this.onGizmoDrag("placed", !!e.value);
+        this.placedDragging = !!e.value;
+      });
+      window.addEventListener("pointerup", () => { if (this.placedDragging) { this.placedDragging = false; this.controls.enabled = true; this.onGizmoDrag("placed", false); } });
+      set.on("objectChange", () => {
+        const on = this.placedGizmoOn;
+        if (!on) return;
+        // (the place and turn in the view: an attached effect's are made its bone's own by the one who hears it)
+        const r = new THREE.Euler().setFromQuaternion(this.placedPivot.quaternion);
+        const deg = (v: number) => +THREE.MathUtils.radToDeg(v).toFixed(2);
+        this.onPlacedEffectMoved(on.id, this.placedPivot.position.toArray().map((v) => +v.toFixed(2)) as [number, number, number], [deg(r.x), deg(r.y), deg(r.z)]);
+      });
+      set.exclusiveDrag(() => this.placePlacedGizmo());
+    }
+    this.placePlacedGizmo(true);
+  }
+  private placePlacedGizmo(force = false) {
+    const on = this.placedGizmoOn;
+    if (!this.placedGizmos) return;
+    const world = on ? this.placedEffects.worldOf(on.id) : null;
+    if (on && world && (force || !this.placedDragging)) {
+      const scale = new THREE.Vector3();
+      world.decompose(this.placedPivot.position, this.placedPivot.quaternion, scale);
+      this.placedPivot.updateMatrixWorld(true);
+    }
+    this.placedGizmos.show("move", !!on && !on.hidden, this.placedPivot);
+    this.placedGizmos.show("rotate", !!on && !on.hidden, this.placedPivot);
+  }
+  /**
+   * The QC attachment finder's attachment on a character (null: none): a marker where it is, a particle there if asked, and a move and
+   * rotate gizmo to place it. `frame` is its bone's frame in the character's particle space (null: not there now); the attachment's own
+   * frame on it is `local()`, and a drag reports the new one, in the bone's space, through `dragged`. While it is dragged the character's
+   * animation holds still, so the bone stays where the drag is measured from.
+   */
+  setAttachmentProbe(probe: { actor: Actor; frame: () => THREE.Matrix4 | null; local: () => THREE.Matrix4; gizmo: boolean; system: string | null;
+    dragged: (local: THREE.Matrix4) => void; error: (error: unknown) => void } | null) {
+    const was = this.probe;
+    if (was && (!probe || was.actor !== probe.actor || was.system !== probe.system)) this.probeParticles.sync(was.actor, [], true);
+    if (!probe) { this.probeDragging = false; this.endProbeDrag(); }
+    this.probe = probe;
+    this.onProbeError = probe?.error ?? (() => {});
+    if (probe?.gizmo && !this.probeGizmos) {
+      if (!this.probePivot.parent) this.scene.add(this.probePivot);
+      const set = this.probeGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.probePivot, space: { move: "world", rotate: "local" } });
+      set.on("dragging-changed", (_role, _control, e) => {
+        this.controls.enabled = !e.value;
+        if (this.probeDragging !== !!e.value) this.onGizmoDrag("probe", !!e.value);
+        this.probeDragging = !!e.value;
+        if (e.value && this.probe && !this.probeHeld) { this.probeHeld = { actor: this.probe.actor, playing: this.probe.actor.playback.playing }; this.probe.actor.playback.playing = false; }
+        else if (!e.value) this.endProbeDrag();
+      });
+      // (a drag ends with the button let go wherever it is: the marker goes back to following the bone even if the gizmo missed it)
+      window.addEventListener("pointerup", () => { if (this.probeDragging) { this.probeDragging = false; this.onGizmoDrag("probe", false); this.controls.enabled = true; this.endProbeDrag(); } });
+      set.on("objectChange", () => this.probeMoved());
+      set.exclusiveDrag(() => this.placeProbe());
+    }
+    if (probe?.system) {
+      const actor = probe.actor, system = probe.system;
+      this.probeParticles.sync(actor, [{ system, id: "qc-attachment", key: system, target: () => ({ actor, cp: () => this.probeFrame() ?? new THREE.Matrix4(), boxes: () => [] }) }]);
+    }
+    this.placeProbe();
+  }
+  private probe: { actor: Actor; frame: () => THREE.Matrix4 | null; local: () => THREE.Matrix4; gizmo: boolean; system: string | null; dragged: (local: THREE.Matrix4) => void } | null = null;
+  private onProbeError: (error: unknown) => void = () => {};
+  private readonly probePivot = new THREE.Object3D();
+  private probeGizmos: GizmoSet | null = null;
+  private probeHeld: { actor: Actor; playing: boolean } | null = null;
+  /** The attachment's gizmo is being dragged (the marker then stays where the drag puts it, not on the bone). */
+  private probeDragging = false;
+  /** A small sphere and axes where the attachment is (its X red, forward; Z blue, up), drawn over everything. */
+  private readonly probeMarker = (() => {
+    const g = new THREE.Group();
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffc857, depthTest: false, transparent: true }));
+    const axes = new THREE.AxesHelper(4);
+    (axes.material as THREE.Material).depthTest = false;
+    dot.renderOrder = axes.renderOrder = 1100;
+    g.add(dot, axes);
+    g.visible = false;
+    g.userData.noShadow = true;
+    return g;
+  })();
+  private endProbeDrag() {
+    const held = this.probeHeld;
+    this.probeHeld = null;
+    if (held) held.actor.playback.playing = held.playing;
+  }
+  /** The attachment's frame in the character's particle space (its bone's times its own), or null. */
+  private probeFrame(): THREE.Matrix4 | null {
+    const bone = this.probe?.frame();
+    return bone ? bone.clone().multiply(this.probe!.local()) : null;
+  }
+  private placeProbe() {
+    const p = this.probe, at = p ? this.probeFrame() : null;
+    const world = p && at ? p.actor.particleRootFrame().multiply(at) : null;
+    if (world && !this.probeDragging) {
+      world.decompose(this.probePivot.position, this.probePivot.quaternion, this.probePivot.scale);
+      this.probePivot.scale.set(1, 1, 1);
+      this.probePivot.updateMatrixWorld(true);
+    }
+    if (!this.probeMarker.parent) this.scene.add(this.probeMarker);
+    const on = !!world && !!p?.gizmo;
+    // (the marker, its dot and axes, only while it is being moved: otherwise the particle shows where it is, or nothing does)
+    this.probeMarker.visible = on;
+    if (world) { this.probeMarker.position.copy(this.probePivot.position); this.probeMarker.quaternion.copy(this.probePivot.quaternion); }
+    this.probeGizmos?.show("move", on, this.probePivot);
+    this.probeGizmos?.show("rotate", on, this.probePivot);
+  }
+  private probeMoved() {
+    const p = this.probe, bone = p?.frame();
+    if (!p || !bone) return;
+    // (the pivot back in the bone's space: (root · bone)⁻¹ · pivot)
+    const boneWorld = p.actor.particleRootFrame().multiply(bone);
+    const pivot = new THREE.Matrix4().compose(this.probePivot.position, this.probePivot.quaternion, new THREE.Vector3(1, 1, 1));
+    const local = boneWorld.invert().multiply(pivot);
+    // (a scaled character's bone scales the offset: the pivot's own scale is taken off the turn)
+    const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    local.decompose(pos, q, sc);
+    p.dragged(new THREE.Matrix4().compose(pos, q, new THREE.Vector3(1, 1, 1)));
+    this.probeMarker.position.copy(this.probePivot.position); this.probeMarker.quaternion.copy(this.probePivot.quaternion);
+  }
+
+  /** Puts the move and rotate gizmo on a character's hat or taunt effect (null: takes it away). */
+  editEffectPlacement(actor: Actor | null, kind: "hat" | "taunt" = "hat") {
+    this.effectEdit = actor ? { actor, kind } : null;
+    if (actor && !this.effectGizmos) {
+      if (!this.effectPivot.parent) this.scene.add(this.effectPivot);
+      const set = this.effectGizmos = new GizmoSet({ camera: this.camera, dom: this.renderer.domElement, scene: this.scene }, ["move", "rotate"], { pivot: this.effectPivot, space: { move: "world", rotate: "local" } });
+      set.on("dragging-changed", (_role, _control, e) => { this.controls.enabled = !e.value; this.onGizmoDrag("effect", !!e.value); });
+      set.on("objectChange", (role) => this.effectGizmoMoved(role));
+      set.exclusiveDrag(() => this.showEffectGizmo());
+    }
+    this.showEffectGizmo();
+  }
+  private showEffectGizmo() {
+    const on = !!this.effectEdit && !!this.effectBase();
+    this.effectGizmos?.show("move", on, this.effectPivot);
+    this.effectGizmos?.show("rotate", on, this.effectPivot);
+  }
+  /** Where the game puts the effect being placed, in the view (its control point before it is moved by hand), and its entry. */
+  private effectBase() {
+    const edit = this.effectEdit;
+    const entry = edit ? this.unusualEffects.get(edit.actor) : undefined;
+    const base = entry?.effect?.baseFrame(edit!.kind);
+    return edit && entry && base ? { edit, entry, base, root: edit.actor.particleRootFrame() } : null;
+  }
+  private placeEffectGizmo() {
+    if (!this.effectEdit) return;
+    const b = this.effectBase();
+    const shown = !!this.effectGizmos?.controls.move?.enabled;
+    if (!!b !== shown) this.showEffectGizmo();
+    if (!b || this.effectGizmos?.dragging) return;
+    const s = b.entry.settings, hat = b.edit.kind === "hat";
+    const cp = b.base.clone();
+    placeByHand(cp, hat ? s.hatOffset : s.tauntOffset, hat ? s.hatRotation : s.tauntRotation);
+    const world = b.root.clone().multiply(cp);
+    const scale = new THREE.Vector3();
+    world.decompose(this.effectPivot.position, this.effectPivot.quaternion, scale);
+    this.effectPivot.scale.set(1, 1, 1);
+    this.effectPivot.updateMatrixWorld(true);
+  }
+  private effectGizmoMoved(role: string) {
+    const b = this.effectBase();
+    if (!b) return;
+    const s = b.entry.settings, hat = b.edit.kind === "hat";
+    const offset = [...((hat ? s.hatOffset : s.tauntOffset) ?? [0, 0, 0])] as [number, number, number];
+    let rotation = [...((hat ? s.hatRotation : s.tauntRotation) ?? [0, 0, 0])] as [number, number, number];
+    const toCharacter = b.root.clone().invert();
+    if (role === "move") {
+      // (where the pivot is, in the character's space, less where the game puts it)
+      const at = this.effectPivot.position.clone().applyMatrix4(toCharacter), from = new THREE.Vector3().setFromMatrixPosition(b.base);
+      offset[0] = +(at.x - from.x).toFixed(2); offset[1] = +(at.y - from.y).toFixed(2); offset[2] = +(at.z - from.z).toFixed(2);
+    } else {
+      // (the turn in the character's axes that takes the game's orientation to the pivot's: R = root⁻¹ · pivot · base⁻¹)
+      const rootQ = new THREE.Quaternion(), baseQ = new THREE.Quaternion(), v = new THREE.Vector3();
+      b.root.decompose(v, rootQ, new THREE.Vector3()); b.base.decompose(v, baseQ, new THREE.Vector3());
+      const turn = rootQ.invert().multiply(this.effectPivot.quaternion).multiply(baseQ.invert());
+      const e = new THREE.Euler().setFromQuaternion(turn, "XYZ");
+      rotation = [e.x, e.y, e.z].map((r) => +THREE.MathUtils.radToDeg(r).toFixed(2)) as [number, number, number];
+    }
+    if (hat) { s.hatOffset = offset; s.hatRotation = rotation; } else { s.tauntOffset = offset; s.tauntRotation = rotation; }
+    this.onEffectPlaced(b.edit.actor, b.edit.kind, offset, rotation);
   }
 
   unusualUsesNativeSilver(actor: Actor) { return this.unusualEffects.get(actor)?.effect?.nativeSilver ?? false; }
@@ -1827,7 +2412,7 @@ void main() {
   async prepareWeaponEffects(actor: Actor, profile: WeaponProfile, loadShell: ShellLoader, floor: number, report: (what: string) => void = () => {}) {
     const stage=(what:string)=>{this.weaponStages.set(actor,what);report(what);};
     this.retireWeaponEffects(actor);
-    const stored=this.storedWeaponEffects.get(actor),index=stored?.findIndex(e=>e.profile?.itemId===profile.itemId) ?? -1;
+    const stored=this.storedWeaponEffects.get(actor),index=stored?.findIndex(e=>e.profile?.itemId===profile.itemId && e.pyrovision===pyrovision()) ?? -1;
     if(stored && index>=0) {this.weaponEffects.set(actor,{effect:stored.splice(index,1)[0]});return;}
     const entry = {effect:null as WeaponEffects|null}; this.weaponEffects.set(actor,entry);
     stage("loading the hit reactions' hitboxes and physics");
@@ -1848,7 +2433,18 @@ void main() {
         if(hit && hurt?.kind==="blast")this.directHits.set(actor,{victim:hit.actor,at:performance.now()});
         else if(hit && hurt && hurt.kind!=="none" && profile.projectile?.kind!=="jar" && this.hitReactionsEnabled){
           const dir=end.clone().sub(start).normalize(),from=this.centreOf(actor).distanceTo(this.centreOf(hit.actor));
-          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt),{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,group:this.reactionSystem().hitGroup(hit.actor,hit.box)});
+          // a flare sets him alight (DMG_IGNITE: 7.5 s more afterburn, up to 10; a Pyro's only a moment), and one that hits someone already
+          // burning crits, but the Detonator's and the Scorch Shot's mini-crit and the Manmelter's never (CTFProjectile_Flare::Explode)
+          let flareHit=1;
+          if(profile.projectile?.kind==="flare"){
+            const type=profile.projectile.flareType ?? 0,burning=!!hit.actor.conditions.burning;
+            if(burning) flareHit=type===0 ? 3 : type===1 || type===3 ? 1.35 : 1;
+            if(!hit.actor.conditions.uber){
+              const pyro=/pyro/i.test(hit.actor.particleModel?.path ?? ""),left=this.conditionTimers.get(hit.actor)?.get("burning") ?? 0;
+              this.addTimedCondition(hit.actor,"burning",pyro ? 0.25 : Math.min(10,left+7.5));
+            }
+          }
+          this.hurtActor(hit.actor,rangeDamage(hurt.damage,from,hurt)*flareHit,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,group:this.reactionSystem().hitGroup(hit.actor,hit.box),attacker:actor});
         }
         return hit?.point ?? null;
       },
@@ -1859,10 +2455,12 @@ void main() {
         const charge=this.lastCharge.get(actor) ?? 0,base=hurt.kind==="arrow"?(hurt.damage/50)*(50+70*Math.min(1,charge)):hurt.damage;
         const head=this.reactionSystem().hitGroup(hit.actor,hit.box)===1 && hurt.kind==="arrow";
         const dir=direction.clone().normalize();
-        return this.hurtActor(hit.actor,head?base*3:base,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,blood:false,group:this.reactionSystem().hitGroup(hit.actor,hit.box)});
+        return this.hurtActor(hit.actor,head?base*3:base,{kind:"generic",direction:dir,point:hit.point,force:dir.clone().multiplyScalar(BULLET_FORCE),bone:hit.bone,floor,blood:false,group:this.reactionSystem().hitGroup(hit.actor,hit.box),attacker:actor});
       }),
       explosion:(position,radius)=>{this.onWeaponExplosion(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile);this.propSim?.world.blast(position.clone().applyMatrix4(SOURCE_TO_VIEWER),radius);this.blast(actor,position,radius,profile,floor,loadShell);},
       world:()=>this.projectileWorld(),
+      scorch:(point,normal)=>this.scorch(point,normal),
+      flare:(position,character)=>this.onFlareImpact(actor,position.clone().applyMatrix4(SOURCE_TO_VIEWER),profile,character),
       splash:(position,radius)=>this.soak(actor,position,radius,profile.weaponClass==="tf_weapon_jar_milk" ? "milk" : "urine"),
     },stage);
     if (this.weaponEffects.get(actor)!==entry) effect.dispose(); else {entry.effect=effect;this.bindViewmodel(actor,effect);stage("ready");}
@@ -1878,6 +2476,8 @@ void main() {
   }
   // --- the physics of the props in play mode ---
   private propSim: import("../props/propSim").PropSim | null = null;
+  /** The map's physics props as bodies (set by the map): see startProps. */
+  mapPhysicsProps: (() => import("../props/propSim").OtherBody[]) | null = null;
   private propSimToken = 0;
   /** Starts the physics of the props (those with collision); they are put back by `stopProps`. */
   async startProps() {
@@ -1885,7 +2485,15 @@ void main() {
     const token = ++this.propSimToken;
     const { PropSim } = await import("../props/propSim");
     const floor = this.actorList.reduce((y, a) => Math.min(y, a.floorY), Infinity);
-    const sim = await PropSim.start(this.actorList, Number.isFinite(floor) ? floor : 0);
+    // the map's physics props (prop_physics: the bottles on a shelf) fall and are shot about too, standing on the map's own floors
+    const others = this.world?.visible ? this.mapPhysicsProps?.() ?? [] : [];
+    const ground = this.world?.visible && this.worldRaycast ? (p: THREE.Vector3) => this.worldRaycast!(p, new THREE.Vector3(0, -1, 0), 4096)?.point.y ?? null : null;
+    const sim = await PropSim.start(this.actorList, Number.isFinite(floor) ? floor : 0, others, ground);
+    if (this.world?.visible && this.worldRaycast) sim.world.sweep = (from, to) => {
+      const way = to.clone().sub(from), len = way.length();
+      const hit = len > 1e-6 ? this.worldRaycast!(from, way.divideScalar(len), len) : null;
+      return hit ? { point: hit.point, normal: hit.normal } : null;
+    };
     if (token !== this.propSimToken) return;
     this.propSim = sim.size ? sim : null;
   }
@@ -1948,9 +2556,10 @@ void main() {
   private readonly lastCharge=new Map<Actor,number>();
   /** `sniper`: a sniper rifle's charged damage (50..150) and whether it may headshot (scoped long enough). */
   fireWeapon(actor: Actor,direction?:THREE.Vector3,charge=0,sniper?:{damage:number;headshots:boolean},aim?:{minigunSpin?:number}) {
-    const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge);this.lastCharge.set(actor,charge);
+    // (crit boosted: a critical shot, its projectile's crit trail, its tracer's)
+    const effect=this.weaponEffects.get(actor)?.effect;effect?.shot(direction,charge,actor.conditions.crit);this.lastCharge.set(actor,charge);
     if(!effect) projectileReport(`no weapon effects to fire (${this.weaponEffects.has(actor) ? this.weaponStages.get(actor) ?? "being made" : "none made"})`);
-    if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction,effect.profile.hurt?.damage ?? 0);
+    if(effect?.profile?.weaponClass==="tf_weapon_flamethrower" && direction)this.igniteAlong(actor,effect.muzzlePosition,direction,effect.profile.hurt?.damage ?? 0,!!effect.profile.spells?.fire);
     if(effect?.profile?.hitscan && direction){
       const muzzle=effect.muzzlePosition;if(!muzzle)return;
       const profile=effect.profile,hurt=profile.hurt;
@@ -1978,10 +2587,10 @@ void main() {
         const traced=this.tracerCount++ % (profile.weaponClass==="tf_weapon_minigun" ? 4 : 2)===0;
         // a prop in the way takes the bullet when it is nearer than a character
         const prop=this.propHit(start,far);
-        if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,way,700/bullets);if(traced)effect.tracer(way,prop.source,reach);continue;}
+        if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,way,700/bullets);if(traced)effect.tracer(way,prop.source,reach,actor.conditions.crit);continue;}
         // a body lying nearer takes it (it jerks, and bleeds)
         const corpse=this.hitReactionsEnabled ? this.reactionSystem().traceCorpse(start,far) : null;
-        if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point)) && (!prop || corpse.distance<prop.distance)){this.reactionSystem().shoveCorpse(corpse.actor,corpse.bone,way,corpse.point);if(traced)effect.tracer(way,corpse.point,reach);continue;}
+        if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point)) && (!prop || corpse.distance<prop.distance)){this.reactionSystem().shoveCorpse(corpse.actor,corpse.bone,way,corpse.point);if(traced)effect.tracer(way,corpse.point,reach,actor.conditions.crit);continue;}
         if(hit && this.hitReactionsEnabled){
           // each bullet at its damage for the distance; a sniper rifle its charge, three times on a scoped headshot (CTFSniperRifle: crits
           // from the head once zoomed for TF_WEAPON_SNIPERRIFLE_NO_CRIT_AFTER_ZOOM_TIME)
@@ -1996,17 +2605,20 @@ void main() {
             else struck.set(hit.actor,{amount,force,point:hit.point,bone:hit.bone,group,direction:way});
           }
         }
-        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds);
-        if(traced)effect.tracer(way,hit?.point ?? wall?.point ?? null,reach);
+        else if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,sounds,way);
+        if(traced)effect.tracer(way,hit?.point ?? wall?.point ?? null,reach,actor.conditions.crit);
       }
-      for(const [victim,s] of struck)this.hurtActor(victim,s.amount,{kind:"generic",direction:s.direction,point:s.point,force:s.force,bone:s.bone,floor:this.floorLevel(),group:s.group});
+      for(const [victim,s] of struck)this.hurtActor(victim,s.amount,{kind:"generic",direction:s.direction,point:s.point,force:s.force,bone:s.bone,floor:this.floorLevel(),group:s.group,attacker:actor});
     }
   }
   /** Each character's last shot with a gun (for its spread: CTFWeaponBaseGun's m_flLastFireTime and m_iConsecutiveShots). */
   private readonly lastShots=new Map<Actor,{item:number;at:number;consecutive:number}>();
   private tracerCount=0;
-  /** tf_use_fixed_weaponspreads: every buckshot weapon's pellets in the fixed pattern (as Valve's casual and competitive matches have it). */
-  fixedWeaponSpreads=false;
+  /**
+   * tf_use_fixed_weaponspreads: off, as the game has it offline, on community servers and in Casual (only competitive matches and
+   * Mannpower turn it on): a shotgun's pellets scatter at random; a weapon with a fixed pattern of its own (the Panic Attack) keeps it.
+   */
+  private readonly fixedWeaponSpreads=false;
   /**
    * What a flamethrower sets alight: the flame manager traces a box of tf_flamethrower_boxsize (12) along the stream out to
    * tf_flamethrower_maxdamagedist (350). Burning lasts the initial afterburn (3 s) after the last touch; a Pyro shows it for a
@@ -2027,23 +2639,24 @@ void main() {
     reactions.blastCorpses(position,radius,damage);
     reactions.blastVictims(owner,position,radius).forEach(({actor,direction,distance,centre},i)=>{
       const amount=blastDamage(damage,actor===enemy?0:Math.min(distance,radius),radius,from.distanceTo(centre),hurt ?? {distanceMod:true,noClose:false,variance:"rocket",sniper:false});
-      this.hurtActor(actor,amount,{kind:"blast",direction,point:centre,force:direction.clone().multiplyScalar(blastForce(amount)),floor,load,blood:i<HitReactions.BLOOD_PER_EXPLOSION});
+      this.hurtActor(actor,amount,{kind:"blast",direction,point:centre,force:direction.clone().multiplyScalar(blastForce(amount)),floor,load,blood:i<HitReactions.BLOOD_PER_EXPLOSION,attacker:owner});
     });
   }
   private readonly flameVictims:Actor[]=[];
-  private igniteAlong(owner:Actor,start:THREE.Vector3|null,direction:THREE.Vector3,damage=0){
+  private igniteAlong(owner:Actor,start:THREE.Vector3|null,direction:THREE.Vector3,damage=0,green=false){
     // burning is damage: with Damage off nothing burns (like the bullets and the blades)
     if(!start || !this.hitReactionsEnabled)return;
     // the flame does not stop at the first character: everyone along the stream is set alight (the flame manager hits every player its box touches)
     for(const actor of this.reactionSystem().traceAll(owner,start,start.clone().addScaledVector(direction,350),12,this.flameVictims)){
       if(actor.conditions.uber)continue;
       this.addTimedCondition(actor,"burning",/pyro/i.test(actor.particleModel?.path ?? "") ? 0.25 : 3);
+      if(green)this.greenBurning.add(actor);else this.greenBurning.delete(actor);
       // (and the flame's own damage, each flame its share of the weapon's damage a second; it does not bleed)
-      if(damage>0)this.hurtActor(actor,damage,{kind:"generic",direction,force:direction.clone().normalize().multiplyScalar(200),floor:this.floorLevel(),blood:false});
+      if(damage>0)this.hurtActor(actor,damage,{kind:"generic",direction,force:direction.clone().normalize().multiplyScalar(200),floor:this.floorLevel(),blood:false,attacker:owner});
     }
   }
   /** A melee weapon's swing at its hit time: what it struck ("flesh" a character, "world" a prop; null nothing), for the sound of it. */
-  meleeWeapon(actor:Actor,direction:THREE.Vector3,profile:WeaponProfile):"flesh"|"world"|null{
+  meleeWeapon(actor:Actor,direction:THREE.Vector3,profile:WeaponProfile):"flesh"|"world"|"building"|null{
     if(!profile.melee)return null;
     const root=SOURCE_TO_VIEWER.clone().invert().multiply(actor.particleRootFrame());
     const eye=actor.eyeFrame() ?? new THREE.Matrix4().makeTranslation(0,0,68);
@@ -2053,16 +2666,24 @@ void main() {
     // the map in the way first (CTFWeaponBaseMelee::DoSwingTrace: a line, then the swing's hull: here a line and four at its edges)
     const wall=this.meleeWall(start,direction,range,hull);
     const end=start.clone().addScaledVector(direction,wall ? wall.distance : range),reactions=this.reactionSystem();
-    const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end) ?? reactions.trace(actor,start,end,hull) : null;
+    const hit=this.hitReactionsEnabled ? reactions.trace(actor,start,end,0,undefined,true) ?? reactions.trace(actor,start,end,hull,undefined,true) : null;
     const prop=this.hitReactionsEnabled || this.propSim ? this.propHit(start,end) : null;
     if(prop && (!hit || prop.distance<start.distanceTo(hit.point))){this.propShove(prop,direction,1600);return "world";}
     // a body lying there: the blow moves it
     const corpse=this.hitReactionsEnabled ? reactions.traceCorpse(start,end,hull) : null;
     if(corpse && (!hit || corpse.distance<start.distanceTo(hit.point))){reactions.shoveCorpse(corpse.actor,corpse.bone,direction,corpse.point);return "flesh";}
+    // a building: a teammate's wrench works on it (no harm done, its own sounds); else it is struck as metal (no blood, the world's sound)
+    if(hit && isBuildingActor(hit.actor)){
+      if(this.onBuildingStruck(actor,hit.actor,hit.point,profile)) return "building";
+      const hurt=profile.hurt;
+      this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,floor:this.floorLevel(),blood:false,attacker:actor});
+      return "world";
+    }
     // (a swing's damage is the weapon's, whatever the distance: DMG_CLUB has no distance modifier; its push tf_meleeattackforcescale's)
-    if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel(),group:reactions.hitGroup(hit.actor,hit.box)});return "flesh";}
+    if(hit){const hurt=profile.hurt;this.hurtActor(hit.actor,hurt && hurt.kind!=="none"?hurt.damage:65,{kind:"melee",direction,point:hit.point,force:direction.clone().normalize().multiplyScalar(MELEE_FORCE),bone:hit.bone,floor:this.floorLevel(),group:reactions.hitGroup(hit.actor,hit.box),attacker:actor});return "flesh";}
     // the map: UTIL_ImpactTrace( &trace, DMG_CLUB ), its decal (Impact.Concrete as the surface's game material makes it) and impact sound
-    if(wall) this.bulletHole(wall.point,wall.normal,wall.surface);
+    // (its debris as a bullet's: the same "Impact" effect, PerformCustomEffects; no ricochet, which is DMG_BULLET's alone)
+    if(wall) this.bulletHole(wall.point,wall.normal,wall.surface,undefined,direction.clone().normalize(),true);
     return wall ? "world" : null;
   }
   /** Where a melee swing (Source space) meets the map: the nearest of a line and four along the edges of its hull; null with no map. */
@@ -2082,7 +2703,8 @@ void main() {
   private worldHit(start:THREE.Vector3,direction:THREE.Vector3,range:number):{point:THREE.Vector3;normal:THREE.Vector3;distance:number;surface?:MapSurface}|null {
     if(!this.world?.visible || !this.worldRaycast) return null;
     const toSource=SOURCE_TO_VIEWER.clone().invert();
-    const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range);
+    // (a shot: glass stops it too)
+    const r=this.worldRaycast(start.clone().applyMatrix4(SOURCE_TO_VIEWER),direction.clone().normalize().transformDirection(SOURCE_TO_VIEWER),range,true);
     return r ? {point:r.point.clone().applyMatrix4(toSource),normal:r.normal.clone().transformDirection(toSource),distance:r.distance,surface:r.surface} : null;
   }
   /** With no map shown: where a line (Source space) meets the floor the characters stand on, as a hit on the map. */
@@ -2113,22 +2735,41 @@ void main() {
   }
   /** The bullet holes in the map, a layer for each game material's decals (cleared with the map). */
   private readonly bulletHoles=new Map<string,BloodDecals>();
+  /** What a raindrop falling at (x, z) of the view lands on: the map's first surface below `fromY`. */
+  private readonly rainGround=(x:number,z:number,fromY:number)=>this.worldRaycast?.(new THREE.Vector3(x,fromY,z),new THREE.Vector3(0,-1,0),8192)?.point.y ?? null;
+  /** Which layer each bullet hole went to, oldest first (for the shared limit). */
+  private holeOrder:BloodDecals[]=[];
+  /** What bullets knock off the map (see ImpactDebris). */
+  private readonly impactDebris=new ImpactDebris();
+  /**
+   * The colour of a surface where a bullet struck it (Source space), as GetColorForSurface takes it: its texture's reflectivity in the
+   * light there (gamma-space, 0-1); null: not known. Set by the map.
+   */
+  surfaceColor:((point:THREE.Vector3,normal:THREE.Vector3,surface:MapSurface|undefined)=>Promise<[number,number,number]|null>)|null=null;
   /**
    * A bullet's impact on the map (UTIL_ImpactTrace): the decal of what it struck (its surface's game material: Impact.Concrete, .Wood,
    * .Metal...; none on what the game leaves none) and its bullet impact sound, quieter the farther it is.
    */
-  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[]) {
+  private bulletHole(point:THREE.Vector3,normal:THREE.Vector3,surface?:MapSurface|"floor",grouped?:{name:string;at:THREE.Vector3}[],way?:THREE.Vector3,club=false) {
     const world=this.world;
     // (the floor with no map: concrete, as the steps on it)
     void (surface==="floor" ? surfaceNamed("concrete") : surfaceOf(surface)).then(async(info)=>{
       if(this.world!==world) return;
-      // (the bullets of one shot sound as one: ImpactSoundGroup leaves out an impact sound the same as one within 300 units of it)
+      // what it knocks off the surface (PerformCustomEffects: flecks and dust, sparks on metal), in the surface's colour
+      if(way){
+        const tint=surface==="floor" || !this.surfaceColor ? null : await this.surfaceColor(point,normal,surface).catch(()=>null);
+        if(this.world===world) this.impactDebris.impact(point,normal,way,info.material,tint ?? [0.5,0.5,0.5]);
+      }
+      // (TF's ImpactCallback: no impact sound farther than 1024 units from the view; the bullets of one shot sound as one: ImpactSoundGroup
+      // leaves out an impact sound the same as one within 300 units of it; a ricochet three times in ten)
+      const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
+      const near=eye.distanceToSquared(point)<1024*1024;
       const heard=grouped?.some(g=>g.name.toLowerCase()===info.bulletImpact.toLowerCase() && g.at.distanceToSquared(point)<300*300);
-      if(!heard){
+      if(near && !heard){
         grouped?.push({name:info.bulletImpact,at:point.clone()});
-        const eye=this.camera.position.clone().applyMatrix4(SOURCE_TO_VIEWER.clone().invert());
         void playSoundEntry(info.bulletImpact,Math.max(0,Math.min(1,1-(eye.distanceTo(point)-400)/2600)));
       }
+      if(near && way && !club && Math.random()<0.3) void playSoundEntry("Bounce.Shrapnel",1);
       const materials=await impactDecalsOf(info.material);
       if(!materials.length || this.world!==world) return;
       // (on a door: a layer of its own that moves with it, the hole kept where it is on the door)
@@ -2136,7 +2777,7 @@ void main() {
       const key=door>=0 ? `${info.material}|door${door}` : info.material;
       let layer=this.bulletHoles.get(key);
       if(!layer) {
-        layer=new BloodDecals(()=>loadDecalAssets(materials));
+        layer=new BloodDecals(()=>loadDecalAssets(materials),Math.random,R_DECALS);
         layer.group.name=`Bullet holes (${key})`;
         this.scene.add(layer.group);
         this.bulletHoles.set(key,layer);
@@ -2144,11 +2785,34 @@ void main() {
       }
       const at=door>=0 ? point.clone().sub(this.doorOffsetSource(door)) : point;
       layer.add(at,normal);
+      // (the engine keeps r_decals of them, 2048, whatever they are of: past that the oldest goes, with no time limit)
+      this.holeOrder.push(layer);
+      if(this.holeOrder.length>R_DECALS) this.holeOrder.shift()!.dropOldest();
+    });
+  }
+  /** A scorch mark (the game's "Scorch" decals) where a blast was, on the surface at `point` (Source space) facing `normal`. */
+  private scorch(point:THREE.Vector3,normal:THREE.Vector3) {
+    const world=this.world;
+    void decalGroup("Scorch").then((materials)=>{
+      if(!materials.length || this.world!==world) return;
+      let layer=this.bulletHoles.get("#scorch");
+      if(!layer) {
+        layer=new BloodDecals(()=>loadDecalAssets(materials),Math.random,R_DECALS);
+        layer.group.name="Scorch marks";
+        this.scene.add(layer.group);
+        this.bulletHoles.set("#scorch",layer);
+      }
+      layer.add(point,normal);
+      // (one of the engine's r_decals, with the bullet holes)
+      this.holeOrder.push(layer);
+      if(this.holeOrder.length>R_DECALS) this.holeOrder.shift()!.dropOldest();
     });
   }
   /** A projectile of a character's weapon burst (in the view's space): for the sound of it. */
   /** A projectile bursts: the character that fired it, where, and the weapon it came from (still in the air after it was put away). */
   onWeaponExplosion: (actor: Actor, position: THREE.Vector3, profile: WeaponProfile) => void = () => {};
+  /** A flare went out: on the world (its weapon's ExplosionSound, with its impact effect) or on a character (TFPlayer.FlareImpact). */
+  onFlareImpact: (actor: Actor, position: THREE.Vector3, profile: WeaponProfile, character: boolean) => void = () => {};
   private readonly healingTargets=new Map<Actor,Actor>();
   healWeapon(actor:Actor,direction:THREE.Vector3,attack:boolean) {
     const effect=this.weaponEffects.get(actor)?.effect,profile=effect?.profile?.healing;
@@ -2184,7 +2848,8 @@ void main() {
    * The map's solid world, set by the tab once it is read (view space): where a box swept along a segment first meets it, and the normal
    * there. Until then the map's drawn surfaces are used.
    */
-  worldTrace: ((start: THREE.Vector3, end: THREE.Vector3, radius: number) => { point: THREE.Vector3; normal: THREE.Vector3 } | null) | null = null;
+  /** `startSolid`: the box was in the map where it started (the point is its start). */
+  worldTrace: ((start: THREE.Vector3, end: THREE.Vector3, radius: number) => { point: THREE.Vector3; normal: THREE.Vector3; startSolid?: boolean } | null) | null = null;
   /** The world for what flies, in its axes (Source's, x forward and z up): null with no map in the scene. */
   private projectileWorld() {
     if(!this.world?.visible || (!this.worldTrace && !this.worldRaycast)) return null;
@@ -2192,14 +2857,14 @@ void main() {
     const a=new THREE.Vector3(),b=new THREE.Vector3(),dir=new THREE.Vector3();
     return (start:THREE.Vector3,end:THREE.Vector3,radius:number)=>{
       a.copy(start).applyMatrix4(toView);b.copy(end).applyMatrix4(toView);
-      let hit:{point:THREE.Vector3;normal:THREE.Vector3}|null=null;
+      let hit:{point:THREE.Vector3;normal:THREE.Vector3;startSolid?:boolean}|null=null;
       if(this.worldTrace) hit=this.worldTrace(a,b,radius);
       else {
         const len=dir.subVectors(b,a).length();if(len<1e-6)return null;
         const r=this.worldRaycast!(a,dir.divideScalar(len),len);
         if(r) hit={point:r.point,normal:r.normal};
       }
-      return hit ? {point:hit.point.clone().applyMatrix4(toSource),normal:hit.normal.clone().transformDirection(toSource)} : null;
+      return hit ? {point:hit.point.clone().applyMatrix4(toSource),normal:hit.normal.clone().transformDirection(toSource),startSolid:hit.startSolid} : null;
     };
   }
   private sourceFromView: THREE.Matrix4 | null = null;
@@ -2209,13 +2874,26 @@ void main() {
   }
   /** The flamethrower's compression blast of a character: its puff at the muzzle. */
   airblastWeapon(actor: Actor) {this.weaponEffects.get(actor)?.effect?.airblast();}
-  setWeaponFiring(actor: Actor, firing: boolean) {this.weaponEffects.get(actor)?.effect?.setFiring(firing);}
+  setWeaponFiring(actor: Actor, firing: boolean) {this.weaponEffects.get(actor)?.effect?.setFiring(firing,actor.conditions.crit);}
 
   /** Distance between neighbouring characters; repositions all of them. */
   setSpacing(units: number) {
     this.spacing = units;
-    for (const [actor, slot] of this.slots) if (!this.placed.has(actor)) actor.setPlacement(this.slotX(slot), 0, 0, actor.yaw);
+    for (const [actor, slot] of this.slots) if (!this.placed.has(actor)) actor.setPlacement(this.slotX(slot), this.rowY(this.slotX(slot)), 0, actor.yaw);
     this.frame(false);
+  }
+
+  /**
+   * How high a character of the row stands at `x`: on the scene's floor (0), or with a map on the map's floor there (a player stands on
+   * the ground, he does not float over a floor lower than the scene's).
+   */
+  private rowY(x: number): number {
+    return this.mapShown ? this.groundUnder(x, 0, 0) : 0;
+  }
+
+  /** The characters of the row stand on the ground again (a map came or went). */
+  groundRow() {
+    for (const [actor, slot] of this.slots) if (!this.placed.has(actor)) actor.setPlacement(actor.offset.x, this.rowY(this.slotX(slot)), actor.offset.z, actor.yaw);
   }
 
   /** The character gizmo is a move gizmo with a rotation ring (about the vertical axis) around the same pivot. */
@@ -2251,9 +2929,44 @@ void main() {
     if (this.groupDrag) { this.applyGroupDrag(this.groupDrag); if (ground) this.groupToGround(this.groupDrag); return; }
     const turn = new THREE.Euler().setFromQuaternion(this.entityPivot.quaternion, "YXZ");
     a.setScale(this.entityPivot.scale);
-    a.setPlacement(this.entityPivot.position.x, this.entityPivot.position.y, this.entityPivot.position.z, turn.y);
+    // (the gizmo is on the middle of a prop's mesh: its origin is that far from it, turned and scaled as the gizmo is now)
+    const origin = this.entityPivot.position.clone().sub(this.pivotFromOrigin(a, this.entityPivot.quaternion));
+    a.setPlacement(origin.x, origin.y, origin.z, turn.y);
     a.setTilt(turn.x, turn.z);
     this.placed.add(a);
+  }
+
+  /**
+   * Where a model's gizmo is against its origin: a prop's (any model put in as one: a Left 4 Dead pipe bomb, whose mesh is far from its
+   * origin) at the middle of its mesh, as a 3D program's "origin to geometry", turned by `turn` (its own now); a character's at its origin,
+   * its feet.
+   */
+  private pivotFromOrigin(a: Actor, turn?: THREE.Quaternion): THREE.Vector3 {
+    if (!a.sourceBind) return new THREE.Vector3();
+    const box = a.modelBox;
+    if (box.isEmpty()) return new THREE.Vector3();
+    return box.getCenter(new THREE.Vector3()).applyQuaternion(turn ?? new THREE.Quaternion().setFromEuler(new THREE.Euler(a.pitch, a.yaw, a.roll, "YXZ")));
+  }
+
+  /**
+   * Between drags, the gizmo stays where its model's is (pivotPoint): after the model is read (its mesh's middle known only then), and
+   * after the model is moved some other way (the Properties panel, undo).
+   */
+  private followGizmoActor() {
+    const a = this.gizmoActor;
+    if (!a || !a.sourceBind || this.entityDragging() || this.entityModal || this.groupDrag) return;
+    if (this.gizmoFollowers.length || this.groupLights.length || this.groupCameras.length) return;
+    const at = this.pivotPoint(a);
+    if (at.distanceToSquared(this.entityPivot.position) < 1e-8) return;
+    this.entityPivot.position.copy(at);
+    this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");
+    this.entityPivot.scale.copy(a.scale);
+    this.entityPivot.updateMatrixWorld(true);
+  }
+
+  /** Where a model's gizmo is (see pivotFromOrigin). */
+  private pivotPoint(a: Actor): THREE.Vector3 {
+    return a.offset.clone().add(this.pivotFromOrigin(a));
   }
 
   /**
@@ -2265,6 +2978,12 @@ void main() {
     const d = this.entityDrag;
     if (!d || (d.role !== "move" && d.role !== "viewMove")) return;
     this.toGround(this.entityPivot.position, d.control.axis === "X" || d.control.axis === "Z", d);
+    // (a prop's gizmo is at the middle of its mesh: the mesh's bottom goes on the ground, not its middle)
+    const a = this.gizmoActor;
+    if (a?.sourceBind && !a.modelBox.isEmpty()) {
+      const box = a.modelBox;
+      this.entityPivot.position.y += (box.max.y - box.min.y) / 2;
+    }
     this.entityPivot.updateMatrixWorld(true);
   }
 
@@ -2311,7 +3030,7 @@ void main() {
   /** The other selected characters, lights and cameras that the gizmo moves, turns and scales with the character it is on; the gizmo sits at their average. */
   /** True while the pointer is over a gizmo handle (of a character, a light, a camera or the pose rig): a press there belongs to the gizmo. */
   get gizmoHot(): boolean {
-    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
+    return [this.pointMove, this.entityMove, this.entityRotate, this.entityScale, this.entityView, this.entityViewMove].some((t) => t.enabled && t.axis !== null) || this.lightGizmos.hot || !!this.effectGizmos?.hot || !!this.probeGizmos?.hot || this.rig.gizmoHot || this.blenderRig.gizmoHot || this.cameras.hot;
   }
 
   /** True while a mouse transform (Shift + W / E / R) of a character, a light or a camera is in progress: the next click confirms it. */
@@ -2327,7 +3046,7 @@ void main() {
     this.groupCameras = cameras;
     const lead = this.gizmoActor;
     if (!lead || this.entityDragging() || this.entityModal) return;
-    const places = [...[lead, ...actors].map((a) => a.offset.clone()), ...this.groupLightPlaces().map((l) => l.position).filter((p): p is THREE.Vector3 => !!p), ...this.groupCameraList().map((c) => new THREE.Vector3(...c.position))];
+    const places = [...[lead, ...actors].map((a) => this.pivotPoint(a)), ...this.groupLightPlaces().map((l) => l.position).filter((p): p is THREE.Vector3 => !!p), ...this.groupCameraList().map((c) => new THREE.Vector3(...c.position))];
     if (actors.length || lights.length || cameras.length) {
       // the gizmo of a group: at the average of the group, upright and unscaled
       const centre = new THREE.Vector3();
@@ -2337,7 +3056,7 @@ void main() {
       this.entityPivot.scale.set(1, 1, 1);
       this.entityPivot.updateMatrixWorld(true);
     } else if (hadGroup && !same) {
-      this.entityPivot.position.copy(lead.offset);
+      this.entityPivot.position.copy(this.pivotPoint(lead));
       this.entityPivot.rotation.set(lead.pitch, lead.yaw, lead.roll, "YXZ");
       this.entityPivot.scale.copy(lead.scale);
       this.entityPivot.updateMatrixWorld(true);
@@ -2431,7 +3150,7 @@ void main() {
     this.gizmoActor = actor;
     this.applyEntityParts();
     if (actor) {
-      this.entityPivot.position.copy(actor.offset);
+      this.entityPivot.position.copy(this.pivotPoint(actor));
       this.entityPivot.rotation.set(actor.pitch, actor.yaw, actor.roll, "YXZ");
       this.entityPivot.scale.copy(actor.scale);
       this.entityPivot.updateMatrixWorld(true);
@@ -2543,7 +3262,7 @@ void main() {
       this.restoreGroupThings(redo ? { lights: edit.lights.after, cameras: edit.cameras.after } : { lights: edit.lights.before, cameras: edit.cameras.before });
     }
     const lead = this.gizmoActor ?? actor;
-    this.entityPivot.position.copy(lead.offset);
+    this.entityPivot.position.copy(this.pivotPoint(lead));
     this.entityPivot.rotation.set(lead.pitch, lead.yaw, lead.roll, "YXZ");
     this.entityPivot.scale.copy(lead.scale);
     this.entityPivot.updateMatrixWorld(true);
@@ -2652,11 +3371,11 @@ void main() {
             if(tool==="scale") a.setScale(new THREE.Vector3(1,1,1));
             else if(tool==="rotate") {a.setPlacement(a.offset.x,a.offset.y,a.offset.z,0);a.setTilt(0,0);}
             else {
-              a.setPlacement(this.slotX(this.slotOf(a)),0,0,a.yaw);
+              a.setPlacement(this.slotX(this.slotOf(a)),this.rowY(this.slotX(this.slotOf(a))),0,a.yaw);
               this.placed.delete(a);
             }
           }
-          this.entityPivot.position.copy(actor.offset);
+          this.entityPivot.position.copy(this.pivotPoint(actor));
           this.entityPivot.rotation.set(actor.pitch, actor.yaw, actor.roll, "YXZ");
           this.entityPivot.scale.copy(actor.scale);
           this.setGizmoGroup(this.gizmoFollowers,this.groupLights,this.groupCameras);
@@ -2750,7 +3469,7 @@ void main() {
         this.entityPivot.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),angle).multiply(g.q0);
       } else {
         const factor=keyboardScaleFactor(this.entityPointer.x-m.pointer.x,this.entityPointer.y-m.pointer.y);
-        const scale=g.s0.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key) scale[key]*=factor;
+        const scale=g.s0.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key||scaleLinked()) scale[key]*=factor;
         this.entityPivot.scale.copy(scale);
       }
       this.entityPivot.updateMatrixWorld(true);
@@ -2770,10 +3489,10 @@ void main() {
       a.setPlacement(m.position.x,m.position.y,m.position.z,m.yaw+angle);
     } else {
       const factor=keyboardScaleFactor(this.entityPointer.x-m.pointer.x,this.entityPointer.y-m.pointer.y);
-      const scale=m.scale.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key) scale[key]*=factor;
+      const scale=m.scale.clone();for(const key of ["x","y","z"] as const) if(!m.axis||m.axis===key||scaleLinked()) scale[key]*=factor;
       a.setScale(scale);
     }
-    this.placed.add(a);this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);this.frame(false);
+    this.placed.add(a);this.entityPivot.position.copy(this.pivotPoint(a));this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);this.frame(false);
   }
 
   /** Whether the mouse move puts the character on the ground now (Shift held again after it began). */
@@ -2792,14 +3511,14 @@ void main() {
         for(const member of g.members) if(!member.placed) this.placed.delete(member.actor);
       }
       this.groupDrag=null;
-      if(a) {this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
+      if(a) {this.entityPivot.position.copy(this.pivotPoint(a));this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
       this.setGizmoGroup(this.gizmoFollowers,this.groupLights,this.groupCameras);
       this.finishEntityEdit(confirm);
       this.frame(false);
       return;
     }
     if(a&&!confirm) {a.setScale(m.scale);a.setPlacement(m.position.x,m.position.y,m.position.z,m.yaw);if(!m.placed) this.placed.delete(a);}
-    if(a) {this.entityPivot.position.copy(a.offset);this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
+    if(a) {this.entityPivot.position.copy(this.pivotPoint(a));this.entityPivot.rotation.set(a.pitch, a.yaw, a.roll, "YXZ");this.entityPivot.scale.copy(a.scale);}
     this.finishEntityEdit(confirm);
     this.frame(false);
   }
@@ -2835,6 +3554,19 @@ void main() {
       this.frame(true);
     }
     if (actor === this.selectedActor) this.selectionTouched = true;
+  }
+
+  /**
+   * The LOD metric of a model at `point` (the view's space), as the engine works it out to pick its LOD (CModelRender::ComputeLOD):
+   * 100 over the width on screen, in pixels, of a sphere half a unit across there (ComputePixelWidthOfSphere(origin, 0.5) and
+   * studiohwdata_t::LODMetric): larger the farther away, the narrower the field of view the smaller.
+   */
+  lodMetric(point: THREE.Vector3): number {
+    const cam = this.camera as THREE.PerspectiveCamera;
+    const height = this.renderer.domElement.height || 1;
+    const distance = Math.max(1e-3, cam.position.distanceTo(point));
+    const pixels = (2 * 0.5 * height) / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * distance);
+    return pixels > 0 ? 100 / pixels : 0;
   }
 
   /** Turns jiggle bone physics on or off (off: jiggle bones sit on their animated goal). */
@@ -2924,7 +3656,7 @@ void main() {
 
   /** Everything drawn over the scene that is not part of it (gizmos, markers, camera and light symbols): left out of captures and of the shadow and lighting passes. */
   private get editorObjects(): THREE.Object3D[] {
-    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
+    return [this.gizmo, this.pointGizmo, this.pointMove.getHelper(), ...this.lightGizmos.objects, ...(this.effectGizmos?.objects ?? []), ...(this.probeGizmos?.objects ?? []), this.probeMarker, ...this.entityGizmos.objects, ...this.rig.objects, ...this.blenderRig.objects, ...(this.faceRig?.objects ?? []), ...this.cameras.objects, ...(this.boneHelper ? [this.boneHelper.group] : []), ...(this.boneRotate ? this.boneRotate.set.objects : []), ...(this.boneAimMesh ? [this.boneAimMesh] : [])];
   }
 
   private buildGizmo() {
@@ -3029,7 +3761,8 @@ void main() {
     el.addEventListener("dblclick", (e) => {
       if (this.blenderRig.active || this.rig.active || this.gizmoHot || e.button !== 0) return;
       const hit = this.pickAt(e.clientX, e.clientY);
-      if (hit) this.focusActor(hit.actor);
+      // (on a cosmetic or weapon: framed on that piece, the view still following its wearer)
+      if (hit) this.focusActor(hit.actor, this.followModePick, true, hit.slot);
       else this.followed = null;
     });
     el.addEventListener("pointermove", (e) => {
@@ -3151,7 +3884,11 @@ void main() {
   private pickTarget: THREE.WebGLRenderTarget | null = null;
 
   /** The character under a client position (and the cosmetic item of the mesh hit, if it is one), or null. */
-  private pickAt(clientX: number, clientY: number): { actor: Actor; item: number | null } | null {
+  /** The character or prop drawn under a point of the screen (null: none). */
+  actorAt(clientX: number, clientY: number): Actor | null {
+    return this.pickAt(clientX, clientY)?.actor ?? null;
+  }
+  private pickAt(clientX: number, clientY: number): { actor: Actor; item: number | null; slot: number } | null {
     if (this.actorList.length === 0) return null;
     const el = this.renderer.domElement;
     const rect = el.getBoundingClientRect();
@@ -3197,7 +3934,7 @@ void main() {
 
     if (pixel[3] === 0) return null;
     const actor = this.actorList.find((a) => a.id === pixel[0]);
-    return actor ? { actor, item: pixel[1] > 0 ? actor.cosmeticItemAt(pixel[1]) : null } : null;
+    return actor ? { actor, item: pixel[1] > 0 ? actor.cosmeticItemAt(pixel[1]) : null, slot: pixel[1] } : null;
   }
 
 
@@ -3751,6 +4488,18 @@ void main() {
     }
     if (!this.motionTexture && this.motionAcc) { this.motionAcc.dispose(); this.motionAcc = null; }
     this.presentMaterial.uniforms.tScene.value = source;
+    {
+      const cc = this.colorCorrection?.(this.camera.getWorldPosition(new THREE.Vector3())) ?? null;
+      const u = this.presentMaterial.uniforms;
+      const [a, b] = cc?.picks ?? [];
+      u.tCC.value = cc?.lut ?? null;
+      u.uCCCount.value = cc?.count ?? 1;
+      (u.uCCIndex.value as THREE.Vector2).set(a?.index ?? 0, b?.index ?? 0);
+      (u.uCCWeight.value as THREE.Vector2).set(a?.weight ?? 0, b?.weight ?? 0);
+      const now = performance.now() / 1000;
+      this.pyroPost.update(this.pyroland, this.pyroDof, this.pyroBorder, now, this.pyroAt ? Math.min(0.1, now - this.pyroAt) : 0, this.camera, buf.x, buf.y);
+      this.pyroAt = now;
+    }
     const bloom = this.look.bloom;
     if (bloom?.enabled && bloom.intensity > 0) {
       this.bloomPass ??= new BloomPass();
@@ -4205,9 +4954,23 @@ void main() {
   /** The grid was on when a map came in (it comes back when the map goes). */
   private gridHiddenForWorld = false;
   /** What a ray meets in the map (see MapScene.raycast); null: no map. */
-  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
+  worldRaycast: ((origin: THREE.Vector3, dir: THREE.Vector3, max: number, shot?: boolean) => { point: THREE.Vector3; normal: THREE.Vector3; distance: number; surface?: MapSurface } | null) | null = null;
+  /** The marks the scene was left with go (a new scene): bullet holes and scorch marks, blood, the debris of impacts. */
+  clearDecals() {
+    this.impactDebris.clear();
+    this.holeOrder = [];
+    for (const layer of this.bulletHoles.values()) { layer.group.removeFromParent(); layer.dispose(); }
+    this.bulletHoles.clear();
+    this.doorDecals.length = 0;
+    this.reactions?.clearBlood();
+  }
+
   setWorld(world: THREE.Object3D | null, far = 0, skybox: SkyboxDraw | null = null) {
     // (the bullet holes were in the map that goes)
+    this.impactDebris.clear();
+    this.precipitation?.resetGround();
+    this.precipitation?.clearSplashes();
+    this.holeOrder=[];
     for (const layer of this.bulletHoles.values()) layer.dispose();
     this.bulletHoles.clear();
     this.doorDecals.length = 0;
@@ -4217,8 +4980,19 @@ void main() {
     if (world && world.parent !== this.scene) this.scene.add(world);
     this.skybox = world ? skybox : null;
     if (this.skybox && this.skybox.object.parent !== this.skyboxScene) this.skyboxScene.add(this.skybox.object);
+    // (the characters of the row on the new ground: the map's floor, or the scene's again)
+    this.groundRow();
   }
 
+  /** Pyrovision's look over the view (Pyroland: see PyroPost), and whether its depth of field is drawn (pyro_dof). */
+  pyroland = false;
+  pyroDof = true;
+  /** Its painted border and rippling edges (the map's Border setting). */
+  pyroBorder = true;
+  private readonly pyroPost = new PyroPost();
+  private pyroAt = 0;
+  /** The map's colour correction where the view is (see MapScene.colorCorrection): up to two lookups and their weights; null: none. */
+  colorCorrection: ((eye: THREE.Vector3) => { lut: THREE.Data3DTexture; count: number; picks: { index: number; weight: number }[] } | null) | null = null;
   /** The map's 3D skybox (see MapScene.skybox), drawn in a pass of its own before the scene (see renderScene). */
   private skybox: SkyboxDraw | null = null;
   private readonly skyboxScene = new THREE.Scene();
@@ -4427,6 +5201,11 @@ void main() {
       this.backdropTimer = window.setTimeout(() => { this.rebuildBackdropTexture(); this.applyBackground(); }, 120);
     }
     this.camera.aspect = w / h;
+    this.applyFov();
+  }
+
+  /** The camera's lens from the field of view in use (see resize). */
+  private applyFov() {
     // hlmv specifies a horizontal FOV; three wants vertical.
     // (from a character's eyes the field of view is the game's: fov_desired is across a 4:3 picture, a wider one sees more at the sides,
     // ScaleFOVByWidthRatio; elsewhere it is across the view itself, as hlmv has it)
@@ -4444,7 +5223,31 @@ void main() {
     this.resize();
   }
   /** The horizontal field of view in use: the view's, or the camera behind a followed character's own. */
-  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.followState?.mode === "first" ? this.firstFovX : this.fovX; }
+  get fovSetting(): number { return this.followState?.mode === "behind" ? this.behindFovX : this.followState?.mode === "first" ? this.zoomedFov() : this.fovX; }
+
+  /**
+   * The player's own field of view set by his weapon (CBasePlayer::SetFOV: the sniper rifle's zoom, 20 degrees, over 0.1 s), from his eyes:
+   * eased from where it was to it (C_BasePlayer::GetFOV, SimpleSplineRemapValClamped); 0 is his wanted one (fov_desired).
+   */
+  private zoom = { from: 0, to: 0, at: 0, rate: 0.1 };
+  setZoomFov(fov: number | null, rate = 0.1) {
+    const to = fov ?? 0;
+    if (to === this.zoom.to) return;
+    this.zoom = { from: this.zoomedFov(), to, at: performance.now(), rate };
+    this.zoomMoving = true;
+  }
+  private zoomMoving = false;
+  private zoomedFov(): number {
+    const want = this.zoom.to || this.firstFovX;
+    const t = (performance.now() - this.zoom.at) / 1000 / this.zoom.rate;
+    if (t >= 1) return want;
+    const k = Math.max(0, t) * Math.max(0, t) * (3 - 2 * Math.max(0, t));
+    return this.zoom.from + (want - this.zoom.from) * k;
+  }
+  /** How much the mouse turns the view now (the view.cpp FOV sensitivity adjust: the field of view in use over the wanted one). */
+  zoomSensitivity(): number { return this.followState?.mode === "first" && this.zoom.to ? this.zoomedFov() / this.firstFovX : 1; }
+  /** Zoomed in (TF_COND_ZOOMED): the viewmodel is not drawn. */
+  zoomHidesViewmodel = false;
   /** The view's own horizontal field of view (not the one behind a followed character). */
   get viewFov(): number { return this.fovX; }
   /** The field of view of the camera behind a followed character (horizontal degrees; TF2's own is 90). */
@@ -4619,6 +5422,8 @@ void main() {
   private followState: FollowState | null = null;
   /** The taunt camera of the followed player in first person: the view angles of the taunt's start, its distance now and where it goes. */
   private tauntCam: { yaw: number; pitch: number; dist: number; target: number } | null = null;
+  /** The view is out behind the player for his taunt (the game's taunt camera). */
+  get inTauntCamera() { return !!this.tauntCam; }
   /**
    * A taunt starts (`on`) or ends for the player followed in first person: the camera goes out behind him (C_TFPlayer::TurnOnTauntCam), and
    * back into his eyes after (TurnOffTauntCam).
@@ -4707,7 +5512,7 @@ void main() {
    * Frames a character (zoomed in on it, from where the camera looks now) and keeps the view on it until something else moves the view;
    * `mode`: how (else the way the last one was followed). `frame` false: a static follow starts from the view as it is (not framed).
    */
-  focusActor(actor: Actor, mode: FollowMode = this.followModePick, frame = true) {
+  focusActor(actor: Actor, mode: FollowMode = this.followModePick, frame = true, slot = 0) {
     if (!actor.hasModel) return;
     const box = actor.computeBounds(new THREE.Box3());
     if (box.isEmpty()) return;
@@ -4723,9 +5528,11 @@ void main() {
       return;
     }
     if (!frame) return;
-    // (a little farther than a plain framing: room around what was double-clicked)
-    this.frameCamera(box, true, undefined, true, 1.4);
-    const center = box.getCenter(new THREE.Vector3());
+    // (a little farther than a plain framing: room around what was double-clicked; a cosmetic or weapon, that piece alone)
+    const part = slot > 0 ? actor.computeItemBounds(slot, new THREE.Box3()) : null;
+    const framed = part && !part.isEmpty() ? part : box;
+    this.frameCamera(framed, true, undefined, true, 1.4);
+    const center = framed.getCenter(new THREE.Vector3());
     window.setTimeout(() => this.ping(center), this.controls.enableDamping ? 250 : 0);
   }
 
@@ -4765,6 +5572,56 @@ void main() {
    * its spine from where the camera is above it and as far as it is (dragging up or down and the wheel change those), swinging round behind
    * it as it turns (a dragged-away view swings back).
    */
+  /** Who killed each dead character (null: himself, the world), for the death camera. */
+  private readonly killers = new Map<Actor, Actor | null>();
+  /** The character played in Play mode: dead, he is seen from the game's death camera (see deathCamView). */
+  deathCamActor: Actor | null = null;
+  private deathCam: { actor: Actor; start: number; yaw: number; pitch: number; dist: number; aimYaw: number; aimPitch: number } | null = null;
+  /**
+   * The game's death camera (OBS_MODE_DEATHCAM, C_TFPlayer::CalcDeathCamView): from his body (its ragdoll's origin, 14 units up: the dead
+   * view height, over the ragdoll rather than through it), looking the way he last looked, turning to face his killer over half the death
+   * animation's time (TF_DEATH_ANIMATION_TIME 2: 1 s, eased by SimpleSpline), drawn back from it at 48 units a second from
+   * CHASE_CAM_DISTANCE_MIN (16) to CHASE_CAM_DISTANCE_MAX (96), held short of a wall (its hull, WALL_OFFSET 6).
+   */
+  private deathCamView(f: NonNullable<typeof this.followed>, dt: number) {
+    const actor = f.actor, scale = actor.scale.y;
+    if (this.deathCam?.actor !== actor) {
+      const aim = actor.aimView;
+      this.deathCam = { actor, start: performance.now(), yaw: aim?.yaw ?? actor.yaw, pitch: ((aim?.pitch ?? 0) * Math.PI) / 180, dist: 16, aimYaw: aim?.yaw ?? actor.yaw, aimPitch: aim?.pitch ?? 0 };
+    }
+    const dc = this.deathCam!;
+    actor.setFirstPersonHidden(false);
+    const origin = actor.boneWorldPoint("bip_pelvis") ?? actor.offset.clone();
+    origin.y += 14 * scale;
+    let yaw = dc.yaw, pitch = dc.pitch;
+    const killer = this.killers.get(actor);
+    if (killer && this.actorList.includes(killer)) {
+      const eye = killer.facePoint() ?? killer.offset.clone().add(new THREE.Vector3(0, 68 * killer.scale.y, 0));
+      const to = eye.sub(origin);
+      if (to.lengthSq() > 1e-6) {
+        const t = THREE.MathUtils.clamp((performance.now() - dc.start) / 1000, 0, 1), k = t * t * (3 - 2 * t);
+        const toYaw = Math.atan2(to.x, to.z), toPitch = Math.asin(THREE.MathUtils.clamp(to.y / to.length(), -1, 1));
+        yaw += Math.atan2(Math.sin(toYaw - yaw), Math.cos(toYaw - yaw)) * k;
+        pitch += (toPitch - pitch) * k;
+      }
+    }
+    // (and the mouse turns it about his body from there: what the view has turned since he fell)
+    const aim = actor.aimView;
+    if (aim) {
+      yaw += aim.yaw - dc.aimYaw;
+      pitch = THREE.MathUtils.clamp(pitch + ((aim.pitch - dc.aimPitch) * Math.PI) / 180, -1.5, 1.5);
+    }
+    dc.dist = THREE.MathUtils.clamp(dc.dist + dt * 48, 16, 96);
+    const forward = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    let dist = dc.dist * scale;
+    if (this.world?.visible && this.worldRaycast) {
+      const hit = this.worldRaycast(origin, forward.clone().negate(), dist + 6 * scale);
+      if (hit) { dist = Math.max(1, hit.distance - 6 * scale); dc.dist = dist / scale; }
+    }
+    this.camera.position.copy(origin).addScaledVector(forward, -dist);
+    this.controls.target.copy(origin);
+  }
+
   private followActor() {
     const f = this.followed;
     if (!f) return;
@@ -4772,6 +5629,9 @@ void main() {
     const now = performance.now();
     const dt = Math.min(0.1, Math.max(0, (now - f.t) / 1000));
     f.t = now;
+    // dead in Play mode, seen from the first-person or behind view: the game's death camera on his body
+    if (f.mode !== "static" && f.actor === this.deathCamActor && this.isDamaged(f.actor)) { this.deathCamView(f, dt); return; }
+    if (this.deathCam?.actor === f.actor) this.deathCam = null;
     // moved by hand (the gizmo, or a mouse transform): the view stays where it is. Carried along with it, the drag's next step would be
     // measured from a camera that has moved too, and the character would run away from the mouse.
     if (this.movingByHand(f.actor)) { f.at.copy(f.actor.offset); return; }
@@ -5379,17 +6239,21 @@ void main() {
   /** The groups of every particle effect the characters have (a hat's effect, smoke, a weapon's, the conditions'). */
   private particleGroups(): THREE.Object3D[] {
     const groups: THREE.Object3D[] = [];
-    for (const entry of this.unusualEffects.values()) if (entry.effect) groups.push(entry.effect.group);
+    for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) if (entry.effect) groups.push(entry.effect.group);
     for (const lane of this.conditionParticles.all) groups.push(lane.group);
     for (const lane of this.tauntParticles.all) groups.push(lane.group);
+    for (const lane of this.probeParticles.all) groups.push(lane.group);
+    for (const lane of this.gibParticles.all) groups.push(lane.group);
+    for (const lane of this.modelParticles.all) groups.push(lane.group);
     for (const entry of this.weaponEffects.values()) if (entry.effect) groups.push(entry.effect.group);
     for (const list of this.storedWeaponEffects.values()) for (const effect of list) groups.push(effect.group);
+    groups.push(this.placedEffects.group);
     return groups;
   }
 
   /** Whether these characters have a particle effect on them now (smoke, a hat's effect, a weapon's, a condition's). */
   hasParticles(actors: Actor[]): boolean {
-    return actors.some((a) => !!this.unusualEffects.get(a)?.effect || !!this.weaponEffects.get(a)?.effect || (this.storedWeaponEffects.get(a)?.length ?? 0) > 0) || this.conditionParticles.all.length > 0 || this.tauntParticles.busy > 0;
+    return actors.some((a) => !!this.unusualEffects.get(a)?.effect || !!this.heldUnusualEffects.get(a)?.effect || !!this.weaponEffects.get(a)?.effect || (this.storedWeaponEffects.get(a)?.length ?? 0) > 0) || this.conditionParticles.all.length > 0 || this.tauntParticles.busy > 0 || this.probeParticles.busy > 0;
   }
 
   /** Runs `job` with the particle effects hidden: what measures the characters themselves (their silhouette), not the smoke round them. */
@@ -5514,7 +6378,7 @@ void main() {
     const place = center.clone().addScaledVector(dir, dist);
     if (this.camera.isOrthographicCamera) { this.camera.halfHeight = radius * room / Math.min(1, this.camera.aspect); this.camera.zoom = 1; }
     this.camera.near = Math.max(0.1, dist / 100);
-    this.camera.far = dist * 20;
+    this.camera.far = Math.max(dist * 20, 5000); // (framed on something small, what is around it still drawn)
     this.camera.updateProjectionMatrix();
     if (glide) { this.glideTo(place, center); return; }
     this.controls.target.copy(center);
@@ -5980,10 +6844,16 @@ void main() {
     for (const control of [this.entityMove,this.entityRotate,this.entityScale,this.entityView,this.entityViewMove]) control.dispose();
     this.fpsCounter.remove();
     cancelAnimationFrame(this.raf);
-    for (const actor of this.unusualEffects.keys()) this.clearUnusuals(actor);
+    for (const actor of [...this.unusualEffects.keys(), ...this.heldUnusualEffects.keys()]) this.clearUnusuals(actor);
     this.conditionParticles.dispose();
     this.waterParticles.dispose();
+    this.spellParticles.dispose();
+    this.modelParticles.dispose();
+    for (const stamps of this.spellStampsMade) stamps.dispose();
     this.tauntParticles.dispose();
+    this.probeParticles.dispose();
+    this.probeGizmos?.dispose();
+    this.probeMarker.removeFromParent();
     for (const actor of [...this.dispenserScreens.keys()]) this.clearBuildingScreens(actor);
     for (const actor of new Set([...this.weaponEffects.keys(),...this.storedWeaponEffects.keys()])) this.clearWeaponEffects(actor);
     this.reactions?.reset();

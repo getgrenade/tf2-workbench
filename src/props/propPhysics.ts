@@ -47,6 +47,10 @@ export class PropBody {
   readonly data: unknown;
   sleeping = false;
   rest = 0;
+  /** The height of what it stands over (see PropWorld.ground), found again each step. */
+  floor = 0;
+  /** Whether it lies on a face on the floor this step (three corners or more on it, not tipping over an edge). */
+  grounded = false;
   /** Whether the body moved since the last time `consumeMoved` was asked. */
   moved = false;
   /** The radius of a sphere that holds the box. */
@@ -114,6 +118,16 @@ export class PropWorld {
   readonly bodies: PropBody[] = [];
   /** The height of the floor. */
   floor = 0;
+  /**
+   * With a map: the height of what is under a point (the map's floor or shelf straight below it; null: nothing near), in place of the flat
+   * floor.
+   */
+  ground: ((point: THREE.Vector3) => number | null) | null = null;
+  /**
+   * With a map: where a segment first meets its walls (null: it does not). A body moving is kept out of them: it stops at the wall it would go
+   * through and bounces off it, rather than going on through (a bottle shot against the shutter behind it went into it and was gone).
+   */
+  sweep: ((from: THREE.Vector3, to: THREE.Vector3) => { point: THREE.Vector3; normal: THREE.Vector3 } | null) | null = null;
   private remainder = 0;
   private readonly cornersA: THREE.Vector3[] = [];
   private readonly cornersB: THREE.Vector3[] = [];
@@ -154,11 +168,31 @@ export class PropWorld {
       b.v.y -= GRAVITY * h;
       b.v.multiplyScalar(1 - 0.05 * h);
       b.w.multiplyScalar(1 - 0.35 * h);
+      const before = this.sweep ? b.p.clone() : null;
       b.p.addScaledVector(b.v, h);
+      if (before && this.sweep) {
+        // (its thinnest half as the room it needs from a wall: the segment reaches that far past its middle)
+        const room = Math.min(b.half.x, b.half.y, b.half.z);
+        const way = b.p.clone().sub(before);
+        const len = way.length();
+        if (len > 1e-6) {
+          way.divideScalar(len);
+          const hit = this.sweep(before, b.p.clone().addScaledVector(way, room));
+          if (hit && hit.normal.dot(way) < 0) {
+            b.p.copy(hit.point).addScaledVector(way, -room);
+            const into = b.v.dot(hit.normal);
+            if (into < 0) b.v.addScaledVector(hit.normal, -(1 + RESTITUTION) * into).multiplyScalar(1 - FRICTION * 0.5);
+            b.w.multiplyScalar(0.7);
+          }
+        }
+      }
       const angle = b.w.length() * h;
       if (angle > 1e-9) b.q.premultiply(Q.setFromAxisAngle(A.copy(b.w).normalize(), angle)).normalize();
       b.moved = true;
     }
+    // (what each stands over: the map's floor under its middle, else the flat one)
+    // (looked for from a little above its middle: one sunk into a shelf a moment still finds the shelf's top, not the floor below)
+    for (const b of this.bodies) if (!b.fixed && !b.sleeping) b.floor = this.ground ? this.ground(new THREE.Vector3(b.p.x, b.p.y + b.reach * 0.5, b.p.z)) ?? -1e9 : this.floor;
     // a few rounds, so that a box resting on its corners settles
     for (let pass = 0; pass < 4; pass++) {
       for (const b of this.bodies) if (!b.fixed && !b.sleeping) this.floorContacts(b, pass === 0);
@@ -168,7 +202,11 @@ export class PropWorld {
     }
     for (const b of this.bodies) {
       if (b.fixed || b.sleeping) continue;
-      if (b.v.length() < SLEEP_SPEED && b.w.length() < SLEEP_SPIN) {
+      // (lying on something it rolls and rocks less and less, as VPhysics' rolling friction and contact damping have it; settled enough on
+      // the ground it rests: a light, thin body such as a bottle otherwise kept rocking on its corners)
+      if (b.grounded) { b.w.multiplyScalar(Math.max(0, 1 - 4 * h)); b.v.x *= Math.max(0, 1 - 1.5 * h); b.v.z *= Math.max(0, 1 - 1.5 * h); }
+      const settled = b.grounded ? b.v.length() < SLEEP_SPEED * 3 && b.w.length() < SLEEP_SPIN * 4 : b.v.length() < SLEEP_SPEED && b.w.length() < SLEEP_SPIN;
+      if (settled) {
         b.rest += h;
         if (b.rest > SLEEP_TIME) { b.sleeping = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); }
       } else b.rest = 0;
@@ -178,14 +216,16 @@ export class PropWorld {
   /** The corners below the floor: pushed out, and their velocity into it taken away (with friction along it). */
   private floorContacts(b: PropBody, correct: boolean) {
     const corners = b.corners(this.cornersA);
-    let deepest = 0, touching = 0;
-    for (const c of corners) if (this.floor - c.y > 0) touching++;
+    let deepest = 0, touching = 0, near = 0;
+    const floor = b.floor;
+    for (const c of corners) { if (floor - c.y > 0) touching++; if (floor - c.y > -0.25) near++; }
+    if (correct) b.grounded = near >= 3;
     // the corners that touch share the work (taken one after the other each would throw the box off to its side)
     for (const c of corners) {
-      const depth = this.floor - c.y;
+      const depth = floor - c.y;
       if (depth <= 0) continue;
       deepest = Math.max(deepest, depth);
-      this.resolve(b, null, c, UP, depth, 1 / Math.max(touching, 1) * 1.6);
+      this.resolve(b, null, c, UP, depth, 1 / Math.max(touching, 1));
     }
     if (correct && deepest > 0.02) b.p.y += (deepest - 0.02) * 0.8;
   }

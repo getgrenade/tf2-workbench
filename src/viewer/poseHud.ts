@@ -57,6 +57,7 @@ export interface PoseHud {
   rigSlot: HTMLElement;
   rigButton: HTMLButtonElement;
   setRigMode(on: boolean): void;
+  setBody(on: boolean, aim: boolean): void;
 }
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, parent?: Element): SVGElementTagNameMap[K] {
@@ -117,11 +118,13 @@ export function createPoseHud(host: HTMLElement): PoseHud {
     '<button data-group="leg" class="on">Legs</button>' +
     '<button data-group="face" class="on">Face</button>' +
     '<button data-group="spinebones" title="The individual spine bones and the chest, as extra rings">Spine</button>' +
-    '<button data-group="detail" title="The prp_ bones: pouches, grenades, coat and collar pieces">Detail</button>' +
+    '<button data-group="detail" title="What the class wears and carries: pouches, grenades, coat and collar pieces, dog tags, the medigun hose">Detail</button>' +
     '<button data-group="weapon" title="The weapon_ bones the held weapon rides on">Weapon</button>' +
     '<button data-group="prop" title="The prop_ bones that taunt props ride on">Prop</button>' +
     '<button data-group="fingers" class="on" title="One curl control per finger">Fingers</button>' +
-    '<button data-group="fingerbones" title="Every finger bone, for fine tuning">Finger joints</button></div>';
+    '<button data-group="fingerbones" title="Every finger bone, for fine tuning">Finger joints</button>' +
+    '<button data-group="bones" data-any title="The skeleton, and a control on every bone the body controls leave out">Bones</button>' +
+    '<button data-group="aim" data-any class="on" title="A sentry gun\'s aim target: move it and the gun turns to it">Aim</button></div>';
   // the eye that shows or hides all the controls and the eye aim lead the buttons of the groups
   // (eye aim is a word, like the buttons next to it, not an icon)
   eye.label.classList.add("phChip");
@@ -174,6 +177,18 @@ export function createPoseHud(host: HTMLElement): PoseHud {
   }
 
   map.appendChild(groups);
+  /**
+   * Whether the posed model has the TF2 body rig: without it (a building, a prop, a character from another game) the body map and the
+   * body's groups are hidden, and its bones are what poses it.
+   */
+  const setBody = (on: boolean, aim: boolean) => {
+    if (rigSlot.hidden) figure.style.display = on ? "" : "none";
+    for (const b of groups.querySelectorAll<HTMLButtonElement>("button[data-group]")) {
+      if (b.dataset.group === "aim") b.hidden = !aim;
+      else if (!("any" in b.dataset)) b.hidden = !on;
+      else b.hidden = !on && b.dataset.group === "bones";
+    }
+  };
   const setRigMode = (on: boolean) => {
     figure.style.display = on ? "none" : "";
     groups.hidden = on;
@@ -237,5 +252,5 @@ export function createPoseHud(host: HTMLElement): PoseHud {
 
   root.append(bar, status, map);
   host.appendChild(root);
-  return { root, show: show.input, mirror: mirror.input, eye: eye.input, undo, redo, resetBone, resetAll, library, groups, mapPanel: map, keepMapInside, regions, limbSwitch, poleDot, status, rigSlot, rigButton, setRigMode };
+  return { root, show: show.input, mirror: mirror.input, eye: eye.input, undo, redo, resetBone, resetAll, library, groups, mapPanel: map, keepMapInside, regions, limbSwitch, poleDot, status, rigSlot, rigButton, setRigMode, setBody };
 }

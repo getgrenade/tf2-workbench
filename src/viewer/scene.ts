@@ -1,3 +1,4 @@
+import { parseSpells, type ItemSpells } from "./halloweenSpells";
 import type { LightState, PointLightState } from "./viewer";
 import type { ShadowParams } from "./shadowMath";
 import type { FogState } from "./fog";
@@ -34,6 +35,17 @@ export interface SceneEntity {
   attachedTo?: number;
   /** In a scene file: the place in the list of the character a prop is attached to. */
   attachIndex?: number;
+  /**
+   * A prop held on one bone of what it is attached to (any model with an armature: another game's player model), not bonemerged: the
+   * bone's name and the prop's place on it (a 4×4 matrix, column-major, in the bone's frame).
+   */
+  attachBone?: string;
+  attachLocal?: number[];
+  /** In a scene file: the place in the list of the character whose pose brought this one (a pose's other character or prop), while it is
+   * still the pose's (not selected since): it goes with the pose. */
+  poseOfIndex?: number;
+  /** What it is to that character: its other character ("partner") or its prop, by the pose that brought it ("prop:<pose>"). */
+  poseRole?: string;
   /** A colour it is marked with in the outliner (#rrggbb). */
   tag?: string;
   /** An attached prop held by one bone of the character (no bone of its own is the character's), the model's space into the bone's. */
@@ -45,6 +57,8 @@ export interface SceneEntity {
   group?: string;
   /** Hidden by its eye in the hierarchy. */
   hidden?: boolean;
+  /** A prop made a physics prop (true) or not one (false) in Play mode by hand; none: by its model. */
+  physics?: boolean;
   placement: { x: number; y: number; z: number; yaw: number; /** Tip of a character that is not upright (radians). */ pitch?: number; roll?: number; scale?: [number, number, number]; /** Placed by hand (the spacing slider leaves it alone). */ placed: boolean };
   loadout: { item: number; paint: number | null; style: number; /** Hidden with its eye: in the loadout, not worn. */ hidden?: boolean; /** Worn in this team's skin whatever the character's. */ skin?: 0 | 1; /** The Hotrod's mask down (see Equipped.pose). */ pose?: "down" }[];
   /** The cosmetic the paint palette edits. */
@@ -53,6 +67,10 @@ export interface SceneEntity {
   held: number | null;
   /** The weapons worn besides it (a shield, the Razorback), by item id. */
   wornWeapons?: number[];
+  /** The arm weapon equipped in his melee slot (the Gunslinger), kept while another weapon is out. */
+  arm?: number;
+  /** The weapon last held in each of his slots (his loadout: a taunt that takes out a slot's weapon takes out this one). */
+  slotWeapons?: number[];
   /** The killstreaks of its weapons, by item id (see killstreak.ts). */
   killstreaks?: Record<string, Killstreak>;
   /** The war paint of each weapon the character has held, by item id. */
@@ -65,6 +83,14 @@ export interface SceneEntity {
   warPaint?: { kit: number; wear: number; seed: string };
   /** The weapons it has festivized (a Festivizer's lights on them). */
   festive?: number[];
+  /** The weapons with a Strange counter on them (by item id: the count it shows). */
+  statClock?: Record<string, number>;
+  /** The Spirit of Giving's gifts given (the size of its heart). */
+  giftsGiven?: number;
+  /** What items do set by hand in the Attributes panel (by item id): their jingle with each step, a canteen. */
+  itemAttrs?: Record<string, { jingle?: number; footsteps?: number; canteen?: boolean }>;
+  /** Its items' Halloween spells besides the paints (by item id; see halloweenSpells.ts). */
+  spells?: Record<string, import("./halloweenSpells").ItemSpells>;
   /** The styles picked for weapons (by item id: the style's index). */
   weaponStyles?: Record<string, number>;
   /** The weapons shown as their backpack alone (the weapon held but not drawn). */
@@ -154,10 +180,16 @@ export interface SceneFile {
   backdrop?: Backdrop;
   wireframe: boolean;
   jiggle: boolean;
+  /** Models at the LOD the game draws them at for their distance (see the World panel's LODs). */
+  lods?: boolean;
+  /** The World panel's holiday (none when it is "none"). */
+  holiday?: import("./mapScene").Holiday;
   /** Index of the selected character. */
   selected: number;
   /** The groups of the characters hierarchy. */
   groups?: HierarchyGroup[];
+  /** The particle effects placed by hand (Add → Effect…). */
+  effects?: import("./particles/placedEffects").PlacedEffect[];
   entities: SceneEntity[];
 }
 
@@ -213,6 +245,8 @@ export function parseScene(text: string): SceneFile {
       activeItem: isNum(e.activeItem) ? e.activeItem : null,
       held: isNum(e.held) ? e.held : null,
       ...(Array.isArray(e.wornWeapons) && e.wornWeapons.length && e.wornWeapons.every(isNum) ? { wornWeapons: e.wornWeapons } : {}),
+      ...(isNum(e.arm) ? { arm: e.arm } : {}),
+      ...(Array.isArray(e.slotWeapons) && e.slotWeapons.length && e.slotWeapons.every(isNum) ? { slotWeapons: e.slotWeapons } : {}),
       ...(() => {
         const out: Record<string, Killstreak> = {};
         if (e.killstreaks && typeof e.killstreaks === "object") for (const [id, k] of Object.entries(e.killstreaks as object)) { const v = parseKillstreak(k); if (v && /^\d+$/.test(id)) out[id] = v; }
@@ -225,6 +259,10 @@ export function parseScene(text: string): SceneFile {
       ...(e.warPaints && typeof e.warPaints === "object" ? { warPaints: Object.fromEntries(Object.entries(e.warPaints).filter(([id]) => /^\d+$/.test(id)).flatMap(([id, p]) => (warPaintOf(p) ? [[id, warPaintOf(p)!]] : []))) } : {}),
       ...(e.heldByClass && typeof e.heldByClass === "object" ? { heldByClass: Object.fromEntries(Object.entries(e.heldByClass).filter(([, v]) => v === null || isNum(v))) as Record<string, number | null> } : {}),
       ...(Array.isArray(e.festive) && e.festive.every(isNum) && e.festive.length ? { festive: e.festive } : {}),
+      ...(isNum(e.giftsGiven) ? { giftsGiven: e.giftsGiven } : {}),
+      ...(e.itemAttrs && typeof e.itemAttrs === "object" ? { itemAttrs: Object.fromEntries(Object.entries(e.itemAttrs).filter(([id, a]) => /^\d+$/.test(id) && a && typeof a === "object").map(([id, a]: [string, any]) => [id, { ...(isNum(a.jingle) ? { jingle: a.jingle } : {}), ...(isNum(a.footsteps) ? { footsteps: a.footsteps } : {}), ...(typeof a.canteen === "boolean" ? { canteen: a.canteen } : {}) }])) } : {}),
+      ...(e.statClock && typeof e.statClock === "object" ? { statClock: Object.fromEntries(Object.entries(e.statClock).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
+      ...((): { spells?: Record<string, ItemSpells> } => { const s = parseSpells(e.spells); return s ? { spells: Object.fromEntries(s) } : {}; })(),
       ...(e.weaponStyles && typeof e.weaponStyles === "object" ? { weaponStyles: Object.fromEntries(Object.entries(e.weaponStyles).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...(Array.isArray(e.packOnly) && e.packOnly.every(isNum) && e.packOnly.length ? { packOnly: e.packOnly } : {}),
       inspectOnly: e.inspectOnly === true ? true : undefined,
@@ -284,8 +322,34 @@ export function parseScene(text: string): SceneFile {
     backdrop: parseBackdrop(raw.backdrop),
     wireframe: raw.wireframe === true,
     jiggle: raw.jiggle !== false,
+    lods: raw.lods === true,
     selected: isNum(raw.selected) ? Math.min(Math.max(Math.floor(raw.selected), 0), entities.length - 1) : 0,
     groups: parseGroups(raw.groups),
+    effects: parseEffects(raw.effects),
     entities,
   };
+}
+
+/** The placed effects of a scene file (any that do not read as one left out). */
+function parseEffects(raw: unknown): import("./particles/placedEffects").PlacedEffect[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw.flatMap((f: any) => {
+    if (!f || typeof f !== "object" || typeof f.id !== "string" || typeof f.system !== "string" || !isVec3(f.position)) return [];
+    return [{
+      id: f.id,
+      name: typeof f.name === "string" && f.name ? f.name : f.system,
+      system: f.system,
+      position: f.position,
+      rotation: isVec3(f.rotation) ? f.rotation : [0, 0, 0] as [number, number, number],
+      scale: isNum(f.scale) && f.scale > 0 ? f.scale : 1,
+      speed: isNum(f.speed) && f.speed >= 0 ? f.speed : 1,
+      loop: f.loop !== false,
+      ...(f.paused === true ? { paused: true } : {}),
+      ...(isNum(f.holdAt) && f.holdAt >= 0 ? { holdAt: Math.min(600, f.holdAt) } : {}),
+      ...(f.hidden === true ? { hidden: true } : {}),
+      ...(typeof f.group === "string" ? { group: f.group } : {}),
+      ...(f.attach && Number.isInteger(f.attach.to) && f.attach.to >= 0 && typeof f.attach.bone === "string" ? { attach: { to: f.attach.to, bone: f.attach.bone } } : {}),
+    }];
+  });
+  return out.length ? out : undefined;
 }

@@ -8,6 +8,19 @@ import { loadMaterial } from "../api";
 import { parseMaterial, type ItemInfo, type PaintInfo } from "./payload";
 import { ensureOverlayFont, overlayFontFamily } from "./overlayFonts";
 import { settings } from "../settingsStore";
+import { itemThemes } from "./itemSearch";
+import { GRADES } from "./warPaints";
+
+/**
+ * The colour the backpack shows an item in: its grade's for a graded one of the plain qualities (Unique, Normal: a Gun Mettle
+ * cosmetic is Mercenary blue, an Elite one red), else its quality's (a Strange, a Vintage keeps its own).
+ */
+export function itemColor(item: ItemInfo): string {
+  if (item.workshop) return QUALITIES.community.color;
+  const grade = item.grade ? GRADES[item.grade] : undefined;
+  if (grade && (item.quality === "unique" || item.quality === "normal")) return grade.color;
+  return (QUALITIES[item.quality] ?? QUALITIES.unique).color;
+}
 
 /** The game's quality colours (clientscheme.res QualityColor*) and the word it puts before the name. */
 export const QUALITIES: Record<string, { color: string; prefix: string }> = {
@@ -35,8 +48,10 @@ export interface TooltipLine {
 /** What the tooltip of an item says, line by line (a worn one also says its paint, and what a click on it does). */
 export function itemTooltipLines(item: ItemInfo, extra: { paint?: PaintInfo | null; hint?: string } = {}): TooltipLine[] {
   const q = item.workshop ? QUALITIES.community : QUALITIES[item.quality] ?? QUALITIES.unique;
-  const lines: TooltipLine[] = [{ text: [q.prefix, item.displayName].filter(Boolean).join(" "), kind: "name", color: q.color }];
-  const type = item.typeName || (item.slot === "taunt" ? "Special Taunt" : "");
+  const lines: TooltipLine[] = [{ text: [q.prefix, item.displayName].filter(Boolean).join(" "), kind: "name", color: itemColor(item) }];
+  const grade = item.grade ? GRADES[item.grade] : undefined;
+  // (a graded item's type is said with its grade, "Mercenary Grade Hat")
+  const type = [grade && `${grade.name} Grade`, item.typeName || (item.slot === "taunt" ? "Special Taunt" : "")].filter(Boolean).join(" ");
   const [min, max] = item.level ?? [0, 0];
   const level = min > 0 && min === max ? `Level ${min}` : "";
   if (level || type) lines.push({ text: [level, type].filter(Boolean).join(" "), kind: "level" });
@@ -48,6 +63,9 @@ export function itemTooltipLines(item: ItemInfo, extra: { paint?: PaintInfo | nu
   // (not a taunt's: it only says who made it and for which class, "Community Created Demoman Taunt")
   if (item.description && item.slot !== "taunt") lines.push({ text: item.description, kind: "neutral" });
   if (item.workshop) lines.push({ text: "Your own item, from the workshop importer", kind: "hint" });
+  // (the themes the search finds it by: the game's events, else a guess from its words)
+  const themes = itemThemes(item);
+  if (themes.length) lines.push({ text: `Tags: ${themes.map((t) => t.label).join(", ")}`, kind: "hint" });
   if (extra.hint) lines.push({ text: extra.hint, kind: "hint" });
   return lines;
 }

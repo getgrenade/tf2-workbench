@@ -17,6 +17,38 @@ export interface Robot {
   /** The class name items_game.txt uses. */
   gameClass: string;
   giant: boolean;
+  /**
+   * A Zombie Infection zombie (the zi_ maps' VScript): the class's <class>_infected model, which brings the class's animations with its
+   * own MELEE ones (arms out: SetCustomModelWithClassAnimations), holding the class's melee unseen (its zombie fists: a tf_weapon_fists of
+   * the class's zombie soul's index, drawn at alpha 0). Not a robot: it speaks as its class.
+   */
+  zombie?: boolean;
+  /** The map (in tf/maps) whose packed files have the model. */
+  map?: string;
+  /**
+   * The first-person model its melee is held in, in place of the class's arms and the weapon: a zombie's v_infected_<class> (packed
+   * in the zi_ maps), which GiveZombieWeapon puts on the player's viewmodel, played by the script's think as `draw` once, `idle` when a
+   * sequence ends and `attack` per swing (its own sequences; the weapon itself is not drawn).
+   */
+  viewmodel?: { hands: string; sequences: Partial<Record<"idle" | "draw" | "fire" | "fire2", string>> };
+  /**
+   * A Versus Saxton Hale boss (the vsh_ maps' VScript, bosses/saxton_hale): a Heavy (SetPlayerClass(TF_CLASS_HEAVY)) in his map's
+   * model with its own animations, at boss_scale, in skin 0 (m_nForcedSkin), holding Hale's Own Fists (Fists, drawn as nothing:
+   * visible_weapon_fix) and nothing else (TF_COND_CANNOT_SWITCH_FROM_MELEE), his class voice silent ("voice pitch scale" 0), saying his
+   * own lines instead (`saxton_hale.<line>` of his map's level sounds). (Not the auras he wears in the game: left out.)
+   */
+  hale?: boolean;
+  /** Its size (a Hale's boss_scale, 1.2). */
+  scale?: number;
+  /** The skin its body is always drawn in (m_nForcedSkin), whatever its team. */
+  skin?: number;
+  /**
+   * Models it wears, bonemerged, besides its items (paths from the game folder): a Hale's auras, which have no meshes (an .mdl and its
+   * .phy alone), only their keyvalues' particles; these start on the wearer's bones of the same names (see Viewer.setModelEffects).
+   */
+  wears?: string[];
+  /** The NPC whose lines are its own (BOSSES' key): its voice lines in the Face panel. */
+  npc?: string;
 }
 
 /** tf_mvm_miniboss_scale. */
@@ -45,7 +77,39 @@ export const ROBOTS: Record<string, Robot> = Object.fromEntries([
   ]),
 ]);
 
+// (the zombies: see Robot.zombie)
+for (const [dir, label, gameClass] of CLASS_NAMES) ROBOTS[`zombie_${dir}`] = { label: `Zombie ${label}`, model: `player/${dir}_infected`, gameClass, giant: false, zombie: true, map: "zi_atoll",
+  viewmodel: { hands: `models/player/infection/v_models/v_infected_${dir}.mdl`, sequences: { draw: "draw", idle: "idle", fire: "attack", fire2: "attack" } } };
+
+// (the Hales: see Robot.hale; each vsh_ map packs its own, all three with the same script: only the models and the lines differ)
+// (without the auras VSH has them wear, vsh_effect_*_aura: left out as asked)
+for (const [key, name, label, map, npc] of [["hale_saxton", "saxton", "Saxton Hale", "vsh_nucleus", "saxton"], ["hale_santa", "santa", "Santa Hale", "vsh_maul", "santaHale"], ["hale_hell", "hell", "Hellfire Hale", "vsh_outburst", "hellHale"]] as const) {
+  ROBOTS[key] = {
+    label, model: `vsh/player/${name}_hale`, gameClass: "heavy", giant: false, hale: true, map, scale: 1.2, skin: 0, npc,
+    // (Hale's Own Fists: his map's arms, viewModel and classArms both, played as the Fists are: ACT_FISTS_VM_*)
+    viewmodel: { hands: `models/vsh/weapons/c_models/c_${name}_hale_arms.mdl`, sequences: { draw: "f_draw", idle: "f_idle", fire: "f_swing_left", fire2: "f_swing_right" } },
+  };
+}
+
 export const robotOf = (cls: string): Robot | null => ROBOTS[cls] ?? null;
+
+/**
+ * The character of the same kind as `cls` for another class (a robot stays a robot, a giant a giant where that class has one, a zombie a
+ * zombie), as switching class in the game keeps what a game mode made the player; `gameClass` itself when `cls` is a merc. A Hale stays
+ * himself (a Heavy only). Null when there is none.
+ */
+export function sameKindAs(cls: string, gameClass: string, mdl: string): string | null {
+  const robot = robotOf(cls);
+  if (!robot) return mdl;
+  if (robot.hale) return null;
+  const kind = (r: Robot) => (r.zombie ? "zombie" : r.hale ? "hale" : r.giant ? "giant" : "robot");
+  const want = kind(robot);
+  const same = Object.entries(ROBOTS).find(([, r]) => r.gameClass === gameClass && kind(r) === want)?.[0];
+  // (a class with no giant of its own: its robot)
+  return same ?? (want === "giant" ? Object.entries(ROBOTS).find(([, r]) => r.gameClass === gameClass && kind(r) === "robot")?.[0] ?? null : null);
+}
+/** How a zombie comes into the world (SpawnEffect, UpdateSpawnBodyAnim): see Boss.emerge. */
+export const ZOMBIE_EMERGE = { sequence: "Spawn_Infected", rate: 0.55, sounds: ["Halloween.spell_skeleton_horde_rise", "Halloween.spell_lightning_cast", "Halloween.spell_lightning_impact"], particle: "zombie_spawn_parent" };
 
 export interface Boss {
   label: string;
@@ -69,6 +133,15 @@ export interface Boss {
   voice?: { sounds?: string[]; skip?: string[]; folders?: string[] };
   /** A Half-Life 2 character (from the HL2 content that comes with TF2: hl2/hl2_*.vpk), and which part of the HL2 menu it is in. */
   hl2?: "characters" | "combine" | "citizens" | "creatures";
+  /** A Left 4 Dead 2 character (from Left 4 Dead 2's own content, when it is mounted), and which part of its menu it is in. */
+  l4d2?: "survivors" | "special" | "common" | "uncommon";
+  /**
+   * How it comes into the world, played once as it is added before its `sequence`: a sequence at a rate, the sounds it makes, and the
+   * effect at its feet (Zombie Infection's rise out of the ground, BeginSpawnEmerge and SpawnEffect).
+   */
+  emerge?: { sequence: string; rate: number; sounds: string[]; particle?: string };
+  /** A Zombie Infection zombie: in the Zombies part of the NPC menu. */
+  infected?: boolean;
 }
 
 export const BOSSES: Record<string, Boss> = {
@@ -110,6 +183,11 @@ export const BOSSES: Record<string, Boss> = {
   sealSmall: { label: "Selbyen seal (small)", model: "props_selbyen/seal_small", sequence: "idlesleepy", map: "pd_selbyen", voice: { folders: ["selbyen/"] } },
   // Davy Jones, the Flying Dutchman's captain who announces pd_cursed_cove_event, which packs his model (idling, pointing, stomping) and lines
   davyJones: { label: "Davy Jones", model: "props_pirate/pirate_character/pirate_character", sequence: "idle", map: "pd_cursed_cove_event", voice: { folders: ["vo/pirate_"] } },
+  // the reindeer robot of pd_snowville_event, which packs its model: a grey Pyro bot that only stands and runs like a loser (or is stunned)
+  // the Pumpkin Buster of cp_freaky_fair (its potion makes a player one), which packs its model: the Sentry Buster as a jack-o'-lantern
+  // (red, and blue in its second skin), standing as the Sentry Buster does, with the Sentry Buster's sounds as the map's script plays them
+  pumpkinBuster: { label: "Pumpkin Buster", model: "bots/demo/bot_sentry_buster_pumpkin", sequence: "stand_item1", map: "cp_freaky_fair", voice: { sounds: ["MVM.SentryBuster"] } },
+  deerPyro: { label: "Deer Pyro", model: "bots/pyro/deer_pyro", sequence: "Stand_LOSER", map: "pd_snowville_event" },
   // the farm's chickens of ctf_applejack, which packs their model (standing, sitting, pecking, walking and running; five feathers)
   chicken: { label: "Chicken", model: "applejack/applejack_chicken", sequence: "stand_a", map: "ctf_applejack" },
 };
@@ -159,6 +237,22 @@ const HL2: Record<string, Boss> = {
   pigeon: { label: "Pigeon", model: "pigeon", sequence: "Idle01", hl2: "creatures", voice: { folders: ["ambient/creatures/pigeon"] } },
   seagull: { label: "Seagull", model: "seagull", sequence: "Idle01", hl2: "creatures", voice: { folders: ["ambient/creatures/seagull"] } },
 };
+// Zombie Infection (the zi_ maps' VScript game mode, scripts/vscripts/infection): a zombie is its class's <class>_infected model with the
+// class's animations (szArrZombiePlayerModels, SetCustomModelWithClassAnimations), on BLU, standing in Stand_MELEE; it rises out of the
+// ground in Spawn_Infected at 0.55 (szArrSpawnBodyRiseSeq, SPAWN_BODY_RISE_RATE) to Halloween.spell_skeleton_horde_rise, with a
+// lightning strike (SpawnEffect: Halloween.spell_lightning_cast and _impact, zombie_spawn_parent). The maps pack the models.
+for (const [dir, label] of CLASS_NAMES) {
+  BOSSES[`zombie_${dir}`] = {
+    label: `Zombie ${label}`,
+    model: `player/${dir}_infected`,
+    sequence: "Stand_MELEE",
+    skin: 1,
+    map: "zi_atoll",
+    infected: true,
+    emerge: { sequence: "Spawn_Infected", rate: 0.55, sounds: ["Halloween.spell_skeleton_horde_rise", "Halloween.spell_lightning_cast", "Halloween.spell_lightning_impact"], particle: "zombie_spawn_parent" },
+  };
+}
+
 /** The citizens of HL2: the townspeople (group01), the refugees (02), the rebels (03, some bloody) and the medics (03m), men and women. */
 export const HL2_CITIZEN_GROUPS: { group: string; label: string; bloody?: boolean }[] = [
   { group: "group01", label: "Citizens" },
@@ -182,6 +276,37 @@ for (const { group, label, bloody } of HL2_CITIZEN_GROUPS) {
   }
 }
 Object.assign(BOSSES, HL2);
+
+/**
+ * Left 4 Dead 2's characters (its own content, mounted as a game): the survivors, the special infected, the common infected and the
+ * uncommon ones, each standing in its idle (its first looping idle activity: see idleSequence), saying its own lines where it has them.
+ */
+const L4D2: Record<string, Boss> = {
+  coach: { label: "Coach", model: "survivors/survivor_coach", l4d2: "survivors", voice: { folders: ["player/survivor/voice/coach/"] } },
+  ellis: { label: "Ellis", model: "survivors/survivor_mechanic", l4d2: "survivors", voice: { folders: ["player/survivor/voice/mechanic/"] } },
+  nick: { label: "Nick", model: "survivors/survivor_gambler", l4d2: "survivors", voice: { folders: ["player/survivor/voice/gambler/"] } },
+  rochelle: { label: "Rochelle", model: "survivors/survivor_producer", l4d2: "survivors", voice: { folders: ["player/survivor/voice/producer/"] } },
+  boomer: { label: "Boomer", model: "infected/boomer", l4d2: "special", voice: { folders: ["player/boomer/"] } },
+  boomette: { label: "Boomer (female)", model: "infected/boomette", l4d2: "special", voice: { folders: ["player/boomer/"] } },
+  charger: { label: "Charger", model: "infected/charger", l4d2: "special", voice: { folders: ["player/charger/"] } },
+  hunter: { label: "Hunter", model: "infected/hunter", l4d2: "special", voice: { folders: ["player/hunter/"] } },
+  jockey: { label: "Jockey", model: "infected/jockey", l4d2: "special", voice: { folders: ["player/jockey/"] } },
+  smoker: { label: "Smoker", model: "infected/smoker", l4d2: "special", voice: { folders: ["player/smoker/"] } },
+  spitter: { label: "Spitter", model: "infected/spitter", l4d2: "special", voice: { folders: ["player/spitter/"] } },
+  tankL4d: { label: "Tank", model: "infected/hulk", l4d2: "special", voice: { folders: ["player/tank/"] } },
+  witch: { label: "Witch", model: "infected/witch", l4d2: "special", voice: { folders: ["npc/witch/"] } },
+  ...Object.fromEntries(([
+    ["male_tshirt_cargos", "Man (T-shirt, cargos)"], ["male_tanktop_jeans", "Man (tank top, jeans)"], ["male_dressshirt_jeans", "Man (dress shirt)"],
+    ["male_polo_jeans", "Man (polo)"], ["male_tanktop_overalls", "Man (overalls)"], ["female_tanktop_jeans", "Woman (tank top)"], ["female_tshirt_skirt", "Woman (skirt)"],
+  ] as const).map(([k, label]) => [`common_${k}`, { label, model: `infected/common_${k}`, l4d2: "common" as const, voice: { folders: ["npc/infected/"] } }])),
+  ...Object.fromEntries(([
+    ["male_ceda", "CEDA worker"], ["male_clown", "Clown"], ["male_mud", "Mudman"], ["male_roadcrew", "Road worker"], ["male_riot", "Riot officer"],
+    ["male_fallen_survivor", "Fallen survivor"], ["male_jimmy", "Jimmy Gibbs Jr."],
+  ] as const).map(([k, label]) => [`common_${k}`, { label, model: `infected/common_${k}`, l4d2: "uncommon" as const, voice: { folders: ["npc/infected/"] } }])),
+};
+Object.assign(BOSSES, L4D2);
+/** The Left 4 Dead 2 characters of a part of its menu, by key. */
+export const l4d2Keys = (part: NonNullable<Boss["l4d2"]>) => Object.keys(BOSSES).filter((k) => BOSSES[k].l4d2 === part);
 /** The HL2 characters of a part of the HL2 menu, by key. */
 export const hl2Keys = (part: NonNullable<Boss["hl2"]>, group?: string) =>
   Object.keys(BOSSES).filter((k) => BOSSES[k].hl2 === part && (!group || BOSSES[k].model.startsWith(`humans/${group}/`)));

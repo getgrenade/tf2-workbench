@@ -102,7 +102,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     let brass = kv::find(&item,"brass_eject_model").and_then(kv::Node::as_str).unwrap_or_else(|| kv::find(&script,"BrassModel").and_then(kv::Node::as_str).unwrap_or(""));
     let role = value(&item,"anim_slot").to_uppercase();
     let role = if role.is_empty() {value(&script,"WeaponType").to_uppercase()} else {role};
-    let hands = value(&class_data,"model_hands");
+    // (whether the item has an attribute of a class, in its attributes or its static ones)
+    let has_attribute_class = |wanted: &str| ["attributes","static_attrs"].iter().any(|section| kv::find(&item,section).and_then(kv::Node::block)
+        .is_some_and(|b| b.iter().any(|n| attributes.iter().find(|a| a.key==n.key || a.block().is_some_and(|b| value(b,"name")==n.key))
+            .and_then(kv::Node::block).is_some_and(|b| value(b,"attribute_class")==wanted))));
+    // the class's arms; with the Gunslinger, its own (CTFWeaponBase::GetViewModel: the hand model index from wrench_builds_minisentry,
+    // g_HACK_GunslingerEngineerArmsOverride)
+    let hands = if class=="engineer" && has_attribute_class("wrench_builds_minisentry") {"models/weapons/c_models/c_engineer_gunslinger.mdl".to_owned()} else {value(&class_data,"model_hands")};
     let animations = hands_anims(&hands);
     let seqs = animations.as_ref().map(|a| a.sequences()).unwrap_or_default();
     let activity = |action: &str| {
@@ -152,7 +158,24 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     } else if weapon_class=="tf_weapon_minigun" {"muzzle_minigun_constant".to_owned()}
     else if weapon_class=="tf_weapon_particle_cannon" {if team==1 {"drg_cow_muzzleflash_normal_blue"} else {"drg_cow_muzzleflash_normal"}.to_owned()}
     else if weapon_class=="tf_weapon_raygun" {"drg_bison_muzzleflash".to_owned()}
+    // (CTFDRGPomson::GetMuzzleFlashParticleEffect)
+    else if weapon_class=="tf_weapon_drg_pomson" {"drg_pomson_muzzleflash".to_owned()}
     else {muzzle.to_owned()};
+    // The flamethrower's flame when its fire is critical (CTFFlameThrower::FlameCritEffectName): its mode's, else the item's "fire particle
+    // red crit" / "blue crit", else new_flame_crit_red / _blue
+    let muzzle_crit = if flame {
+        match attribute("set_weapon_mode",0.) as i32 {
+            1 => "drg_phlo_stream_crit_new_flame".to_owned(), 2 => "flamethrower_crit_giant_mvm_new_flame".to_owned(), 3 => "flamethrower_rainbow_new_flame".to_owned(),
+            _ => {
+                let name = if team==1 {"fire particle blue crit"} else {"fire particle red crit"};
+                ["attributes","static_attrs"].iter().find_map(|section| kv::find(&item,section).and_then(kv::Node::block).and_then(|b|b.iter().find_map(|n| {
+                    let def=attributes.iter().find(|a|a.key==n.key || a.block().is_some_and(|b|value(b,"name")==n.key));
+                    if !def.and_then(kv::Node::block).is_some_and(|b|value(b,"name")==name) {return None;}
+                    n.as_str().map(str::to_owned).or_else(|| n.block().map(|b|value(b,"value")))
+                }))).unwrap_or_else(|| if team==1 {"new_flame_crit_blue".to_owned()} else {"new_flame_crit_red".to_owned()})
+            }
+        }
+    } else { String::new() };
     // The lunchboxes (CTFLunchBox): the kind of food or drink is the item's weapon mode attribute; what is thrown with the secondary fire depends on it.
     let lunchbox=attribute("set_weapon_mode",0.) as i32;
     let plate=match lunchbox {
@@ -186,7 +209,17 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         "tf_weapon_crossbow" => Some(("arrow",if id==1079 {"models/workshop/weapons/c_models/c_crusaders_crossbow/c_crusaders_crossbow_xmas_proj.mdl"} else {"models/weapons/w_models/w_syringe_proj.mdl"},if team==1 {"healshot_trail_blue"} else {"healshot_trail_red"},2400.,160.,10.,false)),
         "tf_weapon_compound_bow" => Some(("arrow",if id==1005 {"models/weapons/w_models/w_arrow_xmas.mdl"} else {"models/weapons/w_models/w_arrow.mdl"},"",1800.,400.,10.,false)),
         "tf_weapon_particle_cannon" => Some(("energy", "models/weapons/w_models/w_drg_ball.mdl", if team==1 {"drg_cow_rockettrail_normal_blue"} else {"drg_cow_rockettrail_normal"}, 1100., 0., 8., false)),
-        "tf_weapon_raygun" => Some(("energy", "", "drg_bison_projectile", 1200., 0., 8., false)),
+        // The Righteous Bison's and the Pomson 6000's ring (CTFProjectile_EnergyRing): no model drawn, 1200 units/s, no gravity; its trail
+        // the Bison's when it goes through what it hits (energy_weapon_penetration), else the Pomson's (GetTrailParticleName)
+        "tf_weapon_raygun" | "tf_weapon_drg_pomson" => Some(("energy", "", if attribute("energy_weapon_penetration",0.)!=0. {"drg_bison_projectile"} else {"drg_pomson_projectile"}, 1200., 0., 8., false)),
+        // CTFProjectile_Flare: w_flaregun_shell at 2000 units/s (FLARE_SPEED), falling at 0.3 of gravity (FLARE_GRAVITY; the game scales that
+        // by mult_projectile_speed too, as CTFProjectile_Flare::Create does), its trail by the flare gun's kind (set_weapon_mode: the
+        // Manmelter's own, the Scorch Shot's, the others' flaregun_trail; GetFlareTrailParticleName). It flies until it hits something.
+        "tf_weapon_flaregun" | "tf_weapon_flaregun_revenge" => {
+            let mode = attribute("set_weapon_mode",0.) as i32;
+            let trail = match mode { 2 => "drg_manmelter_projectile", 3 => if team==1 {"scorchshot_trail_blue"} else {"scorchshot_trail_red"}, _ => if team==1 {"flaregun_trail_blue"} else {"flaregun_trail_red"} };
+            Some(("flare", "models/weapons/w_models/w_flaregun_shell.mdl", trail, 2000.*attribute("mult_projectile_speed",1.), 800.*0.3*attribute("mult_projectile_speed",1.), 20., false))
+        },
         "tf_weapon_syringegun_medic" => Some(("syringe", "models/weapons/w_models/w_syringe_proj.mdl", if team==1 {"nailtrails_medic_blue"} else {"nailtrails_medic_red"}, 1000., 240., 3., false)),
         _ => None,
     }.map(|(kind,model,trail,speed,gravity,lifetime,spin)| {
@@ -197,12 +230,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             n.as_str().map(str::to_owned).or_else(||n.block().map(|b|value(b,"value")))
         })));
         let impact=if weapon_class=="tf_weapon_particle_cannon" {if team==1 {"drg_cow_explosioncore_normal_blue"} else {"drg_cow_explosioncore_normal"}.to_owned()}
-            else if weapon_class=="tf_weapon_raygun" {"drg_pomson_impact".to_owned()} else if kind=="jar" {if weapon_class=="tf_weapon_jar_milk" {"peejar_impact_milk"} else {"peejar_impact"}.to_owned()}
-            else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky") {value(&script,"ExplosionEffect")} else {String::new()};
+            // (both rings' burst: CTFProjectile_EnergyRing::PlayImpactEffects, g_pszEnergyProjectileImpactParticle)
+            else if matches!(weapon_class,"tf_weapon_raygun"|"tf_weapon_drg_pomson") {"drg_pomson_impact".to_owned()} else if kind=="jar" {if weapon_class=="tf_weapon_jar_milk" {"peejar_impact_milk"} else {"peejar_impact"}.to_owned()}
+            else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky"|"flare") {value(&script,"ExplosionEffect")} else {String::new()};
         let impact_air=if weapon_class=="tf_weapon_particle_cannon" || kind=="jar" {impact.clone()} else if matches!(kind,"rocket"|"grenade"|"cannon"|"sticky") {value(&script,"ExplosionPlayerEffect")} else {String::new()};
-        serde_json::json!({"kind":kind,"model":custom_model.unwrap_or_else(||model.to_owned()),"trail":trail,"speed":speed,"gravity":gravity,"lifetime":lifetime,"spin":spin,"team":team,"impact":impact,"impactAir":impact_air,"speedMax":if kind=="sticky" {2400.} else if kind=="arrow" && !bolt {2600.} else {speed},"gravityMin":if kind=="arrow" && !bolt {80.} else {gravity},"scale":if bolt {3.} else {1.},"damageRadius":if attribute("mult_dmg",1.)<=0. {0.} else {num("DamageRadius",146.)},"damage":num("Damage",90.),"armTime":attribute("sticky_arm_time",0.8).max(0.),"maxActive":8.+attribute("add_max_pipebombs",0.),"detonateMode":attribute("set_detonate_mode",0.),"spriteTrail":if kind=="arrow" && !bolt {if team==1 {"effects/arrowtrail_blu.vmt"} else {"effects/arrowtrail_red.vmt"}} else {""}})
+        serde_json::json!({"kind":kind,"model":custom_model.unwrap_or_else(||model.to_owned()),"trail":trail,"speed":speed,"gravity":gravity,"lifetime":lifetime,"spin":spin,"team":team,"impact":impact,"impactAir":impact_air,"speedMax":if kind=="sticky" {2400.} else if kind=="arrow" && !bolt {2600.} else {speed},"gravityMin":if kind=="arrow" && !bolt {80.} else {gravity},"scale":if bolt {3.} else {1.},"damageRadius":if attribute("mult_dmg",1.)<=0. || kind=="flare" {0.} else {num("DamageRadius",146.)},"damage":num("Damage",90.),"armTime":attribute("sticky_arm_time",0.8).max(0.),"maxActive":8.+attribute("add_max_pipebombs",0.),"detonateMode":attribute("set_detonate_mode",0.),"flareType":if kind=="flare" {attribute("set_weapon_mode",0.)} else {0.},"spriteTrail":if kind=="arrow" && !bolt {if team==1 {"effects/arrowtrail_blu.vmt"} else {"effects/arrowtrail_red.vmt"}} else {""}})
     });
-    let colors = if matches!(weapon_class,"tf_weapon_particle_cannon"|"tf_weapon_raygun") {
+    let colors = if matches!(weapon_class,"tf_weapon_particle_cannon"|"tf_weapon_raygun"|"tf_weapon_drg_pomson") {
         if team==1 {vec![0.345,0.52,0.635,0.145,0.427,0.55]} else {vec![0.72,0.22,0.23,0.5,0.18,0.125]}
     } else {vec![]};
     let charge=match weapon_class {
@@ -309,6 +343,14 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
             if let Some(name) = vm_seq(action) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
         }
     }
+    // the Huntsman's draw as CTFCompoundBow::SendWeaponAnim sends it: the pull (ACT_VM_PULLBACK made ACT_ITEM2_VM_CHARGE), held drawn
+    // (ACT_VM_IDLE made ACT_ITEM2_VM_IDLE_2), past TF_ARROW_MAX_CHARGE_TIME the strain (ACT_ITEM2_VM_CHARGE_IDLE_3 into ACT_ITEM2_VM_IDLE_3),
+    // and the arrow let down (LowerBow's ACT_ITEM2_VM_DRYFIRE)
+    if weapon_class == "tf_weapon_compound_bow" {
+        for (key, action) in [("charge", "VM_CHARGE"), ("chargeIdle", "VM_IDLE_2"), ("chargeStrain", "VM_CHARGE_IDLE_3"), ("chargeStrainIdle", "VM_IDLE_3"), ("dryfire", "VM_DRYFIRE")] {
+            if let Some(name) = vm_seq(action) { vm_seqs.insert(key.to_string(), serde_json::Value::String(name)); }
+        }
+    }
     // the Grappling Hook's arms play their own grapple sequences (ACT_GRAPPLE_DRAW...: activities without a VM_), not its anim slot's
     if weapon_class == "tf_weapon_grapplinghook" {
         if let Some(set) = animations.as_ref() {
@@ -383,7 +425,13 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
     let spread = serde_json::json!({"spread":num("Spread",0.)*attribute("mult_spread_scale",1.),"firstShot":attribute("mult_spread_scale_first_shot",0.),
         "buckshot":buckshot,"fixed":attribute("fixed_shot_pattern",0.)!=0.,"consecutive":attribute("mult_spread_scales_consecutive",0.)!=0.,
         "lowHealth":attribute("panic_attack_negative",1.),"recovers":wc=="tf_weapon_revolver" && attribute("set_weapon_mode",0.)==1.,"minigun":wc=="tf_weapon_minigun"});
-    Ok(serde_json::json!({"sounds":sounds,"viewmodel":viewmodel,"itemId":id,"hurt":hurt,"spread":spread,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
+    // (its crosshair: the weapon script's TextureData "crosshair", a part of a sprite sheet, as CHudCrosshair draws it)
+    // (none where its script says DrawCrosshair 0, nor for the PDAs, the Spy's watches and the decoy: their ShouldDrawCrosshair is false)
+    let no_crosshair = value(&script,"DrawCrosshair").trim()=="0" || weapon_class.starts_with("tf_weapon_pda") || weapon_class=="tf_weapon_invis" || weapon_class=="tf_weapon_decoy";
+    let crosshair = if no_crosshair {None} else {kv::find(&script,"TextureData").and_then(kv::Node::block).and_then(|b| kv::find(b,"crosshair")).and_then(kv::Node::block)}
+        .map(|b| serde_json::json!({"file":value(b,"file"),"x":value(b,"x").parse::<f64>().unwrap_or(0.),"y":value(b,"y").parse::<f64>().unwrap_or(0.),
+            "width":value(b,"width").parse::<f64>().unwrap_or(32.),"height":value(b,"height").parse::<f64>().unwrap_or(32.)}));
+    Ok(serde_json::json!({"punchAngle":num("PunchAngle",0.),"dontDrop":num("DontDrop",0.)>0.,"crosshair":crosshair,"sounds":sounds,"viewmodel":viewmodel,"flipViewmodel":value(&item,"flip_viewmodel")=="1","itemId":id,"hurt":hurt,"spread":spread,"weaponClass":weapon_class,"clipSize":if clip<0. {-1} else {(clip*attribute("mult_clipsize",1.)).round().max(0.) as i32},
         "reserve":(reserve as f64*attribute(if ammo_type.eq_ignore_ascii_case("TF_AMMO_SECONDARY") {"mult_maxammo_secondary"} else {"mult_maxammo_primary"},1.)).round() as i32,
         "ammoPerShot":if flame {14.*0.02*attribute("mult_flame_ammopersec",1.)} else {num("AmmoPerShot",1.).max(1.)},
         "fireDelay":if flame {0.02} else {(num("TimeFireDelay",0.5)*attribute("mult_postfiredelay",1.)).max(1./60.)},
@@ -391,7 +439,7 @@ pub fn weapon_profile_in(vpk: &VpkSet, schema: &[source_formats::kv::Node], id: 
         "reloadTime":(if singly {duration("VM_RELOAD",num("TimeReload",0.5))} else {(duration("VM_RELOAD",num("TimeReload",0.5))-0.2).max(0.1)})*reload_scale,
         "reloadPlaybackRate":if reload_scale>0. {(1./reload_scale).clamp(-4.,12.)} else {1.},
         "flame":if flame {vec![attribute("flame_speed",0.),attribute("flame_lifetime",0.),attribute("flame_random_life_time_offset",0.),attribute("flame_drag",0.),attribute("flame_gravity",0.),attribute("flame_up_speed",0.),attribute("flame_spread_degree",0.),attribute("mult_flame_size",1.),attribute("mult_end_flame_size",1.),attribute("flame_ignore_player_velocity",0.)]} else {vec![]},
-        "reloadEnd":duration("RELOAD_FINISH",0.),"ammoEvent":ammo_event,"muzzle":muzzle,"projectile":projectile,"colors":colors,"charge":charge,"throwable":throwable,"animReplacement":anim_replacement,"tracer":tracer,"consumable":consumable,"healing":healing,
+        "reloadEnd":duration("RELOAD_FINISH",0.),"ammoEvent":ammo_event,"muzzle":muzzle,"muzzleCrit":muzzle_crit,"projectile":projectile,"colors":colors,"charge":charge,"throwable":throwable,"animReplacement":anim_replacement,"tracer":tracer,"consumable":consumable,"healing":healing,
         "melee":if value(&item,"item_slot")=="melee" || role=="MELEE" {Some(serde_json::json!({"range":(if attribute("is_a_sword",0.)>0. {72.} else {48.})*attribute("melee_range_multiplier",1.),"hull":18.*attribute("melee_bounds_multiplier",1.),"delay":num("SmackDelay",0.2)}))} else {None},"hitscan":matches!(weapon_class,"tf_weapon_scattergun"|"tf_weapon_soda_popper"|"tf_weapon_pep_brawler_blaster"|"tf_weapon_minigun"|"tf_weapon_sniperrifle"|"tf_weapon_sniperrifle_decap"|"tf_weapon_sniperrifle_classic"|"tf_weapon_smg"|"tf_weapon_charged_smg"|"tf_weapon_revolver"|"tf_weapon_pistol"|"tf_weapon_pistol_scout"|"tf_weapon_handgun_scout_primary"|"tf_weapon_handgun_scout_secondary") || (weapon_class.contains("shotgun") && weapon_class!="tf_weapon_shotgun_building_rescue"),"range":num("Range",8192.),"brass":brass,"ejectTimes":eject,"continuous":weapon_class=="tf_weapon_minigun" || flame}))
 }
 
@@ -402,7 +450,7 @@ mod weapon_tests {
     #[ignore = "requires installed TF2 VPK assets"]
     fn interaction_profile_audit() {
         let vpk=VpkSet::open_folder(&source_formats::steam::find_tf2().unwrap()).unwrap();
-        for (id,cls,kind) in [(1104,"soldier","rocket"),(996,"demoman","cannon"),(20,"demoman","sticky"),(130,"demoman","sticky"),(1150,"demoman","sticky"),(265,"demoman","sticky"),(56,"sniper","arrow")] {
+        for (id,cls,kind) in [(1104,"soldier","rocket"),(996,"demoman","cannon"),(20,"demoman","sticky"),(130,"demoman","sticky"),(1150,"demoman","sticky"),(265,"demoman","sticky"),(56,"sniper","arrow"),(39,"pyro","flare"),(351,"pyro","flare"),(595,"pyro","flare"),(740,"pyro","flare")] {
             let p=weapon_profile(&vpk,id,cls,0).unwrap();
             assert_eq!(p["projectile"]["kind"],kind);
             let model=p["projectile"]["model"].as_str().unwrap();
@@ -666,7 +714,8 @@ pub fn max_health(vpk: &VpkSet, schema: &[source_formats::kv::Node], class: &str
 /// TF2 BuildGibList reads repeated break blocks from the class .phy keyvalues.
 pub fn gib_definitions(vpk:&VpkSet,path:&str)->Result<serde_json::Value,String> {
     let path=path.replace('\\',"/");
-    if !path.starts_with("models/player/") || !path.ends_with(".mdl") || path.contains("..") {return Err("Invalid player model".into());}
+    // (a player's, or a building's: its break pieces are the gibs CBaseObject::CreateObjectGibs throws when it explodes)
+    if !(path.starts_with("models/player/") || path.starts_with("models/buildables/")) || !path.ends_with(".mdl") || path.contains("..") {return Err("Invalid player or building model".into());}
     let nodes=physics_nodes(vpk,&path)?;
     let mut result=Vec::new();
     for node in nodes.iter().filter(|n|n.key.eq_ignore_ascii_case("break")) {
@@ -677,7 +726,7 @@ pub fn gib_definitions(vpk:&VpkSet,path:&str)->Result<serde_json::Value,String> 
         let model=if model.starts_with("models/"){model}else{format!("models/{model}")};
         let model=if model.ends_with(".mdl"){model}else{format!("{model}.mdl")};
         let vector=|key:&str|{let mut out=[0f64;3];for (i,v) in value(key).split_whitespace().take(3).enumerate(){out[i]=v.parse().unwrap_or(0.);}out};
-        result.push(serde_json::json!({"model":model,"bone":value("placementbone"),"attachment":value("placementattachment"),"offset":vector("offset"),"velocity":vector("velocity"),"burst":value("burst").parse::<f64>().unwrap_or(1.),"fadeTime":value("fadetime").parse::<f64>().unwrap_or(15.)}));
+        result.push(serde_json::json!({"model":model,"bone":value("placementbone"),"attachment":value("placementattachment"),"offset":vector("offset"),"velocity":vector("velocity"),"burst":value("burst").parse::<f64>().unwrap_or(1.),"fadeTime":value("fadetime").parse::<f64>().unwrap_or(20.)}));
     }
     Ok(serde_json::Value::Array(result))
 }
@@ -779,6 +828,11 @@ mod viewmodel_tests {
         // with its own reload
         assert_eq!(p["viewmodel"]["sequences"]["reload"], "mangler_reload_loop", "{}", p["viewmodel"]);
         assert_eq!(p["viewmodel"]["sequences"]["reloadStart"], "mangler_reload_start");
+        // the Huntsman's arms: its pull, held drawn, its strain, its let-down (the arms' bw_ sequences)
+        let p = weapon_profile(&vpk, 56, "sniper", 0).unwrap();
+        for k in ["charge", "chargeIdle", "chargeStrain", "chargeStrainIdle", "dryfire", "fire"] { assert!(p["viewmodel"]["sequences"][k].is_string(), "{k}: {}", p["viewmodel"]); }
+        assert_eq!(p["viewmodel"]["sequences"]["charge"], "bw_charge");
+        assert_eq!(p["flipViewmodel"], true);
         // the Grappling Hook plays the arms' grapple sequences; the Rocket Launcher has its shot and its rockets' burst
         let p = weapon_profile(&vpk, 1152, "soldier", 0).unwrap();
         assert!(p["viewmodel"]["sequences"]["idle"].as_str().is_some_and(|s| s.to_lowercase().contains("grapple")), "{}", p["viewmodel"]);

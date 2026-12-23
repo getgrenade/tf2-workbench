@@ -1,15 +1,18 @@
+import { visionParticle } from "./vision";
+import { setPlayButton } from "./playButton";
 import { ERROR_MODEL } from "./missingAssets";
 import { MapParticles } from "./particles/mapParticles";
 import { clearNativeParticleProblem, nativeParticleProblem } from "./particles/native";
-import { overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
+import { hitSoundEntry, overrideStepSound, playSoundEntry, startSoundEntry, stepVolume, surfaceNamed, surfaceOf } from "./surfaces";
 import { WeaponSounds } from "./weaponSounds";
 import { icon as svgIcon, ICONS as LUCIDE, type IconName } from "../icons";
 import { boundsOf, shadowApart, shadowLayer, shadowOf, shotRegions, solidForBounds, solidOf, type ShotEffects, type ShotEnv } from "./promo";
 import { isRobotOnlyItem } from "./robotItems";
 import { partsOf } from "./promoMask";
 import { boardPsd, picturePsd } from "./promoPsd";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { ImportedTaunt, TauntClassCheck, TauntImporterHost } from "../compiler/tauntImporterUi";
 import { createCompilerUi, type PreviewApplication } from "../compiler/compilerUi";
 import { importModel, MODEL_EXTENSIONS } from "../compiler/importModel";
 import type { ImportedModel } from "../compiler/fbx";
@@ -20,37 +23,48 @@ import { PlacementGhost } from "./placementGhost";
 
 /** What an entry of the Add menu dragged into the view carries: what it adds (`character`, `building:<kind>`). */
 const ADD_DRAG_TYPE = "application/x-workbench-add";
-import { propLabel } from "../props/propList";
+import { L4D2_GAME, propLabel } from "../props/propList";
 import { forgetThumbnail, propThumbnail } from "../props/propThumbs";
 import { decodeTga, encodeTga, iconProblem, ICON_SAFE_ROWS } from "../compiler/tga";
 import { fadeAmount, maskIcon, type IconFade } from "../compiler/iconMask";
-import { pyrolandMaps } from "../api";
-import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, listMaps, mapLightAt, mapCollision, refreshCustomContent, mountMap } from "../api";
+import { particleSystemNames, pyrolandMaps, listCustomContent, customContentModels, evalPoses } from "../api";
+import { searchPaths, importSourceDir, readItemSession, readPropSession, saveItemIcon, buildItem, buildProp, loadTextureFrames, readGameFile, readSourceFile, revealFile, sourceSiblings, sourceStamp, mountItemZips, installWorkshopZip, deleteWorkshopZip, listMaps, mapThumbnail, gameIcon, mapLightAt, mapCollision, type MapLightAt, refreshCustomContent, forgetReadFiles, mountMap } from "../api";
 import { WorldCollision } from "./worldCollision";
 import type { WorldBridge } from "./play";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
-import { parseTextureFrames } from "./sourceMaterials";
-import { collectionOf, gradeOf, parseLocalization, parsePaintKits, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
+import { parseTextureFrames, setStatTrakCount } from "./sourceMaterials";
+import { collectionOf, gradeOf, parseLocalization, parsePaintKits, randomSeed, seedOf, warPaintWeaponOf, type PaintKitDefs } from "./warPaints";
+import { isWarPaintCosmetic } from "./robotItems";
 import { WarPaintCompositor, type WarPaint } from "./warPaintCompositor";
 import { buildCustomPaints, carrySwaps, compiledTextures, slotLabels, withStickerShine, packageTextures, paintOwnTextures, paintTextures, readImport, type CompiledPaintInfo, type CustomDefinition, type CustomPaint, type CustomPaintFile } from "./customWarPaints";
 import { readBlocks } from "./paintKitProto";
 import { packReadme, slugOf } from "./warPaintPack";
 import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
-import { askConfirm } from "../dock/layoutDialogs";
+import { askConfirm, modal } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
+import { particleSystemFile } from "../api";
+import { loadDefinitions } from "./particles/assets";
 import { listModels, getWeaponProfile, importEffectZip, removeCustomEffect, type ViewmodelInfo, type WeaponProfile, type UnusualEffectInfo } from "../api";
 import { activitySequence, clipMoves, clockSequence } from "./itemAnimations";
+import { SniperScope } from "./sniperScope";
+import { createQcAttachmentFinder, type QcModel } from "./qcAttachmentUi";
+import { attachmentLocal, attachmentPlace } from "./qcAttachment";
+import { setCrosshair } from "./screenOverlay";
+import { behaviorPlan, loadBehavior, loadSegments, PARTNER_RANGE, segmentPlan } from "./tauntSegments";
+import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
 import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
 import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
 import { FaceDriver, type FaceLine } from "./faceDriver";
-import type { FlexGlobals } from "./flex";
+import { flexKey, flexRealValue, type FlexGlobals } from "./flex";
 import type { LipSync, PhonemeClasses, SceneData } from "./faceScene";
-import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
+import { loadVoice, setSoundVolume, setUnderwaterSound, setVoiceMuted, setVoicePitchOf, soundVolume, stopAll as stopVoices, voiceMuted } from "./voicePlayer";
 import { MapSounds, soundGain } from "./mapSounds";
+import { GrappleVisual } from "./grappleVisual";
+import { approachAngle, BUILD_OBJECTS, BUILD_ROTATION_SPEED, ENGINEER_METAL, EngyPdaMenu, placeBlueprint, type GroundRay, type MenuItemState } from "./engyPda";
 import { loadModelFile as apiLoadModelFile, materialFromText, readMaterialText, readTextureFile } from "../api";
 import { editedItems } from "./editedItems";
 import { VmtEdits } from "./vmtEdits";
@@ -66,14 +80,15 @@ import { createItemsUi, TEMPORARY_ITEM, type Equipped, type ItemsEls } from "./i
 import { bakeVisDev, copyVisDev, loadVisDev, saveVisDev, type VisDevSettings } from "./visDev";
 import { unpackRgb } from "./proxies";
 import { spellPaints } from "./spellPaints";
-import { PlayController, type TauntPart, type TauntPlan } from "./play";
+import { PlayController, type PlayHost, type TauntPart, type TauntPlan } from "./play";
 import { createNavGizmo } from "./navGizmo";
 import { addGrouped, createBrowserView, createSortSelect, makeTile, setTileImage } from "./browserView";
 import { createCameraUi } from "./cameraUi";
 import { createSceneTabs } from "./sceneTabs";
 import { gizmoKey } from "./gizmos";
-import { createHierarchy, type HierarchyHooks, type OutlinerNode, type Pick } from "./hierarchy";
+import { createHierarchy, type HierarchyHooks, type OutlinerItem, type OutlinerNode, type Pick } from "./hierarchy";
 import { editHistory } from "./editHistory";
+import { PARTNER_PLACES, PARTNER_POSES, POSE_PROPS, partnerPose, posePropPose, type PoseProp } from "./partnerPoses";
 import type { PlacementHistory } from "./placementHistory";
 import { cameraSize, horizontalFov, nearestRatio, verticalFov, type SceneCamera } from "./cameraData";
 import { combine, createBoxSelect, type BoxHits, type BoxMode } from "./boxSelect";
@@ -91,9 +106,9 @@ import { createWeatherUi } from "./weatherUi";
 import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
-import { MapScene, type MapSurface } from "./mapScene";
+import { MapScene, type Holiday, type MapSurface } from "./mapScene";
 import { OBJECTIVE_ITEMS, OBJECTIVE_SLOT, flagStyles, objectiveFlag, objectiveMapOf } from "./objectiveItems";
-import { pickSpawn, respawnDelay } from "./triggerHurt";
+import { pickSpawn } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
 import { entityHidden, isInside, newGroupName, parseGroups, withDescendants, type HierarchyGroup } from "./hierarchyTree";
 import { createBodyPicker, createHideTools, type HideTool } from "./bodyPicker";
@@ -110,33 +125,36 @@ import { boardFileText, forgetBoard, loadBoards, readBoardFile, saveBoard, type 
 import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
 import { animationSets, weaponForSequence } from "./sequenceWeapon";
+import { npcWeaponFor, type NpcWeapon } from "./npcWeapons";
 import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, TAUNT_WEAPONS, tauntWeaponIds } from "./tauntWeapons";
 import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
 import type { JiggleParams } from "./jiggle";
 import { defaultBodyGroupsFor, type BodyGroup } from "./bodyGroups";
-import { purgeIcons } from "./itemIcons";
+import { itemIcon, purgeIcons } from "./itemIcons";
 import { reloadItemDb } from "./itemCatalog";
 import type { PoseHud } from "./poseHud";
 import { createRigControls, type RigControls } from "../rig/rigControls";
 import type { LimbId } from "./poseRig";
 import type { CaptureMouse } from "./playMouse";
+import { SentryTurret, SENTRY_THINK, UPGRADE_COST, UPGRADE_DURATION, UPGRADE_PER_HIT, WRENCH_CONSTRUCTION_VALUE, WRENCH_REPAIR, buildingHealth, sentryAimAt, sentryAimDirection, sentryEyeHeight, sentryIdleSound, teleporterDirection, teleporterSpin } from "./buildingAi";
 import { CLASS_SPEED, PLAY_KEYS, PLAY_ACTIONS, PLAY_DAMAGE_ACTIONS, PLAY_SLOTS, encodeParam, setsOf, type PlaySlot } from "./playLogic";
 import { TauntPicker, rememberTaunt } from "./tauntPicker";
-import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
+import { AUSTRALIUM, PYROLAND_LOOK, newestFirst, itemImageFor, itemMaterialOverride, itemModelFor, packModels, slotForClass, loadoutCategory, itemSkinFor, itemUsableBy, isArmWeapon, parseAnimInfo, parseClip, parseMaterial, parsePayload, tauntPropSequence, tauntSequence, weaponIdleSequences, type ClipData, type ItemDb, type ItemInfo, type PaintInfo, type MaterialData, type ModelData, type SequenceInfo } from "./payload";
 import { createWeaponsUi, type WeaponsEls } from "./weaponsUi";
 import { loadSettings, onSettingsChange, settings, updateSetting } from "../settingsStore";
 import { accentHex } from "../theme";
 import { zombieFamily, type Actor } from "./actor";
 import { DISPENSER_MAX_METAL, defaultFx, type BuildingFx } from "./buildingFx";
-import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, bossOf, hl2Keys, robotOf } from "./npcs";
-import { BUILDINGS, buildingCls, buildingLabel, buildingOf, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKind, type BuildingStage, type TeleporterMode } from "./buildings";
-import { deltaClip, SOURCE_TO_VIEWER } from "./animator";
+import { BOSSES, GIANT_SCALE, HL2_CITIZEN_GROUPS, ROBOTS, ZOMBIE_EMERGE, bossOf, hl2Keys, l4d2Keys, robotOf, sameKindAs } from "./npcs";
+import { BUILDINGS, MINI_SENTRY_SCALE, buildingCls, buildingKeyCls, buildingLabel, buildingOf, buildingSkin, classPath, defaultBuildingSequence, isBuildingCls, type BuildingKey, type BuildingStage, type TeleporterMode } from "./buildings";
+import { deltaClip, Rig, SOURCE_TO_VIEWER } from "./animator";
 const VIEW_TO_SOURCE = SOURCE_TO_VIEWER.clone().invert();
-import { addFavorite, bakeClip, blendingTaunts, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
+import { addFavorite, bakeClip, blendingTaunts, forgetClips, createAnimUi, favoriteSequences, newAnimState, recentSequences, removeFavorite, specialPoses, type AnimEls, type AnimState } from "./animUi";
 import { createFlexUi, flexGlobalsFor, type FlexEls } from "./flexUi";
+import { applyPoseFaceFlex, clearPoseFaceFlex, type PoseFlexOverride } from "./poseFlex";
 import { analyzeFace, FaceRig, type FaceLayout } from "./faceRig";
-import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
+import { DEFAULT_FOV_X, DEFAULT_POINT_LIGHT, Viewer, isBuildingActor, type CosmeticSpec, type FollowMode, type LightState, type PointLightState } from "./viewer";
 import { createLightingUi } from "./lightingUi";
 import { MAX_LIGHTS, defaultLightingRig, newRigLight, parseLightingRig, type RigLight } from "./lighting";
 import { blankUnusuals, isGenteelSmoke, loadParticleModel, parseUnusualSettings, loadUnusualCatalog as fetchUnusualCatalog, customEffectZips, type UnusualSettings } from "./particles/assets";
@@ -161,8 +179,12 @@ import { createLookEditors } from "./lookUi";
 import { DEFAULT_RIM_LIGHT, parseRimLight, type RimLightState } from "./rimLight";
 import { lineupPose, type LineupClass } from "./websiteLineup";
 import { WEBSITE_LINEUP } from "./websiteLineupData";
+import { MEET_THE_TEAM } from "./meetTheTeam";
 import { MAIN_MENU_POSES } from "./mainMenuPosesData";
 import { loadCounter } from "../loadingSpinner";
+import { FOOTPRINTS, footprintColor, footprintSystem, parseSpells, weaponSpellsFor, withSpells, wornSpells, type ItemSpells } from "./halloweenSpells";
+import { MAX_PLACED_EFFECTS, type PlacedEffect } from "./particles/placedEffects";
+import { createEffectPanel, EFFECT_DRAG_TYPE, openEffectBrowser } from "./effectBrowser";
 
 /** A line shown over the view for a few seconds (Play mode's reports: why a weapon does not fire, what its projectiles did). */
 let playNoticeTimer = 0;
@@ -211,10 +233,10 @@ function vmSetGuess(set: string): string {
 }
 
 /** What the characters of Add > All classes start in, with its label in the menu. */
-type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "primary" | "secondary" | "melee";
+type ClassesStart = "ref" | "winner" | "loser" | "menu" | "website" | "mainmenu" | "team" | "primary" | "secondary" | "melee";
 const ALL_CLASSES_STARTS: [ClassesStart, string][] = [
   ["ref", "Reference pose"], ["winner", "Competitive winner"], ["loser", "Competitive loser"], ["menu", "Selection menu idle"],
-  ["website", "TF2 website lineup"], ["mainmenu", "Main menu poses"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
+  ["website", "TF2 website lineup"], ["mainmenu", "Main menu poses"], ["team", "Meet the Team pose"], ["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"],
 ];
 /** The classes of Add > All classes, left to right (as they stand in the game's group pictures). */
 /**
@@ -259,12 +281,27 @@ const CLASSES: [label: string, mdl: string, gameClass: string][] = [
 /** The class a new character starts as (a new scene's single Soldier). */
 const DEFAULT_CLASS = "soldier";
 
+/**
+ * The Attributes panel's footsteps: a jingle added to each step (add_jingle_to_footsteps: the Jingle Belt's bells, 2 the higher ones) or
+ * a footstep sound set in their place (override_footstep_sound_set: 1 the Ball-Kicking Boots' soccer cleats, 9 the Sprinting
+ * Cephalopod's tentacles; GetOverrideStepSound).
+ */
+const FOOTSTEPS = [
+  { value: "normal", label: "Normal", jingle: 0, footsteps: 0 },
+  { value: "jingle", label: "Jingle bells", jingle: 1, footsteps: 0 },
+  { value: "jingle2", label: "Higher jingle bells", jingle: 2, footsteps: 0 },
+  { value: "cleats", label: "Soccer cleats", jingle: 0, footsteps: 1 },
+  { value: "octopus", label: "Tentacles", jingle: 0, footsteps: 9 },
+] as const;
+
 interface Els {
   wrap: HTMLElement;
   /** Container the class icon buttons are built into. */
   classes: HTMLElement;
   wire: HTMLInputElement;
   jiggle: HTMLInputElement;
+  worldLods: HTMLInputElement;
+  worldHoliday: HTMLSelectElement;
   fov: HTMLInputElement;
   info: HTMLElement;
   azimuth: HTMLInputElement;
@@ -402,6 +439,8 @@ interface SavedAnimation {
 interface Entity {
   /** The war paint of each weapon the character has held, by item id: each weapon keeps its own, whatever the others have. */
   warPaints?: Map<number, WarPaint>;
+  /** The skins made for the worn cosmetics made to take a war paint (the Yeti Park Hardhat), by item id, with what each was made from. */
+  cosmeticWarPaints?: Map<number, { key: string; tex: THREE.Texture }>;
   /** Each weapon's unusual effect (item id: effect id), shown while it is held. */
   weaponUnusuals?: Map<number, number>;
   /** The weapon held as each class (by game class; null: empty hands), so switching class and back brings the weapon back. */
@@ -440,6 +479,9 @@ interface Entity {
    * (as a worn item's do), and its own copy is hidden.
    */
   attachedTo?: number;
+  /** Held on this bone of what it is attached to (its place on the bone in `attachLocal`), not bonemerged (it shares no bones with it). */
+  attachBone?: string;
+  attachLocal?: THREE.Matrix4;
   /** A colour it is marked with in the outliner (#rrggbb), in place of its icon. */
   tag?: string;
   /** Team skin family: 0 RED, 1 BLU. */
@@ -452,14 +494,26 @@ interface Entity {
   held: ItemInfo | null;
   /** The weapons worn besides it (a shield, the Razorback, the Gunboats: one a slot), as picked. */
   wornWeapons: ItemInfo[];
+  /** Play mode: the arm weapon equipped in his melee slot (the Gunslinger), shown as it is while another weapon is out (not saved). */
+  equippedArm?: ItemInfo | null;
+  /** The arm weapon he had before Play mode (which equips its own melee): put back when it ends. */
+  armOutsidePlay?: ItemInfo | null;
   /** The style picked for a weapon or a worn weapon (item id: its index in the item's styles): the broken Neon Annihilator, a canteen's power-up. */
   weaponStyles?: Map<number, number>;
   /** The killstreaks of its weapons (by item id): the held one's sheen and eye effect are shown. */
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
   festive?: Set<number>;
+  /** What an item does set by hand in the Attributes panel (by item id), over what it does in the game: its jingle with each step, a canteen. */
+  itemAttrs?: Map<number, { jingle?: number; footsteps?: number; canteen?: boolean }>;
+  /** The weapons with a Strange counter on them (by item id: the count it shows), drawn on them while held. */
+  statClock?: Map<number, number>;
+  /** The Spirit of Giving's gifts given (its strange count): how big its heart beats (unset: SPIRIT_OF_GIVING_GIFTS). */
+  giftsGiven?: number;
   /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
   packOnly?: Set<number>;
+  /** Its items' Halloween spells besides the paints (by item id: a weapon's Pumpkin Bombs, a cosmetic's footprints; see halloweenSpells.ts). */
+  spells?: Map<number, ItemSpells>;
   anim: AnimState;
   /** Buildings only: what the building is doing (see buildingFx.ts). */
   fx: BuildingFx;
@@ -473,6 +527,12 @@ interface Entity {
   showToken: number;
   /** The level of detail the character and its cosmetics are drawn at (0 is the full model). */
   lod: number;
+  /** With the World panel's LODs on: the LOD metric it was last drawn for (see Viewer.lodMetric), the LODs that gave (its class model's
+   *  and each of its items'), and the models of its items (each at its own LOD for that metric). */
+  lodMetric?: number | null;
+  lodSig?: string;
+  lodItems?: Set<string>;
+  lodBusy?: boolean;
   /** What drives the face now (the scene of the animation, a taunt's); see faceDriver.ts. */
   face?: FaceDriver | null;
   faceToken?: number;
@@ -480,6 +540,12 @@ interface Entity {
   facePending?: Promise<void>;
   /** The sliders' values from before a paused scene face was shown on them. */
   heldFlex?: Map<string, number>;
+  /** A pose's temporary face flex and whether the user changed it. */
+  poseFlex?: PoseFlexOverride;
+  /** The whole face a pose put on (Meet the Team's), as it put it: taken off with the pose unless edited since. */
+  poseFace?: Map<string, number>;
+  /** The HWM model was switched on by a pose's face (not by hand): switched off again with it, unless the face was edited since. */
+  poseHwm?: boolean;
   /** The game class the character was last shown as (the Spy's cigarette is lit when it becomes a Spy). */
   classSeen?: string;
   /** The flex sliders hold a face a random roll put there. */
@@ -495,10 +561,27 @@ interface Entity {
   tauntFxToken?: number;
   /** The sequence of the taunt Play mode is playing (its sounds, particles and face follow it, not the Animation panel's). */
   playTauntSeq?: string | null;
+  /** Which part of the taunt that is, its scene, and whether the taunt is the held one's (not a weapon's own). */
+  playTauntPart?: { kind: "main" | "remap" | "outro"; scene?: string; own: boolean; offset?: number } | null;
+  /** The sounds the held taunt's item plays in Play mode (its success sound and sound loop: see playTauntItemSounds). */
+  playTauntSounds?: { name: string; looping: boolean; channel: string; timer: number; handle: { stop(): void } | null; stopped: boolean }[];
   /** What the character played before a taunt was picked (it comes back when the taunt is put away). */
   beforeTaunt?: SavedAnimation;
   /** The held weapon is the stock stand-in of the sequence picked (see holdForSequence), not one picked by hand. */
   autoHeld?: boolean;
+  /** The other character a two-character pose brought (Meet the Scout's Heavy with the Scout), or the one that brought this one: picking
+   * the pose again does not bring another. */
+  posePartner?: Entity;
+  /** Brought by a pose and not touched since (never selected): it goes when the one that brought it is put in another pose. */
+  posePartnerAuto?: boolean;
+  /** The world model an NPC or another game's character holds for its sequence now (npcWeaponFor), null: empty hands. */
+  npcWeapon?: string | null;
+  /** The prop a pose brought (the WAR pose's sack under the Soldier's boot): it goes as a pose's partner does. */
+  poseProp?: Entity;
+  /** The pose that brought this prop (the name it is listed by). */
+  posePropOf?: string;
+  /** The held weapon is a pose's, held though the class has none of it (Meet the Scout's Scout with the Heavy's Sandvich). */
+  poseWeaponAnyClass?: boolean;
   /** The worn weapons a pose put on (the Demoman WAR pose's Chargin' Targe): taken off again when another sequence is picked. */
   autoWorn?: Set<number>;
   /** What a pose holds in the other hand (the Engineer's toolbox besides his wrench): put away when another sequence is picked. */
@@ -507,6 +590,14 @@ interface Entity {
   heldSwapped?: boolean;
   /** The weapon held before a taunt was picked (the one a taunt that takes out a weapon of its slot uses: tauntWeaponFor). */
   weaponBeforeTaunt?: ItemInfo | null;
+  /** A partner taunt: the character that joined his (he is the one taunting), or the one whose he joined (he is the partner). */
+  tauntPartner?: Entity;
+  partnerOf?: Entity;
+  /**
+   * His loadout: the weapon last held in each slot (by slot, for his class). A taunt that takes out a slot's weapon (The Punchline the
+   * Spy's revolver, `taunt force weapon slot`) takes out this one, as the game takes out the one equipped, whatever is in his hands.
+   */
+  slotWeapons?: Map<string, ItemInfo>;
   /** The held weapon is held but not drawn (a promo shot's Models: see ShotSpec.weaponHidden). */
   weaponHidden?: boolean;
 }
@@ -577,6 +668,13 @@ const BALLS: Record<number, string> = {
   44: "models/weapons/v_models/v_baseball.mdl",
   648: "models/weapons/c_models/c_xms_festive_ornament.mdl",
 };
+/** For weapons made to take a Strange counter, whether their model has the bone it goes on (c_weapon_stattrack), once loaded. */
+const statClockModels = new Map<number, boolean>();
+/** The Spirit of Giving (its heart grows with the gifts given: the BenefactorLevel proxy), and the count it shows unless set: the whole heart. */
+const SPIRIT_OF_GIVING = 655;
+const SPIRIT_OF_GIVING_GIFTS = 250;
+/** The Stat Clock's module, the Strange counter put on a weapon made for one (weapon_uses_stattrak_module's model). */
+const STAT_CLOCK_MODEL = "models/weapons/c_models/stattrack.mdl";
 
 export function createViewTab(els: Els) {
   let viewer: Viewer | null = null;
@@ -611,6 +709,8 @@ export function createViewTab(els: Els) {
   let mapNames: string[] | null = null;
   try { const saved = JSON.parse(localStorage.getItem("tf2workbench.mapNames") ?? "null"); if (Array.isArray(saved)) mapNames = saved; } catch { /* read when indexed */ }
   let mapNamesLoading: Promise<void> | null = null;
+  // (a content source switched on or off in Content sources: the maps it brings come or go, the other games' maps too)
+  window.addEventListener("tf2wb-content-changed", () => { mapNamesLoading = null; void fetchMapNames(); });
   const fetchMapNames = () => (mapNamesLoading ??= listMaps().then((m) => {
     mapNames = m;
     try { localStorage.setItem("tf2workbench.mapNames", JSON.stringify(m)); } catch { /* read again next start */ }
@@ -866,6 +966,7 @@ export function createViewTab(els: Els) {
   }
   const compiler = createCompilerUi({
     warPaint: warPaintCompilerHost(),
+    taunt: tauntImporterHost(),
     root: document.getElementById("compilerPane")!,
     flyout: document.getElementById("compilerFlyout")!,
     io: {
@@ -964,6 +1065,30 @@ export function createViewTab(els: Els) {
    * swaps it for that slot's, one of none puts it away). A weapon picked by hand is never touched, and picking one ends the stand-in.
    */
   async function holdForSequence(e: Entity, sequence: string) {
+    clearPoseFlex(e);
+    e.poseWeaponAnyClass = false;
+    // An unofficial pose or animation comes with its weapons (and a two-character pose with the other character).
+    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && (s.frames === 1 || s.weapon !== undefined));
+    // the HWM model a pose's face switched on goes back off with it, when another pose (one without a face) is picked and the face was
+    // left as it was (see clearPoseFlex: an edited face is the user's, and so is the model)
+    if (e.poseHwm && !pose?.face?.length) {
+      e.poseHwm = false;
+      e.hwm = false;
+      if (e === selected) markSelected();
+      await show(e, e.cls, { seqName: sequence });
+      if (!entities.includes(e)) return;
+    }
+    // the other character a pose brought goes when another is picked (one that does not bring him), unless he was touched since
+    const partner = e.posePartner;
+    if (partner && (!entities.includes(partner) || (partner.posePartnerAuto && pose?.partner?.[0] !== partner.cls))) {
+      if (partner.posePartnerAuto && entities.includes(partner)) { removeEntity(partner); renderEntities(); }
+      e.posePartner = undefined;
+    }
+    const prop = e.poseProp;
+    if (prop && (!entities.includes(prop) || (prop.posePartnerAuto && prop.posePropOf !== (pose ? sequence : undefined)))) {
+      if (prop.posePartnerAuto && entities.includes(prop)) { removeEntity(prop); renderEntities(); }
+      e.poseProp = undefined;
+    }
     // what the pose before put on comes off (the WAR pose's Chargin' Targe, the toolbox in the other hand), as its held weapon is put away
     if (e.autoWorn?.size || e.leftHeld || e.heldSwapped) {
       e.heldSwapped = false;
@@ -974,9 +1099,25 @@ export function createViewTab(els: Els) {
       if (e === selected) weapons.loadWorn(e.wornWeapons);
       await applyLoadout(e, e.applied);
     }
-    // an unofficial pose comes with its weapons (a WAR! pose: the Soldier's Buff Banner, the Demoman's Eyelander and Chargin' Targe)
-    const pose = e.anim.info?.sequences.find((s) => s.name === sequence && s.unofficial && s.frames === 1);
-    if (pose && !isBuildingCls(e.cls)) return void holdPoseWeapons(e, pose);
+    // an NPC or another game's character takes out the weapon its new sequence is played with (or puts it away)
+    if (isBuildingCls(e.cls) && (npcWeaponOf(e)?.model ?? null) !== (e.npcWeapon ?? null)) await applyLoadout(e, e.applied ?? []);
+    if (pose && !isBuildingCls(e.cls)) {
+      // a pose with a face of the HWM head's (Meet the Team's): the merc drawn with his HWM model, as it was made with (its face has the
+      // controllers the game's model lacks)
+      // (only when the face is to go on: not over one the user made)
+      if (pose.face?.length && !e.hwm && !e.body && CLASSES.some(([, m]) => m === e.cls) && !currentFlex(e).size) {
+        e.hwm = true;
+        e.poseHwm = true;
+        if (e === selected) markSelected();
+        await show(e, e.cls, { seqName: sequence });
+        if (!entities.includes(e)) return;
+      }
+      await holdPoseWeapons(e, pose);
+      if (pose.partner) await addPosePartner(e, pose.partner);
+      const spec = POSE_PROPS[pose.name];
+      if (spec) await addPoseProp(e, pose.name, spec);
+      return;
+    }
     // a pose the program adds (the TF2 website pose, the main menu pose) comes with the class's weapon of its picture
     const website = specialPoses(modelPath(e)).find((p) => p.name === sequence)?.entry ?? null;
     if (website && !isBuildingCls(e.cls)) {
@@ -1031,14 +1172,18 @@ export function createViewTab(els: Els) {
     await applyLoadout(e, e.applied); // (the sequence picked stays: no idle is switched to)
   }
   /**
-   * Puts an unofficial pose's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
+   * Puts an unofficial pose or animation's weapons on: the one it holds in the hands (in place of what is there, as a stand-in a sequence picked later
    * puts away) and the ones it wears (in place of the worn weapons of their slots). A pose of none empties the hands of a stand-in.
    */
   async function holdPoseWeapons(e: Entity, pose: SequenceInfo) {
+    applyPoseFlex(e, pose);
     const db = await loadItemDb();
     const game = gameClassOf(e.cls);
     const byId = (id: number) => db.weapons.find((w) => w.id === id && itemUsableBy(w, game)) ?? null;
-    const weapon = pose.weapon !== undefined ? byId(pose.weapon) : null;
+    // (the pose's own weapon even when the class has none of it: Meet the Scout's Scout eats the Heavy's Sandvich)
+    const own = pose.weapon !== undefined ? byId(pose.weapon) : null;
+    const weapon = own ?? (pose.weapon !== undefined ? db.weapons.find((w) => w.id === pose.weapon) ?? null : null);
+    e.poseWeaponAnyClass = !!weapon && !own;
     const worn = (pose.worn ?? []).map(byId).filter((w): w is ItemInfo => !!w);
     e.leftHeld = pose.left !== undefined ? byId(pose.left) : null;
     if (weapon) {
@@ -1061,11 +1206,152 @@ export function createViewTab(els: Els) {
     }
     await applyLoadout(e, e.applied); // (the pose picked stays: no idle is switched to)
   }
-  const flex = createFlexUi(els.flex, (globals) => {
+  /**
+   * The other character of a two-character pose (Meet the Scout's Scout and Heavy, posed together in one shot): `cls` in its pose `name`,
+   * where the character stands (the poses are made from the same spot), in the other team and the same folder. Once: picked again, the pose keeps
+   * the one it brought, as long as that is still in the scene. He goes with the pose (another one picked) until he is selected.
+   */
+  async function addPosePartner(e: Entity, [cls, name]: [string, string]) {
+    const alive = (x?: Entity) => !!x && entities.includes(x);
+    if (alive(e.posePartner) || entities.some((x) => x.posePartner === e && x.cls === cls)) return;
+    // (the one a partner was brought by, put in its own pose by hand: it does not bring another)
+    if (e.posePartnerAuto) return;
+    const v = ensureViewer();
+    // (on the other team: the Scout's victim is a RED Heavy when he is BLU, the Soldier's a BLU one when he is RED)
+    const p = newEntity(v.addActor(), cls, e.team === 1 ? 0 : 1);
+    p.group = e.group;
+    p.posePartner = e;
+    p.posePartnerAuto = true;
+    e.posePartner = p;
+    v.copyPlacement(e.actor, p.actor);
+    p.actor.setScale(e.actor.scale);
+    // (moved from there where the pose has him elsewhere: turned with the character, at its scale)
+    const place = PARTNER_PLACES[name];
+    if (place) {
+      const scale = e.actor.scale.x || 1;
+      const d = new THREE.Vector3(...place.at).multiplyScalar(scale).applyAxisAngle(new THREE.Vector3(0, 1, 0), e.actor.yaw);
+      const at = e.actor.offset.clone().add(d), yaw = e.actor.yaw + place.yaw * RAD;
+      v.placeActorAt(p.actor, at.x, at.y, at.z);
+      p.actor.setPlacement(at.x, at.y, at.z, yaw);
+    }
+    entities.push(p);
+    markTeams();
+    renderEntities();
+    // (not an edit of its own: he comes and goes with the pose; selected, he is the scene's)
+    const fixed = PARTNER_POSES[name];
+    if (fixed) {
+      // a pose of the program's (an SFM session's, the Heavy dead under the Soldier's boot): held on his reference pose, editable in pose mode
+      await show(p, cls, { seqName: "ref" });
+      const base = alive(p) ? p.actor.snapshotPose() ?? p.actor.bindPose() : null;
+      const pose = base && partnerPose(fixed, p.actor.boneNames, base);
+      if (pose) { p.actor.usePose(pose); p.actor.endPose(); }
+    } else {
+      await show(p, cls, { seqName: name });
+      if (alive(p)) await holdForSequence(p, name);
+    }
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
+    v.charactersChanged();
+  }
+
+  /** The prop a pose stands on (see POSE_PROPS), where the character stands, in his team (its skin) and folder; once, as a partner is. */
+  async function addPoseProp(e: Entity, poseName: string, spec: PoseProp) {
+    if (e.poseProp && entities.includes(e.poseProp)) return;
+    const v = ensureViewer();
+    const cls = spec.model.replace(/^models\//i, "").replace(/\.mdl$/i, "");
+    const p = newEntity(v.addActor(), cls, e.team);
+    p.group = e.group;
+    p.name = spec.name;
+    p.posePartnerAuto = true;
+    p.posePropOf = poseName;
+    e.poseProp = p;
+    const a = e.actor, place = spec.place;
+    // (placed, not in the row of characters: a scene saved with it keeps it where it stands)
+    v.copyPlacement(a, p.actor);
+    const d = place ? new THREE.Vector3(...place.at).multiplyScalar(a.scale.x || 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), a.yaw) : new THREE.Vector3();
+    p.actor.setScale(a.scale.clone().multiplyScalar(place?.scale ?? 1));
+    p.actor.setPlacement(a.offset.x + d.x, a.offset.y + d.y, a.offset.z + d.z, a.yaw + (place ? place.rot[1] * RAD : 0));
+    p.actor.setTilt(place ? place.rot[0] * RAD : a.pitch, place ? place.rot[2] * RAD : a.roll);
+    entities.push(p);
+    renderEntities();
+    await show(p, cls);
+    if (!entities.includes(p)) return;
+    // (still: posed by its root and with the parts it does not show left out)
+    p.actor.playback.playing = false;
+    const base = p.actor.snapshotPose() ?? p.actor.bindPose();
+    if (base) { p.actor.usePose(posePropPose(spec, p.actor.boneNames, base)); p.actor.endPose(); }
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
+    v.charactersChanged();
+  }
+
+  const flex = createFlexUi(els.flex, (globals, edited) => {
+    if (selected?.poseFlex && edited && (Array.isArray(edited) ? edited : [edited]).includes(selected.poseFlex.key)) selected.poseFlex.edited = true;
     selected?.actor.setFlexControllers(globals);
     selected?.face?.touch(); // paused, the sliders are the face; it is theirs now
     selected?.face?.invalidate(); // a scene face goes over the sliders
   }, (model) => { flexModel = model; syncFaceRig(); });
+
+  function currentFlex(e: Entity): Map<string, number> {
+    if (e !== selected) return new Map(e.flex);
+    return e.face?.showing() && e.heldFlex ? new Map(e.heldFlex) : flex.state();
+  }
+
+  /** Whether the face is still the one a pose put on (none of it edited since). */
+  function faceIsPoses(e: Entity): boolean {
+    const put = e.poseFace;
+    if (!put) return false;
+    const now = currentFlex(e);
+    return now.size === put.size && [...put].every(([k, v]) => Math.abs((now.get(k) ?? NaN) - v) < 1e-4);
+  }
+  function clearPoseFlex(e: Entity) {
+    // a whole face a pose put on: off again with it, unless edited since (then it is the user's, and so is the HWM model it came with)
+    if (e.poseFace) {
+      const untouched = faceIsPoses(e);
+      e.poseFace = undefined;
+      if (untouched) {
+        e.flex = new Map();
+        if (e === selected) flex.restore(e.flex, models.get(modelPath(e)) ?? null);
+        e.actor.setFlexControllers(flexBase(e));
+      } else e.poseHwm = false;
+    }
+    const active = e.poseFlex;
+    if (!active) return;
+    const values = clearPoseFaceFlex(currentFlex(e), active);
+    e.poseFlex = undefined;
+    e.flex = values;
+    if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
+    e.actor.setFlexControllers(flexBase(e));
+  }
+
+  function applyPoseFlex(e: Entity, pose: SequenceInfo) {
+    // a whole face (Meet the Team's): each controller at its place over its range, in place of the face there was
+    if (pose.face?.length) {
+      const model = models.get(modelPath(e)) ?? null;
+      const values = new Map<string, number>();
+      for (const [name, w] of pose.face) {
+        const c = model?.flexControllers.find((x) => x.name.toLowerCase() === name.toLowerCase());
+        if (c) values.set(flexKey(c.name), flexRealValue(c, w));
+      }
+      if (!values.size) return;
+      // (not over a face the user made: his stays)
+      if (currentFlex(e).size) return;
+      clearFace(e);
+      e.flex = values;
+      e.poseFace = new Map(values);
+      e.poseFlex = undefined;
+      e.rolledFlex = false;
+      if (e === selected) flex.restore(values, model);
+      e.actor.setFlexControllers(flexBase(e));
+      return;
+    }
+    if (!pose.flex) return;
+    clearFace(e);
+    const { values, override } = applyPoseFaceFlex(currentFlex(e), pose.flex[0], pose.flex[1]);
+    e.flex = values;
+    e.poseFlex = override;
+    if (override) e.rolledFlex = false;
+    if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
+    e.actor.setFlexControllers(flexBase(e));
+  }
 
   // --- the face rig of an HWM head (faceRig.ts): on-face controls in place of the sliders, switched on under the Flex tab ---
   let flexModel: ModelData | null = null;
@@ -1146,8 +1432,9 @@ export function createViewTab(els: Els) {
   function newEntity(actor: Actor, cls: string, team: number, id?: number): Entity {
     // a model of a path that is not a building is a prop: its geometry is in Source's frame
     actor.sourceBind = isBuildingCls(cls) && !buildingOf(cls);
-    // a new character's eyes follow the camera (a restored scene's then say what they did when it was saved)
-    if (!isBuildingCls(cls)) actor.setEyesFollowCamera(true);
+    // a new character's eyes follow the camera, an NPC's and another game's character's too (a restored scene's then say what they did
+    // when it was saved); a buildable has none
+    if (!buildingOf(cls)) actor.setEyesFollowCamera(true);
     const e: Entity = {
       id: id ?? nextEntity++,
       hidden: false,
@@ -1173,6 +1460,82 @@ export function createViewTab(els: Els) {
     actor.onClip = () => { void refreshFace(e); void refreshTauntFx(e); };
     return e;
   }
+
+  // --- the Attributes panel (the panel that was Particles): what one item does, the item picked at its top -------------------------
+  /** The item the Attributes panel sets things on (its unusual effect, its QC attachment, its jingle, a canteen). */
+  let attrItem: number | null = null;
+  const attrEls = {
+    item: document.getElementById("attrItem") as HTMLSelectElement | null,
+    jingle: document.getElementById("attrJingle") as HTMLSelectElement | null,
+    canteen: document.getElementById("attrCanteen") as HTMLInputElement | null,
+  };
+  /** What the selected character wears and holds that attributes can be set on. */
+  function attrItems(e: Entity | null): ItemInfo[] {
+    if (!e) return [];
+    const out = [...e.applied.filter((x) => !x.hidden).map((x) => x.item), ...e.wornWeapons, ...(e.held && e.held.slot !== "taunt" ? [e.held] : [])];
+    return out.filter((it, i) => out.findIndex((x) => x.id === it.id) === i);
+  }
+  /** Shows the panel's item (kept while worn; else the hat with the effect, else the first hat, else the first item) and its attributes. */
+  function syncAttributes() {
+    const e = selected, list = attrItems(e);
+    // (the item the properties show is the one its settings are for)
+    if (propsKind === "item" && propsItem !== null && list.some((it) => it.id === propsItem)) attrItem = propsItem;
+    if (attrItem === null || !list.some((it) => it.id === attrItem)) {
+      attrItem = (e && list.find((it) => it.id === e.unusuals.hatItem)?.id) ?? list.find(isHat)?.id ?? list[0]?.id ?? null;
+    }
+    const sel = attrEls.item;
+    if (sel) {
+      const key = list.map((it) => it.id).join();
+      if (sel.dataset.key !== key) {
+        sel.dataset.key = key;
+        sel.replaceChildren(...list.map((it) => new Option(it.displayName, String(it.id))));
+      }
+      sel.value = attrItem === null ? "" : String(attrItem);
+      sel.disabled = !list.length;
+    }
+    // (nothing worn: the item's sections say so instead of showing settings that do nothing)
+    const empty = document.getElementById("attrEmpty");
+    if (empty) empty.hidden = !!list.length;
+    document.querySelector(".attrItemRow")?.toggleAttribute("hidden", !list.length);
+    for (const s of document.querySelectorAll<HTMLElement>("#particlesPane .attrSection.perItem")) s.hidden = !list.length;
+    const it = list.find((x) => x.id === attrItem);
+    const own = e && it ? e.itemAttrs?.get(it.id) : undefined;
+    if (attrEls.jingle) {
+      // (one choice of how its steps sound: a jingle added to them (add_jingle_to_footsteps), or a set in their place (override_footstep_sound_set))
+      const kind = (j: number, f: number) => FOOTSTEPS.find((x) => x.jingle === Math.min(2, j) && x.footsteps === f)?.value ?? "normal";
+      attrEls.jingle.value = own?.jingle === undefined && own?.footsteps === undefined ? "" : kind(own?.jingle ?? it?.jingle ?? 0, own?.footsteps ?? it?.footsteps ?? 0);
+      const game = FOOTSTEPS.find((x) => x.value === kind(it?.jingle ?? 0, it?.footsteps ?? 0));
+      attrEls.jingle.options[0].text = it ? `As in game (${game?.label.toLowerCase() ?? "normal"})` : "As in game";
+      attrEls.jingle.disabled = !it;
+    }
+    if (attrEls.canteen) {
+      attrEls.canteen.checked = !!(e && it && isCanteen(e, it));
+      attrEls.canteen.disabled = !it;
+    }
+  }
+  /** Sets an attribute of the panel's item (undefined: back to what it does in the game). */
+  function setItemAttr(patch: { jingle?: number | undefined; footsteps?: number | undefined; canteen?: boolean | undefined }) {
+    const e = selected, it = attrItems(e).find((x) => x.id === attrItem);
+    if (!e || !it) return;
+    const map = (e.itemAttrs ??= new Map());
+    const next = { ...(map.get(it.id) ?? {}), ...patch };
+    for (const k of Object.keys(next) as (keyof typeof next)[]) if (next[k] === undefined) delete next[k];
+    if (next.canteen !== undefined && next.canteen === !!it.canteen) delete next.canteen;
+    if (Object.keys(next).length) map.set(it.id, next); else map.delete(it.id);
+    // (a canteen is the one action item: the others come off)
+    if (patch.canteen) oneActionItem(e, it);
+    syncAttributes();
+  }
+  if (attrEls.item) attrEls.item.onchange = () => {
+    attrItem = attrEls.item!.value ? Number(attrEls.item!.value) : null;
+    qcFinder.focusItem(attrItem);
+    syncPanePickers();
+  };
+  if (attrEls.jingle) attrEls.jingle.onchange = () => {
+    const pick = FOOTSTEPS.find((x) => x.value === attrEls.jingle!.value);
+    setItemAttr(pick ? { jingle: pick.jingle, footsteps: pick.footsteps } : { jingle: undefined, footsteps: undefined });
+  };
+  if (attrEls.canteen) attrEls.canteen.onchange = () => setItemAttr({ canteen: attrEls.canteen!.checked });
 
   /** The cosmetic whose popup shows the hat effect picker: it shows the effect only when the effect is over that cosmetic. */
   let unusualHatFor: number | null = null;
@@ -1211,15 +1574,118 @@ export function createViewTab(els: Els) {
     if (genteelRow) genteelRow.hidden = !smokes;
     if (genteelOff) genteelOff.checked = !!e?.unusuals.noGenteel;
   }
+  /**
+   * The hat and taunt effects moved and turned by hand (not the game's): Location (forward, left, up from where the game puts it, in the
+   * character's axes) and Rotation (degrees about them), as the effect runs; "Move in view" puts a gizmo on it to drag. Shown for an effect that is on.
+   */
+  const offsetRows = { hat: document.getElementById("unusualHatOffset"), taunt: document.getElementById("unusualTauntOffset") };
+  /** The effect whose gizmo is in the view (its character's id and which), or null. */
+  let effectGizmoOn: { id: number; kind: "hat" | "taunt" } | null = null;
+  const offsetFields = new Map<"hat" | "taunt", { fields: ReturnType<typeof createTransformFields>; move: HTMLButtonElement; reset: HTMLButtonElement }>();
+  const placeKeys = (kind: "hat" | "taunt") => (kind === "hat" ? ["hatOffset", "hatRotation"] as const : ["tauntOffset", "tauntRotation"] as const);
+  function setEffectPlace(e: Entity, kind: "hat" | "taunt", offset: [number, number, number], rotation: [number, number, number], apply = true) {
+    const [ko, kr] = placeKeys(kind);
+    const { [ko]: _o, [kr]: _r, ...rest } = e.unusuals;
+    e.unusuals = { ...rest, ...(offset.some((n) => n !== 0) ? { [ko]: offset } : {}), ...(rotation.some((n) => n !== 0) ? { [kr]: rotation } : {}) };
+    if (apply) void applyUnusuals(e);
+    syncOffsets();
+  }
+  function syncOffsets() {
+    const e = selected;
+    if (effectGizmoOn && (!e || e.id !== effectGizmoOn.id)) { effectGizmoOn = null; viewer?.editEffectPlacement(null); }
+    for (const kind of ["hat", "taunt"] as const) {
+      const box = offsetRows[kind];
+      if (!box) continue;
+      const on = !!e && (kind === "hat" ? !!(e.unusuals.hatEffect || e.unusuals.silver) : !!(e.unusuals.tauntEffect || e.unusuals.arctic));
+      box.hidden = !on;
+      if (!on && effectGizmoOn?.kind === kind) { effectGizmoOn = null; viewer?.editEffectPlacement(null); }
+      if (!on || !e) continue;
+      let ui = offsetFields.get(kind);
+      if (!ui) {
+        const fields = createTransformFields({
+          position: (v) => { const t = selected; if (t) setEffectPlace(t, kind, v, t.unusuals[placeKeys(kind)[1]] ?? [0, 0, 0]); },
+          rotation: (v) => { const t = selected; if (t) setEffectPlace(t, kind, t.unusuals[placeKeys(kind)[0]] ?? [0, 0, 0], v); },
+        }, { positionLabel: "Location", positionTitle: "From where the game puts it (units, the character's axes: X forward, Y left, Z up)", speed: { position: 0.25 } });
+        const move = document.createElement("button");
+        move.textContent = "Move in view";
+        move.title = "Drag it with a gizmo in the view";
+        move.onclick = () => {
+          const t = selected;
+          if (!t || !viewer) return;
+          effectGizmoOn = effectGizmoOn?.kind === kind ? null : { id: t.id, kind };
+          viewer.editEffectPlacement(effectGizmoOn ? t.actor : null, kind);
+          syncOffsets();
+        };
+        const reset = document.createElement("button");
+        reset.textContent = "Reset";
+        reset.title = "Back to where the game puts it";
+        reset.onclick = () => { const t = selected; if (t) setEffectPlace(t, kind, [0, 0, 0], [0, 0, 0]); };
+        const buttons = document.createElement("div");
+        buttons.className = "row2";
+        buttons.append(move, reset);
+        box.replaceChildren(fields.el, buttons);
+        offsetFields.set(kind, (ui = { fields, move, reset }));
+      }
+      const [ko, kr] = placeKeys(kind);
+      ui.fields.set({ position: e.unusuals[ko] ?? [0, 0, 0], rotation: e.unusuals[kr] ?? [0, 0, 0], scale: null });
+      ui.reset.disabled = !e.unusuals[ko] && !e.unusuals[kr];
+      const active = effectGizmoOn?.kind === kind;
+      ui.move.classList.toggle("on", active);
+      ui.move.textContent = active ? "Done" : "Move in view";
+    }
+  }
+  // the QC attachment finder: on the selected character, its model's or a worn item's attachment placed and written as a QC line
+  const qcFinder = createQcAttachmentFinder({
+    target: () => {
+      const e = selected;
+      if (!e) return null;
+      const name = (id: number | null) => e.items.loadout.find((x) => x.item.id === id)?.item.name ?? (e.held?.id === id ? e.held.name : null);
+      const own = e.actor.particleModel;
+      const models: QcModel[] = [
+        ...(own ? [{ label: `${CLASSES.find((c) => c[1] === e.cls)?.[0] ?? e.cls} (${own.path.split("/").pop()})`, path: own.path, itemId: null, bones: own.bones.map((b) => b.name), bind: () => new Rig(own.bones).bindWorld }] : []),
+        ...e.actor.particleCosmetics().map((c) => ({ label: `${name(c.itemId) ?? "Item"} (${c.data.path.split("/").pop()})`, path: c.data.path, itemId: c.itemId, bones: c.data.bones.map((b) => b.name), bind: () => new Rig(c.data.bones).bindWorld })),
+      ];
+      return { key: String(e.id), title: entityTitle(e), models };
+    },
+    attachments: (path) => loadParticleModel(path).then((m) => m.attachments),
+    particleSystems: () => particleSystemNames(),
+    probe: (p) => {
+      const e = selected;
+      if (!viewer) return;
+      if (!p || !e) { viewer.setAttachmentProbe(null); return; }
+      const local = attachmentLocal(p.position, p.rotation);
+      // (an item's bone that the class has, bip_head, is bonemerged: the class's own bone, as it moves; the item's own bones its own)
+      const boneName = p.model.bones[p.bone]?.toLowerCase() ?? "";
+      const classBone = () => e.actor.particleModel?.bones.findIndex((b) => b.name.toLowerCase() === boneName) ?? -1;
+      viewer.setAttachmentProbe({
+        actor: e.actor,
+        frame: () => {
+          const merged = classBone();
+          if (merged >= 0) return e.actor.particleBoneFrame(merged);
+          return p.model.itemId === null && p.model.path === e.actor.particleModel?.path ? e.actor.particleBoneFrame(p.bone) : e.actor.particleCosmeticBoneFrame(p.model.itemId, p.model.path, p.bone);
+        },
+        local: () => local,
+        gizmo: p.gizmo,
+        system: p.system,
+        dragged: (m) => { const place = attachmentPlace(m); local.copy(m); qcFinder.moved(place.position, place.rotation); },
+        error: (error) => console.warn("QC attachment finder particle", error),
+      });
+    },
+  });
+  (document.getElementById("attrQc") ?? document.getElementById("particlesPane"))?.append(qcFinder.element);
   function syncPanePickers() {
+    syncAttributes();
     syncGenteel();
+    syncOffsets();
+    qcFinder.sync();
     const e = selected;
     for (const kind of ["hat", "taunt"] as const) {
       const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
       if (!pane) continue;
       if (pane.innerHTML !== els.unusual[kind].innerHTML) pane.innerHTML = els.unusual[kind].innerHTML;
-      pane.value = kind === "hat" ? hatValue(e, true) : tauntValue(e);
-      pane.disabled = !e;
+      // (the hat effect of the Attributes panel's item: none while the effect is over another)
+      pane.value = kind === "hat" ? (e && attrItem !== null && e.unusuals.hatItem === attrItem ? hatValue(e, true) : "") : tauntValue(e);
+      pane.disabled = !e || (kind === "hat" && attrItem === null);
       if (clear) clear.disabled = !e || !pane.value;
     }
   }
@@ -1364,7 +1830,7 @@ export function createViewTab(els: Els) {
     const smokeOut = (x: Equipped) => !!e.unusuals.noGenteel || !!x.item.styles[x.style]?.noSmoke;
     const ownOf = (x: Equipped) => (x.item.particles ?? []).filter((p) => !(isGenteelSmoke(p) && smokeOut(x))).map((p) => ({ item: x.item.id, ...p }));
     // (the held weapon's own too, while it is in the hands: the Spy-cicle's mist)
-    const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }) : [];
+    const heldOwn = e.held && !e.weaponHidden && e.actor.particleCosmetic(e.held.id) ? ownOf({ item: e.held, paint: null, style: e.weaponStyles?.get(e.held.id) ?? 0 }).map((x) => ({ ...x, held: true })) : [];
     // a carried flag's papers (CCaptureFlag::ManageTrailEffects: its flag_paper at the flag's origin, the class's flag attachment, while the
     // carrier runs at 20% of his top speed or more)
     const flagPapers = e.wornWeapons.filter((w) => itemUsableBy(w, gameClassOf(e.cls))).flatMap((w) => {
@@ -1374,7 +1840,7 @@ export function createViewTab(els: Els) {
     });
     const own: NonNullable<UnusualSettings["items"]> = [...e.applied.flatMap(ownOf), ...heldOwn, ...flagPapers, ...cigaretteEffects(e.actor.conditions),
       // a Professional Killstreak's eye effect, while its weapon is held (not on a cloaked Spy, as UpdateKillStreakEffects)
-      ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)) : [])];
+      ...(e.held && !(e.actor.conditions as { cloak?: boolean }).cloak ? killstreakEyes(e.killstreaks?.get(e.held.id), e.team, gameClassOf(e.cls)).map((x) => ({ ...x, held: true })) : [])];
     const chosen = e.unusuals;
     // (only while that weapon is in the hands of this class: after a class change it is gone, and its effect with it)
     const weaponEffect = e.held && itemUsableBy(e.held, gameClassOf(e.cls)) && e.actor.particleCosmetic(e.held.id) ? e.weaponUnusuals?.get(e.held.id) : undefined;
@@ -1405,8 +1871,8 @@ export function createViewTab(els: Els) {
   for (const kind of ["hat", "taunt"] as const) {
     // (the Particles panel's: the hat's effect stays over the hat it is over, else goes on the first hat worn)
     const pane = panePickers[kind], clear = panePickers[`${kind}Clear`];
-    if (pane) pane.onchange = () => changeUnusuals(kind, pane.value, null);
-    if (clear) clear.onclick = () => changeUnusuals(kind, "", null);
+    if (pane) pane.onchange = () => changeUnusuals(kind, pane.value, kind === "hat" ? attrItem : null);
+    if (clear) clear.onclick = () => { if (kind === "hat" && selected?.unusuals.hatItem !== attrItem) return syncPanePickers(); changeUnusuals(kind, "", null); };
     els.unusual[kind].onchange = () => changeUnusuals(kind);
     els.unusual[`${kind}Clear`].onclick = () => {
       els.unusual[kind].value = "";
@@ -1420,7 +1886,7 @@ export function createViewTab(els: Els) {
    * (the caller then bonemerges it).
    */
   async function loadProp(path: string, taunt: ItemInfo, cls: string, separate: boolean, team: number) {
-    let seqs: { name: string; index: number }[];
+    let seqs: { name: string; index: number; onClock?: boolean }[];
     let defaults: number[];
     try {
       const info = parseAnimInfo(await listSequences(path));
@@ -1439,8 +1905,10 @@ export function createViewTab(els: Els) {
     await ensureMaterials(data, team);
     const name = tauntPropSequence(separate ? taunt.tauntPropScenes[cls] : undefined, cls, seqs.map((s) => s.name));
     const seq = seqs.find((s) => s.name === name);
-    const clip = seq ? await bakeClip(path, seq.index, defaults) : null;
-    return { data, skin: team, clip };
+    // (an autoplay sequence runs on the game's clock, CalcAutoplaySequences, whatever the model is asked to play: baked at the clock's
+    // moments, or it is held at its start; the Panzer Pants' tracks)
+    const clip = seq ? (seq.onClock ? await cosmeticClockClip(path) : await bakeClip(path, seq.index, defaults)) : null;
+    return { data, skin: team, clip, onClock: !!seq?.onClock };
   }
 
   /** Loads the equipped cosmetics for a character's class and bonemerges them onto its skeleton. */
@@ -1448,24 +1916,126 @@ export function createViewTab(els: Els) {
    * The weapon a taunt takes out (its `taunt force weapon slot`): the one the character held before the taunt when it is of that slot, else
    * the class's stock weapon of the slot (as the game switches to whatever the player has equipped there).
    */
+  /**
+   * A partner taunt played by `e`: the nearest character within reach (PARTNER_RANGE) that can play it and is not taunting with another
+   * joins in, as the game's partner does: put in front of him at the taunt's separation, facing him, playing it (or its partner's part),
+   * both from the start. Nothing when no one is near.
+   */
+  async function startPartnerTaunt(e: Entity) {
+    const taunt = e.held;
+    if (!taunt || taunt.slot !== "taunt" || !taunt.workshop || e.partnerOf || !entities.includes(e)) return;
+    const made = loadBehavior(taunt.name)?.partner;
+    if (!made) return;
+    if (e.tauntPartner && entities.includes(e.tauntPartner)) return;
+    const v = viewer;
+    if (!v) return;
+    const near = entities
+      .filter((x) => x !== e && !isPropEntity(x) && !isBuildingCls(x.cls) && CLASSES.some(([, , g]) => g === gameClassOf(x.cls)) && itemUsableBy(taunt, gameClassOf(x.cls)))
+      .filter((x) => !x.partnerOf && !x.tauntPartner && x.held?.slot !== "taunt")
+      .map((x) => ({ x, d: Math.hypot(x.actor.offset.x - e.actor.offset.x, x.actor.offset.z - e.actor.offset.z) }))
+      .filter((c) => c.d <= PARTNER_RANGE * (e.actor.scale.x || 1))
+      .sort((a, b) => a.d - b.d)[0]?.x;
+    if (!near) return;
+    // his part of it: what he held and played before, for when it ends
+    near.weaponBeforeTaunt = near.held;
+    if (!near.actor.isPosing && !near.actor.holdsPose) near.beforeTaunt = animationOf(near);
+    near.held = taunt;
+    near.partnerOf = e;
+    e.tauntPartner = near;
+    // in front of him (his forward is +z in his frame), to his right by the taunt's, facing him
+    const scale = e.actor.scale.x || 1;
+    const d = new THREE.Vector3(-made.right, 0, made.forward).multiplyScalar(scale).applyAxisAngle(new THREE.Vector3(0, 1, 0), e.actor.yaw);
+    const at = e.actor.offset.clone().add(d);
+    v.placeActorAt(near.actor, at.x, near.actor.offset.y, at.z);
+    near.actor.setPlacement(at.x, near.actor.offset.y, at.z, e.actor.yaw + Math.PI);
+    await applyLoadout(near, near.applied);
+    if (!entities.includes(near) || near.partnerOf !== e) return;
+    // (both from the start of it, together)
+    for (const x of [e, near]) { x.actor.playback.setFrame(0); x.actor.playback.playing = true; }
+    renderEntities();
+  }
+  /** A partner taunt over: his partner goes back to what it held and played before joining. */
+  function endPartnerTaunt(e: Entity) {
+    const p = e.tauntPartner;
+    e.tauntPartner = undefined;
+    if (!p || p.partnerOf !== e || !entities.includes(p)) return;
+    p.partnerOf = undefined;
+    p.held = p.weaponBeforeTaunt ?? null;
+    p.weaponBeforeTaunt = undefined;
+    const before = p.beforeTaunt;
+    p.beforeTaunt = undefined;
+    void applyLoadout(p, p.applied).then(() => { if (before && entities.includes(p)) return restoreAnimation(p, before); if (p.held) playWeaponAnimation(p, p.held); });
+    renderEntities();
+  }
+
+  /** A weapon held goes in his loadout's slot for it (not a taunt, an action item or a building's). */
+  function rememberSlotWeapon(e: Entity, w: ItemInfo | null | undefined) {
+    if (!w || w.slot === "taunt" || w.slot === "action" || !itemUsableBy(w, gameClassOf(e.cls))) return;
+    (e.slotWeapons ??= new Map()).set(slotForClass(w, gameClassOf(e.cls)), w);
+  }
   async function tauntWeaponFor(e: Entity, slot: string, cls: string): Promise<ItemInfo | null> {
+    // (the game switches to the weapon in that slot of his hands, Weapon_GetSlot: the Spy's first is his revolver, a "secondary" item,
+    // and his second his sapper)
+    if (cls === "spy") slot = slot === "primary" ? "secondary" : slot === "secondary" ? "building" : slot;
     const before = e.weaponBeforeTaunt;
+    // (a weapon taunt with the weapon held before it: that one, else the class's first: what the game has out when a taunt has no prop)
+    if (slot === "held") return before && itemUsableBy(before, cls) ? before : tauntWeaponFor(e, "primary", cls);
     if (before && itemUsableBy(before, cls) && slotForClass(before, cls) === slot) return before;
+    const equipped = e.slotWeapons?.get(slot);
+    if (equipped && itemUsableBy(equipped, cls) && slotForClass(equipped, cls) === slot) return equipped;
     const db = await loadItemDb();
     return db.weapons.find((w) => w.baseItem && itemUsableBy(w, cls) && slotForClass(w, cls) === slot) ?? null;
+  }
+
+  /**
+   * The weapon a taunt takes out (`taunt force weapon slot`), or for an imported taunt the one its maker picked on the compiler's Taunt side
+   * (a weapon taunt: "held", or a slot); null: none, its prop is in the hands.
+   */
+  function tauntWeaponSlotOf(item: ItemInfo): string | null {
+    const choice = item.workshop ? loadBehavior(item.name)?.weapon : undefined;
+    if (choice) return choice === "prop" ? null : choice;
+    return item.tauntWeaponSlot ?? null;
+  }
+
+  /** The weapon an NPC or another game's character (a prop with a skeleton) holds for the sequence it plays now (see npcWeapons.ts). */
+  function npcWeaponOf(e: Entity): NpcWeapon | null {
+    if (!isPropEntity(e)) return null;
+    const seq = e.anim.info?.sequences.find((x) => x.index === e.anim.seq);
+    const data = modelOfEntity(e);
+    if (!seq || !data) return null;
+    return npcWeaponFor(e.cls.split("#")[0].toLowerCase(), data.bones.map((b) => b.name), seq);
   }
 
   async function applyLoadout(e: Entity, loadout: Equipped[]) {
     const token = ++e.loadoutToken;
     if (isBuildingCls(e.cls)) {
       // a building wears nothing: its team is its skin
-      e.actor.setSkin(e.team);
+      e.actor.setSkin(bodySkin(e));
       applyBuildingFx(e);
       // a boss has the models the game attaches to it (the Horsemann's axe, the Skeleton King's crown, the tank's tracks)
       const boss = bossOf(e.cls);
       const attached = await attachedSpecs(e);
-      if (boss?.attached || attached.length || e.actor.cosmeticCount > 0) {
+      // an NPC's or another game's character's weapon for the sequence it plays (the Combine soldier's rifle, a survivor's SMG)
+      const npcWeapon = npcWeaponOf(e);
+      e.npcWeapon = npcWeapon?.model ?? null;
+      if (boss?.attached || attached.length || npcWeapon || e.actor.cosmeticCount > 0) {
         const list: CosmeticSpec[] = [...attached];
+        if (npcWeapon) {
+          try {
+            let data = models.get(npcWeapon.model);
+            if (!data) {
+              data = parsePayload(await loadModel(npcWeapon.model));
+              models.set(npcWeapon.model, data);
+            }
+            await ensureMaterials(data, 0);
+            const host = modelOfEntity(e);
+            // bonemerged on the hand's bones; a model of none of them (a gas can) held at the hand's weapon bone
+            const shared = host ? sharedBones(data, host) : 0;
+            list.push({ data, paint: null, skin: 0, weapon: true, ...(shared ? {} : { followBone: npcWeapon.bone }) });
+          } catch (err) {
+            console.error(`${npcWeapon.model}: ${String(err)}`);
+          }
+        }
         for (const a of boss?.attached ?? []) {
           const path = `models/${a.model}.mdl`;
           try {
@@ -1488,14 +2058,17 @@ export function createViewTab(els: Els) {
     }
     loadout = loadout.filter((x) => !x.hidden); // an item hidden with its eye stays in the loadout but is not worn
     e.applied = loadout;
+    // (the outliner's rows of what he wears and holds follow)
+    queueOutliner();
     const team = e.team;
     const cls = gameClassOf(e.cls);
     const list: CosmeticSpec[] = [];
     const groups: Record<string, number> = {};
     // The held weapon rides along with the cosmetics: it is bonemerged onto the class's weapon bones the same way.
-    const weapon = e.held && itemUsableBy(e.held, cls) ? e.held : null;
+    const weapon = e.held && (itemUsableBy(e.held, cls) || (e.poseWeaponAnyClass && e.autoHeld)) ? e.held : null;
     // a taunt that takes out a weapon of a slot (`taunt force weapon slot`: the Russian Rubdown's minigun) has it in the hands too
-    const forced = weapon?.slot === "taunt" && weapon.tauntWeaponSlot ? await tauntWeaponFor(e, weapon.tauntWeaponSlot, cls) : null;
+    const forcedSlot = weapon?.slot === "taunt" ? tauntWeaponSlotOf(weapon) : null;
+    let forced = forcedSlot ? await tauntWeaponFor(e, forcedSlot, cls) : null;
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     const held = (it: ItemInfo) => it === weapon || it === forced;
     let imported: WorkshopTaunt | null = null;
@@ -1507,6 +2080,18 @@ export function createViewTab(els: Els) {
       try {
         imported = await prepareTaunt(weapon, cls);
         if (token !== e.loadoutToken || !entities.includes(e)) return;
+        const made = loadBehavior(weapon.name);
+        // (the partner of a partner taunt plays the partner's part when its maker gave one for this class)
+        const part = e.partnerOf ? made?.partner?.receiver?.[cls] : undefined;
+        if (part) imported = { ...imported, sequence: part };
+        // a weapon taunt (no prop: the weapon out instead, as the game has it when a taunt has none; or its maker made it one)
+        const choice = loadBehavior(weapon.name)?.weapon;
+        // (a taunt with a prop on another class only: the classes it has none for hold nothing, their weapon put away for it, not the
+        // weapon held: only a taunt with no prop at all is a weapon taunt)
+        const propElsewhere = !imported.prop && (Object.keys(weapon.perClass).length > 0 || !!weapon.model);
+        if (!forced && !choice && !imported.prop && !propElsewhere) forced = await tauntWeaponFor(e, "held", cls);
+        if (token !== e.loadoutToken || !entities.includes(e)) return;
+        if (forced) imported = { ...imported, prop: null };
         if (imported.prop) {
           const info = parseAnimInfo(await listSequences(imported.animation));
           const seq = info.sequences.find((s) => s.name === imported!.sequence);
@@ -1522,7 +2107,9 @@ export function createViewTab(els: Els) {
     // (and the weapons worn besides the held one: a shield, the Razorback, worn as the cosmetics are)
     const styleOf = (w: ItemInfo) => e.weaponStyles?.get(w.id) ?? 0;
     const wornWeapons: Equipped[] = e.wornWeapons.filter((w) => itemUsableBy(w, cls)).map((w) => ({ item: w, paint: null, style: styleOf(w) }));
-    const everything: Equipped[] = weapon && !e.weaponHidden ? [...loadout, ...wornWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons];
+    // (a weapon that is his own arm, equipped but not out: the Gunslinger's arm stays while Play mode's other weapons are held)
+    const armWeapons: Equipped[] = (e.equippedArm && e.equippedArm !== weapon && itemUsableBy(e.equippedArm, cls) ? [e.equippedArm] : []).map((w) => ({ item: w, paint: null, style: 0 }));
+    const everything: Equipped[] = weapon && !heldUnseen(e, weapon) ? [...loadout, ...wornWeapons, ...armWeapons, ...(forced ? [{ item: forced, paint: null, style: 0 }] : []), { item: weapon, paint: null, style: styleOf(weapon) }] : [...loadout, ...wornWeapons, ...armWeapons];
     /** Loads a model (cached) and its materials for a skin family, then adds it to the bonemerged list. */
     const add = async (path: string, rgb: number | null, skin: number, clip: ClipData | null = null, itemId?: number, idle = false, loop = false, material?: string, tauntClip: ClipData | null = null, spell?: number, buildClip: ClipData | null = null, followBone?: string) => {
       let data = models.get(path);
@@ -1539,7 +2126,10 @@ export function createViewTab(els: Els) {
         }
       }
       // at a lower LOD every item is drawn at that LOD too (one with fewer LODs at its own last)
-      if (e.lod > 0) data = await modelAtLod(path, e.lod).catch(() => data!);
+      // (with the World panel's LODs: each at its own, by its own switch points for the character's distance)
+      (e.lodItems ??= new Set()).add(path);
+      const itemLod = lodOfModel(e, data);
+      if (itemLod > 0) data = await modelAtLod(path, itemLod).catch(() => data!);
       // a worn item's model swapped for the user's own (the Textures panel's Model row)
       const swapped = itemId !== undefined ? await swappedModel(path, e.cls, data!) : null;
       if (swapped) data = swapped;
@@ -1548,12 +2138,14 @@ export function createViewTab(els: Els) {
       if (skin >= data!.skinCount) skin = team < data!.skinCount ? team : 0;
       if (material) await loadMaterials([material]);
       else await ensureMaterials(data!, skin);
-      list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}) });
+      list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}), ...(itemId === SPIRIT_OF_GIVING ? { gifts: e.giftsGiven ?? SPIRIT_OF_GIVING_GIFTS } : {}) });
     };
     let prop: { data: ModelData; skin: number; clip: ClipData | null } | null = null;
-    for (const { item: it, paint, style, skin: forced, pose } of everything) {
+    for (const { item: it, paint, style: picked, skin: forced, pose } of everything) {
+      // (a canteen in Play: charged until used, whatever style was picked; see chargeCanteens)
+      const style = canteenStyle(e, it, picked);
       // (a cosmetic can be worn in the other team's skin: its paint takes that team's colour too)
-      const team = forced ?? e.team;
+      const team = canteenSkin(e, it) ?? forced ?? e.team;
       if (imported && it === weapon) {
         if (imported.prop) await add(imported.prop, null, team, importedPropClip, it.id);
         continue;
@@ -1565,8 +2157,10 @@ export function createViewTab(els: Els) {
       if (it === weapon) e.heldSwapped = oldRevolver || guitar;
       const path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : guitar ? FRONTIER_JUSTICE_GUITAR : itemModelFor(it, cls, style);
       if (!path) {
-        // (an item with no model of its own, only one it brings: the Secret Diary's book)
+        // (an item with no model of its own, only one it brings: the Secret Diary's book; or one that is a body part of the wearer: the
+        // Gunslinger's arm, its player_bodygroups)
         for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
+        Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
         continue;
       }
       if (it.slot === OBJECTIVE_SLOT) {
@@ -1602,7 +2196,8 @@ export function createViewTab(els: Els) {
           prop = loaded;
           continue;
         }
-        await add(path, null, team, loaded?.clip ?? null, it.id);
+        // (its own looping animation runs on its own clock, as the entity's does: the Panzer Pants' tracks roll on, not with the taunt's loop)
+        await add(path, null, team, loaded?.clip ?? null, it.id, false, !!loaded?.clip?.looping || !!loaded?.onClock);
         if (list.length) list[list.length - 1].tauntProp = true;
         continue;
       }
@@ -1651,6 +2246,20 @@ export function createViewTab(els: Els) {
       if (ball) await add(ball, rgb, skin, null, it.id, false, false, undefined, null, undefined, null, "weapon_bone_L");
       // a festivized weapon: the Festivizer's lights, on the weapon's bones (they are not painted)
       if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(lights, null, skin, null, it.id);
+      // a Strange counter: the Stat Clock's module (stattrack.mdl) merged to the weapon's c_weapon_stattrack bone, at the weapon's size for
+      // it (weapon_stattrak_module_scale), in its team's happy skin (CTFWeaponBase::AddStatTrakModel); its dials show the count
+      // (whether its model has the bone a Strange counter goes on: the option is offered only then)
+      if (held(it) && it.statClockScale && !statClockModels.has(it.id)) {
+        const weapon = models.get(path);
+        if (weapon) { statClockModels.set(it.id, !!statClockAt(weapon, e.actor.boneNames)); if (e === selected) try { refreshFestive(); } catch { /* (before the panel is made) */ } }
+      }
+      if (held(it) && it.statClockScale && e.statClock?.has(it.id)) {
+        const weapon = models.get(path);
+        const before = list.length;
+        if (weapon && statClockAt(weapon, e.actor.boneNames)) await add(STAT_CLOCK_MODEL, null, team, null, it.id);
+        const at = weapon && list.length > before ? statClockAt(weapon, e.actor.boneNames, list[list.length - 1].data, it.statClockScale) : null;
+        if (at) list[list.length - 1].followAttachment = at;
+      }
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
     }
     // the item being built hides what its Hides chips say, as an item of the game does
@@ -1672,8 +2281,8 @@ export function createViewTab(els: Els) {
     if (classData) await ensureClassMaterials(e, classData);
     await ensureGroupMaterials(e, merged);
     if (token !== e.loadoutToken || !entities.includes(e)) return; // a newer loadout or class superseded this one
-    e.actor.setSkin(team);
-    e.actor.setZombieSkin(!!e.zombie);
+    e.actor.setSkin(robotOf(e.cls)?.skin ?? team);
+    e.actor.setZombieSkin(!!e.zombie, new Set(everything.filter(({ item }) => item.skinOverride).map(({ item }) => item.id)));
     e.actor.setMaskFamily(mask);
     e.bodyItems = groups;
     e.actor.setBodygroups(merged);
@@ -1692,8 +2301,13 @@ export function createViewTab(els: Els) {
     const doves = weapon?.slot === "taunt" && weapon.tauntAttack === "TAUNTATK_MEDIC_HEROIC_TAUNT" ? await doveSpec(weapon.tauntAttackTime ?? 0) : null;
     if (token !== e.loadoutToken || !entities.includes(e)) return;
     // (the held weapon's own first body group, as its style has it: the Neon Annihilator's sign broken)
-    e.actor.setHeldBodyState(weapon && !e.weaponHidden ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
+    e.actor.setHeldBodyState(weapon && !heldUnseen(e, weapon) ? weapon.styles[styleOf(weapon)]?.heldBody ?? 0 : 0);
     e.actor.setCosmetics(list);
+    showStatClockCounts(e);
+    void refreshCosmeticWarPaints(e);
+    if (e === selected) syncAttributes();
+    // (their keyvalues' particles with the body's, and those of what his kind always wears: a Hale's auras)
+    void viewer?.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []);
     e.actor.setProp(prop);
     e.actor.setDoves(doves);
     if (viewer?.firstPersonActor === e.actor) void refreshViewmodel(); // (the weapon in the first-person hands follows)
@@ -1703,7 +2317,7 @@ export function createViewTab(els: Els) {
     void syncConditions(e);
     refreshTextures(); // (the panel lists every character's models, not only the selected one's)
     if (e === selected) renderJiggles();
-    if (e === selected) { refreshFestive(); refreshPackOnly(); refreshWeaponUnusual(); }
+    if (e === selected) { refreshFestive(); refreshPackOnly(); refreshWeaponUnusual(); refreshWeaponSpells(); }
     if (imported) {
       const target = modelPath(e);
       if (e.anim.modelPath !== imported.animation || e.anim.targetPath !== target) {
@@ -2151,6 +2765,142 @@ export function createViewTab(els: Els) {
     return { path: target, message: `Exported ${p.file.name} as a mod: put its ${slug} folder into tf/custom and ${base.name} looks like it in the game.` };
   }
   /** The compiler's War paint side (warPaintCompilerUi.ts): your own war paints. (A function: the compiler is made before this part.) */
+  /**
+   * The compiler's Taunt side (tauntImporterUi.ts): taunt zips from the game's importer mounted as the dropped item zips are, what each brings
+   * read from its scenes (as the item test plays them: workshop.rs compiles the animation, voice.rs reads the zip's VCDs), and played on a
+   * character of a class, in the Animation panel or in Play mode.
+   */
+  function tauntImporterHost(): TauntImporterHost {
+    const inspect = async (item: ItemInfo): Promise<ImportedTaunt> => {
+      const problems: string[] = [];
+      const classes: TauntClassCheck[] = [];
+      for (const cls of item.classes.length ? item.classes : Object.keys(item.tauntScenePaths ?? {})) {
+        const path = item.tauntScenePaths?.[cls] ?? null;
+        const scene = path ? await loadSceneCached(path) : null;
+        const seq = scene?.events.find((x) => x.kind === "sequence");
+        const offset = seq?.start ?? 0;
+        const loopEvent = scene?.events.find((x) => x.kind === "loop");
+        const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
+        const length = scene?.events.length ? Math.max(...scene.events.map((x) => Math.max(x.start, x.end))) : null;
+        const sounds = [...new Set((scene?.events ?? []).filter((x) => x.kind === "speak").map((x) => x.params))];
+        const label = CLASSES.find((c) => c[2] === cls)?.[0] ?? cls;
+        if (!path) problems.push(`The ${label} has no scene in its item schema (custom_taunt_scene_per_class).`);
+        else if (!scene) problems.push(`The ${label}'s scene ${path} is not in the zip.`);
+        else if (!seq) problems.push(`The ${label}'s scene plays no sequence.`);
+        if (scene && item.tauntLong && !loopEvent) problems.push(`The ${label}'s taunt is press and hold but its scene does not loop: it plays once.`);
+        // (its sounds by the scene's speak events: what neither the game's sound scripts nor the zip's have is silent in the game too)
+        const known = sounds.length ? await soundsNamed(sounds) : {};
+        const unknown = sounds.filter((n) => !known[n.toLowerCase()]?.waves.length);
+        if (unknown.length) problems.push(`The ${label}'s scene says ${unknown.length} sound${unknown.length === 1 ? "" : "s"} no sound script or animation has: ${unknown.slice(0, 4).join(", ")}${unknown.length > 4 ? "…" : ""}.`);
+        classes.push({
+          cls, scene: path, found: !!scene && !!seq, sequence: seq?.params ?? null,
+          loop: at > to && to >= 0 ? { to, at } : null, length, outro: item.tauntOutroPaths?.[cls] ?? null,
+          remaps: (item.tauntRemaps ?? []).filter((r) => r.pressed[cls]).map((r) => r.button), sounds,
+          prop: itemModelFor(item, cls),
+        });
+      }
+      return {
+        id: item.id, name: item.name, displayName: item.displayName, zip: item.zip ?? null, added: item.added ?? 0, classes, long: !!item.tauntLong, minTime: item.tauntMinTime ?? 2,
+        move: item.tauntMove ? { speed: item.tauntMove.speed, turn: item.tauntMove.turn, forward: item.tauntMove.forward } : null, problems,
+        icon: item.image ? await itemIcon(item.image).catch(() => null) : null,
+      };
+    };
+    let particleNames: Promise<[string, string][]> | null = null;
+    const workshopTaunts = async () => (await loadItemDb()).taunts.filter((t) => t.workshop);
+    /** Puts the taunt on the selected character (on a character of its class), compiled, playing in the Animation panel. */
+    const equip = async (id: number, cls: string) => {
+      const item = (await workshopTaunts()).find((t) => t.id === id);
+      if (!item) throw new Error("That taunt is no longer mounted.");
+      if (play?.active) stopPlay(true);
+      let e = selected;
+      const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
+      if (!mdl) throw new Error(`No class ${cls}`);
+      if (!e) { await pick(mdl); e = selected; }
+      if (!e) throw new Error("No character to put it on.");
+      if (gameClassOf(e.cls) !== cls) await show(e, mdl);
+      // (compiled first, so what goes wrong is said here: TF2's studiomdl compiles the zip's DMX and QCI, see workshop.rs)
+      await prepareTaunt(item, cls);
+      weapons.load(item);
+      await weaponPicked(item, true);
+      return e;
+    };
+    return {
+      pickZips: async () => {
+        const folder = await importSourceDir().catch(() => "");
+        const picked = await open({ multiple: true, directory: false, defaultPath: folder || undefined, filters: [{ name: "Taunt zip", extensions: ["zip"] }] });
+        if (!picked) return null;
+        return (Array.isArray(picked) ? picked : [picked]).map(String);
+      },
+      importZips: async (paths) => {
+        const beforeItems = new Set((await loadItemDb()).items.filter((i) => i.workshop).map((i) => i.id));
+        // (into tf/workshop/import_source, beside the cosmetics: they stay, as the importer's own zips do)
+        const copied = await Promise.all(paths.map((p) => installWorkshopZip(p)));
+        await refreshWorkshopItems(true, true);
+        // (a zip brought in again, rebuilt: its scenes and animation are read and compiled anew)
+        for (const k of [...sceneCache.keys()]) if (k.includes("workshop")) sceneCache.delete(k);
+        importedTaunts.clear();
+        const db = await loadItemDb();
+        const stems = copied.map((c) => c.path.replace(/\\/g, "/").split("/").pop()!.replace(/\.zip$/i, "").toLowerCase());
+        const taunts = db.taunts.filter((t) => t.workshop && !!t.zip && stems.includes(t.zip.toLowerCase()));
+        const cosmetics = db.items.filter((i) => i.workshop && !beforeItems.has(i.id));
+        const found = await Promise.all(taunts.map((t) => inspect(t)));
+        const replaced = copied.some((c) => c.replaced) ? " (replacing the zip of its name there)" : "";
+        const message = found.length
+          ? `${found.map((t) => `“${t.displayName}”`).join(", ")} ${copied.every((c) => c.already) ? "is already in" : "copied into"} tf/workshop/import_source${replaced}${found.some((t) => t.problems.length) ? ". See what to look at below." : "."}`
+          : cosmetics.length ? `That zip is a cosmetic (“${cosmetics[0].displayName}”), not a taunt: it is under the Workshop filter of the Cosmetics panel.`
+          : "No taunt came in: is it a zip the game's importer built for a taunt (its manifest.txt names one)?";
+        return { taunts: found, message };
+      },
+      list: async () => Promise.all((await workshopTaunts()).map((t) => inspect(t))),
+      remove: async (zip, name) => {
+        if (!(await confirm(`Delete “${name}”? Its zip, ${zip}.zip, is deleted from tf/workshop/import_source.`, { title: "Delete taunt", kind: "warning", okLabel: "Delete" }))) return false;
+        if (play?.active) stopPlay(true);
+        await deleteWorkshopZip(zip);
+        importedTaunts.clear();
+        await refreshWorkshopItems(true, true);
+        return true;
+      },
+      reveal: (zip) => void importSourceDir().then((dir) => revealFile(`${dir}\\${zip}.zip`)).catch(() => {}),
+      classIcon: (cls) => { const mdl = CLASSES.find((c) => c[2] === cls)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
+      classLabel: (cls) => CLASSES.find((c) => c[2] === cls)?.[0] ?? cls,
+      particleSystems: () => (particleNames ??= particleSystemNames().catch((err) => { particleNames = null; throw err; })),
+      maps: () => listMaps().catch(() => []),
+      currentMap: () => worldMap?.name ?? null,
+      preview: async (id, cls) => {
+        const e = await equip(id, cls);
+        // (played where it is, in the compiler: the compiler holds the characters still, but not the one a taunt is previewed on)
+        e.actor.playback.playing = true;
+        if (e === selected) setPlayButton(els.anim.play, true);
+      },
+      refresh: () => { const e = selected; if (e?.held?.slot === "taunt" && e.held.workshop) void applyLoadout(e, e.applied ?? []); },
+      // (the particles it had are put out at once: an edited or removed one must not linger, nor keep a lane busy)
+      refreshFx: () => { const e = selected; if (!e) return; viewer?.cutTauntParticles(e.actor); void refreshTauntFx(e); },
+      showClass: (cls) => {
+        const mdl = CLASSES.find((c) => c[2] === cls)?.[1];
+        if (!mdl || play?.active || (selected && gameClassOf(selected.cls) === cls)) return;
+        void pick(mdl);
+      },
+      team: () => (selected ? selected.team : null),
+      setTeam: async (team) => { if (selected) await setTeam(selected, team); },
+      frames: async (id, cls) => {
+        // (known once compiled: its animation's sequence, as Preview and Play compile it)
+        const pending = importedTaunts.get(`${id}/${cls}`);
+        if (!pending) return null;
+        const ready = await pending.catch(() => null);
+        if (!ready) return null;
+        const seq = parseAnimInfo(await listSequences(ready.animation)).sequences.find((q) => q.name === ready.sequence);
+        return seq ? { frames: seq.frames, fps: seq.fps } : null;
+      },
+      play: async (id, cls, map) => {
+        if (map && worldMap?.name !== map) await loadWorldMap(map);
+        await equip(id, cls);
+        // into Play mode where it is (the Taunt side stays open beside it), the taunt out and played from its start, as G and a pick
+        // would play it
+        await startPlay({ tauntFromStart: true });
+      },
+    };
+  }
+
   function warPaintCompilerHost(): WarPaintCompilerHost { return {
     weapon: () => {
       const held = selected?.held;
@@ -2249,6 +2999,130 @@ export function createViewTab(els: Els) {
       return URL.createObjectURL(await to.convertToBlob({ type: "image/png" }));
     },
   }; }
+  /**
+   * Gives each worn cosmetic made to take a war paint (the Yeti Park Hardhat) its war paint's skin, painted as the paint's War Paint item
+   * is (paintkit_tool), made again only when what it is made from changed; or takes it off.
+   */
+  async function refreshCosmeticWarPaints(e: Entity) {
+    const worn = e.applied.map((x) => x.item).filter(isWarPaintCosmetic);
+    const made = (e.cosmeticWarPaints ??= new Map());
+    for (const [id, old] of [...made]) {
+      if (worn.some((w) => w.id === id) && e.warPaints?.has(id)) continue;
+      made.delete(id);
+      e.actor.setCosmeticSkin(id, null);
+      viewer?.mats.forgetSkin(old.tex);
+      (old.tex.userData.dispose as (() => void) | undefined)?.();
+    }
+    for (const item of worn) {
+      const paint = e.warPaints?.get(item.id);
+      if (!paint) continue;
+      const team = e.team === 1 ? "BLU" : "RED";
+      const key = `${paint.kit}|${paint.wear}|${team}|${paint.seed}`;
+      const had = made.get(item.id);
+      if (had?.key === key) { e.actor.setCosmeticSkin(item.id, had.tex); continue; }
+      let tex: THREE.Texture | null = null;
+      try {
+        tex = await (await warPaintCompositor()).composite("paintkit_tool", paint, team, seedOf(paint.seed));
+      } catch (err) {
+        console.warn("could not paint the cosmetic:", err);
+      }
+      // (asked again meanwhile: that one is the one kept)
+      if (e.warPaints?.get(item.id) !== paint || !entities.includes(e)) { (tex?.userData.dispose as (() => void) | undefined)?.(); continue; }
+      const before = made.get(item.id);
+      if (tex) made.set(item.id, { key, tex }); else made.delete(item.id);
+      e.actor.setCosmeticSkin(item.id, tex);
+      if (before) { viewer?.mats.forgetSkin(before.tex); (before.tex.userData.dispose as (() => void) | undefined)?.(); }
+    }
+  }
+  /**
+   * The Spirit of Giving's popup: its gifts given (its strange count), as a number and a slider. The heart beats bigger the more were
+   * given, at its whole size from 250 (CProxyBenefactorLevel); none given, no heart.
+   */
+  function giftsGivenSection(e: Entity): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "weaponPopSection giftsGiven";
+    const head = document.createElement("div");
+    head.className = "weaponPopHead";
+    head.textContent = "Gifts given";
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = "250";
+    slider.step = "1";
+    slider.title = "How many gifts it counts: its heart grows with them, the whole heart from 250 (none: no heart)";
+    const count = document.createElement("input");
+    count.type = "number";
+    count.className = "text";
+    count.min = "0";
+    count.max = "999999";
+    count.step = "1";
+    count.title = slider.title;
+    const row = document.createElement("div");
+    row.className = "row2";
+    row.append(slider, count);
+    box.append(head, row);
+    const now = e.giftsGiven ?? SPIRIT_OF_GIVING_GIFTS;
+    slider.value = String(Math.min(250, now));
+    count.value = String(now);
+    let timer = 0;
+    const set = (n: number) => {
+      e.giftsGiven = Math.max(0, Math.min(999999, Math.floor(n) || 0));
+      // (the heart redrawn once the slider rests a moment: its material is made again for the count)
+      clearTimeout(timer);
+      timer = window.setTimeout(() => { if (entities.includes(e)) void applyLoadout(e, e.applied); }, 120);
+    };
+    slider.oninput = () => { count.value = slider.value; set(Number(slider.value)); };
+    count.oninput = () => { slider.value = String(Math.min(250, Number(count.value) || 0)); set(Number(count.value)); };
+    return box;
+  }
+  /** The war paint picker in the popup of a worn cosmetic made to take one: its paint, its wear and a new seed. */
+  function cosmeticWarPaintSection(e: Entity, item: ItemInfo): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "weaponPopSection cosmeticWarPaint";
+    const head = document.createElement("div");
+    head.className = "weaponPopHead";
+    head.textContent = "War Paint";
+    const kitSel = document.createElement("select");
+    kitSel.title = "The war paint on it (painted as the War Paint item is)";
+    kitSel.add(new Option("None", ""));
+    const wearSel = document.createElement("select");
+    wearSel.title = "Its wear";
+    ["Factory New", "Minimal Wear", "Field-Tested", "Well-Worn", "Battle Scarred"].forEach((name, i) => wearSel.add(new Option(name, String(i + 1))));
+    const seed = document.createElement("button");
+    seed.type = "button";
+    seed.textContent = "New seed";
+    seed.title = "Another seed: the paint's pattern placed differently";
+    const row = document.createElement("div");
+    row.className = "row2";
+    row.append(wearSel, seed);
+    box.append(head, kitSel, row);
+    const now = () => e.warPaints?.get(item.id);
+    const show = () => {
+      const p = now();
+      kitSel.value = p ? String(p.kit) : "";
+      wearSel.value = String(p?.wear ?? 1);
+      wearSel.disabled = seed.disabled = !p;
+    };
+    const set = (paint: WarPaint | null) => {
+      e.warPaints ??= new Map();
+      if (paint) e.warPaints.set(item.id, paint); else e.warPaints.delete(item.id);
+      show();
+      void refreshCosmeticWarPaints(e);
+    };
+    kitSel.onchange = () => {
+      const kit = Number(kitSel.value);
+      set(kitSel.value ? { kit, wear: now()?.wear ?? 1, seed: now()?.seed ?? randomSeed() } : null);
+    };
+    wearSel.onchange = () => { const p = now(); if (p) set({ ...p, wear: Number(wearSel.value) }); };
+    seed.onclick = () => { const p = now(); if (p) set({ ...p, seed: randomSeed() }); };
+    void warPaintDefs().then((defs) => {
+      const kits = [...defs.kits.values()].filter((k) => k.toolEntry && k.id !== PREVIEW_KIT).sort((a, b) => a.name.localeCompare(b.name));
+      kitSel.append(...kits.map((k) => new Option(k.name, String(k.id))));
+      show();
+    });
+    show();
+    return box;
+  }
   /** What the held weapon's skin is made from now (null: none to show). */
   function warPaintKey(e: Entity): string | null {
     const weapon = e.held ? warPaintWeaponOf(e.held) : null;
@@ -2321,23 +3195,46 @@ export function createViewTab(els: Els) {
     if (!weaponPop || weaponPop.hidden) return;
     weaponPop.hidden = true;
     weaponPopFor = null;
+    undockWeaponPop();
   };
-  function openWeaponOptions(weapon: ItemInfo, at: { under: DOMRect } | { corner: DOMRect }) {
+  /** The weapon's options are in the Properties panel (the weapon picked in the outliner or the view), not a popup. */
+  let weaponPopDocked = false;
+  function undockWeaponPop() {
+    if (!weaponPop || !weaponPopDocked) return;
+    weaponPopDocked = false;
+    weaponPop.classList.remove("docked");
+    document.body.append(weaponPop);
+  }
+  /**
+   * The held weapon whose options (killstreak, Festivizer, backpack, unusual) the panel shows: none while the popup is open for another
+   * weapon (a worn one, the Cozy Camper: it must not show the held SMG's Festivizer as its own).
+   */
+  const optionsHeld = (): ItemInfo | null => { const h = selected?.held ?? null; return h && (weaponPopFor === null || weaponPopFor === h.id) ? h : null; };
+  function openWeaponOptions(weapon: ItemInfo, at: { under: DOMRect } | { corner: DOMRect } | { dock: HTMLElement }) {
     if (!weaponPop) return;
+    // (in the Properties panel, or a popup again)
+    if ("dock" in at) {
+      if (weaponPop.parentElement !== at.dock) at.dock.append(weaponPop);
+      weaponPop.classList.add("docked");
+      weaponPopDocked = true;
+    } else undockWeaponPop();
     const paintable = !!warPaintWeaponOf(weapon);
     const taunt = weapon.slot === "taunt";
-    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !canWeaponUnusual(weapon) && weapon.styles.length < 2) return closeWeaponPop();
+    if (!paintable && !taunt && !canKillstreak(weapon) && !weapon.festiveModels?.length && !(weapon.statClockScale && statClockModels.get(weapon.id)) && !canWeaponUnusual(weapon) && weapon.styles.length < 2 && !settings().spellPaints) return closeWeaponPop();
     if (weaponPopTitle) weaponPopTitle.textContent = weapon.displayName;
     // a taunt's popup: its unusual effect
     if (tauntUnusualSection) tauntUnusualSection.hidden = !taunt;
     if (taunt) { if (!unusualCatalog.length) void loadUnusualCatalog(); syncUnusuals(); }
+    // (the popup is this weapon's: the held weapon's options show in it only when it is the held one)
+    weaponPopFor = weapon.id;
     refreshKillstreak();
     refreshFestive();
     refreshPackOnly();
     refreshWeaponUnusual();
+    refreshWeaponSpells();
     refreshWeaponStyle(weapon);
     weaponPop.hidden = false;
-    weaponPopFor = weapon.id;
+    if ("dock" in at) { weaponPop.style.left = weaponPop.style.top = ""; void warPaintUi.refresh(); return; }
     const place = () => {
       if (weaponPop.hidden) return;
       const w = weaponPop.offsetWidth, h = weaponPop.offsetHeight;
@@ -2358,13 +3255,13 @@ export function createViewTab(els: Els) {
   }
   // a click outside it (but not the click that opens it again) or Escape closes it
   window.addEventListener("pointerdown", (ev) => {
-    if (!weaponPop || weaponPop.hidden) return;
+    if (!weaponPop || weaponPop.hidden || weaponPopDocked) return;
     const t = ev.target as HTMLElement;
     if (weaponPop.contains(t) || t.closest?.("#weaponEquipped .equip") || t.closest?.("select")) return;
     // (a click in the view may be on the weapon again: the pick decides, a moment later)
     closeWeaponPop();
   }, true);
-  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeWeaponPop(); }, true);
+  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !weaponPopDocked) closeWeaponPop(); }, true);
 
   const clockClips = new Map<string, Promise<ClipData | null>>();
   /**
@@ -2410,6 +3307,8 @@ export function createViewTab(els: Els) {
     const saved = (() => { try { return JSON.parse(localStorage.getItem(VM_KEY) ?? "{}") as { on?: boolean; fov?: number; arms?: Record<string, string> }; } catch { return {}; } })();
     return { on: saved.on !== false, fov: typeof saved.fov === "number" ? saved.fov : 54, arms: saved.arms ?? {} as Record<string, string>,
       key: "", token: 0, info: null as ViewmodelInfo | null, hands: "", timer: 0, pending: "", extrasKey: "", attached: true,
+      /** The weapon the arms hold is drawn mirrored (its item's flip_viewmodel): kept with them, applied whenever they show again. */
+      flipped: false,
       /** When the ball is back (performance.now() ms): it has one from then (CTFBat_Wood's TF_AMMO_GRENADES1). */
       ballReadyAt: 0, ballTimer: 0 };
   })();
@@ -2553,26 +3452,43 @@ export function createViewTab(els: Els) {
     v.viewmodelOn = vm.on;
     v.viewmodelFov = vm.fov;
     const e = vmEntity();
-    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; return; }
+    // (no arms shown: nothing mirrored; the arms are made again when they show, so the weapon's mirroring comes back with them)
+    if (!e || !vm.on) { v.clearViewmodelEffects(); vm.extrasKey = ""; vm.key = ""; v.viewmodelFlipped = false; v.viewmodelSwapping = false; return; }
     const cls = gameClassOf(e.cls);
     const held = e.held && itemUsableBy(e.held, cls) && e.held.slot !== "taunt" ? e.held : null;
-    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null]);
+    // (a zombie's melee out: his own first-person model, v_infected_<class>, as GiveZombieWeapon gives him; any other weapon on the class's arms)
+    const own = held && heldUnseen(e, held) && !e.weaponHidden ? robotOf(e.cls)?.viewmodel ?? null : null;
+    const key = JSON.stringify([cls, held?.id ?? null, e.team, vm.arms[cls] ?? null, e.equippedArm?.id ?? null, own?.hands ?? null]);
     // (the same arms and weapon: only what goes on the weapon may have changed)
-    if (key === vm.key && !force) { await vmExtras(e, held, vm.token); return; }
+    // (the same arms and weapon: only what goes on the weapon may have changed; mirrored as they were)
+    if (key === vm.key && !force) { v.viewmodelFlipped = vm.flipped; await vmExtras(e, held, vm.token); return; }
     vm.key = key;
     const token = ++vm.token;
     const profile = held ? await getWeaponProfile(held.id, cls, e.team).catch(() => null) : null;
     if (token !== vm.token) return;
-    const info = profile?.viewmodel ?? null;
-    const hands = vm.arms[cls] ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
+    const info: ViewmodelInfo | null = own ? { hands: own.hands, attached: false, sequences: own.sequences } : profile?.viewmodel ?? null;
+    // (the Gunslinger equipped, out or not: every weapon on its arms, as CTFWeaponBase::GetViewModel picks the hand model by it)
+    const armHands = cls === "engineer" && e.equippedArm && info?.attached !== false ? "models/weapons/c_models/c_engineer_gunslinger.mdl" : null;
+    const hands = own?.hands ?? vm.arms[cls] ?? armHands ?? info?.hands ?? `models/weapons/c_models/c_${cls === "demoman" ? "demo" : cls}_arms.mdl`;
     try {
+      // (his own model is in the map that packs it)
+      const packedIn = own ? robotOf(e.cls)?.map : undefined;
+      if (packedIn) await mountMap(packedIn);
       let data = models.get(hands);
       if (!data) { data = parsePayload(await loadModel(hands)); models.set(hands, data); }
       await ensureMaterials(data, e.team);
       if (token !== vm.token) return;
       const actor = v.viewmodelActor();
       actor.setSkin(e.team);
+      // (the new arms are hidden until they hold the new weapon in its draw; mirrored or not as that weapon is, from the same moment)
+      v.viewmodelSwapping = true;
+      vm.flipped = !!profile?.flipViewmodel;
+      v.viewmodelFlipped = vm.flipped;
       v.setViewmodelModel(data, materials);
+      // (the Short Circuit out: the arms' own right hand put away, its own taking its place: CTFMechanicalArm::UpdateBodygroups sets the
+      // viewmodel's body group 1 to 1 while it is the active weapon)
+      const rightArm = data.bodyParts[1]?.name;
+      if (rightArm) actor.setBodygroups({ [rightArm.toLowerCase()]: profile?.weaponClass === "tf_weapon_mechanical_arm" ? 1 : 0 });
       // the weapon on the arms, with what goes with it (see vmExtras)
       vm.extrasKey = "";
       vm.attached = info?.attached ?? true;
@@ -2598,6 +3514,9 @@ export function createViewTab(els: Els) {
       if (!pending || !anim.selectByName(actor, vmAnim, [pending])) await viewmodelPlay("draw");
     } catch (err) {
       console.error("viewmodel", hands, err);
+    } finally {
+      // (the newest change shows its arms once done; one overtaken leaves that to the newer)
+      if (token === vm.token) v.viewmodelSwapping = false;
     }
   }
   /**
@@ -2612,10 +3531,11 @@ export function createViewTab(els: Els) {
     const k = held ? e.killstreaks?.get(held.id) : undefined;
     const effect = held ? e.weaponUnusuals?.get(held.id) : undefined;
     const festive = !!held && !!e.festive?.has(held.id);
+    const statClock = !!held?.statClockScale && !!e.statClock?.has(held.id);
     // (the ball, while the bat has one: CTFBat_Wood::AddBallChild, bonemerged on the arms, BLU's skin 1)
     const ballInfo = held ? (await getWeaponProfile(held.id, cls, e.team).catch(() => null))?.viewmodel?.ball ?? null : null;
     const ballShown = !!ballInfo && performance.now() >= vm.ballReadyAt;
-    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, statClock, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
     if (key === vm.extrasKey) return;
     vm.extrasKey = key;
     const load = async (path: string, skin: number) => {
@@ -2629,9 +3549,22 @@ export function createViewTab(els: Els) {
       const weaponPath = held && vm.attached ? held.vmModel ?? itemModelFor(held, cls, 0) : null;
       if (held && weaponPath) {
         const skin = itemSkinFor(held, e.team, 0) ?? e.team;
-        list.push({ data: await load(weaponPath, skin), paint: null, skin, clip: null, itemId: held.id, weapon: true });
+        // (its bones the arms do not have are posed by its own first sequence, as the game's bone merge poses them from the weapon's
+        // sequence: the AWPer Hand's bolt, which its idle puts elsewhere than its bind pose does; as on the character, see cosmeticIdleClip)
+        const handsBones = new Set((v.viewmodelActor().particleModel?.bones ?? []).map((b) => b.name.toLowerCase()));
+        const weaponData = await load(weaponPath, skin);
+        const own = handsBones.size && weaponData.bones.some((b) => !handsBones.has(b.name.toLowerCase())) ? await weaponIdleClip(weaponPath) : null;
+        list.push({ data: weaponData, paint: null, skin, clip: own, idle: !!own, itemId: held.id, weapon: true });
         for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
         if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(lights, skin), paint: null, skin, clip: null, itemId: held.id });
+        // its Strange counter, as on the character (the game puts one on the viewmodel's weapon too: CTFWeaponBase::AddStatTrakModel)
+        const hands = v.viewmodelActor().boneNames;
+        if (statClock && statClockAt(weaponData, hands)) {
+          const clockSkin = e.team === 1 ? 1 : 0;
+          const module = await load(STAT_CLOCK_MODEL, clockSkin);
+          const at = statClockAt(weaponData, hands, module, held.statClockScale);
+          if (at) list.push({ data: module, paint: null, skin: clockSkin, clip: null, itemId: held.id, followAttachment: at });
+        }
         if (ballInfo && ballShown) { const ballSkin = e.team === 1 ? 1 : 0; list.push({ data: await load(ballInfo.model, ballSkin), paint: null, skin: ballSkin, clip: null, itemId: held.id }); }
       }
     } catch (err) {
@@ -2640,6 +3573,7 @@ export function createViewTab(els: Els) {
     if (token !== vm.token) return;
     const actor = v.viewmodelActor();
     actor.setCosmetics(list);
+    if (statClock) showStatClockCounts(e);
     actor.setHeldSkin(held && e.warPaintSkin && e.warPaintSkin.key === warPaintKey(e) ? e.warPaintSkin.tex : null);
     const tint = k ? sheenTint(k.sheen, e.team) : null;
     actor.setSheen(tint && k && held ? { tint, index: /australium/i.test(held.name) ? 1 : 0, wait: sheenWait(k), ...(k.speed ? { speed: k.speed } : {}) } : null);
@@ -2677,7 +3611,7 @@ export function createViewTab(els: Els) {
    * The sounds a viewmodel sequence's animation events play as it does (C_BaseAnimating::FireEvent on the viewmodel: AE_CL_PLAYSOUND, a
    * sound script entry; AE_WPN_PLAYWPNSOUND, one of the weapon's script sounds): the reload's clicks and clatter heard in first person.
    */
-  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token): Promise<number> {
+  async function viewmodelSounds(path: string, seq: number, token: number, live: () => boolean = () => token === vm.token, hands: Actor | null = null): Promise<number> {
     if (!path || seq < 0) return 0;
     const key = `${path}|${seq}`;
     let lookup = eventCache.get(key);
@@ -2689,6 +3623,13 @@ export function createViewTab(els: Els) {
     for (const ev of own.events) {
       const name = ev.options.trim();
       if (!name) continue;
+      // (AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN: CEconEntity passes it on to the weapon's model on the hands, which sets that body group:
+      // the grenade the Demoman pushes into the drum)
+      if (ev.name === "AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN" && hands) {
+        const [group, value] = name.split(/\s+/);
+        vmSoundTimers.push(window.setTimeout(() => { if (live()) hands.setHeldBodygroup(group, Number(value) || 0); }, Math.max(0, ev.time) * 1000));
+        continue;
+      }
       const fire = ev.name === "AE_CL_PLAYSOUND" ? () => void playSoundEntry(name)
         : ev.name === "AE_WPN_PLAYWPNSOUND" && kinds[name.toUpperCase()] ? () => void weaponSounds?.play(kinds[name.toUpperCase()])
         : null;
@@ -2722,7 +3663,7 @@ export function createViewTab(els: Els) {
 
   /** Whether the held bat has its ball (the Sandman, the Wrap Assassin): not between a throw and the next one coming. */
   const hasBall = () => !!vm.info?.ball && performance.now() >= vm.ballReadyAt;
-  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab" | "spinLoop" | "fireLoop") {
+  async function viewmodelPlay(action: keyof ViewmodelInfo["sequences"] | "inspect" | "inspectHold" | "throw" | "grab" | "spinLoop" | "fireLoop" | "fireHold") {
     const v = viewer;
     if (!v || !vm.hands || !vmAnim.info) return;
     // (with the ball in hand, the arms' sequences that hold it: CTFBat_Wood::SendWeaponAnim's ACT_VM_*_SPECIAL)
@@ -2733,23 +3674,33 @@ export function createViewTab(els: Els) {
     const play = (name: string | undefined, loop: boolean) => {
       const q = seqOf(name);
       if (!q) return null;
+      // (the new sequence starts from its first frame when its clip is in: the clip playing until then is not sent back to its own
+      // first frame meanwhile, which showed a frame of the idle between two shots)
       anim.select(a, vmAnim, q.index);
       a.playback.loopAll = loop;
-      a.playback.time = 0;
       a.playback.playing = true;
       return q;
     };
     clearTimeout(vm.timer);
     for (const t of vmSoundTimers.splice(0)) clearTimeout(t);
+    // (CTFWeaponBase::AbortReload: anything but the reload's own sequences puts its reload body group away, the grenade not yet in)
+    if (action !== "reload" && action !== "reloadStart" && action !== "reloadEnd") a.setHeldBodygroup("reload", 0);
     // the minigun's spin (CTFMinigun): spinning and firing loop until the next is played; the wind-up holds its last frame until then
     if (action === "spinLoop" || action === "fireLoop") {
       const name = action === "fireLoop" ? seqs.fire : seqs.fire2;
-      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token);
+      if (play(name, true)) void viewmodelSounds(vmAnim.modelPath, seqOf(name)!.index, token, undefined, a);
+      return;
+    }
+    // (the flamethrower's fire, ft_fire, sent once as the fire starts and not looped: held on its last frame while the fire is held, as
+    // the weapon calls no WeaponIdle until it is let go)
+    if (action === "fireHold") {
+      const q = play(seqs.fire, false);
+      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a); }
       return;
     }
     if (action === "spinUp") {
       const q = play(seqs.spinUp, false);
-      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token); }
+      if (q) { a.playback.loopAll = false; void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a); }
       return;
     }
     // (inspectHold: brought up to look at, and held there, its inspect idle looping, until something else is played)
@@ -2758,13 +3709,22 @@ export function createViewTab(els: Els) {
     // (after a throw the ball is gone: the bat's own idle)
     if (action === "throw") Object.assign(seqs, vm.info?.sequences ?? {});
     if (!q) { play(seqs.idle, true); return; }
-    void viewmodelSounds(vmAnim.modelPath, q.index, token).then((n) => reloadFallback(action, n));
-    const next = inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle;
+    void viewmodelSounds(vmAnim.modelPath, q.index, token, undefined, a).then((n) => reloadFallback(action, n));
+    // (a shell-by-shell reload, a scattergun's: each shell's reload holds its last frame until the next shell's or the reload's end comes,
+    // as the weapon sends ACT_VM_RELOAD per shell and ACT_RELOAD_FINISH at the end; going back to the idle between two shells flickered)
+    if (action === "reload" && seqs.reloadStart && seqs.reloadEnd) return;
+    // (the Grappling Hook's starts run into their loops: ACT_GRAPPLE_FIRE_START into FIRE_IDLE, PULL_START into PULL_IDLE, held until the
+    // weapon sends another, as its SendWeaponAnim does once the start's timer is up)
+    // (the Huntsman's pull runs into its drawn loop, ACT_ITEM2_VM_IDLE_2, and its strain into its own, ACT_ITEM2_VM_IDLE_3: WeaponIdle
+    // sends ACT_VM_IDLE as each ends, which CTFCompoundBow::SendWeaponAnim makes these while it is drawn)
+    const grappleLoop = action === "fire" && seqs.fireIdle ? seqs.fireIdle : action === "pullStart" && seqs.pullIdle ? seqs.pullIdle
+      : action === "charge" && seqs.chargeIdle ? seqs.chargeIdle : action === "chargeStrain" && seqs.chargeStrainIdle ? seqs.chargeStrainIdle : undefined;
+    const next = grappleLoop ?? (inspecting ? seqs.inspectIdle : action === "reloadStart" ? seqs.reload : seqs.idle);
     vm.timer = window.setTimeout(() => {
       if (token !== vm.token) return;
       if (action === "inspectHold" && next) { play(next, true); return; }
       if (action === "inspect" && next) { play(next, true); vm.timer = window.setTimeout(() => void viewmodelPlay("inspectEnd"), 2500); }
-      else play(next ?? seqs.idle, next === seqs.idle);
+      else play(next ?? seqs.idle, next === seqs.idle || next === grappleLoop);
     }, (Math.max(1, q.frames - 1) / Math.max(1, q.fps)) * 1000);
   }
 
@@ -2823,6 +3783,20 @@ export function createViewTab(els: Els) {
 
   /** The first frame of a worn item's own first sequence, for the item's bones that the class does not have (null when it has none). */
   const idleClips = new Map<string, Promise<ClipData | null>>();
+  /** A model's first sequence at its start (cached): what poses the bones of a weapon on the viewmodel's arms that the arms do not have. */
+  async function weaponIdleClip(path: string): Promise<ClipData | null> {
+    const key = `vm|${path}`;
+    let clip = idleClips.get(key);
+    if (!clip) {
+      clip = (async () => {
+        const info = parseAnimInfo(await listSequences(path));
+        if (!info.sequences.length) return null;
+        return await bakeClip(path, info.sequences[0].index, info.poseParams.map((p) => p.default));
+      })().catch(() => null);
+      idleClips.set(key, clip);
+    }
+    return clip;
+  }
   async function cosmeticIdleClip(path: string, cls: string): Promise<ClipData | null> {
     const classBones = new Set((models.get(classPath(cls))?.bones ?? []).map((b) => b.name.toLowerCase()));
     if (classBones.size === 0) return null;
@@ -2880,7 +3854,7 @@ export function createViewTab(els: Els) {
     anim.applyHeld(e.actor, e.anim, names, { r_arm: 0, r_hand_grip: 0, ...weapon.poseParams });
   }
   /** What picking a weapon in the Weapons panel does (the held one changed by hand): also what the compiler's "Preview on" does. */
-  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => void = () => {};
+  let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => Promise<void> | void = () => {};
   const weapons = createWeaponsUi(els.weapons, {
     gameClass: () => gameClassOf(selected?.cls ?? ""),
     inspect: (weapon) => void inspectItem(weapon, true),
@@ -2913,10 +3887,15 @@ export function createViewTab(els: Els) {
       e.autoWorn = undefined; // (worn weapons changed by hand stay as they are)
       e.wornWeapons = weapons.getWorn();
       void applyLoadout(e, e.applied);
+      // (a worn action item, a canteen or the Duck Badge, is the one action item: a hook held or a canteen worn as a cosmetic comes off)
+      const action = e.wornWeapons.find((w) => w.slot === "action");
+      if (action) oneActionItem(e, action);
     },
     changed: (weaponPicked = (weapon, picked) => {
       const e = selected;
       if (!picked || !e) return; // class switches reapply the loadout through the cosmetics browser
+      // (the hook is the one action item: a canteen or a badge on comes off, once the pick is done)
+      if (weapon && weapon.slot === "action" && !weapon.worn) setTimeout(() => { if (entities.includes(e)) oneActionItem(e, weapon); }, 0);
       e.autoHeld = false; // a weapon picked (or put away) by hand: the stock stand-in of a sequence is over
       const wasTaunt = e.held?.slot === "taunt";
       // a taunt is picked: what the character was playing is kept, to go back to when the taunt is put away
@@ -2924,6 +3903,14 @@ export function createViewTab(els: Els) {
       // (and the weapon it held: a taunt that takes out a weapon of that slot takes out this one, see tauntWeaponFor)
       if (weapon?.slot === "taunt" && !wasTaunt) e.weaponBeforeTaunt = e.held;
       e.held = weapons.getHeld();
+      rememberSlotWeapon(e, e.held);
+      // (a partner taunt put away: its partner stops too; a partner that picks something else is on his own again)
+      if (e.tauntPartner && e.tauntPartner.held?.id !== e.held?.id) endPartnerTaunt(e);
+      if (e.partnerOf) { if (e.partnerOf.tauntPartner === e) e.partnerOf.tauntPartner = undefined; e.partnerOf = undefined; }
+      // (the Gunslinger is his arm in the loadout, as in the game: equipped, it stays while the pistol or another weapon is out; another
+      // melee picked takes it off)
+      if (weapon && isArmWeapon(weapon)) e.equippedArm = weapon;
+      else if (weapon && e.equippedArm && slotForClass(weapon, gameClassOf(e.cls)) === "melee") e.equippedArm = null;
       if (e.held?.id !== weaponPopFor) closeWeaponPop();
       const loaded = applyLoadout(e, e.applied);
       void warPaintUi.refresh();
@@ -2941,6 +3928,9 @@ export function createViewTab(els: Els) {
         // the taunt was put away (not swapped for a weapon, which plays its own idle): the animation from before it comes back
         if (wasTaunt && !weapon && before) void loaded.then(() => restoreAnimation(e, before));
       }
+      // (a partner taunt: the character next to him joins in)
+      if (weapon?.slot === "taunt") void loaded.then(() => startPartnerTaunt(e));
+      return loaded;
     }),
   });
   /** The characters a cosmetic pick goes to: the selected ones (never a building: it wears nothing). */
@@ -2954,13 +3944,26 @@ export function createViewTab(els: Els) {
     unusualOf: (item) => (selected && selected.unusuals.hatItem === item ? unusualName("hat", selected) : null),
     itemSection: (item) => {
       const worn = selected?.applied.find((x) => x.item.id === item)?.item;
-      if (!selected || !hatUnusualSection || !worn || !isHat(worn)) return null;
-      unusualHatFor = item;
-      hatUnusualSection.hidden = false;
-      if (!unusualCatalog.length) void loadUnusualCatalog();
-      syncUnusuals();
-      return hatUnusualSection;
+      if (!selected || !worn) return null;
+      // (the item whose card is open is the Attributes panel's too)
+      if (attrItem !== item) { attrItem = item; qcFinder.focusItem(item); syncPanePickers(); }
+      const parts: HTMLElement[] = [];
+      if (isWarPaintCosmetic(worn)) parts.push(cosmeticWarPaintSection(selected, worn));
+      if (worn.id === SPIRIT_OF_GIVING) parts.push(giftsGivenSection(selected));
+      if (hatUnusualSection && isHat(worn)) {
+        unusualHatFor = item;
+        hatUnusualSection.hidden = false;
+        if (!unusualCatalog.length) void loadUnusualCatalog();
+        syncUnusuals();
+        parts.push(hatUnusualSection);
+      }
+      if (!parts.length) return null;
+      if (parts.length === 1) return parts[0];
+      const box = document.createElement("div");
+      box.append(...parts);
+      return box;
     },
+    itemSpells: (item) => (selected && selected.applied.some((x) => x.item.id === item) ? cosmeticSpellSection(selected, item) : null),
     classes: () => {
       const classes = [...new Set(cosmeticTargets().map((e) => gameClassOf(e.cls)))];
       return classes.length ? classes : [gameClassOf(selected?.cls ?? "")];
@@ -3006,10 +4009,15 @@ export function createViewTab(els: Els) {
         const cls = gameClassOf(e.cls);
         e.items = itemsUi.toggleFor(e.items, item, equip, cls);
         void applyLoadout(e, e.items.loadout.filter((x) => itemUsableBy(x.item, cls)));
+        if (equip && isCanteen(e, item)) oneActionItem(e, item);
       }
+      // (a canteen put on is the action item: the one before comes off; after the panel has finished putting it on)
+      const e = selected;
+      if (equip && e && isCanteen(e, item)) setTimeout(() => { if (entities.includes(e)) oneActionItem(e, item); }, 0);
     },
     apply: (loadout) => (selected ? applyLoadout(selected, loadout) : Promise.resolve()),
     inspect: (item) => void inspectItem(item, false),
+    detach: (item) => { if (selected) void detachItem(selected, item); },
     sendToBoard: (item) => ({ label: "Send to promo board", icon: "send", children: boardChoices((target) => void sendItemToBoard(item, target)) }),
     workshopStyles: (item, x, y) => openItemStyles(itemStylesHost, item.name, { x, y }),
     allowOverlap: () => settings().allowOverlappingCosmetics,
@@ -3020,6 +4028,18 @@ export function createViewTab(els: Els) {
     removeTemporary: () => showCompilerItem(null),
   });
   refreshUnusualCards = () => { itemsUi.refreshEquipped(); weapons.refreshEquipped(); };
+  // (Voices From Below on what a character wears: what he says at 0.8 its pitch; his scenes', voice lines' and taunts' voices)
+  setVoicePitchOf((owner) => {
+    const m = /^(?:face|voice|tauntfx)(\d+)$/.exec(owner);
+    const e = m ? entities.find((x) => x.id === Number(m[1])) : undefined;
+    if (!e) return 1;
+    const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item.id), ...e.wornWeapons.map((w) => w.id), ...(e.held ? [e.held.id] : [])];
+    // (C_TFPlayer: Voices From Below's 0.8, else the voice pitch scale: a Zombie Infection zombie's 0.7, ZOMBIE_PLAYER_ATTRIBS)
+    // (a Hale's 0: his class voice is not heard, VSH's "voice pitch scale" 0)
+    if (robotOf(e.cls)?.hale) return 0;
+    if (wornSpells(e.spells, worn).voice) return 0.8;
+    return robotOf(e.cls)?.zombie ? 0.7 : 1;
+  });
 
   const buttons = new Map<string, HTMLButtonElement>();
   for (const [label, mdl] of CLASSES) {
@@ -3057,6 +4077,7 @@ export function createViewTab(els: Els) {
     const custom = e.actor.snapshotCustomPose();
     const pose = custom ? { bones: e.actor.boneNames, pos: custom.pos, quat: custom.quat, ...(custom.scale ? { scale: custom.scale } : {}), editing: e.actor.isPosing } : undefined;
     e.hwm = !e.hwm;
+    e.poseHwm = false;
     markSelected();
     void show(e, e.cls, { seq: e.anim.seq, seqName: e.anim.seqName, encoded: e.anim.encoded.slice(), playback: resume, pose });
   };
@@ -3171,6 +4192,28 @@ export function createViewTab(els: Els) {
     return a.bones.filter((x) => names.has(x.name.toLowerCase()) && x.name.toLowerCase() !== "static_prop").length;
   }
   const hostOf = (e: Entity) => (e.attachedTo === undefined ? undefined : entities.find((x) => x.id === e.attachedTo));
+  /** The model a character or prop is drawn with (its skeleton). */
+  const modelOfEntity = (h: Entity) => models.get(isPropEntity(h) ? classPath(h.cls) : modelPath(h));
+  /**
+   * What a prop can be attached to: anything else with an armature (a character, another game's player model, a prop with bones). One it
+   * shares bones with (a character) takes it bonemerged, as a worn item; any other holds it on one of its bones.
+   */
+  function attachHosts(prop: Entity): { host: Entity; merge: boolean; shared: number }[] {
+    const data = models.get(classPath(prop.cls));
+    return entities
+      .filter((h) => h !== prop && h.attachedTo === undefined && (modelOfEntity(h)?.bones.length ?? 0) > 1)
+      .map((h) => { const shared = isPropEntity(h) ? 0 : sharedBones(data, modelOfEntity(h)); return { host: h, merge: shared > 0, shared }; });
+  }
+  /** What a prop can be put on before it exists (the props panel's right-click): anything in the scene with an armature that is not itself
+   * attached: characters, buildings, and imported models with bones (another game's player model, an NPC...). */
+  function attachableHosts(): Entity[] {
+    return entities.filter((h) => h.attachedTo === undefined && ((!isPropEntity(h) && !isBuildingCls(h.cls)) || (modelOfEntity(h)?.bones.length ?? 0) > 1));
+  }
+  /** The bone a prop goes on by default: the head (Source's bip_head, ValveBiped.Bip01_Head1...), or the first. */
+  function defaultAttachBone(h: Entity): string {
+    const bones = modelOfEntity(h)?.bones ?? [];
+    return (bones.find((b) => /^(bip_head|valvebiped\.bip01_head1)$/i.test(b.name)) ?? bones.find((b) => /head/i.test(b.name)) ?? bones[0])?.name ?? "";
+  }
 
   const paintRow = document.createElement("div");
   paintRow.className = "propExtra";
@@ -3189,7 +4232,10 @@ export function createViewTab(els: Els) {
   const attachSelect = document.createElement("select");
   const detachButton = document.createElement("button");
   detachButton.textContent = "Detach";
-  attachRow.append("Attach to ", attachSelect, detachButton);
+  // (held on a bone, not bonemerged: which bone)
+  const attachBoneSelect = document.createElement("select");
+  attachBoneSelect.title = "The bone it is held on (it keeps its place on it)";
+  attachRow.append("Attach to ", attachSelect, attachBoneSelect, detachButton);
   const propSkinsBox = document.getElementById("propSkins");
   propSkinsBox?.after(paintRow, attachRow);
   let paintNames: { name: string; rgb: number }[] = [];
@@ -3216,14 +4262,19 @@ export function createViewTab(els: Els) {
       paintColor.value = hex(prop.tint ?? base ?? 0x7d4071);
       paintReset.disabled = prop.tint === undefined;
     }
-    // the characters it can go on: those that share bones with it (none: the row says so)
-    const hosts = prop ? entities.filter((h) => h !== prop && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0) : [];
+    // what it can go on: anything with an armature (bonemerged on a character it shares bones with, else held on a bone)
+    const hosts = prop ? attachHosts(prop) : [];
     attachRow.hidden = !prop || (!hosts.length && prop.attachedTo === undefined);
     if (prop && !attachRow.hidden) {
       const host = hostOf(prop);
-      attachSelect.replaceChildren(new Option(host ? entityTitle(host) : "— a character —", host ? String(host.id) : ""), ...hosts.filter((h) => h !== host).map((h) => new Option(`${entityTitle(h)} (${sharedBones(data, models.get(modelPath(h)))} bones)`, String(h.id))));
+      attachSelect.replaceChildren(new Option(host ? entityTitle(host) : "— something with bones —", host ? String(host.id) : ""), ...hosts.filter((h) => h.host !== host).map((h) => new Option(`${entityTitle(h.host)} (${h.merge ? `${h.shared} bones shared` : "on a bone"})`, String(h.host.id))));
       attachSelect.value = host ? String(host.id) : "";
       detachButton.hidden = !host;
+      attachBoneSelect.hidden = !host || !prop.attachBone;
+      if (host && prop.attachBone) {
+        attachBoneSelect.replaceChildren(...(modelOfEntity(host)?.bones ?? []).map((b) => new Option(b.name, b.name)));
+        attachBoneSelect.value = prop.attachBone;
+      }
     }
   }
   const setPropTint = (e: Entity, tint: number | undefined) => {
@@ -3251,23 +4302,69 @@ export function createViewTab(els: Els) {
     setPropTint(e, parseInt(paintColor.value.slice(1), 16));
     syncPropExtras();
   };
+  attachBoneSelect.onchange = () => {
+    const e = selected, host = e ? hostOf(e) : undefined;
+    if (e && host && e.attachBone && attachBoneSelect.value !== e.attachBone) attachProp(e, host, attachBoneSelect.value);
+  };
   attachSelect.onchange = () => {
     const e = selected;
     const host = entities.find((h) => String(h.id) === attachSelect.value);
     if (!e || !isPropEntity(e) || !host || host.id === e.attachedTo) return;
+    // (one it shares no bones with holds it on a bone: its head by default)
+    const merge = attachHosts(e).find((h) => h.host === host)?.merge ?? false;
+    if (!merge) { attachProp(e, host, defaultAttachBone(host)); return; }
     attachProp(e, host);
   };
   detachButton.onclick = () => { if (selected && isPropEntity(selected)) attachProp(selected, null); };
 
   /** Attaches a prop to a character (or takes it off, with null): it is drawn on the character, its own copy hidden. */
-  function attachProp(prop: Entity, host: Entity | null) {
+  function attachProp(prop: Entity, host: Entity | null, bone?: string) {
     const before = hostOf(prop);
+    const wasRigid = !!prop.attachBone;
     prop.attachedTo = host?.id;
+    prop.attachBone = undefined;
+    prop.attachLocal = undefined;
+    // (on one bone: where it is now, it does not jump; it follows the bone from now)
+    if (host && bone) {
+      const frame = attachFrame({ to: host.id, bone });
+      if (frame) {
+        prop.attachBone = bone;
+        prop.attachLocal = frame.invert().multiply(placementMatrix(prop.actor));
+        startBoneAttachments();
+      } else prop.attachedTo = undefined;
+    }
     applyListVisibility();
-    if (before) refreshAttachments(before);
-    if (host) refreshAttachments(host);
+    if (before && !wasRigid) refreshAttachments(before);
+    if (host && !prop.attachBone) refreshAttachments(host);
     renderEntities();
     syncPropExtras();
+  }
+  /** Where a character or prop is: its place and turn (yaw, then pitch, then roll) as one matrix in the view. */
+  function placementMatrix(a: Actor): THREE.Matrix4 {
+    return new THREE.Matrix4().compose(a.offset.clone(), new THREE.Quaternion().setFromEuler(new THREE.Euler(a.pitch, a.yaw, a.roll, "YXZ")), new THREE.Vector3(1, 1, 1));
+  }
+  /** The props held on a bone follow it, every frame, while there are any. */
+  let boneAttachLoop = 0;
+  function startBoneAttachments() {
+    if (boneAttachLoop) return;
+    const step = () => {
+      const held = entities.filter((p) => p.attachBone && p.attachLocal && p.attachedTo !== undefined);
+      if (!held.length) { boneAttachLoop = 0; return; }
+      const p3 = new THREE.Vector3(), q = new THREE.Quaternion(), s3 = new THREE.Vector3(), eul = new THREE.Euler();
+      for (const p of held) {
+        const frame = attachFrame({ to: p.attachedTo!, bone: p.attachBone! });
+        if (!frame) continue;
+        frame.multiply(p.attachLocal!).decompose(p3, q, s3);
+        eul.setFromQuaternion(q, "YXZ");
+        const a = p.actor;
+        const near = (x: number, y: number) => Math.abs(x - y) < 1e-4;
+        if (near(a.offset.x, p3.x) && near(a.offset.y, p3.y) && near(a.offset.z, p3.z) && near(a.yaw, eul.y) && near(a.pitch, eul.x) && near(a.roll, eul.z)) continue;
+        a.setPlacement(p3.x, p3.y, p3.z, eul.y);
+        a.setTilt(eul.x, eul.z);
+      }
+      boneAttachLoop = requestAnimationFrame(step);
+    };
+    boneAttachLoop = requestAnimationFrame(step);
   }
   /** Puts a character's attached props on it again (with its worn items, or a boss's own attached models). */
   function refreshAttachments(host: Entity) {
@@ -3276,7 +4373,7 @@ export function createViewTab(els: Els) {
   /** The models of the props attached to a character, bonemerged onto it like worn items, each in its skin and paint. */
   async function attachedSpecs(host: Entity): Promise<CosmeticSpec[]> {
     const out: CosmeticSpec[] = [];
-    for (const p of entities.filter((x) => x.attachedTo === host.id && isPropEntity(x))) {
+    for (const p of entities.filter((x) => x.attachedTo === host.id && isPropEntity(x) && !x.attachBone)) {
       const path = classPath(p.cls);
       let data = models.get(path);
       if (!data) {
@@ -3351,8 +4448,14 @@ export function createViewTab(els: Els) {
   }
 
   /** Loads the materials of a class model in the team's skin, and in the zombie family of it when the character wears a soul. */
+  /** The skin family a character's body is drawn in: its team's, or the one its kind always has (a Hale's 0, m_nForcedSkin). */
+  /** The skin family of an entity's own model: a robot's own, a mini-sentry's own pair after the team's, else its team's. */
+  const bodySkin = (e: Entity) => {
+    const building = buildingOf(e.cls);
+    return building ? buildingSkin(building, e.team) : robotOf(e.cls)?.skin ?? e.team;
+  };
   async function ensureClassMaterials(e: Entity, data: ModelData) {
-    await ensureMaterials(data, e.team);
+    await ensureMaterials(data, bodySkin(e));
     // a disguise mask's family, in every body group's models (the mask is a body group of its own)
     const mask = gameClassOf(e.cls) === "spy" && e.spyMask ? spyMaskFamily(e.spyMask) : null;
     if (mask !== null) {
@@ -3361,7 +4464,8 @@ export function createViewTab(els: Els) {
       await loadMaterials(wanted);
     }
     const zombie = e.zombie ? zombieFamily(data.skinCount, e.team) : null;
-    if (zombie !== null) await ensureMaterials(data, zombie);
+    // (and its invulnerable family, two on: what an ÜberCharge draws a zombie in, C_TFPlayer::GetSkin's + 2)
+    if (zombie !== null) { await ensureMaterials(data, zombie); await ensureMaterials(data, zombie + 2); }
   }
 
   /** Source's ERROR model (models/error.mdl), loaded once, for a model that cannot be: null when even it cannot be read. */
@@ -3381,8 +4485,9 @@ export function createViewTab(els: Els) {
   /** Loads the materials the model uses in the given team skin (families a model lacks fall back to RED). */
   async function ensureMaterials(data: ModelData, skin: number) {
     const wanted = new Set<string>();
+    // (every bodygroup's choices, not only the first: one switched on later, as the flare gun's loaded flare is, has its materials too)
     for (const bp of data.bodyParts)
-      for (const m of bp.models[0]?.meshes ?? []) if (m.indices.length) wanted.add(m.materials[skin] ?? m.material);
+      for (const model of bp.models) for (const m of model.meshes) if (m.indices.length) wanted.add(m.materials[skin] ?? m.material);
     await loadMaterials(wanted);
     return wanted;
   }
@@ -3502,6 +4607,8 @@ export function createViewTab(els: Els) {
         purgeIcons(loaded.image);
       }
       const db = await reloadItemDb();
+      // (the compiler's Taunt list shows what is in the folder now)
+      window.dispatchEvent(new CustomEvent(WORKSHOP_RELOADED_EVENT));
       const fresh = new Map([...db.items, ...db.taunts].filter((i) => i.workshop).map((i) => [i.id, i]));
       // every character's loadout: workshop items are swapped for their reloaded definitions, and dropped when their zip is gone
       const remap = (list: Equipped[]) => list.filter((x) => !x.item.workshop || fresh.has(x.item.id)).map((x) => (x.item.workshop ? { ...x, item: fresh.get(x.item.id)! } : x));
@@ -3542,6 +4649,9 @@ export function createViewTab(els: Els) {
     dropZone.setAttribute("data-file-drop", "");
     dropZone.classList.add("appDrop");
     dropZone.addEventListener(FILE_DROP_EVENT, (ev) => {
+      // an addon .vpk (a Left 4 Dead 2 addon, a TF2 custom .vpk): mounted over the games, its models put in the scene in a folder of its own
+      const vpks = (ev as CustomEvent<FileDropDetail>).detail.paths.filter((p) => p.toLowerCase().endsWith(".vpk"));
+      if (vpks.length) void addDroppedVpks(vpks);
       const zips = (ev as CustomEvent<FileDropDetail>).detail.paths.filter((p) => p.toLowerCase().endsWith(".zip"));
       if (!zips.length) return;
       // shown at once over the view, so the drop is seen to be taken while the zip mounts and the catalog reloads
@@ -3640,17 +4750,22 @@ export function createViewTab(els: Els) {
       })();
     });
   }
-  // coming back to the window (from the game, say, after recompiling an item): reload when the zips changed
-  window.addEventListener("focus", () => {
-    if (document.getElementById("view")?.hidden) return;
-    void workshopStampCommand().then(
+  // a zip added to, changed in or taken from tf/workshop/import_source (the game's importer writing one, a file copied in): reloaded
+  // as it happens, without leaving the app; looked at every couple of seconds while the window shows, and when coming back to it
+  let stampCheck: Promise<void> | null = null;
+  const checkWorkshop = () => {
+    if (stampCheck || refreshRun || document.hidden || play?.active) return;
+    stampCheck = workshopStampCommand().then(
       (stamp) => {
         if (workshopStamp === null) workshopStamp = stamp;
         else if (stamp !== workshopStamp) void refreshWorkshopItems(true);
       },
       () => {},
-    );
-  });
+    ).finally(() => { stampCheck = null; });
+  };
+  window.addEventListener("focus", checkWorkshop);
+  document.addEventListener("visibilitychange", checkWorkshop);
+  window.setInterval(checkWorkshop, 2000);
   void workshopStampCommand().then((s) => (workshopStamp ??= s), () => {});
 
   /** Creates the 3D view (once) with the current light, shadow and field of view settings. */
@@ -3958,7 +5073,6 @@ export function createViewTab(els: Els) {
     if ((v.following?.mode === "behind" || v.following?.mode === "first") && Math.round(v.fovSetting) !== +els.fov.value) { els.fov.value = String(Math.round(v.fovSetting)); syncFov(); }
     v.setNavButtons();
     v.setHitReactions(pendingDamage ?? s.playHitReactions);
-    v.fixedWeaponSpreads = s.playFixedSpread;
   }
   onSettingsChange(() => {
     if (viewer) applyViewSettings(viewer);
@@ -3976,6 +5090,72 @@ export function createViewTab(els: Els) {
   function ensureViewer(): Viewer {
     if (!viewer) {
       viewer = new Viewer(els.wrap, () => [models, materials]);
+      // (the hat or taunt effect dragged with its gizmo: its place kept, the panel's fields following)
+      viewer.onEffectPlaced = (actor, kind, offset, rotation) => { const t = entities.find((x) => x.actor === actor); if (t) setEffectPlace(t, kind, offset, rotation, false); };
+      // a particle gizmo's drag is one step of Ctrl+Z (an effect's place, the QC attachment finder's attachment)
+      let dragFrom: { which: "effect"; e: Entity; kind: "hat" | "taunt"; offset: [number, number, number]; rotation: [number, number, number] } | { which: "probe"; position: [number, number, number]; rotation: [number, number, number] } | { which: "placed"; id: string; position: [number, number, number]; rotation: [number, number, number] } | null = null;
+      // a placed effect moved with its gizmo: it follows at once (one undo step for the drag, below)
+      viewer.placedEffects.frameOf = (f) => (f.attach ? attachFrame(f.attach) : null);
+      viewer.onPlacedEffectMoved = (id, position, rotation) => {
+        const f = fxById(id);
+        if (!f) return;
+        Object.assign(f, fxLocal(f.attach, position, rotation));
+        viewer?.placedEffects.sync(sceneFx);
+      };
+      const effectPlace = (e: Entity, kind: "hat" | "taunt") => {
+        const [ko, kr] = placeKeys(kind);
+        return { offset: [...(e.unusuals[ko] ?? [0, 0, 0])] as [number, number, number], rotation: [...(e.unusuals[kr] ?? [0, 0, 0])] as [number, number, number] };
+      };
+      const same = (a: number[], b: number[]) => a.every((n, i) => n === b[i]);
+      viewer.onGizmoDrag = (which, dragging) => {
+        if (dragging) {
+          const e = effectGizmoOn ? entities.find((x) => x.id === effectGizmoOn!.id) : undefined;
+          if (which === "effect" && e && effectGizmoOn) dragFrom = { which, e, kind: effectGizmoOn.kind, ...effectPlace(e, effectGizmoOn.kind) };
+          else if (which === "probe") dragFrom = { which, ...qcFinder.place() };
+          else if (which === "placed") { const f = fxById(propsFx); if (f) dragFrom = { which, id: f.id, position: [...f.position], rotation: [...f.rotation] }; }
+          return;
+        }
+        const from = dragFrom;
+        dragFrom = null;
+        if (!from || from.which !== which) return;
+        if (from.which === "placed") {
+          const f = fxById(from.id);
+          if (!f || (same(from.position, f.position) && same(from.rotation, f.rotation))) return;
+          const to = { position: [...f.position] as [number, number, number], rotation: [...f.rotation] as [number, number, number] };
+          editHistory.push({ label: "Move the effect", undo: () => editFx(from.id, { position: from.position, rotation: from.rotation }, null), redo: () => editFx(from.id, to, null) });
+          return;
+        }
+        if (from.which === "effect") {
+          const { e, kind } = from, to = effectPlace(e, kind);
+          if (same(from.offset, to.offset) && same(from.rotation, to.rotation)) return;
+          editHistory.push({
+            label: kind === "hat" ? "Move the unusual effect" : "Move the taunt effect",
+            undo: () => { if (entities.includes(e)) setEffectPlace(e, kind, from.offset, from.rotation); },
+            redo: () => { if (entities.includes(e)) setEffectPlace(e, kind, to.offset, to.rotation); },
+          });
+        } else {
+          const to = qcFinder.place();
+          if (same(from.position, to.position) && same(from.rotation, to.rotation)) return;
+          editHistory.push({ label: "Move the attachment", undo: () => qcFinder.restore(from.position, from.rotation), redo: () => qcFinder.restore(to.position, to.rotation) });
+        }
+      };
+      // (only the other team is hurt, as mp_friendlyfire 0 has it; Play mode's Friendly fire setting lets teammates be hurt too)
+      viewer.canHurt = (attacker, victim) => {
+        if (settings().playFriendlyFire) return true;
+        const a = entities.find((x) => x.actor === attacker), b = entities.find((x) => x.actor === victim);
+        return !a || !b || a.team !== b.team;
+      };
+      // (the hats and the like that fall off a player who dies)
+      void loadItemDb().then((db) => { if (viewer) viewer.droppingItems = new Set(db.items.filter((i) => i.drops).map((i) => i.id)); }).catch(() => {});
+      // (and the weapon in his hand: CTFPlayer::DropAmmoPack drops it unless its script says DontDrop: the PDAs, the watches, the
+      // sappers and builders, the action items: the weapons of the pda, pda2, building and action slots)
+      if (viewer) viewer.droppingWeapon = (actor) => {
+        const x = entities.find((n) => n.actor === actor);
+        const held = x?.held;
+        if (!x || !held || held.worn || !CLASSES.some(([, , g]) => g === gameClassOf(x.cls))) return null;
+        if (["pda", "pda2", "building", "action"].includes(held.slot.toLowerCase())) return null;
+        return held.id;
+      };
       viewer.setSelectionOutline(document.getElementById("hudOutline")?.classList.contains("on") ?? true);
       // a prop dragged out of the browser, or an entry of the Add menu, dropped on the view is put where it is dropped; while it is
       // dragged over the view a see-through ghost of it shows where that is
@@ -3988,7 +5168,7 @@ export function createViewTab(els: Els) {
         if (prop) return { model: prop, onLowest: true };
         const add = dt.getData(ADD_DRAG_TYPE);
         if (add === "character") return { model: classPath(addedClass()), onLowest: false };
-        if (add.startsWith("building:")) return { model: classPath(buildingCls(add.slice(9) as BuildingKind, 1)), onLowest: false };
+        if (add.startsWith("building:")) return { model: classPath(buildingKeyCls(add.slice(9) as BuildingKey)), onLowest: false, scale: add === "building:minisentry" ? MINI_SENTRY_SCALE : 1 };
         if (add.startsWith("robot:") && ROBOTS[add.slice(6)]) return { model: classPath(add.slice(6)), onLowest: false, scale: ROBOTS[add.slice(6)].giant ? GIANT_SCALE : 1 };
         const boss = add.startsWith("boss:") ? BOSSES[add.slice(5)] : undefined;
         if (boss) {
@@ -3997,21 +5177,48 @@ export function createViewTab(els: Els) {
         }
         return null;
       };
-      document.addEventListener("dragstart", (ev) => { dragged = ev.dataTransfer ? dragModel(ev.dataTransfer) : null; });
-      document.addEventListener("dragend", () => { dragged = null; ghost.hide(); });
-      const ours = (dt: DataTransfer | null) => !!dt && (dt.types.includes(PROP_DRAG_TYPE) || dt.types.includes(ADD_DRAG_TYPE));
+      // (an effect dragged out of the Particles panel: the effect itself plays where it would be put, its ghost)
+      let draggedFx: string | null = null;
+      const hideFxGhost = () => { if (fxGhost) { fxGhost = null; syncFx(); } };
+      document.addEventListener("dragstart", (ev) => {
+        dragged = ev.dataTransfer ? dragModel(ev.dataTransfer) : null;
+        draggedFx = ev.dataTransfer?.getData(EFFECT_DRAG_TYPE) || null;
+      });
+      document.addEventListener("dragend", () => { dragged = null; draggedFx = null; ghost.hide(); hideFxGhost(); });
+      const ours = (dt: DataTransfer | null) => !!dt && (dt.types.includes(PROP_DRAG_TYPE) || dt.types.includes(ADD_DRAG_TYPE) || dt.types.includes(EFFECT_DRAG_TYPE));
       els.wrap.addEventListener("dragover", (ev) => {
         if (!ours(ev.dataTransfer)) return;
         ev.preventDefault();
         ev.dataTransfer!.dropEffect = "copy";
-        void ghost.show(dragged?.model ?? null, viewer?.floorPointAt(ev.clientX, ev.clientY) ?? null, dragged?.onLowest, dragged?.scale);
+        const point = viewer?.floorPointAt(ev.clientX, ev.clientY) ?? null;
+        if (draggedFx) {
+          // (a marker on the ground where it goes, and the effect itself playing there)
+          ghost.showMarker(point);
+          if (!point || sceneFx.length >= MAX_PLACED_EFFECTS) { hideFxGhost(); return; }
+          const position: [number, number, number] = [+point.x.toFixed(2), +point.y.toFixed(2), +point.z.toFixed(2)];
+          const same = fxGhost?.system === draggedFx;
+          fxGhost = { id: FX_GHOST, name: draggedFx, system: draggedFx, position, rotation: [0, 0, 0], scale: 1, speed: 1, loop: true };
+          // (moved: only its place changes, it keeps playing)
+          if (same) viewer?.placedEffects.sync([...sceneFx, fxGhost]); else syncFx();
+          return;
+        }
+        void ghost.show(dragged?.model ?? null, point, dragged?.onLowest, dragged?.scale);
       });
       els.wrap.addEventListener("dragleave", (ev) => {
-        if (!els.wrap.contains(ev.relatedTarget as Node | null)) ghost.hide();
+        if (!els.wrap.contains(ev.relatedTarget as Node | null)) { ghost.hide(); hideFxGhost(); }
       });
       els.wrap.addEventListener("drop", (ev) => {
         ghost.hide();
         const at = { clientX: ev.clientX, clientY: ev.clientY };
+        const fx = ev.dataTransfer?.getData(EFFECT_DRAG_TYPE);
+        if (fx) {
+          ev.preventDefault();
+          const where = fxGhost?.position;
+          fxGhost = null;
+          const point = viewer?.floorPointAt(ev.clientX, ev.clientY);
+          placeEffect(fx, where ?? (point ? [point.x, point.y, point.z] : undefined));
+          return;
+        }
         const path = ev.dataTransfer?.getData(PROP_DRAG_TYPE);
         if (path) {
           ev.preventDefault();
@@ -4022,7 +5229,7 @@ export function createViewTab(els: Els) {
         if (!add) return;
         ev.preventDefault();
         if (add === "character") void addEntity(false, true, false, at);
-        else if (add.startsWith("building:")) void addBuilding(add.slice(9) as BuildingKind, at);
+        else if (add.startsWith("building:")) void addBuilding(add.slice(9) as BuildingKey, at);
         else if (add.startsWith("robot:") && ROBOTS[add.slice(6)]) void addRobot(add.slice(6), at);
         else if (add.startsWith("boss:") && BOSSES[add.slice(5)]) void addBoss(add.slice(5), at);
       });
@@ -4118,6 +5325,24 @@ export function createViewTab(els: Els) {
         flex.set("eyes_updown", upDown);
         flex.set("eyes_rightleft", rightLeft);
       };
+      // a sentry's aim target: from its eye (SetViewOffset) to where it looks now, 64 units out
+      viewer.rig.aimStart = (actor) => {
+        const e = entities.find((x) => x.actor === actor);
+        const info = e ? buildingOf(e.cls) : null;
+        const params = e?.anim.info?.poseParams ?? [];
+        if (!e || info?.kind !== "sentry" || info.stage !== "finished") return null;
+        const yi = params.findIndex((p) => p.name.toLowerCase() === "aim_yaw"), pi = params.findIndex((p) => p.name.toLowerCase() === "aim_pitch");
+        if (yi < 0 || pi < 0) return null;
+        const value = (i: number) => params[i].start + (e.anim.encoded[i] ?? params[i].default) * (params[i].end - params[i].start);
+        const aim = sentryAims.get(e) ?? { aim_yaw: value(yi), aim_pitch: value(pi) };
+        const pivot = new THREE.Vector3(0, 0, sentryEyeHeight(info.level, info.mini));
+        const target = pivot.clone().add(new THREE.Vector3(...sentryAimDirection(aim)).multiplyScalar(64));
+        return { pivot, target };
+      };
+      viewer.rig.onAim = (actor, pivot, target) => {
+        const e = entities.find((x) => x.actor === actor);
+        if (e) void aimBuilding(e, sentryAimAt(pivot, target));
+      };
       // a click on a camera or a light in the view: the gizmo goes to it
       viewer.onPickTarget = ({ kind, id }, additive) => {
         nothingSelected = false;
@@ -4200,12 +5425,17 @@ export function createViewTab(els: Els) {
             renderEntities();
           }
           viewer?.flash(e.actor, hit?.item ?? null); // show which one was hit (a cosmetic on its own when that is what was clicked)
+          // (a cosmetic or weapon clicked is selected itself: the properties show its settings, its row in the outliner is lit)
+          const clicked = hit?.item != null ? outlinerItems(e).find((it) => Number(it.id) === hit.item) : undefined;
+          if (clicked) selectOutlinerItem(e.id, clicked, false);
           // the Textures panel shows what was clicked: the cosmetic, or the character itself
           refreshTextures();
           texPreview?.focus(hit?.item != null ? `item:${hit.item}` : "character");
           // a click on a cosmetic opens its paint chart, in the view's bottom left corner (out of the way of the model and its menus)
           // (the held weapon: its options, its war paint, killstreak and Festivizer)
-          if (hit?.item != null && hit.item === e.held?.id) openWeaponOptions(e.held, { corner: els.wrap.getBoundingClientRect() });
+          // (one that is now selected has them in its properties instead)
+          if (clicked) { /* its options are in the Properties panel */ }
+          else if (hit?.item != null && hit.item === e.held?.id) openWeaponOptions(e.held, { corner: els.wrap.getBoundingClientRect() });
           else if (hit?.item != null) itemsUi.openPaint(hit.item, hit.x + 10, hit.y + 10, false, els.wrap.getBoundingClientRect());
         }
       };
@@ -4233,6 +5463,9 @@ export function createViewTab(els: Els) {
   /** Loads a character's class model and starts its default animation. */
   async function show(e: Entity, cls: string, preset?: AnimPreset) {
     e.cls = cls;
+    // (a zombie's model is packed in a map: mounted first, a scene with one opened too)
+    const packedIn = robotOf(cls)?.map;
+    if (packedIn) await mountMap(packedIn).catch((err) => { els.info.textContent = `${classLabelOf(cls)} is in maps/${packedIn}.bsp, which could not be read:\n${String(err)}`; });
     warmPlay(e);
     // the height of its eyes, as the game has it (the first-person camera's: still, whatever the body does)
     e.actor.viewHeight = isBuildingCls(cls) ? null : CLASS_VIEW_HEIGHT[gameClassOf(cls)] ?? null;
@@ -4287,11 +5520,12 @@ export function createViewTab(els: Els) {
     if (token !== e.showToken || !entities.includes(e)) return; // a newer selection superseded this one
     const v = ensureViewer();
     try {
-      e.actor.setSkin(e.team);
+      e.actor.setSkin(bodySkin(e));
       e.actor.setBodyPaint(tintRgb(e));
       v.setModel(e.actor, data, materials);
       void applyClassLod(e);
       void syncConditions(e);
+      void v.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []); // (its keyvalues' particles: a zombie's eye flares)
       if (e === selected) flex.attach(data);
       else e.actor.setFlexControllers(flexGlobalsFor(data, e.flex));
     } catch (err) {
@@ -4322,7 +5556,8 @@ export function createViewTab(els: Els) {
       const from = preset?.playback?.();
       if (from) Object.assign(e.actor.playback, { time: from.time, speed: from.speed, loopAll: from.loopAll, playing: from.playing });
       applyBuildingFx(e, !preset?.playback);
-      if (bossOf(e.cls)?.attached) void applyLoadout(e, []); // what the game attaches to a boss
+      // what the game attaches to a boss, and the weapon an NPC holds for its sequence
+      if (bossOf(e.cls)?.attached || npcWeaponOf(e) || e.npcWeapon) void applyLoadout(e, []);
       if (e === selected) {
         anim.show(e.anim, e.actor);
         renderBuildingPanel();
@@ -4371,6 +5606,29 @@ export function createViewTab(els: Els) {
   }
 
   // --- the list of characters ----------------------------------------------------------------------------------
+
+  /**
+   * A character has one action item (the action slot holds one: a canteen, the Duck Badge, the Secret Diary, the ConTracker, or the
+   * Grappling Hook): `keep` is the one just put on; any other comes off (a worn one, a held one, a workshop canteen worn as a cosmetic).
+   */
+  function oneActionItem(e: Entity, keep: ItemInfo) {
+    const cls = gameClassOf(e.cls);
+    const shown = e === selected && !uiStale;
+    let items = shown ? itemsUi.getState() : e.items;
+    let worn = shown ? weapons.getWorn() : e.wornWeapons;
+    let held = shown ? weapons.getHeld() : e.held;
+    let changed = false;
+    for (const x of items.loadout) if (isCanteen(e, x.item) && x.item.id !== keep.id) { items = itemsUi.toggleFor(items, x.item, false, cls); changed = true; }
+    const kept = worn.filter((w) => w.slot !== "action" || w.id === keep.id);
+    if (kept.length !== worn.length) { worn = kept; changed = true; }
+    if (held && held.slot === "action" && held.id !== keep.id) { held = null; changed = true; }
+    if (!changed) return;
+    e.items = items;
+    e.wornWeapons = worn;
+    e.held = held;
+    if (shown) { itemsUi.load(items); weapons.loadWorn(worn); weapons.load(held); }
+    void applyLoadout(e, items.loadout.filter((x) => itemUsableBy(x.item, cls)));
+  }
 
   /** Saves what the panels show into the character they were editing. */
   /**
@@ -4766,15 +6024,26 @@ export function createViewTab(els: Els) {
   }
 
   /** Draws the class of a character at its LOD (the cosmetics follow through applyLoadout). */
+  /** studiohwdata_t::GetLODForMetric: the last LOD whose switch point the metric has reached. */
+  const lodForMetric = (sw: number[] | undefined, metric: number) => {
+    if (!sw || sw.length < 2) return 0;
+    for (let i = 0; i < sw.length - 1; i++) if (sw[i + 1] > metric) return i;
+    return sw.length - 1;
+  };
+  /** The LOD a model of a character is drawn at: by its own switch points for the character's distance (the World panel's LODs), else the one picked. */
+  const lodOfModel = (e: Entity, base: ModelData | null | undefined) =>
+    els.worldLods.checked && e.lodMetric != null ? lodForMetric(base?.lodSwitch, e.lodMetric) : e.lod;
+  const classLodOf = (e: Entity) => lodOfModel(e, models.get(modelPath(e)));
+
   async function applyClassLod(e: Entity) {
     const path = modelPath(e);
-    const lod = e.lod;
+    const lod = classLodOf(e);
     if (lod <= 0) { e.actor.setClassLod(null); if (e === selected) renderLod(); return; }
     try {
       const data = await modelAtLod(path, lod);
       await ensureClassMaterials(e, data);
       await ensureGroupMaterials(e, { ...e.bodyItems, ...Object.fromEntries(e.bodyManual) });
-      if (e.lod === lod && entities.includes(e)) e.actor.setClassLod(data);
+      if (classLodOf(e) === lod && entities.includes(e)) e.actor.setClassLod(data);
     } catch (err) {
       console.error("Could not read the LOD of", path, err);
     }
@@ -5167,6 +6436,8 @@ export function createViewTab(els: Els) {
 
   /** Makes the panels show a character. */
   function restoreUi(e: Entity) {
+    // (a character a pose brought, selected, is one the scene keeps: see holdForSequence)
+    e.posePartnerAuto = false;
     if (compilerOn) compiler.selectionChanged();
     syncUnusuals();
     renderBodygroups();
@@ -5223,7 +6494,7 @@ export function createViewTab(els: Els) {
   const canKillstreak = (w: ItemInfo | null | undefined) => !!w && ["primary", "secondary", "melee"].includes(w.slot);
   function refreshKillstreak() {
     if (!ksRow || !ksSheen || !ksEffect || !ksHigh) return;
-    const e = selected, weapon = e?.held;
+    const e = selected, weapon = optionsHeld();
     ksRow.hidden = !canKillstreak(weapon);
     if (ksRow.hidden) return;
     const k = e!.killstreaks?.get(weapon!.id) ?? NO_KILLSTREAK;
@@ -5275,7 +6546,7 @@ export function createViewTab(els: Els) {
   const packOnlyBox = packOnlyRow?.querySelector("input") ?? null;
   function refreshPackOnly() {
     if (!packOnlyRow || !packOnlyBox) return;
-    const weapon = selected?.held;
+    const weapon = optionsHeld();
     const can = !!weapon && packModels(weapon).length > 0;
     packOnlyRow.hidden = !can;
     packOnlyBox.checked = can && !!selected!.packOnly?.has(weapon!.id);
@@ -5300,7 +6571,7 @@ export function createViewTab(els: Els) {
   }
   function refreshWeaponUnusual() {
     if (!weaponUnusualSection || !weaponUnusualPicker) return;
-    const weapon = selected?.held;
+    const weapon = optionsHeld();
     const can = !!weapon && canWeaponUnusual(weapon);
     weaponUnusualSection.hidden = !can;
     if (!can) return;
@@ -5354,16 +6625,50 @@ export function createViewTab(els: Els) {
     }
   };
 
-  // --- the Festivized switch of the Weapons panel: shown while the held weapon can take a Festivizer ---
+  // --- the Attachment section of the weapon's options: the Festivizer and the Strange counter, each while the held weapon can take it ---
+  const attachSection = document.getElementById("weaponAttachSection");
   const festiveRow = document.getElementById("weaponFestive");
   const festiveBox = festiveRow?.querySelector("input") ?? null;
+  const statClockRow = document.getElementById("weaponStatClock");
+  const statClockBox = statClockRow?.querySelector<HTMLInputElement>("input[type=checkbox]") ?? null;
+  const statClockCount = document.getElementById("statClockCount") as HTMLInputElement | null;
   function refreshFestive() {
     if (!festiveRow || !festiveBox) return;
-    const weapon = selected?.held;
+    const weapon = optionsHeld();
     const can = !!weapon && weapon.slot !== "taunt" && !!weapon.festiveModels?.length;
     festiveRow.hidden = !can;
     festiveBox.checked = can && !!selected!.festive?.has(weapon!.id);
+    // (a Stat Clock goes on what is made for one: weapon_stattrak_module_scale)
+    const clock = !!weapon && weapon.slot !== "taunt" && !!weapon.statClockScale && statClockModels.get(weapon.id) === true;
+    const count = clock ? selected!.statClock?.get(weapon!.id) : undefined;
+    if (statClockRow) statClockRow.hidden = !clock;
+    if (statClockBox) statClockBox.checked = count !== undefined;
+    if (statClockCount) { statClockCount.disabled = count === undefined; if (count !== undefined && document.activeElement !== statClockCount) statClockCount.value = String(count); }
+    if (attachSection) attachSection.hidden = !can && !clock;
   }
+  /** The weapon's count, as typed (whole, 0 to 999999). */
+  const typedCount = () => Math.max(0, Math.min(999999, Math.floor(Number(statClockCount?.value) || 0)));
+  if (statClockBox) statClockBox.onchange = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const on = statClockBox.checked;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      t.statClock ??= new Map();
+      if (on) t.statClock.set(weapon.id, typedCount()); else t.statClock.delete(weapon.id);
+      void applyLoadout(t, t.applied);
+    }
+    refreshFestive();
+  };
+  if (statClockCount) statClockCount.oninput = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const count = typedCount();
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      if (!t.statClock?.has(weapon.id)) continue;
+      t.statClock.set(weapon.id, count);
+      showStatClockCounts(t);
+    }
+  };
   if (festiveBox) festiveBox.onchange = () => {
     const e = selected, weapon = e?.held;
     if (!e || !weapon) return;
@@ -5375,6 +6680,91 @@ export function createViewTab(els: Els) {
       void applyLoadout(t, t.applied);
     }
   };
+
+  // --- the Halloween spells of the held weapon (offered with the spell paints: Settings, General) ---
+  const spellSection = document.getElementById("weaponSpellSection");
+  const spellBoxes = {
+    pumpkin: document.querySelector<HTMLInputElement>("#weaponSpellPumpkin input"),
+    fire: document.querySelector<HTMLInputElement>("#weaponSpellFire input"),
+    ghosts: document.querySelector<HTMLInputElement>("#weaponSpellGhosts input"),
+  };
+  let spellToken = 0;
+  function refreshWeaponSpells() {
+    if (!spellSection) return;
+    const e = selected, weapon = optionsHeld();
+    const token = ++spellToken;
+    const spells = weapon && e ? e.spells?.get(weapon.id) : undefined;
+    // (a spell that is on is shown even with the setting off, so it can be taken away)
+    const offered = !!weapon && !!e && weapon.slot !== "taunt" && (settings().spellPaints || !!spells);
+    spellSection.hidden = !offered;
+    if (!offered) return;
+    for (const [k, box] of Object.entries(spellBoxes)) if (box) box.checked = !!spells?.[k as "pumpkin" | "fire" | "ghosts"];
+    // (Pumpkin Bombs on what fires rockets or grenades, Halloween Fire on a flamethrower: as its play data says)
+    const row = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.hidden = !on; };
+    row("weaponSpellPumpkin", !!spells?.pumpkin);
+    row("weaponSpellFire", !!spells?.fire);
+    void weaponProfileOf(weapon!.id, gameClassOf(e!.cls), e!.team).then((profile) => {
+      if (token !== spellToken) return;
+      const can = weaponSpellsFor(profile);
+      row("weaponSpellPumpkin", can.pumpkin || !!spells?.pumpkin);
+      row("weaponSpellFire", can.fire || !!spells?.fire);
+    }).catch(() => undefined);
+  }
+  for (const [k, box] of Object.entries(spellBoxes)) if (box) box.onchange = () => {
+    const e = selected, weapon = e?.held;
+    if (!e || !weapon) return;
+    const key = k as "pumpkin" | "fire" | "ghosts";
+    // every selected character holding that weapon, as the other weapon edits go
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) setItemSpell(t, weapon.id, key, box.checked || undefined);
+  };
+  /**
+   * A cosmetic's Halloween spells in its popup (offered with the spell paints, or when it has one): its footprints (each step leaves them,
+   * CTFPlayer's footstep code: SpawnHalloweenSpellFootsteps) and Voices From Below (his voice at 0.8 its pitch, C_TFPlayer's
+   * halloween_voice_modulation). They count for whoever wears it, as the game hooks them over everything worn.
+   */
+  function cosmeticSpellSection(e: Entity, item: number): HTMLElement | null {
+    const spells = e.spells?.get(item);
+    if (!settings().spellPaints && !spells?.footsteps && !spells?.voice) return null;
+    const box = document.createElement("div");
+    box.className = "cosmeticSpells";
+    box.title = "This cosmetic's Halloween spells, as the game shows them during Halloween";
+    // (a row each: the footprints' picker with its label, then Voices From Below's switch)
+    const prints = document.createElement("label");
+    prints.className = "spellRow";
+    const printsName = document.createElement("span");
+    printsName.textContent = "Footprints";
+    const pick = document.createElement("select");
+    pick.setAttribute("aria-label", "Footprints spell");
+    pick.add(new Option("None", ""));
+    for (const f of FOOTPRINTS) pick.add(new Option(f.name.replace(/ Footprints$/, ""), String(f.value)));
+    pick.value = spells?.footsteps ? String(spells.footsteps) : "";
+    pick.onchange = () => {
+      for (const t of cosmeticTargets().filter((x) => x.applied.some((w) => w.item.id === item))) setItemSpell(t, item, "footsteps", pick.value ? Number(pick.value) : undefined);
+    };
+    prints.append(printsName, pick);
+    const voice = document.createElement("label");
+    voice.className = "spellRow spellCheck";
+    voice.title = "Voices From Below: his voice deeper (at 0.8 of its pitch)";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = !!spells?.voice;
+    check.onchange = () => {
+      for (const t of cosmeticTargets().filter((x) => x.applied.some((w) => w.item.id === item))) setItemSpell(t, item, "voice", check.checked || undefined);
+    };
+    const voiceName = document.createElement("span");
+    voiceName.textContent = "Voices From Below";
+    voice.append(check, voiceName);
+    box.append(prints, voice);
+    return box;
+  }
+  /** Sets (or with undefined takes away) one of an item's spells (Play mode takes them up when it next starts). */
+  function setItemSpell<K extends keyof ItemSpells>(e: Entity, item: number, key: K, value: ItemSpells[K] | undefined) {
+    const next: ItemSpells = { ...(e.spells?.get(item) ?? {}) };
+    if (value === undefined || value === false) delete next[key]; else next[key] = value;
+    e.spells ??= new Map();
+    if (Object.keys(next).length) e.spells.set(item, next); else e.spells.delete(item);
+    if (!e.spells.size) e.spells = undefined;
+  }
 
   function selectEntity(e: Entity, keepMulti = false) {
     nothingSelected = false;
@@ -5399,6 +6789,7 @@ export function createViewTab(els: Els) {
     refreshKillstreak();
     refreshFestive();
     refreshPackOnly();
+    refreshWeaponSpells();
     if (e.held?.id !== weaponPopFor) closeWeaponPop();
     renderEntities();
   }
@@ -5408,8 +6799,59 @@ export function createViewTab(els: Els) {
 
   // --- properties: the panel under the outliner shows what the selected character, light or camera has ---------------------------
 
-  type PropsKind = "character" | "light" | "camera" | "effect" | "rig" | "map";
+  type PropsKind = "character" | "light" | "camera" | "effect" | "rig" | "map" | "particle" | "item";
   let propsKind: PropsKind = "character";
+  /** The cosmetic or weapon of the selected character the properties show (picked under him in the outliner). */
+  let propsItem: number | null = null;
+  /**
+   * The properties of a cosmetic or weapon: its name and what it is on, then its settings (what the Attributes panel was: its unusual
+   * effects, its QC attachment, how it behaves, custom effects).
+   */
+  const itemProps = (() => {
+    const el = document.createElement("div");
+    el.className = "itemProps";
+    el.hidden = true;
+    el.innerHTML = `<div class="itemPropsHead"><span class="itemPropsIcon"></span><div><div class="itemPropsName"></div><div class="itemPropsOn dim"></div></div></div><div class="itemPropsOptions"></div>`;
+    const options = el.querySelector<HTMLElement>(".itemPropsOptions")!;
+    const pane = document.getElementById("particlesPane");
+    if (pane) {
+      pane.hidden = false;
+      pane.classList.add("inProps");
+      el.append(pane);
+    }
+    const show = () => {
+      const e = selected, id = propsItem;
+      const worn = e && id !== null ? [...e.items.loadout.map((x) => x.item), ...(e.held ? [e.held] : []), ...e.wornWeapons].find((it) => it.id === id) : undefined;
+      el.querySelector(".itemPropsName")!.textContent = worn?.displayName ?? "";
+      el.querySelector(".itemPropsOn")!.textContent = e ? `${worn && (worn === e.held || e.wornWeapons.includes(worn)) ? "Weapon" : "Cosmetic"} of ${entityTitle(e)}` : "";
+      const image = worn ? itemImageFor(worn) : null;
+      const icon = el.querySelector<HTMLElement>(".itemPropsIcon")!;
+      icon.style.backgroundImage = "";
+      if (image) void itemIcon(image).then((url) => { if (url && propsItem === id) icon.style.backgroundImage = `url("${url}")`; });
+      // (a hidden one is not worn: it has no effects or attachment to set until it is shown)
+      const usable = !!e && id !== null && attrItems(e).some((it) => it.id === id);
+      if (pane) pane.hidden = !usable;
+      // its own options, the same ones as its popup (not copies): a cosmetic's paint chart (paint, team skin, style, war paint ...), a
+      // weapon's options (war paint, killstreak, unusual effect, Festivizer, spells); the hat and taunt effect pickers are a cosmetic's
+      const weapon = !!e && !!worn && (worn === e.held || e.wornWeapons.includes(worn));
+      document.getElementById("attrUnusualSection")?.toggleAttribute("hidden", weapon);
+      if (weapon && worn) {
+        itemsUi.dockPaint(null, options);
+        // (open as a popup, from its card: it stays one until it is closed)
+        const popup = !!weaponPop && !weaponPop.hidden && !weaponPopDocked;
+        if (!popup && (!weaponPopDocked || weaponPopFor !== worn.id || weaponPop?.hidden)) openWeaponOptions(worn, { dock: options });
+      } else {
+        if (weaponPopDocked) closeWeaponPop();
+        if (worn && id !== null && usable) itemsUi.dockPaint(id, options); else itemsUi.dockPaint(null, options);
+        // (its chart has the hat's unusual effect picker when it is a hat: the section's own one is not shown twice)
+        const hatRow = document.getElementById("unusualHatPane")?.closest(".particlePickers > div") as HTMLElement | null;
+        if (hatRow) hatRow.hidden = !!worn && usable && isHat(worn);
+      }
+    };
+    /** Its options go back to being popups (the properties show something else). */
+    const hide = () => { if (weaponPopDocked) closeWeaponPop(); itemsUi.dockPaint(null, options); };
+    return { el, show, hide };
+  })();
   /** Who the cosmetic picks go to, and their classes, as last shown by the browser. */
   let lastTargetKey = "";
   /** The ids of the selected characters (several with Shift or Ctrl in the outliner); always holds the selected one. */
@@ -5419,6 +6861,245 @@ export function createViewTab(els: Els) {
   /** The selected lights and cameras (they can be selected together with characters). */
   let selLights = new Set<string>();
   let selCameras = new Set<string>();
+  // --- particle effects placed in the scene by hand (Add → Effect…): outliner rows of their own, a gizmo, a few settings ---
+  /** The scene's placed effects, in outliner order. */
+  let sceneFx: PlacedEffect[] = [];
+  let selFx = new Set<string>();
+  /** The placed effect the properties show. */
+  let propsFx = "";
+  let nextFx = 1;
+  /** The game's particle systems (asked for once, by the effect browser). */
+  let fxNames: Promise<[string, string][]> | null = null;
+  window.addEventListener("tf2wb-content-changed", () => { fxNames = null; }, { capture: true });
+  const fxById = (id: string) => sceneFx.find((f) => f.id === id);
+  /** The effect being dragged in from the Particles panel, played where it would be dropped (not in the scene yet). */
+  const FX_GHOST = "fxGhost";
+  let fxGhost: PlacedEffect | null = null;
+  /** The simulations follow the list (and the gizmo the one the properties show). */
+  function syncFx() {
+    viewer?.placedEffects.sync(fxGhost ? [...sceneFx, fxGhost] : sceneFx);
+    syncFxGizmo();
+  }
+  function syncFxGizmo() {
+    const on = !nothingSelected && propsKind === "particle" ? fxById(propsFx) ?? null : null;
+    viewer?.setPlacedEffectGizmo(on);
+  }
+  /** The scene has no placed effects (a new scene, another tab). */
+  function clearSceneFx() {
+    sceneFx = [];
+    selFx = new Set();
+    syncFx();
+  }
+  /** Changes a placed effect, as one step of Ctrl+Z (`label`: what it says), or without one. */
+  function editFx(id: string, patch: Partial<PlacedEffect>, label: string | null) {
+    const f = fxById(id);
+    if (!f) return;
+    const before: Partial<PlacedEffect> = Object.fromEntries(Object.keys(patch).map((k) => [k, f[k as keyof PlacedEffect]]));
+    Object.assign(f, patch);
+    syncFx();
+    renderEntities();
+    if (label) editHistory.push({ label, undo: () => editFx(id, before, null), redo: () => editFx(id, patch, null) });
+  }
+  /** Where the bone a placed effect is on is in the view now (its character's or prop's), or null when that is gone. */
+  function attachFrame(a: { to: number; bone: string }): THREE.Matrix4 | null {
+    const host = entityById(a.to);
+    const bones = host?.actor.particleModel?.bones;
+    if (!host || !bones) return null;
+    const bone = Math.max(0, bones.findIndex((b) => b.name.toLowerCase() === a.bone.toLowerCase()));
+    const frame = host.actor.particleBoneFrame(bone);
+    return frame ? host.actor.particleRootFrame().multiply(frame) : null;
+  }
+  /** A place and turn in the view as an effect keeps them: its bone's own when it is on one. */
+  function fxLocal(attach: PlacedEffect["attach"], position: [number, number, number], rotation: [number, number, number]): { position: [number, number, number]; rotation: [number, number, number] } {
+    if (!attach) return { position, rotation };
+    const frame = attachFrame(attach);
+    if (!frame) return { position, rotation };
+    const world = new THREE.Matrix4().compose(new THREE.Vector3().fromArray(position), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(rotation.map((d) => (d * Math.PI) / 180) as [number, number, number]))), new THREE.Vector3(1, 1, 1));
+    const local = frame.invert().multiply(world);
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    local.decompose(p, q, sc);
+    const e = new THREE.Euler().setFromQuaternion(q);
+    const deg = (v: number) => +((v * 180) / Math.PI).toFixed(2);
+    return { position: p.toArray().map((v) => +v.toFixed(2)) as [number, number, number], rotation: [deg(e.x), deg(e.y), deg(e.z)] };
+  }
+  /** Puts a placed effect on a character's or prop's bone (where it is now: it does not jump), or takes it off (null). */
+  function attachEffect(id: string, to: { host: number; bone: string } | null) {
+    const f = fxById(id), world = viewer?.placedEffects.worldOf(id);
+    if (!f || !world) return;
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    world.decompose(p, q, sc);
+    const e = new THREE.Euler().setFromQuaternion(q);
+    const deg = (v: number) => +((v * 180) / Math.PI).toFixed(2);
+    const position = p.toArray().map((v) => +v.toFixed(2)) as [number, number, number], rotation: [number, number, number] = [deg(e.x), deg(e.y), deg(e.z)];
+    const attach = to ? { to: to.host, bone: to.bone } : undefined;
+    const host = to ? entityById(to.host) : undefined;
+    editFx(id, { attach, ...fxLocal(attach, position, rotation) }, to ? `Attach the effect to ${host ? entityTitle(host) : "it"}` : "Detach the effect");
+  }
+  /** The right-click of a placed effect in the outliner: on a character or prop (its body, or its head), or off what it is on. */
+  function effectMenu(id: string): { label: string; run: () => void; disabled?: boolean }[] {
+    const f = fxById(id);
+    if (!f) return [];
+    const on = f.attach ? entityById(f.attach.to) : undefined;
+    const items: { label: string; run: () => void; disabled?: boolean }[] = [];
+    for (const h of entities) {
+      const bones = h.actor.particleModel?.bones ?? [];
+      if (!bones.length) continue;
+      const root = bones.find((b) => b.parent < 0)?.name ?? bones[0].name;
+      const head = bones.find((b) => /^bip_head$/i.test(b.name))?.name;
+      const isOn = (bone: string) => f.attach?.to === h.id && f.attach.bone.toLowerCase() === bone.toLowerCase();
+      items.push({ label: `Attach to ${entityTitle(h)}`, run: () => attachEffect(id, { host: h.id, bone: root }), disabled: isOn(root) });
+      if (head) items.push({ label: `Attach to ${entityTitle(h)}'s head`, run: () => attachEffect(id, { host: h.id, bone: head }), disabled: isOn(head) });
+    }
+    if (!items.length) items.push({ label: "Attach to (nothing in the scene)", run: () => {}, disabled: true });
+    if (on) items.push({ label: `Detach from ${entityTitle(on)}`, run: () => attachEffect(id, null) });
+    return items;
+  }
+  /** Asks for an effect in the browser (`current`: the one it has now). */
+  function browseEffects(current?: string, ok?: string, title?: string) {
+    return openEffectBrowser({
+      systems: () => (fxNames ??= particleSystemNames().catch((err) => { fxNames = null; throw err; })),
+      thumbs: ensureViewer().particleThumbs,
+      ...(current ? { current } : {}),
+      ...(ok ? { ok } : {}),
+      ...(title ? { title } : {}),
+    });
+  }
+  /** Add → Effect…: an effect picked in the browser, put where the view looks (on the floor of it), selected. */
+  async function addEffectFromMenu() {
+    if (sceneFx.length >= MAX_PLACED_EFFECTS) { els.info.textContent = `At most ${MAX_PLACED_EFFECTS} placed effects run at a time: delete one to add another.`; return; }
+    const system = await browseEffects();
+    if (system) placeEffect(system);
+  }
+  /** Puts an effect in the scene where the view looks (or at `point`, where it was dropped), selected. */
+  function placeEffect(system: string, point?: [number, number, number]) {
+    if (sceneFx.length >= MAX_PLACED_EFFECTS) { els.info.textContent = `At most ${MAX_PLACED_EFFECTS} placed effects run at a time: delete one to add another.`; return; }
+    const v = ensureViewer();
+    const at = point ? new THREE.Vector3(...point) : v.controls.target.clone();
+    const id = `fx${nextFx++}`;
+    const folder = hierarchy().activeGroup();
+    const effect: PlacedEffect = { id, name: system, system, position: [+at.x.toFixed(2), +at.y.toFixed(2), +at.z.toFixed(2)], rotation: [0, 0, 0], scale: 1, speed: 1, loop: true, ...(folder ? { group: folder } : {}) };
+    sceneFx.push(effect);
+    nothingSelected = false;
+    multi = new Set();
+    selLights = new Set();
+    selCameras = new Set();
+    selectPicks([{ kind: "particle", id }], { kind: "particle", id });
+    syncFx();
+    recordAdd("Add effect", [{ kind: "particle", id }]);
+  }
+  /** The properties of the placed effect selected: its system, place, size, speed, looping, and a restart. */
+  const fxPanel = (() => {
+    const el = document.createElement("div");
+    el.className = "placedEffectProps";
+    el.hidden = true;
+    el.innerHTML = `<div class="peSystem"><code></code><button type="button" data-act="change" title="Pick another effect in the browser">Change…</button></div>
+      <div class="peAttach hint" hidden><span></span> <button type="button" data-act="detach" title="Let it go: it stays where it is, on nothing">Detach</button></div>
+      <div class="peRow" title="How big it is drawn (1: as made)"><span>Size</span><input type="range" min="0.1" max="5" step="0.05" data-f="scale-range" /><input type="number" class="text" min="0.01" max="50" step="0.05" data-f="scale" /></div>
+      <div class="peRow" title="How fast it runs (1: as made)"><span>Speed</span><input type="range" min="0" max="4" step="0.05" data-f="speed-range" /><input type="number" class="text" min="0" max="10" step="0.05" data-f="speed" /></div>
+      <label class="check" title="Starts again once it has died out (a one-shot effect played over and over)"><input type="checkbox" data-f="loop" /> Loop</label>
+      <div class="peTimeline" title="Its run from its start: drag to pick the moment it is held at (it pauses there)">
+        <div class="peTimeHead"><span>Timeline</span><span class="peTimeText dim"></span></div>
+        <input type="range" min="0" max="4" step="0.001" value="0" data-f="time" aria-label="Moment of the effect" />
+        <div class="peButtons"><button type="button" data-act="restart" class="playIconBtn" title="Back to its start: it starts again from nothing" aria-label="Back to its start">${svgIcon("skipBack")}</button><button type="button" data-act="back" class="playIconBtn" title="One frame back (1/30 s)" aria-label="One frame back">${svgIcon("frameBack")}</button><button type="button" data-act="pause"></button><button type="button" data-act="fwd" class="playIconBtn" title="One frame on (1/30 s)" aria-label="One frame on">${svgIcon("frameForward")}</button></div>
+      </div>
+      <div class="peProblem hint" hidden></div>`;
+    const q = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
+    const transform = createTransformFields({
+      position: (value) => editFx(propsFx, { position: [...value] as [number, number, number] }, "Move the effect"),
+      rotation: (value) => editFx(propsFx, { rotation: [...value] as [number, number, number] }, "Turn the effect"),
+    }, { columns: ["position", "rotation"], positionTitle: "Where it is (Source units, the view's axes)", rotationTitle: "Its turn, degrees" });
+    el.insertBefore(transform.el, q(".peRow"));
+    const num = (input: HTMLInputElement, min: number, max: number) => Math.max(min, Math.min(max, Number(input.value) || 0));
+    q<HTMLInputElement>('[data-f="scale-range"]').oninput = (ev) => editFx(propsFx, { scale: num(ev.target as HTMLInputElement, 0.01, 50) }, null);
+    q<HTMLInputElement>('[data-f="scale-range"]').onchange = (ev) => editFx(propsFx, { scale: num(ev.target as HTMLInputElement, 0.01, 50) }, "Resize the effect");
+    q<HTMLInputElement>('[data-f="scale"]').onchange = (ev) => editFx(propsFx, { scale: num(ev.target as HTMLInputElement, 0.01, 50) }, "Resize the effect");
+    q<HTMLInputElement>('[data-f="speed-range"]').oninput = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, null);
+    q<HTMLInputElement>('[data-f="speed-range"]').onchange = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, "Change the effect's speed");
+    q<HTMLInputElement>('[data-f="speed"]').onchange = (ev) => editFx(propsFx, { speed: num(ev.target as HTMLInputElement, 0, 10) }, "Change the effect's speed");
+    q<HTMLInputElement>('[data-f="loop"]').onchange = (ev) => editFx(propsFx, { loop: (ev.target as HTMLInputElement).checked }, "Loop the effect");
+    // (the timeline: paused, it holds at the moment picked; played, it goes on from there)
+    const fxNow = (id: string) => viewer?.placedEffects.time(id) ?? null;
+    q<HTMLButtonElement>('[data-act="pause"]').onclick = () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      if (f.paused) editFx(f.id, { paused: false }, "Play the effect");
+      else editFx(f.id, { paused: true, holdAt: +(fxNow(f.id)?.now ?? 0).toFixed(3) }, "Pause the effect");
+      show();
+    };
+    const stepFrame = (by: number) => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      const now = f.paused && f.holdAt !== undefined ? f.holdAt : fxNow(f.id)?.now ?? 0;
+      editFx(f.id, { paused: true, holdAt: +Math.max(0, now + by).toFixed(3) }, "Step the effect");
+      show();
+    };
+    q<HTMLButtonElement>('[data-act="back"]').onclick = () => stepFrame(-1 / 30);
+    q<HTMLButtonElement>('[data-act="fwd"]').onclick = () => stepFrame(1 / 30);
+    const timeRange = q<HTMLInputElement>('[data-f="time"]');
+    let scrubFrom: { id: string; paused?: boolean; holdAt?: number } | null = null;
+    timeRange.oninput = () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      scrubFrom ??= { id: f.id, paused: f.paused, holdAt: f.holdAt };
+      editFx(f.id, { paused: true, holdAt: +Number(timeRange.value).toFixed(3) }, null);
+      show();
+    };
+    timeRange.onchange = () => {
+      const from = scrubFrom, f = from ? fxById(from.id) : undefined;
+      scrubFrom = null;
+      if (!from || !f) return;
+      const to = { paused: f.paused, holdAt: f.holdAt }, back = { paused: from.paused, holdAt: from.holdAt };
+      editHistory.push({ label: "Pick the effect's frame", undo: () => editFx(from.id, back, null), redo: () => editFx(from.id, to, null) });
+    };
+    // (while it plays the timeline follows it)
+    window.setInterval(() => { if (!el.hidden && el.isConnected && propsFx && !scrubFrom) showTime(); }, 100);
+    // (back to its start: held there when it is paused, started again from nothing when it plays)
+    q<HTMLButtonElement>('[data-act="restart"]').onclick = () => {
+      const f = fxById(propsFx);
+      if (f?.paused) { editFx(f.id, { holdAt: 0 }, "Back to the effect's start"); show(); }
+      else viewer?.placedEffects.restart(propsFx);
+    };
+    q<HTMLButtonElement>('[data-act="detach"]').onclick = () => attachEffect(propsFx, null);
+    q<HTMLButtonElement>('[data-act="change"]').onclick = async () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      const system = await browseEffects(f.system, "Use", "Change the effect");
+      // (a name still its system's follows it)
+      if (system && fxById(f.id)) editFx(f.id, { system, ...(f.name === f.system ? { name: system } : {}) }, "Change the effect");
+    };
+    const show = () => {
+      const f = fxById(propsFx);
+      if (!f) return;
+      q("code").textContent = f.system;
+      transform.set({ position: [...f.position], rotation: [...f.rotation] });
+      for (const [k, v] of [["scale", f.scale], ["speed", f.speed]] as const) {
+        const box = q<HTMLInputElement>(`[data-f="${k}"]`), range = q<HTMLInputElement>(`[data-f="${k}-range"]`);
+        if (document.activeElement !== box) box.value = String(v);
+        if (document.activeElement !== range) range.value = String(v);
+      }
+      q<HTMLInputElement>('[data-f="loop"]').checked = f.loop;
+      const host = f.attach ? entityById(f.attach.to) : undefined;
+      q(".peAttach").hidden = !f.attach;
+      q(".peAttach span").textContent = f.attach ? `On ${host ? entityTitle(host) : "something gone"} (${f.attach.bone}): its place and turn are the bone's own` : "";
+      showTime();
+      const problem = viewer?.placedEffects.problem(f.id);
+      q(".peProblem").hidden = !problem;
+      q(".peProblem").textContent = problem ?? "";
+    };
+    function showTime() {
+      const f = fxById(propsFx);
+      if (!f) return;
+      const t = fxNow(f.id);
+      const now = f.paused && f.holdAt !== undefined ? f.holdAt : t?.now ?? 0;
+      // (its length once a run of it has ended; before that, room past where it is)
+      const length = t?.length ?? Math.max(4, Math.ceil(now + 1));
+      timeRange.max = String(Math.max(length, now));
+      if (document.activeElement !== timeRange || !scrubFrom) timeRange.value = String(now);
+      q(".peTimeText").textContent = `${now.toFixed(2)} s / ${t?.length != null ? `${t.length.toFixed(2)} s` : "…"}  ·  frame ${Math.round(now * 30)}`;
+      setPlayButton(q<HTMLButtonElement>('[data-act="pause"]'), !f.paused);
+    }
+    return { el, show };
+  })();
   /** The camera whose settings the panel shows. */
   let propsCamera = "";
   /** The three-point light rig (its folder's id) whose controller the panel shows. */
@@ -5458,6 +7139,8 @@ export function createViewTab(els: Els) {
   // --- the map's settings: its row in the outliner shows them (mapPanel.ts); the scene's, saved with it ---------------------------
   let mapSettings: MapSettings = structuredClone(DEFAULT_MAP_SETTINGS);
   let mapEditBefore: MapSettings | null = null;
+  /** The map's settings kept from one map to the next (the panel's Keep), remembered between sessions. */
+  let mapSettingsKept = (() => { try { return localStorage.getItem("tf2workbench.mapSettingsKeep") === "1"; } catch { return false; } })();
   const mapPanel = createMapPanel({
     get: () => mapSettings,
     set: (next, final) => {
@@ -5469,6 +7152,10 @@ export function createViewTab(els: Els) {
         mapEditBefore = null;
         editHistory.push({ label: "Map settings", undo: () => setMapSettings(before), redo: () => setMapSettings(after) });
       }
+    },
+    keep: {
+      get: () => mapSettingsKept,
+      set: (on) => { mapSettingsKept = on; try { localStorage.setItem("tf2workbench.mapSettingsKeep", on ? "1" : "0"); } catch { /* this session only */ } },
     },
     info: () => (worldMap && !isPromoTab(activeTab) ? { name: mapLabel(worldMap.name), fog: worldMap.mapFog, fogControllers: worldMap.fogControllers.map((c) => c.name), fogStart: worldMap.fogStart, hasDoors: worldMap.hasDoors, spawns: worldMap.spawns, pyrolandSupported: pyrolandSupported(worldMap.name) } : null),
     viewSpawn: (n) => viewSpawn(n),
@@ -5488,6 +7175,8 @@ export function createViewTab(els: Els) {
     applyMapSettings();
     mapPanel.refresh();
   }
+  /** Every post-processing effect hidden at once (the Post tab's Hide all): the map's colour correction too. */
+  let postAllHidden = (() => { try { return localStorage.getItem("tf2workbench.postAllHidden") === "1"; } catch { return false; } })();
   /** The map's settings that differ from the game's, as a scene saves them (undefined: none). */
   function mapSettingsSaved(): Partial<MapSettings> | undefined {
     const out: Record<string, unknown> = {};
@@ -5518,13 +7207,25 @@ export function createViewTab(els: Els) {
       map.setPropFade(s.propFade);
       map.setPropVis(s.propVis);
       map.setWorldVis(s.worldVis);
+      map.setSoldierStatue(s.soldierStatue);
     }
+    if (v) v.colorCorrection = map && s.colorCorrection ? (eye) => (postAllHidden ? null : map.colorCorrection(eye)) : null;
     // Pyroland: on a map the game supports, or forced on another
     if (map) learnPyrolandMaps();
     const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
     map?.setPyroland(pyro);
     if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
+    // (and Pyrovision's look over the view: its painted frame and depth of field)
+    if (v) { v.pyroland = pyro; v.pyroBorder = s.pyroBorder !== false; }
+    applyHoliday();
     syncMapRow();
+  }
+  /** The World panel's holiday, on the map's kits (and ropes): Pyrovision's look comes with the Pyroland setting, on any map. */
+  function applyHoliday() {
+    const s = mapSettings;
+    worldMap?.setHoliday(els.worldHoliday.value as Holiday, !!worldMap && s.pyroland);
+    // (and the gibs: Pyrovision's silly ones, the birthday's party ones, as the local player sees them)
+    viewer?.setGibVision(!!worldMap && s.pyroland, els.worldHoliday.value === "birthday");
   }
   /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
   function viewSpawn(n: number) {
@@ -5659,6 +7360,15 @@ export function createViewTab(els: Els) {
     if (!mapPanel.el.hidden) mapPanel.refresh();
     if (!rigPanel.el.hidden) rigPanel.refresh();
     propsEl("propCamera").hidden = nothingSelected || propsKind !== "camera";
+    if (!fxPanel.el.parentElement) propsEl("propEmpty").parentElement?.append(fxPanel.el);
+    if (!itemProps.el.parentElement) propsEl("propEmpty").parentElement?.append(itemProps.el);
+    itemProps.el.hidden = nothingSelected || propsKind !== "item" || propsItem === null;
+    if (!itemProps.el.hidden) itemProps.show(); else itemProps.hide();
+    // (the QC finder's attachment and particle are in the view only while it is shown)
+    qcFinder.setActive(!itemProps.el.hidden && !document.getElementById("particlesPane")?.hidden);
+    fxPanel.el.hidden = nothingSelected || propsKind !== "particle";
+    if (!fxPanel.el.hidden) fxPanel.show();
+    syncFxGizmo();
     propsEl("propEffect").hidden = propsKind !== "effect";
     const effectKind = postItems.find((i) => i.id === propsEffect)?.kind;
     for (const section of propsEl("propEffect").querySelectorAll<HTMLElement>("[data-effect]")) section.hidden = section.dataset.effect !== effectKind;
@@ -5680,6 +7390,7 @@ export function createViewTab(els: Els) {
 
   setInterval(() => {
     if (!propsEl("view").hidden) syncTransform();
+    if (!fxPanel.el.hidden) fxPanel.show();
   }, 200);
 
   {
@@ -5716,6 +7427,18 @@ export function createViewTab(els: Els) {
     multi = new Set(chars);
     selLights = new Set(picks.filter((p) => p.kind === "light").map((p) => p.id));
     selCameras = new Set(picks.filter((p) => p.kind === "camera").map((p) => p.id));
+    selFx = new Set(picks.filter((p) => p.kind === "particle").map((p) => p.id));
+    if (primary.kind === "particle") {
+      // (its own gizmo: the others go)
+      propsKind = "particle";
+      propsFx = primary.id;
+      gizmoEntity = null;
+      viewer?.setActorGizmo(null);
+      viewer?.cameras.stopEditing();
+      viewer?.hideLightMarker();
+      renderEntities();
+      return;
+    }
     if (primary.kind === "character") {
       const e = entityById(Number(primary.id));
       if (!e) return;
@@ -5745,7 +7468,7 @@ export function createViewTab(els: Els) {
     const blinking = fresh.filter((p) => !seen.has(pickKey(p)) && seen.add(pickKey(p)));
     const actors = blinking.flatMap((p) => { const e = p.kind === "character" ? entityById(Number(p.id)) : undefined; return e ? [e.actor] : []; });
     if (actors.length) viewer?.flash(actors);
-    const markers = blinking.filter((p) => p.kind !== "character").map((p) => ({ kind: p.kind as "light" | "camera", id: p.id }));
+    const markers = blinking.filter((p) => p.kind === "light" || p.kind === "camera").map((p) => ({ kind: p.kind as "light" | "camera", id: p.id }));
     if (markers.length) viewer?.flashMarkers(markers);
   }
 
@@ -5773,8 +7496,15 @@ export function createViewTab(els: Els) {
         } else if (p.kind === "camera") {
           const copy = v.cameras.duplicate(p.id);
           if (copy) made.push({ kind: "camera", id: copy.id });
+        } else if (p.kind === "particle") {
+          const f = fxById(p.id);
+          if (!f || sceneFx.length >= MAX_PLACED_EFFECTS) continue;
+          const copy: PlacedEffect = { ...structuredClone(f), id: `fx${nextFx++}`, name: f.name.endsWith(" copy") ? f.name : `${f.name} copy` };
+          sceneFx.splice(sceneFx.indexOf(f) + 1, 0, copy);
+          made.push({ kind: "particle", id: copy.id });
         }
       }
+      syncFx();
       if (made.length) selectPicks(made, made[made.length - 1]);
       renderEntities();
       recordAdd("Paste", made);
@@ -5800,7 +7530,8 @@ export function createViewTab(els: Els) {
   type Captured =
     | { kind: "character"; id: number; index: number; data: SceneEntity; history: PlacementHistory | null }
     | { kind: "light"; id: string; index: number; light: RigLight }
-    | { kind: "camera"; id: string; index: number; camera: SceneCamera };
+    | { kind: "camera"; id: string; index: number; camera: SceneCamera }
+    | { kind: "particle"; id: string; index: number; effect: PlacedEffect };
 
   function capturePick(p: Pick): Captured | null {
     if (p.kind === "character") {
@@ -5812,11 +7543,15 @@ export function createViewTab(els: Els) {
       const c = lightingUi?.capture(p.id);
       return c ? { kind: "light", id: p.id, index: c.index, light: c.light } : null;
     }
+    if (p.kind === "particle") {
+      const f = fxById(p.id);
+      return f ? { kind: "particle", id: f.id, index: sceneFx.indexOf(f), effect: structuredClone(f) } : null;
+    }
     const c = ensureViewer().cameras.capture(p.id);
     return c ? { kind: "camera", id: p.id, index: c.index, camera: c.camera } : null;
   }
   const stillThere = (c: Captured) =>
-    c.kind === "character" ? !!entityById(c.id) : c.kind === "light" ? currentLights().lights.some((l) => l.id === c.id) : !!viewer?.cameras.cameras.some((x) => x.id === c.id);
+    c.kind === "character" ? !!entityById(c.id) : c.kind === "light" ? currentLights().lights.some((l) => l.id === c.id) : c.kind === "particle" ? !!fxById(c.id) : !!viewer?.cameras.cameras.some((x) => x.id === c.id);
   const capturePicks = (picks: Pick[]) => picks.flatMap((p) => { const c = capturePick(p); return c ? [c] : []; });
 
   /** Takes things out again (the redo of a deletion; undo of an addition). */
@@ -5824,6 +7559,7 @@ export function createViewTab(els: Els) {
     for (const c of caps) if (c.kind === "character") { const e = entityById(c.id); if (e) removeEntity(e); }
     for (const c of caps.filter((x) => x.kind === "light").reverse()) lightingUi?.remove(c.id);
     for (const c of caps) if (c.kind === "camera") ensureViewer().cameras.remove(c.id);
+    if (caps.some((c) => c.kind === "particle")) { sceneFx = sceneFx.filter((f) => !caps.some((c) => c.kind === "particle" && c.id === f.id)); syncFx(); }
     renderEntities();
   }
 
@@ -5845,6 +7581,8 @@ export function createViewTab(els: Els) {
     }
     for (const c of caps) if (c.kind === "light") lightingUi?.insert(c.light, c.index);
     for (const c of caps) if (c.kind === "camera") v.cameras.insert(c.camera, c.index);
+    for (const c of caps) if (c.kind === "particle" && !fxById(c.id)) sceneFx.splice(Math.min(c.index, sceneFx.length), 0, structuredClone(c.effect));
+    if (caps.some((c) => c.kind === "particle")) syncFx();
     const picks = caps.filter((c) => stillThere(c)).map((c): Pick => ({ kind: c.kind, id: String(c.id) }));
     renderEntities();
     if (picks.length) selectPicks(picks, picks[picks.length - 1]);
@@ -5858,6 +7596,8 @@ export function createViewTab(els: Els) {
     chars: Map<number, { name?: string; hidden: boolean; group?: string }>;
     lights: Map<string, { name: string; enabled: boolean; group?: string }>;
     cameras: Map<string, { name: string; group?: string }>;
+    effects: Map<string, { name: string; hidden: boolean; group?: string }>;
+    effectOrder: string[];
   }
   function structure(): Structure {
     return {
@@ -5866,6 +7606,8 @@ export function createViewTab(els: Els) {
       chars: new Map(entities.map((e) => [e.id, { name: e.name, hidden: !!e.hidden, group: e.group }])),
       lights: new Map(currentLights().lights.map((l) => [l.id, { name: l.name, enabled: l.enabled !== false, group: l.group }])),
       cameras: new Map((viewer?.cameras.cameras ?? []).map((c) => [c.id, { name: c.name, group: c.group }])),
+      effects: new Map(sceneFx.map((f) => [f.id, { name: f.name, hidden: !!f.hidden, group: f.group }])),
+      effectOrder: sceneFx.map((f) => f.id),
     };
   }
   /** Puts what is still in the scene the way a snapshot has it. */
@@ -5894,6 +7636,16 @@ export function createViewTab(els: Els) {
       }
       rig.refresh();
     }
+    for (const f of sceneFx) {
+      const was = s.effects.get(f.id);
+      if (!was) continue;
+      f.name = was.name;
+      f.hidden = was.hidden || undefined;
+      if (was.group) f.group = was.group; else delete f.group;
+    }
+    const fxRank = new Map(s.effectOrder.map((id, i) => [id, i]));
+    sceneFx.sort((a, b) => (fxRank.get(a.id) ?? 1e9) - (fxRank.get(b.id) ?? 1e9));
+    syncFx();
     renderEntities();
   }
 
@@ -5935,7 +7687,7 @@ export function createViewTab(els: Els) {
         redo: () => { run(); applyStructure(after); },
       });
     };
-    const named = (picks: Pick[]) => (picks.length === 1 ? { character: "model", light: "light", camera: "camera" }[picks[0].kind] : "items");
+    const named = (picks: Pick[]) => (picks.length === 1 ? { character: "model", light: "light", camera: "camera", particle: "effect" }[picks[0].kind] : "items");
     return {
       ...raw,
       rename: edit((p) => `Rename ${p.kind}`, raw.rename),
@@ -5958,6 +7710,7 @@ export function createViewTab(els: Els) {
               ...entities.filter((e) => e.group && inside.has(e.group)).map((e): Pick => ({ kind: "character", id: String(e.id) })),
               ...currentLights().lights.filter((l) => l.group && inside.has(l.group)).map((l): Pick => ({ kind: "light", id: l.id })),
               ...(viewer?.cameras.cameras ?? []).filter((c) => c.group && inside.has(c.group)).map((c): Pick => ({ kind: "camera", id: c.id })),
+              ...sceneFx.filter((f) => f.group && inside.has(f.group)).map((f): Pick => ({ kind: "particle", id: f.id })),
             ]
           : [];
         deletion("Delete folder", picks, () => raw.removeGroup(id, withContents));
@@ -5976,6 +7729,7 @@ export function createViewTab(els: Els) {
         renderEntities();
       } else if (!name) return;
       else if (pick.kind === "light") lightingUi?.rename(pick.id, name);
+      else if (pick.kind === "particle") { const f = fxById(pick.id); if (f) f.name = name; renderEntities(); }
       else {
         const rig = ensureViewer().cameras;
         const camera = rig.cameras.find((c) => c.id === pick.id);
@@ -5991,6 +7745,8 @@ export function createViewTab(els: Els) {
         if (e) { e.hidden = off; changed = true; }
       }
       for (const p of picks) if (p.kind === "light") lightingUi?.setEnabled(p.id, !off);
+      for (const p of picks) { const f = p.kind === "particle" ? fxById(p.id) : undefined; if (f) { f.hidden = off || undefined; changed = true; } }
+      if (picks.some((p) => p.kind === "particle")) syncFx();
       if (changed) renderEntities();
     },
     toggleFog: (id) => {
@@ -5998,16 +7754,20 @@ export function createViewTab(els: Els) {
       if (e) e.actor.fogged = !e.actor.fogged;
       renderEntities();
     },
+    effectMenu: (id) => effectMenu(id),
+    selectItem: (character, item) => selectOutlinerItem(character, item),
+    setItemOff: (character, item, off) => setOutlinerItemOff(character, item, off),
+    removeItem: (character, item) => removeOutlinerItem(character, item),
     attachMenu: (id) => {
       const e = entityById(id);
       if (!e || !isPropEntity(e)) return [];
       const host = hostOf(e);
-      const data = models.get(classPath(e.cls));
-      const hosts = entities.filter((h) => h !== e && h !== host && !isPropEntity(h) && h.attachedTo === undefined && sharedBones(data, models.get(modelPath(h))) > 0);
+      const hosts = attachHosts(e).filter((h) => h.host !== host);
       return [
-        ...hosts.map((h) => ({ label: `Attach to ${entityTitle(h)}`, run: () => attachProp(e, h) })),
+        // (bonemerged on one it shares bones with; held on the head (or first) bone of any other with an armature)
+        ...hosts.map((h) => ({ label: h.merge ? `Attach to ${entityTitle(h.host)}` : `Attach to ${entityTitle(h.host)} (${defaultAttachBone(h.host)})`, run: () => (h.merge ? attachProp(e, h.host) : attachProp(e, h.host, defaultAttachBone(h.host))) })),
         ...(host ? [{ label: `Detach from ${entityTitle(host)}`, run: () => attachProp(e, null) }] : []),
-        ...(!host && !hosts.length ? [{ label: "Attach to (no character shares its bones)", run: () => {}, disabled: true }] : []),
+        ...(!host && !hosts.length ? [{ label: "Attach to (nothing with bones in the scene)", run: () => {}, disabled: true }] : []),
       ];
     },
     clearParticles: (id) => {
@@ -6033,6 +7793,11 @@ export function createViewTab(els: Els) {
       const lightIds = picks.filter((p) => p.kind === "light").map((p) => p.id).sort((a, b) => Number(b.replace(/\D/g, "")) - Number(a.replace(/\D/g, "")));
       for (const id of lightIds) lightingUi?.remove(id);
       for (const p of picks) if (p.kind === "camera") ensureViewer().cameras.remove(p.id);
+      if (picks.some((p) => p.kind === "particle")) {
+        sceneFx = sceneFx.filter((f) => !picks.some((p) => p.kind === "particle" && p.id === f.id));
+        syncFx();
+        renderEntities();
+      }
     },
     copy: (picks) => { clipboard = picks.map((p) => ({ ...p })); },
     paste: () => void pasteClipboard(),
@@ -6068,6 +7833,7 @@ export function createViewTab(els: Els) {
       }
       const lightIds = picks.filter((p) => p.kind === "light").map((p) => p.id);
       if (lightIds.length) lightingUi?.setGroup(lightIds, group);
+      for (const f of sceneFx) if (picks.some((p) => p.kind === "particle" && p.id === f.id)) { if (group) f.group = group; else delete f.group; }
       const cameraIds = picks.filter((p) => p.kind === "camera").map((p) => p.id);
       if (cameraIds.length) {
         const rig = ensureViewer().cameras;
@@ -6125,6 +7891,8 @@ export function createViewTab(els: Els) {
         // lights are numbered by their place in the list: the last ones go first, so the numbers of the others stay
         for (const l of lights.filter((x) => x.group && inside.has(x.group)).sort((a, b) => Number(b.id.replace(/\D/g, "")) - Number(a.id.replace(/\D/g, "")))) lightingUi?.remove(l.id);
         if (cameras) for (const c of [...cameras.cameras]) if (c.group && inside.has(c.group)) cameras.remove(c.id);
+        sceneFx = sceneFx.filter((f) => !(f.group && inside.has(f.group)));
+        syncFx();
         groups = groups.filter((g) => !inside.has(g.id));
         // a character that could not be removed (the last one) stays, out of the folder
         for (const e of entities) if (e.group && inside.has(e.group)) e.group = gone.parent;
@@ -6135,6 +7903,7 @@ export function createViewTab(els: Els) {
           return gone.parent ? { ...rest, parent: gone.parent } : rest;
         });
         for (const e of entities) if (e.group === id) e.group = gone.parent;
+        for (const f of sceneFx) if (f.group === id) { if (gone.parent) f.group = gone.parent; else delete f.group; }
         const loose = lights.filter((l) => l.group === id).map((l) => l.id);
         if (loose.length) lightingUi?.setGroup(loose, gone.parent);
         if (cameras) {
@@ -6178,6 +7947,7 @@ export function createViewTab(els: Els) {
       ...entities.filter((e) => multi.has(e.id)).map((e): Pick => ({ kind: "character", id: String(e.id) })),
       ...[...selLights].map((id): Pick => ({ kind: "light", id })),
       ...[...selCameras].map((id): Pick => ({ kind: "camera", id })),
+      ...[...selFx].map((id): Pick => ({ kind: "particle", id })),
     ];
   }
   /** The selected thing that the properties show. */
@@ -6185,6 +7955,7 @@ export function createViewTab(els: Els) {
     if (propsKind === "character") return selected ? { kind: "character", id: String(selected.id) } : null;
     if (propsKind === "light") return { kind: "light", id: currentLights().rig.selected ?? "" };
     if (propsKind === "effect" || propsKind === "rig" || propsKind === "map") return null;
+    if (propsKind === "particle") return { kind: "particle", id: propsFx };
     return { kind: "camera", id: propsCamera };
   }
   /** Frames the selected thing that the properties show (a character, a light, a camera, the whole map); false: nothing to frame. */
@@ -6201,6 +7972,12 @@ export function createViewTab(els: Els) {
       const e = entityById(Number(pick.id));
       if (!e?.actor.hasModel) return false;
       v.focusActor(e.actor);
+      return true;
+    }
+    if (pick.kind === "particle") {
+      const f = fxById(pick.id);
+      if (!f) return false;
+      v.focusPoint(new THREE.Vector3().fromArray(f.position), 60 * f.scale);
       return true;
     }
     const at = pick.kind === "light" ? v.lightGizmos.placeOfId(pick.id) : v.cameras.cameras.find((c) => c.id === pick.id)?.position;
@@ -6237,6 +8014,7 @@ export function createViewTab(els: Els) {
     multi = new Set();
     selLights = new Set();
     selCameras = new Set();
+    selFx = new Set();
     gizmoEntity = null;
     viewer?.setActorGizmo(null);
     viewer?.cameras.stopEditing();
@@ -6308,7 +8086,7 @@ export function createViewTab(els: Els) {
   /** Shows or hides each character in the view, as its eye and its groups say. */
   function applyListVisibility() {
     // (a prop attached to a character is drawn on it: its own copy is hidden)
-    for (const e of entities) e.actor.setListHidden(entityHidden(groups, { group: e.group, hidden: e.hidden }) || !!hostOf(e));
+    for (const e of entities) e.actor.setListHidden(entityHidden(groups, { group: e.group, hidden: e.hidden }) || (!!hostOf(e) && !e.attachBone));
   }
 
   /** The lights as the lighting tab lists them (the fixed ones in Simple mode, the added ones in Advanced). */
@@ -6324,6 +8102,9 @@ export function createViewTab(els: Els) {
     multi = new Set([...multi].filter((id) => entityById(id)));
     selLights = new Set([...selLights].filter((id) => lights.some((l) => l.id === id)));
     selCameras = new Set([...selCameras].filter((id) => cameraRig?.cameras.some((c) => c.id === id)));
+    selFx = new Set([...selFx].filter((id) => fxById(id)));
+    if (propsKind === "particle" && !fxById(propsFx)) { propsKind = "character"; nothingSelected = true; }
+    if (!nothingSelected && propsKind === "particle") selFx.add(propsFx);
     // the character or camera the properties show is selected. A light is not added here from the light list's own idea of its selected
     // light: while a pick is being made that can still be the previous one, which then stayed selected as well. Whatever selects a light
     // puts it in selLights itself.
@@ -6346,7 +8127,8 @@ export function createViewTab(els: Els) {
         kind: "character",
         id: String(e.id),
         label: entityLabel(e),
-        keywords: [classLabelOf(e.cls), e.held?.displayName].filter(Boolean).join(" · "),
+        keywords: [classLabelOf(e.cls), e.held?.displayName, ...e.items.loadout.map((x) => x.item.displayName), ...e.wornWeapons.map((w) => w.displayName)].filter(Boolean).join(" · "),
+        items: outlinerItems(e),
         group: e.group,
         selected: multi.has(e.id),
         off: e.hidden,
@@ -6362,10 +8144,93 @@ export function createViewTab(els: Els) {
       })),
       ...lights.map((l): OutlinerNode => ({ kind: "light", id: l.id, label: l.name, sub: l.type, keywords: l.type, group: l.group, selected: selLights.has(l.id), off: !l.enabled, removable: true })),
       ...(cameraRig?.cameras ?? []).map((c): OutlinerNode => ({ kind: "camera", id: c.id, label: c.name, sub: c.ratio, keywords: c.ratio, group: c.group, selected: selCameras.has(c.id), off: false, removable: true, viewing: cameraRig?.active === c.id })),
+      ...sceneFx.map((f): OutlinerNode => ({ kind: "particle", id: f.id, label: f.name, sub: f.name === f.system ? "effect" : f.system, keywords: `effect particle ${f.system}`, group: f.group, selected: selFx.has(f.id), off: !!f.hidden, removable: true })),
     ];
-    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" ? null : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
+    const primary: Pick | null = nothingSelected || propsKind === "effect" || propsKind === "rig" || propsKind === "map" || propsKind === "item" ? null : propsKind === "particle" ? { kind: "particle", id: propsFx } : propsKind === "character" ? (selected ? { kind: "character", id: String(selected.id) } : null) : propsKind === "light" ? { kind: "light", id: lightRig.selected ?? "" } : { kind: "camera", id: propsCamera };
     hierarchy().render(nodes, groups, primary, !nothingSelected && propsKind === "rig" ? propsRig : undefined);
     syncMapRow();
+  }
+
+  /** The pictures of the items the outliner shows under the characters (by image path; null: none), read once each. */
+  const outlinerIcons = new Map<string, string | null>();
+  const outlinerIcon = (item: ItemInfo, style = 0): string | undefined => {
+    const image = itemImageFor(item, style);
+    if (!image) return undefined;
+    if (!outlinerIcons.has(image)) {
+      outlinerIcons.set(image, null);
+      void itemIcon(image).then((url) => { outlinerIcons.set(image, url); if (url) renderEntities(); }).catch(() => undefined);
+    }
+    return outlinerIcons.get(image) ?? undefined;
+  };
+  /** The outliner drawn again at the next frame (what a character wears changed: once for many changes). */
+  let outlinerQueued = false;
+  function queueOutliner() {
+    if (outlinerQueued) return;
+    outlinerQueued = true;
+    requestAnimationFrame(() => { outlinerQueued = false; if (hierarchyView) renderEntities(); });
+  }
+  /** Whether an item of a character is the one the properties show. */
+  const isPropsItem = (e: Entity, id: number) => !nothingSelected && propsKind === "item" && selected === e && propsItem === id;
+  /** What a character wears and holds, as the outliner's rows under it: the cosmetics (in loadout order), then the weapons. */
+  function outlinerItems(e: Entity): OutlinerItem[] {
+    if (isPropEntity(e) || isBuildingCls(e.cls)) return [];
+    const cls = gameClassOf(e.cls);
+    // (the selected character's loadout is the Cosmetics panel's, kept in it until another is selected)
+    let loadout = e.items.loadout;
+    if (e === selected) { try { loadout = itemsUi.getState().loadout; } catch { /* the panel is not made yet */ } }
+    const cosmetics = loadout.filter((x) => itemUsableBy(x.item, cls)).map((x): OutlinerItem => ({
+      id: String(x.item.id), label: x.item.displayName, kind: "cosmetic", sub: x.item.slot && x.item.slot !== "misc" ? x.item.slot : "cosmetic",
+      icon: outlinerIcon(x.item, x.style), off: !!x.hidden, hideable: true, removable: true, ...(isPropsItem(e, x.item.id) ? { selected: true } : {}),
+    }));
+    const weapons: OutlinerItem[] = [
+      ...(e.held ? [{ id: String(e.held.id), label: e.held.displayName, kind: "weapon" as const, sub: e.held.slot, icon: outlinerIcon(e.held), off: !!e.weaponHidden, hideable: e.held.slot !== "taunt", removable: false, held: true, ...(isPropsItem(e, e.held.id) ? { selected: true } : {}) }] : []),
+      // (the Gunslinger equipped while another weapon is out: his arm, taken off with its ×)
+      ...(e.equippedArm && e.equippedArm !== e.held && itemUsableBy(e.equippedArm, cls) ? [{ id: String(e.equippedArm.id), label: e.equippedArm.displayName, kind: "weapon" as const, sub: "arm", icon: outlinerIcon(e.equippedArm), off: false, hideable: false, removable: true, ...(isPropsItem(e, e.equippedArm.id) ? { selected: true } : {}) }] : []),
+      ...e.wornWeapons.filter((w) => w !== e.held && itemUsableBy(w, cls)).map((w): OutlinerItem => ({ id: String(w.id), label: w.displayName, kind: "weapon", sub: w.slot, icon: outlinerIcon(w), off: false, hideable: false, removable: false, ...(isPropsItem(e, w.id) ? { selected: true } : {}) })),
+    ];
+    return [...cosmetics, ...weapons];
+  }
+  /** An item row of the outliner picked: its character selected, its card (Cosmetics or Weapons) shown, the Attributes on it. */
+  function selectOutlinerItem(character: number, item: OutlinerItem, reveal = true) {
+    const e = entityById(character);
+    if (!e) return;
+    const pick: Pick = { kind: "character", id: String(character) };
+    if (selected !== e || (propsKind !== "character" && propsKind !== "item")) selectPicks([pick], pick);
+    const id = Number(item.id);
+    // (the properties show it: its settings, what the Attributes panel was; its card flashes where it is shown)
+    propsItem = id;
+    propsKind = "item";
+    if (item.kind === "cosmetic") requestAnimationFrame(() => itemsUi.reveal(id));
+    if (attrItems(e).some((it) => it.id === id) && attrItem !== id) { attrItem = id; qcFinder.focusItem(id); }
+    if (reveal) document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: "properties" }));
+    syncPanePickers();
+    renderEntities();
+  }
+  function setOutlinerItemOff(character: number, item: OutlinerItem, off: boolean) {
+    const e = entityById(character);
+    if (!e) return;
+    if (item.kind === "weapon") {
+      if (!item.held) return;
+      e.weaponHidden = off || undefined;
+      void applyLoadout(e, e.applied);
+      renderEntities();
+      return;
+    }
+    // (a cosmetic: as its card's eye, on the character it is on)
+    if (selected !== e) { const pick: Pick = { kind: "character", id: String(character) }; selectPicks([pick], pick); }
+    itemsUi.setHidden(Number(item.id), off);
+    renderEntities();
+  }
+  function removeOutlinerItem(character: number, item: OutlinerItem) {
+    const e = entityById(character);
+    if (!e) return;
+    if (item.kind === "weapon") {
+      if (e.equippedArm && String(e.equippedArm.id) === item.id && e.held?.id !== e.equippedArm.id) { e.equippedArm = null; void applyLoadout(e, e.applied); renderEntities(); }
+      return;
+    }
+    if (selected !== e) { const pick: Pick = { kind: "character", id: String(character) }; selectPicks([pick], pick); }
+    itemsUi.remove(Number(item.id));
+    renderEntities();
   }
 
   /** Turns a character's gizmo on, or off when it is already on; only one gizmo shows at a time. */
@@ -6414,7 +8279,14 @@ export function createViewTab(els: Els) {
       e.items = { loadout: source.items.loadout.map((x) => ({ ...x })), activeId: source.items.activeId };
       e.held = source.held;
       e.wornWeapons = source.wornWeapons.slice();
+      e.equippedArm = source.equippedArm ?? null;
+      if (source.slotWeapons) e.slotWeapons = new Map(source.slotWeapons);
       if (source.festive) e.festive = new Set(source.festive);
+      if (source.statClock) e.statClock = new Map(source.statClock);
+      if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
+      e.classSeen = source.classSeen;
+      if (source.itemAttrs) e.itemAttrs = new Map([...source.itemAttrs].map(([id, a]) => [id, { ...a }]));
+      if (source.spells) e.spells = new Map([...source.spells].map(([id, sp]) => [id, { ...sp }]));
       if (source.weaponStyles) e.weaponStyles = new Map(source.weaponStyles);
       if (source.packOnly) e.packOnly = new Set(source.packOnly);
       if (source.warPaints) e.warPaints = new Map([...source.warPaints].map(([id, p]) => [id, { ...p }]));
@@ -6442,6 +8314,7 @@ export function createViewTab(els: Els) {
    */
   async function addAllClasses(start: ClassesStart) {
     if (start === "website") return addPoseSet(WEBSITE_LINEUP, "TF2 website lineup");
+    if (start === "team") return addMeetTheTeam();
     if (start === "mainmenu") {
       // the main menu poses side by side as the other poses of all classes are (the Spy with his revolver)
       const order = CLASSES.map(([, mdl]) => mdl);
@@ -6524,6 +8397,87 @@ export function createViewTab(els: Els) {
     if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
     if (!v.cameras.active) v.focusAll(true);
     else v.charactersChanged();
+  }
+
+  /**
+   * Adds the nine mercs of the Meet the Team line-up (accurate_class_lineup.dmx), each where the session has him (MEET_THE_TEAM), in
+   * his own "Meet the Team" pose, which brings his weapon, his face and his HWM model; in a folder of their own, behind the characters
+   * already in the scene.
+   */
+  async function addMeetTheTeam() {
+    const v = ensureViewer();
+    if (selected) saveUi(selected);
+    const folder = spawnGroup("Meet the Team");
+    const team = selected && !isBuildingCls(selected.cls) ? selected.team : 0;
+    const made: Entity[] = [];
+    const others = entities.slice();
+    const depth = others.length ? Math.min(0, ...others.map((e) => e.actor.offset.z)) - ROW_BEHIND - Math.max(...MEET_THE_TEAM.map((c) => c.toward)) : 0;
+    for (const spot of MEET_THE_TEAM) {
+      const e = newEntity(v.addActor(), spot.cls, team);
+      e.group = folder;
+      // (the HWM model for the face, as the pose would switch it on: off again with it)
+      e.hwm = true;
+      e.poseHwm = true;
+      entities.push(e);
+      made.push(e);
+      v.placeActor(e.actor, spot.across, 0, depth + spot.toward, spot.yaw * RAD);
+    }
+    markTeams();
+    renderEntities();
+    recordAdd("Add the Meet the Team line-up", made.map((e) => ({ kind: "character" as const, id: String(e.id) })));
+    for (const e of made) {
+      await show(e, e.cls, { seqName: "Meet the Team" });
+      if (entities.includes(e)) await holdForSequence(e, "Meet the Team");
+    }
+    if (!selected && made[0] && entities.includes(made[0])) selectEntity(made[0]);
+    if (selected) { anim.show(selected.anim, selected.actor); syncPoseUi(); }
+    if (!v.cameras.active) v.focusAll(true);
+    else v.charactersChanged();
+  }
+
+  /**
+   * Where a Strange counter goes on a weapon bonemerged to a model with the given bones: the module's root at the weapon's
+   * c_weapon_stattrack bone, scaled about it by the weapon's size for it, the rest under its root as modelled, held by the model's
+   * weapon_bone (as the weapon is). Null when either has no such bone. (Without the module: whether it can go on at all.)
+   */
+  function statClockAt(weapon: ModelData, boneNames: string[], module?: ModelData, scale = 1): { bone: number; local: THREE.Matrix4 } | null {
+    const wb = weapon.bones.findIndex((b) => b.name.toLowerCase() === "weapon_bone");
+    const st = weapon.bones.findIndex((b) => b.name.toLowerCase() === "c_weapon_stattrack");
+    const bone = boneNames.findIndex((n) => n.toLowerCase() === "weapon_bone");
+    if (wb < 0 || st < 0 || bone < 0) return null;
+    if (!module) return { bone, local: new THREE.Matrix4() };
+    const rig = new Rig(weapon.bones);
+    const root = Math.max(0, module.bones.findIndex((b) => b.parent < 0));
+    const local = rig.bindWorld[wb].clone().invert().multiply(rig.bindWorld[st]).multiply(new THREE.Matrix4().makeScale(scale, scale, scale)).multiply(new Rig(module.bones).bindWorld[root].clone().invert());
+    return { bone, local };
+  }
+
+  /**
+   * Shows each Strange counter's count on its dials (StatTrakDigit, see setStatTrakCount), on the character and on its first-person
+   * hands. A dial's material is made the model's own the first time, as it is otherwise shared by every model that uses it, and each
+   * counter shows its own count.
+   */
+  function showStatClockCounts(e: Entity) {
+    if (!e.statClock?.size) return;
+    const actors = [e.actor];
+    if (viewer && vm.on && vmEntity() === e) actors.push(viewer.viewmodelActor());
+    for (const [id, count] of e.statClock) {
+      for (const { mesh } of actors.flatMap((a) => a.cosmeticMeshes(id))) {
+        let m = mesh.material as THREE.ShaderMaterial;
+        if (!m?.userData?.statDigit) continue;
+        if (m.userData.shared) {
+          // (its digits' textures are not copied: they stay the shared material's)
+          const digit = m.userData.statDigit;
+          delete m.userData.statDigit;
+          const own = m.clone();
+          m.userData.statDigit = digit;
+          own.userData = { ...own.userData, statDigit: digit, shared: false };
+          mesh.material = own;
+          m = own;
+        }
+        setStatTrakCount(m, count);
+      }
+    }
   }
 
   /** A new folder in the outliner for what one command adds (inside the folder being worked in, if any); its id. */
@@ -6676,6 +8630,8 @@ export function createViewTab(els: Els) {
 
   function removeEntity(e: Entity) {
     if (!entities.includes(e)) return;
+    // (the character being played: Play mode ends first, its controller let go of before its actor leaves the view)
+    if (play && e.actor === playActor) stopPlay();
     clearTauntFx(e);
     clearFace(e);
     const i = entities.indexOf(e);
@@ -6685,7 +8641,7 @@ export function createViewTab(els: Els) {
     const host = hostOf(e);
     if (host) refreshAttachments(host);
     const dropped = entities.filter((p) => p.attachedTo === e.id);
-    for (const p of dropped) p.attachedTo = undefined;
+    for (const p of dropped) { p.attachedTo = undefined; p.attachBone = undefined; p.attachLocal = undefined; }
     if (dropped.length) applyListVisibility();
     if (gizmoEntity === e) {
       gizmoEntity = null;
@@ -6726,6 +8682,8 @@ export function createViewTab(els: Els) {
     if (posing && v.rig.actor !== e.actor) v.rig.setActor(e.actor);
     if (!posing && v.rig.actor) v.rig.setActor(null);
     if (posing) v.rig.setGroups(activeGroups());
+    // (a skeleton without the TF2 body rig: no body map, its bones pose it; a sentry has its aim target)
+    if (posing) H.setBody(v.rig.hasBody, v.rig.hasAim);
     H.root.hidden = !posing;
     rigControls?.sync(posing);
     v.setActorGizmo(posing ? null : gizmoEntity?.actor ?? null);
@@ -6902,16 +8860,20 @@ export function createViewTab(els: Els) {
   const actionBar = document.getElementById("viewActions") as HTMLElement;
   const playHint = document.getElementById("viewPlayHint") as HTMLElement;
   let damageLabel:HTMLSpanElement|null=null;
+  /** The keys shown on the play bar that are hotkeys: their bindings, kept up to date (see syncHud). */
+  const hotkeyTags: { kbd: HTMLElement; ids: HotkeyId[] }[] = [];
   function addDamageAction(a:typeof PLAY_DAMAGE_ACTIONS[number]){
     const b=document.createElement("button"),label=document.createElement("span");b.innerHTML=`<kbd>${a.key}</kbd>`;label.textContent=a.label;b.appendChild(label);
-    b.title=`${a.label} (${a.key})`;b.onclick=()=>{play?.damage(a.id);b.blur();};actionBar.appendChild(b);
+    hotkeyTags.push({kbd:b.querySelector("kbd")!,ids:[a.hotkey]});
+    b.title=a.label;b.onclick=()=>{play?.damage(a.id);b.blur();};actionBar.appendChild(b);
     if(a.id==="toggleDamage")damageLabel=label;
   }
   PLAY_DAMAGE_ACTIONS.slice(0,2).forEach(addDamageAction);
   for (const a of PLAY_ACTIONS) {
     const b = document.createElement("button");
     b.innerHTML = `<kbd>${a.key}</kbd>${a.label}`;
-    b.title = `${a.label} (${a.key})`;
+    if (a.hotkey) hotkeyTags.push({ kbd: b.querySelector("kbd")!, ids: [a.hotkey] });
+    b.title = a.label;
     b.onclick = () => {
       play?.trigger(a.id);
       b.blur(); // so Space (jump) does not press the button again
@@ -6920,7 +8882,6 @@ export function createViewTab(els: Els) {
   }
 
   PLAY_DAMAGE_ACTIONS.slice(2).forEach(addDamageAction);
-  const hotkeyTags: { kbd: HTMLElement; id: HotkeyId }[] = [];
   // (and the keys with no button: the weapons, the voice menus, inspect, taunt, noclip, the view, the class)
   for (const k of PLAY_KEYS) {
     const tag = document.createElement("span");
@@ -6928,7 +8889,7 @@ export function createViewTab(els: Els) {
     const kbd = document.createElement("kbd");
     kbd.textContent = k.key;
     // (a rebindable hotkey shows its binding: see syncHud)
-    if (k.hotkey) hotkeyTags.push({ kbd, id: k.hotkey });
+    if (k.hotkeys) hotkeyTags.push({ kbd, ids: k.hotkeys });
     tag.appendChild(kbd);
     tag.append(k.label);
     actionBar.appendChild(tag);
@@ -6993,12 +8954,37 @@ export function createViewTab(els: Els) {
    * Asks for the play data of a character's weapons (its class's stock ones, the one it holds) and has play mode's own shaders compiled
    * while nothing else is going on, so play mode starts at once: it waits for the data.
    */
+  const preloaded = new Set<string>();
+  async function preloadWeapon(w: ItemInfo, cls: string, team: number, profile: WeaponProfile) {
+    const key = `${w.id}|${cls}|${team}`;
+    if (preloaded.has(key)) return;
+    preloaded.add(key);
+    const quiet = <T,>(p: Promise<T>) => p.catch(() => undefined);
+    const path = itemModelFor(w, cls, 0);
+    const jobs: Promise<unknown>[] = [];
+    if (path) jobs.push(quiet((async () => {
+      let data = models.get(path);
+      if (!data) { data = parsePayload(await loadModel(path)); models.set(path, data); }
+      await ensureMaterials(data, team < data.skinCount ? team : 0);
+    })()));
+    if (profile.sounds) jobs.push(quiet(new WeaponSounds(profile.sounds).load()));
+    for (const shell of [profile.brass, profile.projectile?.model]) if (shell) jobs.push(quiet(loadWeaponShell(shell)));
+    for (const system of [profile.muzzle, profile.tracer, profile.projectile?.trail, profile.projectile?.impact, profile.projectile?.impactAir]) {
+      if (system) jobs.push(quiet(particleSystemFile(visionParticle(system)).then((file) => loadDefinitions(file))));
+    }
+    // the hands it is held in first person
+    const hands = profile.viewmodel?.hands;
+    if (hands) jobs.push(quiet((async () => { if (!models.get(hands)) models.set(hands, parsePayload(await loadModel(hands))); await ensureMaterials(models.get(hands)!, team); })()));
+    await Promise.all(jobs);
+  }
   function warmPlay(e: Entity) {
     const run = () => void loadItemDb().then((db) => {
       if (isBuildingCls(e.cls) || !entities.includes(e)) return;
       const cls = gameClassOf(e.cls);
       const weapons = [...playDefaults(db, cls).values(), ...(e.held && e.held.slot !== "taunt" ? [e.held] : [])];
-      for (const w of weapons) weaponProfileOf(w.id, cls, e.team).catch(() => {});
+      // each weapon read ahead, so taking it out in Play mode loads nothing: its script, its model and materials, its sounds, its shell and
+      // projectile models, the particle systems its effects start
+      for (const w of weapons) void weaponProfileOf(w.id, cls, e.team).then((profile) => preloadWeapon(w, cls, e.team, profile)).catch(() => {});
       viewer?.warmPlayShaders();
     }).catch(() => {});
     if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 3000 }); else setTimeout(run, 500);
@@ -7015,15 +9001,36 @@ export function createViewTab(els: Els) {
     const ids = [e.held?.id, ...e.wornWeapons.map((w) => w.id), ...e.applied.map((x) => x.item.id)].filter((x): x is number => typeof x === "number").sort((a, b) => a - b);
     return { cls, ids, key: `${cls}|${ids.join(",")}` };
   }
+  /**
+   * A Hale's health (setup_stat_refresh.nut's CalcBossMaxHealth, by the other players there are: here the other class characters):
+   * 1000 against fewer than two, n²·45 + 2800·min(1, 0.3 + n/10) to 23, then 2000 more each, in hundreds.
+   */
+  function haleMaxHealth(e: Entity): number | null {
+    if (!robotOf(e.cls)?.hale) return null;
+    const n = entities.filter((x) => x !== e && !isBuildingCls(x.cls) && !robotOf(x.cls)?.hale).length;
+    if (n < 2) return 1000;
+    const raw = n <= 23 ? n * n * 45 + 2800 * Math.min(1, 0.3 + n / 10) : 26600 + 2000 * (n - 23);
+    return Math.floor(raw / 100) * 100;
+  }
   function learnMaxHealth(e: Entity) {
+    const hale = haleMaxHealth(e);
+    if (hale !== null) return Promise.resolve(hale);
     const k = healthKey(e);
     if (!k) return Promise.resolve(null);
     let p = maxHealths.get(k.key);
     if (!p) { p = maxHealth(k.cls, k.ids).then((n) => { knownMaxHealth.set(k.key, n); return n; }); maxHealths.set(k.key, p); p.catch(() => maxHealths.delete(k.key)); }
     return p.catch(() => null);
   }
+  /** A building's full health at its level (or `level`). */
+  function buildingMaxHealth(e: Entity, level?: number): number {
+    const info = buildingOf(e.cls);
+    return buildingHealth(level ?? info?.level ?? 1, !!info?.mini);
+  }
   function maxHealthOfActor(actor: Actor): number | null {
     const e = entities.find((x) => x.actor === actor);
+    if (e && buildingOf(e.cls)) return buildingMaxHealth(e);
+    const hale = e ? haleMaxHealth(e) : null;
+    if (hale !== null) return hale;
     const k = e ? healthKey(e) : null;
     if (!e || !k) return null;
     const n = knownMaxHealth.get(k.key);
@@ -7036,23 +9043,30 @@ export function createViewTab(els: Els) {
    * as in the game.
    */
   const flinchClips = new Map<string, Promise<ClipData | null>>();
-  async function playFlinch(x: Entity, group = 0) {
+  function flinchClip(x: Entity, region: string): Promise<ClipData | null> | null {
     const info = x.anim.info, path = x.anim.modelPath;
-    if (!info || !path || x.actor.isLive) return;
-    const region = ({ 1: "HEAD", 4: "LEFTARM", 5: "RIGHTARM", 6: "LEFTLEG", 7: "RIGHTLEG" } as Record<number, string>)[group] ?? "CHEST";
+    if (!info || !path) return null;
     const seq = info.sequences.find((s) => s.activity?.toUpperCase() === `ACT_MP_GESTURE_FLINCH_${region}`);
-    if (!seq) return;
+    if (!seq) return null;
     const key = `${path}|${seq.index}`;
     let clip = flinchClips.get(key);
     if (!clip) { clip = bakeClip(path, seq.index, info.poseParams.map((p) => p.default)).then(deltaClip).catch(() => null); flinchClips.set(key, clip); }
-    const delta = await clip;
-    if (delta && delta.numBones === x.actor.boneCount) x.actor.playFlinch(delta);
+    return clip;
+  }
+  /** Reads a character's flinches ahead (each a clip to bake: a hit before it is in would not flinch). */
+  function warmFlinches(x: Entity) { for (const r of ["HEAD", "CHEST", "LEFTARM", "RIGHTARM", "LEFTLEG", "RIGHTLEG"]) void flinchClip(x, r); }
+  async function playFlinch(x: Entity, group = 0) {
+    const region = ({ 1: "HEAD", 4: "LEFTARM", 5: "RIGHTARM", 6: "LEFTLEG", 7: "RIGHTLEG" } as Record<number, string>)[group] ?? "CHEST";
+    // (a hit while it is still read: its flinch plays when it is in, if he is still standing)
+    const delta = await flinchClip(x, region);
+    if (delta && delta.numBones === x.actor.boneCount && !viewer?.isDamaged(x.actor)) x.actor.playFlinch(delta);
   }
   /**
    * A character's pain where it stands (CTFPlayer::PainSound): what its class says for TLK_PLAYER_ATTACKER_PAIN (the louder line the game
    * plays to the one who hurt it, which the view is), its sound as loud as its sound level carries it to the camera. Its length (s).
    */
   async function hurtLine(x: Entity): Promise<number> {
+    if (robotOf(x.cls)?.hale) return 0; // (his voice is silent)
     const label = CLASSES.find(([, , g]) => g === gameClassOf(x.cls))?.[0] ?? "";
     const criteria: [string, string][] = [["damagecritical", "1"], ["playerclass", label], ["OnRedTeam", x.team === 0 ? "1" : "0"], ["disguised", "0"], ["cloaked", "0"], ["invulnerable", "0"]];
     const r = (await speakConcept("TLK_PLAYER_ATTACKER_PAIN", criteria).catch(() => null)) ?? (await speakConcept("TLK_PLAYER_PAIN", criteria).catch(() => null));
@@ -7067,14 +9081,98 @@ export function createViewTab(els: Els) {
     }
     return r.duration;
   }
-  async function startPlay() {
+  // --- the canteens in Play: charged at the start, used with the action key (CTFPowerupBottle::Use), as they were picked afterwards ---
+  /** The canteens the character wears (its cosmetics' and its worn weapons'), each with its style read and set. */
+  function wornCanteens(e: Entity): { item: ItemInfo; get: () => number; set: (n: number) => void }[] {
+    const out: { item: ItemInfo; get: () => number; set: (n: number) => void }[] = [];
+    // (one made a canteen by hand with no looks of its own shows its charge by its skin, see canteenSkin)
+    for (const x of e.items.loadout) if (isCanteen(e, x.item) && !x.hidden) {
+      out.push({ item: x.item, get: () => x.style, set: (n) => { x.style = n; for (const a of e.applied) if (a.item.id === x.item.id) a.style = n; } });
+    }
+    for (const w of e.wornWeapons) if (isCanteen(e, w)) {
+      out.push({ item: w, get: () => e.weaponStyles?.get(w.id) ?? 0, set: (n) => { (e.weaponStyles ??= new Map()).set(w.id, n); } });
+    }
+    return out;
+  }
+  /** Play's canteens: the character playing, each canteen's charged style (by item id) and the ones used since Play started. */
+  let canteenPlay: { e: Entity; charged: Map<number, number>; used: Set<number> } | null = null;
+  /** Its look charged: the "Charged" style, or (the Power Up Canteen, a style for each power-up) the one picked, else the first filled. */
+  const chargedStyle = (item: ItemInfo, now: number) => {
+    const named = item.styles.findIndex((s) => /^charged$/i.test(s.name));
+    return named >= 0 ? named : now > 0 ? now : 1;
+  };
+  /** The style a worn item is drawn in: a canteen in Play its charged one until it is used, then its used-up one (0); else as picked. */
+  function canteenStyle(e: Entity, item: ItemInfo, picked: number): number {
+    const play = canteenPlay;
+    if (!play || play.e !== e || item.styles.length < 2 || !play.charged.has(item.id)) return picked;
+    return play.used.has(item.id) ? 0 : play.charged.get(item.id)!;
+  }
+  /** The skin a canteen with no looks of its own is drawn in, in Play: BLU's charged, RED's used (undefined: as it would be). */
+  function canteenSkin(e: Entity, item: ItemInfo): number | undefined {
+    const play = canteenPlay;
+    if (!play || play.e !== e || item.styles.length >= 2 || !play.charged.has(item.id)) return undefined;
+    return play.used.has(item.id) ? 0 : 1;
+  }
+  /** Whether an item works as a canteen: as set in the Attributes panel, else as it is (the canteens, a workshop item named one). */
+  function isCanteen(e: Entity, item: ItemInfo): boolean {
+    return e.itemAttrs?.get(item.id)?.canteen ?? !!item.canteen;
+  }
+  async function chargeCanteens(e: Entity) {
+    const list = wornCanteens(e);
+    canteenPlay = { e, charged: new Map(list.map((c) => [c.item.id, chargedStyle(c.item, c.get())])), used: new Set() };
+    if (list.length) await applyLoadout(e, e.applied);
+  }
+  /**
+   * The action key: a charged canteen worn is drunk (MVM.PlayerUsedPowerup) and its look is used up; pressed again on a used one, it is
+   * charged again (to show it off again without leaving Play).
+   */
+  function useCanteen(e: Entity) {
+    const play = canteenPlay;
+    if (!play || play.e !== e) return;
+    const mine = wornCanteens(e).filter((c) => play.charged.has(c.item.id) && play.charged.get(c.item.id) !== 0);
+    // (one is used each time, as the game's action slot holds one)
+    const next = mine.find((c) => !play.used.has(c.item.id));
+    if (next) {
+      play.used.add(next.item.id);
+      void playSoundEntry("MVM.PlayerUsedPowerup", 1);
+    } else if (mine.length) play.used.clear();
+    else return;
+    void applyLoadout(e, e.applied);
+  }
+  /** When a noise maker can be used again (performance.now() ms), by character. */
+  const noiseReady = new WeakMap<Entity, number>();
+  /**
+   * The action key with a noise maker worn (the Duck Badge): one of its sounds at random, then not again until it has played and its
+   * delay has passed (CTFPlayer::DoNoiseMaker; the sound's own length taken as a second here). False: none is worn.
+   */
+  function useNoiseMaker(e: Entity): boolean {
+    const cls = gameClassOf(e.cls);
+    const maker = e.wornWeapons.find((w) => w.noiseSounds?.length && itemUsableBy(w, cls));
+    if (!maker) return false;
+    const now = performance.now();
+    if (now < (noiseReady.get(e) ?? 0)) return true;
+    const sounds = maker.noiseSounds!;
+    void playSoundEntry(sounds[Math.floor(Math.random() * sounds.length)], 1);
+    noiseReady.set(e, now + (1 + (maker.noiseDelay ?? 1)) * 1000);
+    return true;
+  }
+  function restoreCanteens() {
+    const play = canteenPlay;
+    canteenPlay = null;
+    if (play && entities.includes(play.e) && play.charged.size) void applyLoadout(play.e, play.e.applied);
+  }
+
+  async function startPlay(opts: { tauntFromStart?: boolean } = {}) {
     const v = viewer;
     v?.setConditionsPaused(false);
     const e = selected;
     if (!v || !e || play?.active || !e.anim.info) return;
     // (a scene camera looked through stays the view: play mode does not move the camera, so the shot can be watched as it is played)
     v.cameras.stopEditing();
-    v.resetHitReactions();v.clearWeaponEffects(e.actor);renderEntities();
+    // (the dead come back, unless the bots are kept dead: then the player alone does)
+    cancelBotRespawns();
+    if (settings().playKeepBotsDead) v.reviveActor(e.actor); else { clearWrecks(); v.resetHitReactions(); }
+    v.clearWeaponEffects(e.actor);renderEntities();
     // (the map's hazards think anew, and the teams come back on their first spawn points)
     worldMap?.resetHurts();lastSpawn.clear();cancelRespawn();
     // (everyone's health, known before the first hit)
@@ -7085,10 +9183,14 @@ export function createViewTab(els: Els) {
     if (selected !== e || play?.active) return;
     const cls = gameClassOf(e.cls);
     const defaults = playDefaults(db, cls);
+    // (a Hale has his fists alone: TF_COND_CANNOT_SWITCH_FROM_MELEE)
+    if (robotOf(e.cls)?.hale) for (const s of [...defaults.keys()]) if (s !== "melee") defaults.delete(s);
+    // (the action slot holds one item: a canteen or a badge worn is it, so the stock Grappling Hook is not there to take out)
+    if (e.wornWeapons.some((w) => w.slot === "action" && itemUsableBy(w, cls)) || e.items.loadout.some((x) => isCanteen(e, x.item) && !x.hidden && itemUsableBy(x.item, cls))) { defaults.delete("action"); playPicks.delete("action"); }
     // the taunt the character has on stays: it is one more slot to scroll to (clicking in it plays the taunt, G from any)
     // (let: the taunt picker, G held, puts another on)
     let taunt = e.held?.slot === "taunt" && itemUsableBy(e.held, cls) ? e.held : null;
-    let tauntWeapon = taunt?.tauntWeaponSlot ? await tauntWeaponFor(e, taunt.tauntWeaponSlot, cls) : null;
+    let tauntWeapon = taunt && tauntWeaponSlotOf(taunt) ? await tauntWeaponFor(e, tauntWeaponSlotOf(taunt)!, cls) : null;
     if (selected !== e || play?.active) return;
     const available: PlaySlot[] = [...PLAY_SLOTS.filter((s) => defaults.has(s)), ...(taunt ? ["taunt" as const] : [])];
     playPicks.clear();
@@ -7098,9 +9200,12 @@ export function createViewTab(els: Els) {
     const profileErrors = new Map<number,string>();
     // (a taunt has no weapon script: its item class is no_entity)
     await Promise.all([...new Map([...defaults.values(),...playPicks.values()].filter(w=>w.slot!=="taunt").map(w=>[w.id,w])).values()].map(async w=> {
-      try {profiles.set(w.id,await weaponProfileOf(w.id,cls,e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
+      // (with its Halloween spells: Pumpkin Bombs' explosions, Halloween Fire's flames)
+      try {profiles.set(w.id,withSpells(await weaponProfileOf(w.id,cls,e.team),e.spells?.get(w.id),e.team));} catch(error) {console.error(error);profileErrors.set(w.id,String(error));}
     }));
     if (selected!==e || play?.active) return;
+    // (every weapon it can take out read ahead: see preloadWeapon)
+    for (const w of [...defaults.values(),...playPicks.values()]) { const p=profiles.get(w.id); if (p) void preloadWeapon(w, cls, e.team, p); }
     let weaponReady=false, weaponGeneration=0;
     // (how far the held weapon got in being made ready to fire: told in the status line when it is fired before it is)
     let weaponStage="not started", notReadyShown=0;
@@ -7113,6 +9218,14 @@ export function createViewTab(els: Els) {
     window.addEventListener("tf2wb-projectile",onProjectile);
     // (each weapon's burst sound, kept apart from the held weapon's sounds: a rocket fired before switching still bursts with its own)
     const burstSounds=new Map<number,WeaponSounds>();
+    const flareHitSound=new WeaponSounds({ explode: "TFPlayer.FlareImpact" });
+    // a flare's: on the world its weapon's ExplosionSound (Default.FlareImpact), on a character TFPlayer.FlareImpact (CTFProjectile_Flare)
+    v.onFlareImpact=(actor,position,prof,character)=>{
+      if(actor!==e.actor) return;
+      if(!character) return v.onWeaponExplosion(actor,position,prof);
+      const d=position.distanceTo(v.camera.position),volume=Math.max(0,Math.min(1,1-(d-1500)/4500));
+      void flareHitSound.load().then(()=>flareHitSound.play("explode",volume));
+    };
     v.onWeaponExplosion=(actor,position,prof)=>{
       if(actor!==e.actor) return;
       // its own blast pushes the player (a rocket or sticky jump), as the weapon that fired it has it
@@ -7153,6 +9266,12 @@ export function createViewTab(els: Els) {
       return r.duration;
     };
     const label=()=>CLASSES.some(([, , g])=>g===gameClassOf(e.cls));
+    // (Pyroland turned on or off while playing: the weapon in hand's particles made again, as Pyrovision swaps them: its rainbow flame)
+    v.onPyrovisionChange=()=>{
+      const profile=e.held ? profiles.get(e.held.id) : undefined;
+      if(!play?.active || !profile) return;
+      void v.prepareWeaponEffects(e.actor,profile,loadWeaponShell,floor).catch(error=>console.error(error));
+    };
     /** CTFPlayer::SpeakWeaponFire: the attack expression at most every 5 s (then for as long as it lasts), not over a line being said. */
     const speakWeaponFire=()=>{
       const now=performance.now();
@@ -7169,12 +9288,16 @@ export function createViewTab(els: Els) {
     };
     /** CTFPlayer::DeathSound: the class's death sound for how he died (a blast: its explosion death). */
     const deathSound=(how:"generic"|"melee"|"explosion")=>{
+      if(robotOf(e.cls)?.hale) return; // (a voice sound: his is silent)
       void deathSoundsOf(gameClassOf(e.cls)).then(s=>{ if(s && play?.active) void playSoundEntry(s[how]); });
     };
     // other characters hurt (CTFPlayer::OnTakeDamage_Alive): the flinch of where they were hit and their pain (PainSound), where they are
     const painNext=new Map<Actor,number>();
+    // (every class character's flinches read before the first hit, so none comes late or is missed)
+    for(const x of entities) if(CLASSES.some(([, , g])=>g===gameClassOf(x.cls))) warmFlinches(x);
     v.onCharacterHurt=(actor,_amount,hit)=>{
-      if(actor===e.actor) return;
+      // (the player flinches too, and his view is kicked: ApplyPunchImpulseX(-2), PlayFlinch, on any damage but DMG_GENERIC)
+      if(actor===e.actor) { void playFlinch(e,hit.group); play?.punchView(2); return; }
       const other=entities.find(x=>x.actor===actor);
       if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
       void playFlinch(other,hit.group);
@@ -7185,19 +9308,79 @@ export function createViewTab(els: Els) {
       painNext.set(actor,now+1000);
       void hurtLine(other).then(d=>painNext.set(actor,performance.now()+d*1000));
     };
+    // the player's hits and kills on others: the game's hit sound (tf_dingalingaling) and kill sound (tf_dingalingaling_lasthit), on by
+    // default here; each on the player, at tf_dingaling_volume 0.75 and pitch 100 (CHudAccountPanel::FireGameEvent's player_hurt): a kill
+    // plays the kill sound alone, when that is on, else the hit sound
+    // Versus Saxton Hale's lines (bosses/generic/voice_lines), said by the Hale the player is to everyone (PlayAnnouncerVO): his
+    // map's own `saxton_hale.<line>`, from its level sounds (the three Hale maps' are each their own Hale's)
+    const hale=robotOf(e.cls)?.hale ? robotOf(e.cls)! : null;
+    const haleSay=(line:string)=>{ if(hale?.map && play?.active) { haleLineAt=performance.now(); void startSoundEntry(`${hale.map}|saxton_hale.${line}`,1,false,{local:true}); } };
+    let haleLineAt=-Infinity;
+    // (round_start.nut: two seconds into the setup, a long one three times in ten (long_setup_lines), else the usual)
+    if(hale) window.setTimeout(()=>{ if(play?.active && playActor===e.actor) haleSay(Math.random()<0.3 ? "round_start_long" : "round_start"); },2000);
+    /** kill.nut: a kill, no line within 5 s of the last, one in three: half the time the class's own, else a generic one; builing_destroyed: one in four, a dispenser's own one time in five. */
+    const haleKill=(victim:Entity|undefined)=>{
+      if(!hale || !victim || performance.now()-haleLineAt<5000) return;
+      const building=buildingOf(victim.cls);
+      if(building) { if(Math.random()<0.25) haleSay(building.kind==="dispenser" && Math.random()<0.2 ? "kill_dispenser" : "kill_building"); return; }
+      // (a player's: not another boss's, nor an NPC's)
+      if(isBuildingCls(victim.cls) || robotOf(victim.cls)?.hale || Math.random()>=1/3) return;
+      haleSay(Math.random()<0.5 ? "kill_generic" : `kill_${gameClassOf(victim.cls)}`);
+    };
+    // (jarated.nut: each second while the Jarate has more than 6 s left, its first 4 of 10, one in six, not again within 10 s)
+    let urineSince=-1, urineTick=0;
+    const haleJarated=(now:number)=>{
+      const urine=!!e.actor.conditions.urine;
+      if(!urine) { urineSince=-1; return; }
+      if(urineSince<0) { urineSince=now; urineTick=now; }
+      if(now-urineSince>4000 || now-urineTick<1000) return;
+      urineTick=now;
+      if(now-haleLineAt>=10000 && Math.random()<1/6) haleSay("jarated");
+    };
+    // a heavy zombie's footfalls (DoHeavyFootsteps: the Horsemann's, a step per 85 units covered, 0.35 to 0.9 s apart, not standing still)
+    const heavyZombie=robotOf(e.cls)?.zombie && gameClassOf(e.cls)==="heavy";
+    let lastAt:{x:number;z:number;t:number}|null=null, nextFootfall=0;
+    const zombieFootfalls=(x:number,z:number,now:number)=>{
+      if(!heavyZombie) return;
+      const last=lastAt; lastAt={x,z,t:now};
+      if(!last || now<=last.t) return;
+      const speed=Math.hypot(x-last.x,z-last.z)/((now-last.t)/1000);
+      if(speed<10) { nextFootfall=0; return; }
+      if(now<nextFootfall) return;
+      nextFootfall=now+THREE.MathUtils.clamp(85/speed,0.35,0.9)*1000;
+      void startSoundEntry("Halloween.HeadlessBossFootfalls",1,false,{local:true});
+    };
+    v.onDamageDealt=(actor,_amount,killed)=>{
+      if(actor===e.actor || !play?.active) return;
+      if(killed) haleKill(entities.find(x=>x.actor===actor));
+      // (Exorcism on the weapon he holds: whoever it kills leaves ghosts, 32 units over where he stood: CTFPlayer's halloween_death_ghosts)
+      if(killed && e.held && e.spells?.get(e.held.id)?.ghosts) v.spellBurst(actor.particleTeam===1 ? "halloween_player_death_blue" : "halloween_player_death",{frame:actor.particleRootFrame().multiply(new THREE.Matrix4().makeTranslation(0,0,32))},4);
+      const s=settings();
+      const name=killed && s.playKillSounds ? hitSoundEntry(true,s.playKillSoundEffect) : s.playHitSounds ? hitSoundEntry(false,s.playHitSoundEffect) : null;
+      if(name) void startSoundEntry(name,()=>0.75);
+    };
     // other characters killed: their death sound where they fall, as loud as the script's sound level carries it to the camera
     v.onCharacterDown=(actor,how)=>{
       if(actor===e.actor) { scheduleRespawn(e); return; }
+      // (a building blown up is not a player: no respawn, no death cry)
+      if(isBuildingActor(actor)) return;
+      scheduleBotRespawn(actor);
       const other=entities.find(x=>x.actor===actor);
       if(!other || !CLASSES.some(([, , g])=>g===gameClassOf(other.cls))) return;
       const at=actor.offset.clone();
       void deathSoundsOf(gameClassOf(other.cls)).then(s=>{ if(s) void startSoundEntry(s[how],(lvl)=>soundGain(lvl,v.camera.position.distanceTo(at))); });
     };
     let floor=e.actor.offset.y;
-    const takeWeapon = (slot: PlaySlot) => {
-      const w = playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
+    e.armOutsidePlay = e.equippedArm ?? null;
+    const takeWeapon = (slot: PlaySlot, item?: ItemInfo) => {
+      const w = item ?? playPicks.get(slot) ?? (slot === "taunt" ? taunt : defaults.get(slot));
       if (!w) return;
-      playPicks.set(slot, w);
+      // (the Engineer's PDAs follow what is in his hands: see engyPda below)
+      engy?.switched(w);
+      if (!item) playPicks.set(slot, w);
+      // (the Gunslinger equipped in his melee slot is his arm, whatever is out)
+      const melee = playPicks.get("melee") ?? defaults.get("melee");
+      e.equippedArm = melee && isArmWeapon(melee) ? melee : null;
       const generation=++weaponGeneration; weaponReady=false; weaponStage="putting on the loadout"; v.retireWeaponEffects(e.actor);
       // its sounds (the one put away is silenced)
       weaponSounds?.dispose(); weaponSounds=null; wasFiring=false;
@@ -7232,6 +9415,366 @@ export function createViewTab(els: Els) {
         weaponReady=true; weaponStage=`failed: ${String(error)}`; els.info.textContent=`Weapon effects: ${String(error)}`; console.error(error);
       });
     };
+    // the Engineer's PDAs (engyPda.ts): the Construction PDA's build menu (1-4 pick, 0 cancels), its blueprint in the toolbox's place (the
+    // attack places it, the alt-fire turns it; then the wrench, as CTFWeaponBuilder::SwitchOwnersWeaponToLast), the building put up over
+    // its build time, his line for it (TLK_BUILDING_OBJECT, objtype); 5 takes out the Destruction PDA, whose menu blows one up
+    const makeEngyPda = () => {
+      const stock = (slot: string) => db.weapons.filter((w) => itemUsableBy(w, cls) && w.baseItem && slotForClass(w, cls) === slot).sort((a, b) => a.id - b.id)[0];
+      const buildPda = stock("pda"), destroyPda = stock("pda2"), toolbox = stock("building");
+      for (const w of [destroyPda, toolbox]) if (w && !profiles.has(w.id)) void weaponProfileOf(w.id, cls, e.team).then((p) => { profiles.set(w.id, p); }).catch(() => undefined);
+      const pictures = new Map<string, Promise<string | null>>();
+      const menu = new EngyPdaMenu(els.wrap, (tex) => {
+        let p = pictures.get(tex);
+        if (!p) {
+          p = loadTextureFrames(tex, 1).then((buf) => {
+            const t = parseTextureFrames(buf)[0];
+            if (!t) return null;
+            const c = document.createElement("canvas");
+            c.width = t.width; c.height = t.height;
+            c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(t.rgba), t.width, t.height), 0, 0);
+            return c.toDataURL();
+          }).catch(() => null);
+          pictures.set(tex, p);
+        }
+        return p;
+      });
+      let metal = ENGINEER_METAL;
+      /** His buildings, by the menu's place (sentry, dispenser, entrance, exit). */
+      const built: (Entity | null)[] = [null, null, null, null];
+      /** The blueprint out: which, its entity (once read), its turn (steps of 90 asked, degrees now), where it would go. */
+      let placing: { index: number; blueprint: Entity | null; steps: number; turn: number; at: { x: number; y: number; z: number; valid: boolean } | null; shownValid: boolean | null; sequences: { idle?: string; reject?: string } } | null = null;
+      /** The slot he had out before a PDA (lastinv: 0 goes back to it). */
+      let before: PlaySlot | null = null;
+      const timers = new Set<number>();
+      /** His buildings going up: their build time left, and until when a wrench's hit speeds them up. */
+      const constructing = new Map<Entity, { left: number; boostUntil: number }>();
+      /** The metal put toward a building's next level (m_iUpgradeMetal), and the ones upgrading now. */
+      const upgradeMetal = new Map<Entity, number>();
+      const upgradingNow = new Set<Entity>();
+      let frame = 0;
+      const held = () => e.held;
+      const isBuildPda = (w: ItemInfo | null | undefined) => !!w && !!buildPda && w.id === buildPda.id;
+      const isDestroyPda = (w: ItemInfo | null | undefined) => !!w && !!destroyPda && w.id === destroyPda.id;
+      // (one blown up is gone: he may build another)
+      const alive = (x: Entity | null) => !!x && entities.includes(x) && !v.isDamaged(x.actor);
+      const states = (kind: "build" | "demolish") => BUILD_OBJECTS.map((o, i): MenuItemState => {
+        const has = alive(built[i]);
+        if (kind === "demolish") return has ? "active" : "unavailable";
+        return has ? "built" : metal < o.cost ? "afford" : "active";
+      });
+      const refresh = () => {
+        const w = held();
+        const kind = placing || !play?.active ? null : isBuildPda(w) ? "build" : isDestroyPda(w) ? "demolish" : null;
+        menu.show(kind, kind ? states(kind) : [], metal);
+      };
+      const deny = () => void startSoundEntry("Player.DenyWeaponSelection", 1);
+      const lastinv = () => {
+        const back = before && before !== "pda" && available.includes(before) ? before : available.find((s) => s !== "pda") ?? null;
+        if (back) takeWeapon(back);
+      };
+      const dropBlueprint = () => {
+        if (placing?.blueprint) removeEntity(placing.blueprint);
+        placing = null;
+      };
+      const ground: GroundRay = (x, z, fromY, length) => {
+        if (v.worldRaycast && v.mapShown) {
+          const hit = v.worldRaycast(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0), length);
+          return hit ? { y: hit.point.y, up: hit.normal.y } : null;
+        }
+        return fromY >= floor && fromY - length <= floor ? { y: floor, up: 1 } : null;
+      };
+      const ceiling = (x: number, y: number, z: number, height: number) => !!(v.worldRaycast && v.mapShown && v.worldRaycast(new THREE.Vector3(x, y, z), new THREE.Vector3(0, 1, 0), height));
+      /** The blueprint follows where he looks, every frame it is out. */
+      const tick = () => {
+        frame = 0;
+        if (!placing || !play?.active) return;
+        frame = requestAnimationFrame(tick);
+        const p = placing, obj = BUILD_OBJECTS[p.index];
+        p.turn = approachAngle(90 * p.steps, p.turn, BUILD_ROTATION_SPEED / 60);
+        const yaw = play.lookYaw;
+        const at = placeBlueprint(obj, e.actor.offset, yaw, ground, ceiling);
+        // (not on another building of his)
+        if (at.valid && built.some((b) => alive(b) && Math.hypot(b!.actor.offset.x - at.x, b!.actor.offset.z - at.z) < 40)) at.valid = false;
+        p.at = at;
+        const bp = p.blueprint;
+        if (!bp) return;
+        bp.actor.setPlacement(at.x, at.y, at.z, yaw + THREE.MathUtils.degToRad(p.turn));
+        // (the blueprint's own sequences: placing where it may, rejecting where not; the sentry shows its range where it may)
+        if (p.shownValid !== at.valid) {
+          p.shownValid = at.valid;
+          const name = at.valid ? p.sequences.idle : p.sequences.reject;
+          if (name) anim.selectByName(bp.actor, bp.anim, [name]);
+          if (obj.kind === "sentry") { bp.bodyManual.set("sentry1_range", at.valid ? 1 : 0); void applyBodygroups(bp); }
+        }
+      };
+      const sequenceByActivity = async (path: string, activity: string) => {
+        const info = parseAnimInfo(await listSequences(path));
+        return info.sequences.find((s) => s.activity?.toUpperCase() === activity)?.name;
+      };
+      const startPlacing = async (index: number) => {
+        const obj = BUILD_OBJECTS[index];
+        if (!toolbox) return;
+        placing = { index, blueprint: null, steps: 0, turn: 0, at: null, shownValid: null, sequences: {} };
+        const p = placing;
+        refresh();
+        takeWeapon("pda", toolbox);
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(tick);
+        const cls = obj.blueprint.replace(/^models\//, "").replace(/\.mdl$/, "");
+        const [idle, reject] = await Promise.all([sequenceByActivity(obj.blueprint, "ACT_OBJ_PLACING"), sequenceByActivity(obj.blueprint, "ACT_OBJ_IDLE")]).catch(() => [undefined, undefined]);
+        if (placing !== p) return;
+        p.sequences = { idle, reject };
+        const bp = newEntity(v.addActor(), cls, e.team);
+        entities.push(bp);
+        p.blueprint = bp;
+        renderEntities();
+        await show(bp, cls, { seqName: idle });
+        if (placing !== p) { removeEntity(bp); return; }
+        p.shownValid = null;
+      };
+      const place = async () => {
+        const p = placing;
+        if (!p?.at) return;
+        const obj = BUILD_OBJECTS[p.index], at = p.at, yaw = play!.lookYaw + THREE.MathUtils.degToRad(p.turn);
+        if (!at.valid || metal < obj.cost || alive(built[p.index])) { deny(); return; }
+        metal -= obj.cost;
+        dropBlueprint();
+        // his line for it (CBaseObject::StartPlacement → SpeakConceptIfAllowed MP_CONCEPT_BUILDING_OBJECT, "objtype:...")
+        void speak("TLK_BUILDING_OBJECT", [["objtype", obj.objtype]]).then((d) => { speech.sceneUntil = Math.max(speech.sceneUntil, performance.now() + d * 1000); });
+        // then the wrench in his hands (the builder switches him to it)
+        if (available.includes("melee")) takeWeapon("melee"); else lastinv();
+        // the building, going up: its building model, its construction sequence (ACT_OBJ_ASSEMBLING) at half rate (SetPlaybackRate(0.5))
+        const cls = buildingCls(obj.kind, 1, "building", obj.mode);
+        const b = newEntity(v.addActor(), cls, e.team);
+        entities.push(b);
+        // (the one blown up in that slot, and its gibs, gone for the new one)
+        const wreck = built[p.index];
+        if (wreck && wrecks.includes(wreck)) { wrecks.splice(wrecks.indexOf(wreck), 1); removeEntity(wreck); }
+        built[p.index] = b;
+        b.actor.setPlacement(at.x, at.y, at.z, yaw);
+        renderEntities();
+        const assemble = await sequenceByActivity(classPath(cls), "ACT_OBJ_ASSEMBLING").catch(() => undefined);
+        await show(b, cls, { seqName: assemble, playback: () => ({ time: 0, speed: 0.5, loopAll: false, playing: true }) });
+        if (!alive(b)) return;
+        b.actor.setPlacement(at.x, at.y, at.z, yaw);
+        v.charactersChanged();
+        // finished after its build time (BuildTime), sooner while wrenches hit it: its time left goes down by its construction multiplier
+        // each think (BaseObjectThink, every 0.1 s: 1, and 1.5 for a second after each hit, GetConstructionMultiplier), its animation at half
+        // of it (DeterminePlaybackRate); then its finished model, and the sound it makes going active (UpgradeSound)
+        constructing.set(b, { left: obj.buildTime, boostUntil: 0 });
+        const think = window.setInterval(() => {
+          const c = constructing.get(b);
+          if (!alive(b) || !c || buildingOf(b.cls)?.stage !== "building") { window.clearInterval(think); timers.delete(think); constructing.delete(b); return; }
+          const mult = 1 + (performance.now() < c.boostUntil ? WRENCH_CONSTRUCTION_VALUE : 0);
+          b.actor.playback.speed = mult * 0.5;
+          c.left -= 0.1 * mult;
+          if (c.left > 0) return;
+          window.clearInterval(think);
+          timers.delete(think);
+          constructing.delete(b);
+          setBuilding(b, 1, "finished");
+          v.setHealth(b.actor, buildingMaxHealth(b));
+          const where = b.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+          void startSoundEntry(obj.builtSound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        }, 100);
+        timers.add(think);
+        refresh();
+      };
+      /**
+       * His wrench on a building of his team (CTFWrench::OnFriendlyBuildingHit → CBaseObject::InputWrenchHit): one going up builds faster for
+       * a second (OnConstructionHit, nutsnbolts_build); one up is repaired first, 100 health a hit at 3 health for each metal (Command_Repair,
+       * nutsnbolts_repair), else upgraded, 25 of his metal a hit toward the 200 a level costs (CheckUpgradeOnHit, nutsnbolts_upgrade; not a
+       * mini-sentry, nor past level 3, nor while it is upgrading); at 200 it starts upgrading (StartUpgrading: the next level, its full health,
+       * the upgrade sound, the upgrade animation for UpgradeDuration 1.5 s). True: a useful hit.
+       */
+      const wrenchHit = (b: Entity, point: THREE.Vector3): boolean => {
+        const info = buildingOf(b.cls);
+        if (!info) return false;
+        const upgrading = upgradingNow.has(b);
+        if (info.stage === "building" && !upgrading) {
+          const c = constructing.get(b) ?? { left: BUILD_OBJECTS.find((o) => o.kind === info.kind)?.buildTime ?? 10, boostUntil: 0 };
+          c.boostUntil = performance.now() + 1000;
+          constructing.set(b, c);
+          v.burstAt("nutsnbolts_build", point);
+          return true;
+        }
+        // repair
+        const max = buildingMaxHealth(b), health = Math.round(v.healthOf(b.actor));
+        const wanted = Math.min(WRENCH_REPAIR, max - health);
+        const cost = Math.min(Math.ceil(Math.max(0, wanted) / 3), metal);
+        if (cost > 0) {
+          metal -= cost;
+          v.setHealth(b.actor, Math.min(max, health + cost * 3));
+          v.burstAt("nutsnbolts_repair", point);
+          refresh();
+          return true;
+        }
+        // upgrade
+        if (upgrading || info.mini || info.level >= 3) return false;
+        const sofar = upgradeMetal.get(b) ?? 0;
+        const add = Math.min(UPGRADE_PER_HIT, metal, UPGRADE_COST - sofar);
+        if (add <= 0) return false;
+        metal -= add;
+        v.burstAt("nutsnbolts_upgrade", point);
+        if (sofar + add < UPGRADE_COST) { upgradeMetal.set(b, sofar + add); refresh(); return true; }
+        upgradeMetal.delete(b);
+        const level = info.level + 1;
+        upgradingNow.add(b);
+        setBuilding(b, level, "building");
+        const where = b.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+        void startSoundEntry("Building_Sentrygun.Built", (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        const done = window.setTimeout(() => {
+          timers.delete(done);
+          upgradingNow.delete(b);
+          if (!alive(b)) return;
+          setBuilding(b, level, "finished");
+          v.setHealth(b.actor, buildingMaxHealth(b));
+        }, UPGRADE_DURATION * 1000);
+        timers.add(done);
+        v.setHealth(b.actor, buildingMaxHealth(b, level));
+        refresh();
+        return true;
+      };
+      /** Blows up one of his buildings (the destroy command: DetonateObject, its ExplodeSound; he says nothing of it). */
+      const demolish = (index: number) => {
+        const b = built[index];
+        if (!alive(b)) { deny(); return false; }
+        const where = b!.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+        void startSoundEntry(BUILD_OBJECTS[index].explodeSound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+        removeEntity(b!);
+        built[index] = null;
+        return true;
+      };
+      return {
+        /** What he has in his hands changed: the blueprint goes when the toolbox does, the menus show for the PDAs. */
+        switched(w: ItemInfo) {
+          const from = held();
+          if (!isBuildPda(from) && !isDestroyPda(from) && !(toolbox && from?.id === toolbox.id)) before = heldSlotOf(e) === "taunt" ? null : heldSlotOf(e);
+          if (placing && !(toolbox && w.id === toolbox.id)) dropBlueprint();
+          queueMicrotask(refresh);
+        },
+        host: {
+          key: (digit: number) => {
+            const w = held();
+            // (4 with the blueprint or the Destruction PDA out: the Construction PDA again, as the game's slot4)
+            if (digit === 4 && buildPda && (placing || isDestroyPda(w))) { takeWeapon("pda", buildPda); return true; }
+            if (placing) return false;
+            if (isBuildPda(w)) {
+              if (digit === 0) { lastinv(); return true; }
+              if (digit >= 5) return true; // (the menu eats 5 to 9)
+              const i = digit - 1, s = states("build")[i];
+              if (s !== "active") { deny(); return true; }
+              void startPlacing(i);
+              return true;
+            }
+            if (isDestroyPda(w)) {
+              if (digit === 0) { lastinv(); return true; }
+              if (digit >= 5) return true;
+              if (demolish(digit - 1)) lastinv();
+              refresh();
+              return true;
+            }
+            // (5: the Destruction PDA, as the game's slot5)
+            if (digit === 5 && destroyPda) { takeWeapon("pda", destroyPda); return true; }
+            return false;
+          },
+          primary: () => {
+            if (placing) { void place(); return true; }
+            const w = held();
+            return isBuildPda(w) || isDestroyPda(w);
+          },
+          secondary: () => {
+            if (!placing) return false;
+            placing.steps += 1;
+            return true;
+          },
+        },
+        wrenchHit,
+        stop() {
+          cancelAnimationFrame(frame);
+          for (const t of timers) { clearTimeout(t); clearInterval(t); }
+          timers.clear();
+          // (buildings going up when Play mode stops are put up at once; the blueprint goes)
+          for (const b of [...built, ...upgradingNow]) {
+            const info = b && alive(b) ? buildingOf(b.cls) : null;
+            if (info?.stage === "building") setBuilding(b!, info.level, "finished");
+          }
+          dropBlueprint();
+          menu.dispose();
+        },
+      };
+    };
+    const engy = cls === "engineer" ? makeEngyPda() : null;
+    engyStop = engy ? () => engy.stop() : null;
+    // a melee swing on a building: a teammate's wrench works on it (his own sounds for it, SPECIAL1 / SPECIAL2: useful or not)
+    v.onBuildingStruck = (attacker, building, point, profile) => {
+      const a = entities.find((x) => x.actor === attacker), b = entities.find((x) => x.actor === building);
+      if (!a || !b || a.team !== b.team || !/^tf_weapon_(wrench|robot_arm)$/.test(profile.weaponClass)) return false;
+      const useful = a === e && !!engy && engy.wrenchHit(b, point);
+      void weaponSounds?.play(useful ? "special1" : "special2");
+      return true;
+    };
+    // a building whose health runs out explodes (CBaseObject::Killed → Explode: its ExplodeSound, ExplosionCore_buildings)
+    // (CreateObjectGibs: its model's own break pieces, thrown out where it stood; it is gone, as a player blown up is till he respawns)
+    v.onBuildingDestroyed = (actor, direction) => {
+      const b = entities.find((x) => x.actor === actor);
+      const info = b ? buildingOf(b.cls) : null;
+      if (!b || !info) return;
+      const at = actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+      const sound = info.kind === "sentry" ? "Building_Sentry.Explode" : info.kind === "dispenser" ? "Building_Dispenser.Explode" : "Building_Teleporter.Explode";
+      void startSoundEntry(sound, (lvl) => soundGain(lvl, v.camera.position.distanceTo(at)));
+      v.burstAt("ExplosionCore_buildings", actor.offset.clone().applyMatrix4(VIEW_TO_SOURCE));
+      v.explodeBuilding(actor, direction, loadWeaponShell);
+      // (it stays, hidden, only while its gibs lie there: gone with them when play ends or the damage is reset)
+      if (!wrecks.includes(b)) wrecks.push(b);
+    };
+
+    // the Grappling Hook (see grapple.ts, play.ts): what its hook strikes and pulls toward, its sounds (CTFGrapplingHook, its projectile, the
+    // client's reel loop while latched), its hook and cable (grappleVisual.ts)
+    const isGrapple = (w: ItemInfo | undefined) => !!w && profiles.get(w.id)?.weaponClass === "tf_weapon_grapplinghook";
+    const makeGrapple = () => {
+      const visual = new GrappleVisual();
+      v.scene.add(visual.group);
+      const prepare = () => {
+        const map = worldMap;
+        void visual.prepare(e.team, loadWeaponShell, v.mats, async (name) => {
+          const pic = map ? await map.materialPicture(name) : null;
+          return pic ? { texture: pic.texture, height: pic.height } : null;
+        });
+        // (its cable's holiday lights: Pyrovision's fluff, or Christmas's bulbs, as the map's ropes carry)
+        if (map) void map.holidayLights().then((l) => { visual.setLights(l.style, l.bulb, l.fluff); visual.setExposure(map.exposure); });
+      };
+      if ([...defaults.values(), ...playPicks.values()].some(isGrapple)) prepare();
+      let reel: Promise<{ stop(): void } | null> | null = null, flesh: Promise<{ stop(): void } | null> | null = null;
+      const stopLoop = (loop: Promise<{ stop(): void } | null> | null) => void loop?.then((h) => h?.stop());
+      const host: NonNullable<PlayHost["grapple"]> = {
+        // (an arrow passes through its own team: the hook strikes the other team's characters, not buildings)
+        character: (start, end) => {
+          const hit = v.characterAlong(e.actor, start, end, (a) => { const t = entities.find((x) => x.actor === a); return !t || isBuildingCls(t.cls) || t.team === e.team; });
+          const t = hit ? entities.find((x) => x.actor === hit.actor) : undefined;
+          return hit && t ? { id: t.id, at: hit.point } : null;
+        },
+        place: (id) => { const t = entities.find((x) => x.id === id); return t && !v.isDamaged(t.actor) ? v.characterPlace(t.actor) : null; },
+        event: (what) => {
+          if (what === "deny") void playSoundEntry("Player.DenyWeaponSelection", 1);
+          else if (what === "shoot") { prepare(); void playSoundEntry("WeaponGrapplingHook.Shoot", 1); }
+          else if (what === "latchWorld" || what === "latchPlayer") {
+            void playSoundEntry(what === "latchPlayer" ? "WeaponGrapplingHook.ImpactFlesh" : "WeaponGrapplingHook.ImpactDefault", 1);
+            if (what === "latchPlayer") { stopLoop(flesh); flesh = startSoundEntry("WeaponGrapplingHook.ImpactFleshLoop", 1, true); }
+            // (UpdateHookSound: the reel while latched)
+            stopLoop(reel); reel = startSoundEntry("WeaponGrapplingHook.ReelStart", 1, true);
+          } else if (what === "removed") {
+            stopLoop(flesh); flesh = null;
+            if (reel) { stopLoop(reel); reel = null; void playSoundEntry("WeaponGrapplingHook.ReelStop", 1); }
+          }
+        },
+        show: (hook) => visual.show(hook, hook ? v.weaponMuzzle(e.actor) : null),
+        actionIsGrapple: () => isGrapple(playPicks.get("action") ?? defaults.get("action")),
+      };
+      return { host, stop: () => { stopLoop(reel); stopLoop(flesh); reel = flesh = null; visual.dispose(); } };
+    };
+    const grapple = makeGrapple();
+    grappleStop = grapple.stop;
     // starting again from a pose left in mid-air: the floor is where the jump began, not where the character hangs
     const air = leftAirborne.get(e.actor);
     if (air && Math.abs(e.actor.offset.y - air.y) < 1e-3) e.actor.setPlacement(e.actor.offset.x, air.ground, e.actor.offset.z, e.actor.yaw);
@@ -7251,24 +9794,81 @@ export function createViewTab(els: Els) {
     const tauntPart = async (scenePath: string | undefined, fallback?: string, baked?: ClipData | null): Promise<TauntPart | null> => {
       const scene = scenePath ? await loadSceneCached(scenePath) : null;
       const event = scene?.events.find((x) => x.kind === "sequence");
-      const loopEvent = scene?.events.find((x) => x.kind === "loop");
       const names = [event?.params, fallback].filter((n): n is string => !!n).map((n) => n.toLowerCase());
       const seq = e.anim.info?.sequences.find((s) => names.includes(s.name.toLowerCase()));
       if (!seq || !e.anim.modelPath) return null;
       const clip = baked ?? (await bakeClip(e.anim.modelPath, seq.index, e.anim.encoded.slice(), e.anim.targetPath));
-      const offset = event?.start ?? 0;
-      const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
-      return { clip, sequence: seq.name, loop: at > to && to >= 0 ? { to, at } : null };
+      // (how long the scene runs: its last event's end)
+      const duration = scene?.events.length ? Math.max(...scene.events.map((x) => Math.max(x.start, x.end))) : undefined;
+      // (the sequence's own events that let the player move during the taunt and stop him: CTFPlayer::HandleAnimEvent)
+      const own = await sequenceEvents(e.anim.modelPath, seq.index).catch(() => null);
+      const moveEvents = (own?.events ?? []).filter((x) => x.name === "AE_TAUNT_ENABLE_MOVE" || x.name === "AE_TAUNT_DISABLE_MOVE").map((x) => ({ time: x.time, enable: x.name === "AE_TAUNT_ENABLE_MOVE" }));
+      const part: TauntPart = { clip, sequence: seq.name, loop: sceneLoop(scene), scene: scene ? scenePath : undefined, duration, moveEvents };
+      if ((taunt?.tauntMove || (taunt && loadBehavior(taunt.name)?.move)) && scenePath) void bakeTauntBlend(part, seq.index);
+      return part;
     };
+    /**
+     * A moving taunt's part at the ends of move_x and move_y (TauntBlend), baked in the background (the taunt starts without it, then leans
+     * once it is in): the axes that change the sequence, and their corners when both do.
+     */
+    const bakeTauntBlend = async (part: TauntPart, seq: number) => {
+      const params = e.anim.info?.poseParams ?? [], path = e.anim.modelPath;
+      const ix = params.findIndex((p) => p.name === "move_x"), iy = params.findIndex((p) => p.name === "move_y");
+      if (!path || (ix < 0 && iy < 0)) return;
+      const enc = (i: number, v: number) => (params[i].end - params[i].start ? (v - params[i].start) / (params[i].end - params[i].start) : 0.5);
+      const bake = (x: number, y: number) => {
+        const p = e.anim.encoded.slice();
+        if (ix >= 0) p[ix] = enc(ix, x);
+        if (iy >= 0) p[iy] = enc(iy, y);
+        return bakeClip(path, seq, p, e.anim.targetPath).catch(() => null);
+      };
+      const base = await bake(0, 0);
+      const differs = (c: ClipData | null) => !!c && !!base && c.quat.length === base.quat.length && c.quat.some((q, i) => Math.abs(q - base.quat[i]) > 1e-3);
+      const axis = async (i: number, at: (v: number) => [number, number]): Promise<[ClipData, ClipData] | null> => {
+        if (i < 0) return null;
+        const [lo, hi] = await Promise.all([bake(...at(-1)), bake(...at(1))]);
+        return lo && hi && (differs(lo) || differs(hi)) ? [lo, hi] : null;
+      };
+      const [x, y] = await Promise.all([axis(ix, (v) => [v, 0]), axis(iy, (v) => [0, v])]);
+      let xy: [ClipData, ClipData, ClipData, ClipData] | null = null;
+      if (x && y) {
+        const c = await Promise.all([bake(-1, -1), bake(1, -1), bake(-1, 1), bake(1, 1)]);
+        if (c.every((k): k is ClipData => !!k)) xy = c as [ClipData, ClipData, ClipData, ClipData];
+      }
+      part.blend = x || y ? { x, y, xy } : null;
+    };
+    /** The loop a scene makes, in seconds of the sequence it plays (at `at` it goes back to `to`). */
+    function sceneLoop(scene: SceneData | null): { to: number; at: number } | null {
+      const offset = scene?.events.find((x) => x.kind === "sequence")?.start ?? 0;
+      const loopEvent = scene?.events.find((x) => x.kind === "loop");
+      const to = loopEvent ? Number(loopEvent.params) - offset : NaN, at = loopEvent ? loopEvent.start - offset : NaN;
+      return at > to && to >= 0 ? { to, at } : null;
+    }
     let tauntPlan: Promise<TauntPlan | null> | null = null;
     const makeTauntPlan = async (): Promise<TauntPlan | null> => {
       if (!taunt) return null;
       const main = await tauntPart(taunt.tauntScenePaths?.[cls], tauntName, tauntBaked);
       if (!main) return null;
       tauntBaked = main.clip;
-      const [outro, attack] = await Promise.all([tauntPart(taunt.tauntOutroPaths?.[cls]), tauntPart(taunt.tauntAttackPaths?.[cls])]);
-      return { main, outro, attack, move: taunt.tauntMove ?? null };
+      const propScenePath = taunt.tauntPropScenePaths?.[cls];
+      const [outro, propScene, remaps] = await Promise.all([
+        tauntPart(taunt.tauntOutroPaths?.[cls]),
+        propScenePath ? loadSceneCached(propScenePath) : null,
+        Promise.all((taunt.tauntRemaps ?? []).map(async (r) => ({ button: r.button, pressed: await tauntPart(r.pressed[cls]), released: await tauntPart(r.released[cls]) }))),
+      ]);
+      // (a tf_taunt_prop plays its own scene, with its own loop: the Engineer's chair loops a stretch of its own)
+      const plan: TauntPlan = { main, outro, remaps: remaps.filter((r) => r.pressed), move: taunt.tauntMove ?? null, long: !!taunt.tauntLong, minTime: taunt.tauntMinTime ?? 2, ...(propScene ? { propLoop: sceneLoop(propScene) } : {}) };
+      // (its maker's frame ranges over its one animation, set in the compiler's Taunt side: its intro, loop, flairs and outro)
+      // (and how it behaves, as its maker set it there over its schema's: press and hold, moving)
+      return behaviorPlan(segmentPlan(plan, main, loadSegments(taunt.name, cls)) ?? plan, loadBehavior(taunt.name));
     };
+    /** The other players standing (not buildings, nor the dead), their feet in the view and of which team: see playerHulls.ts. */
+    const otherPlayers = () => entities
+      .filter((x) => x !== e && !isBuildingCls(x.cls) && !x.hidden && !x.actor.hiddenInList && !v.isDamaged(x.actor))
+      .map((x) => {
+        const feet = new THREE.Vector3().setFromMatrixPosition(x.actor.particleRootFrame());
+        return { feet: { x: feet.x, y: feet.y, z: feet.z }, height: 82, enemy: x.team !== e.team };
+      });
     play = new PlayController({
       actor: e.actor,
       anim: e.anim,
@@ -7276,8 +9876,19 @@ export function createViewTab(els: Els) {
       team: () => e.team,
       collide: (x, y, z, vx, vz) => {
         const at = v.collidePlayer(new THREE.Vector3(x, y, z), new THREE.Vector3(vx, 0, vz));
-        return at ? { x: at.x, z: at.z } : null;
+        // (no map: an enemy's hull still stops him, put back out of it the shorter way; a teammate's he walks through)
+        const p = at ?? new THREE.Vector3(x, y, z);
+        let moved = !!at;
+        for (const o of otherPlayers()) {
+          if (!o.enemy) continue;
+          const dx = p.x - o.feet.x, dz = p.z - o.feet.z;
+          if (Math.abs(dx) >= 48 || Math.abs(dz) >= 48 || p.y >= o.feet.y + o.height || o.feet.y >= p.y + 82) continue;
+          if (48 - Math.abs(dx) < 48 - Math.abs(dz)) p.x = o.feet.x + Math.sign(dx || 1) * 48; else p.z = o.feet.z + Math.sign(dz || 1) * 48;
+          moved = true;
+        }
+        return moved ? { x: p.x, z: p.z } : null;
       },
+      others: () => otherPlayers(),
       ground: (x, y, z) => v.groundAt(x, y, z),
       world: worldForPlay,
       setHeldHidden: (hidden) => e.actor.setHeldHidden(hidden),
@@ -7303,16 +9914,17 @@ export function createViewTab(els: Els) {
         const slot = heldSlotOf(e);
         const name = of(w.id) ?? of(slot && slot !== "taunt" ? defaults.get(slot)?.id : undefined);
         const main = name ? await tauntPart(undefined, name) : null;
-        return main ? { main, outro: null, attack: null, move: null } : null;
+        return main ? { main, outro: null, remaps: [], move: null } : null;
       },
       orbitCamera: (dx, dy) => v.orbitFollowed(dx, dy),
       panCamera: (dx, dy) => v.panFollowed(dx, dy),
       // G held: the class's taunts to pick from; the one picked goes on in the taunt's slot (in the hands, when the taunt is out) and plays
       tauntPicker: {
         open: () => {
-          const taunts = db.taunts.filter((w) => itemUsableBy(w, cls));
+          // (your imported taunts first, as in the Weapons panel's Taunt list)
+          const taunts = db.taunts.filter((w) => itemUsableBy(w, cls)).sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop));
           if (!taunts.length) return false;
-          tauntPicker.open(taunts.map((w) => ({ id: w.id, name: w.displayName, image: itemImageFor(w) })), taunt?.id ?? null);
+          tauntPicker.open(taunts.map((w) => ({ id: w.id, name: w.displayName, image: itemImageFor(w), workshop: !!w.workshop })), taunt?.id ?? null);
           return true;
         },
         move: (dx, dy) => tauntPicker.move(dx, dy),
@@ -7324,7 +9936,7 @@ export function createViewTab(els: Els) {
           if (!item || !play?.active) return false;
           rememberTaunt(item.id);
           if (item.id === taunt?.id) return true;
-          const weapon = item.tauntWeaponSlot ? await tauntWeaponFor(e, item.tauntWeaponSlot, cls) : null;
+          const weapon = tauntWeaponSlotOf(item) ? await tauntWeaponFor(e, tauntWeaponSlotOf(item)!, cls) : null;
           if (!play?.active) return false;
           taunt = item;
           tauntWeapon = weapon;
@@ -7338,13 +9950,19 @@ export function createViewTab(els: Els) {
           return true;
         },
       },
-      onTauntPart: (sequence) => {
+      onTauntPart: (sequence, part) => {
         e.playTauntSeq = sequence;
+        e.playTauntPart = sequence && part ? { kind: part.kind, scene: part.scene, own: !part.weapon, offset: part.offset ?? 0 } : null;
+        if (part?.begins) playTauntItemSounds(e, part.weapon ? null : taunt);
+        // (over: its sound loop stops; with no outro to take its channel over, everything it started does, rather than loop on unheard of)
+        else if (!sequence) stopTauntItemSounds(e, !taunt?.tauntOutroPaths?.[cls]);
+        else if (part?.kind === "outro") void tauntOutroSounds(e, sequence);
         void refreshTauntFx(e);
         void refreshFace(e);
       },
-      showTaunt: (clip, time, propTime) => {
+      showTaunt: (clip, time, propTime, mix) => {
         const a = e.actor;
+        a.clipMix = clip && mix ? { ...mix, base: clip } : null;
         if (!clip) { a.setPropTime(null); return; }
         a.playback.clip = clip;
         a.playback.playing = false;
@@ -7354,7 +9972,11 @@ export function createViewTab(els: Els) {
       },
       slots: () => available,
       heldSlot: () => heldSlotOf(e),
-      switchSlot: takeWeapon,
+      switchSlot: (slot) => takeWeapon(slot),
+      ...(engy ? { pda: engy.host } : {}),
+      grapple: grapple.host,
+      onGameSound: (name) => void playSoundEntry(name, 1),
+      useCanteen: () => { if (!useNoiseMaker(e)) useCanteen(e); },
       onViewmodel: (action) => {
         if (viewer?.firstPersonActor === e.actor) void viewmodelPlay(action);
         else if (action !== "inspect") { const p = e.held ? profiles.get(e.held.id) : undefined; void thirdPersonViewmodelSounds(gameClassOf(e.cls), p?.viewmodel, action); }
@@ -7369,10 +9991,11 @@ export function createViewTab(els: Els) {
         return p;
       },
       isDamaged:()=>v.isDamaged(e.actor),
+      onDeadClick:()=>deadClick(),
       onDamage:(action,direction)=>{
         if(action==="ragdoll") { deathSound("generic"); v.selfRagdoll(e.actor,direction,floor); }
         else if(action==="explode") { deathSound("explosion"); v.selfExplode(e.actor,direction,floor,loadWeaponShell); }
-        else if(action==="resetDamage")v.resetHitReactions();
+        else if(action==="resetDamage"){clearWrecks();v.resetHitReactions();}
         else {
           const enabled=!v.damageEnabled,generation=++damageGeneration;pendingDamage=enabled;v.setHitReactions(enabled);
           damageSave=damageSave.catch(()=>{}).then(()=>updateSetting("playHitReactions",enabled)).then(()=>{if(generation===damageGeneration)pendingDamage=null;}).catch(error=>{els.info.textContent=`Could not save damage setting: ${String(error)}`;});
@@ -7381,8 +10004,11 @@ export function createViewTab(els: Els) {
       },
       onMelee: (direction,profile) => {
         speakWeaponFire();
+        // (a Hale's fists: "damage bonus" 3, "melee range multiplier" 1.2, "melee bounds multiplier" 1.1)
+        if(hale) profile={...profile,...(profile.melee ? {melee:{...profile.melee,range:profile.melee.range*1.2,hull:profile.melee.hull*1.1}} : {}),...(profile.hurt ? {hurt:{...profile.hurt,damage:profile.hurt.damage*3}} : {})};
         const struck=v.meleeWeapon(e.actor,direction,profile);
-        if(struck) void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
+        // (a wrench on a building of his team: its own sound, played with the hit, and no other: it does it no harm)
+        if(struck==="flesh" || struck==="world") void weaponSounds?.play(struck==="flesh" ? "melee_hit" : "melee_hit_world");
       },
       onFootstep: (step) => {
         // (what the feet stand on: its surface's step sounds, as loud as its game material says; with no map, the floor is concrete)
@@ -7398,9 +10024,12 @@ export function createViewTab(els: Els) {
         // (GetOverrideStepSound: the Ball-Kicking Boots' cleats, the Sprinting Cephalopod's squelch), and jingles are added to it
         // (OnEmitFootstepSound: the bells, 0.3 as loud for the player himself, none while cloaked)
         const worn = [...e.applied.filter((x) => !x.hidden).map((x) => x.item), ...e.wornWeapons, ...(e.held && !e.weaponHidden ? [e.held] : [])];
-        const set = worn.reduce((n, it) => it.footsteps || n, 0);
-        const jingle = worn.reduce((n, it) => n + (it.jingle ?? 0), 0);
+        const set = worn.reduce((n, it) => (e.itemAttrs?.get(it.id)?.footsteps ?? it.footsteps) || n, 0);
+        const jingle = worn.reduce((n, it) => n + (e.itemAttrs?.get(it.id)?.jingle ?? it.jingle ?? 0), 0);
         const cloaked = !!(e.actor.conditions as { cloak?: boolean }).cloak;
+        // (a footprints spell: each step leaves its prints where he stands, in its colour, not while he is cloaked: SpawnHalloweenSpellFootsteps)
+        const prints = wornSpells(e.spells, worn.map((it) => it.id)).footsteps;
+        if (prints && !cloaked) viewer?.spellBurst(footprintSystem(prints), { frame: e.actor.particleRootFrame() }, 2, prints === 2 ? undefined : footprintColor(prints, e.team));
         // (in water, its own surface's steps at its own volume: PlayStepSound's "wade" to the waist, "water" to the feet)
         void (step.surface ? surfaceNamed(step.surface) : map ? surfaceOf(surface) : surfaceNamed("concrete")).then((info) => {
           const volume = step.volume ?? stepVolume(info.material, step.walking) * (step.ducked ? 0.65 : 1);
@@ -7422,8 +10051,12 @@ export function createViewTab(els: Els) {
           const cls=e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
           if(!/^tf_weapon_(pistol|handgun_scout|flaregun|particle_cannon|raygun|drg_pomson|flaregun_revenge)/.test(cls)) return;
         }
-        if(on===undefined) void weaponSounds?.play(kind); else void weaponSounds?.loop(kind,on);
+        // (a crit's shot or swing sounds its BURST instead: CTFWeaponBaseGun::PlayWeaponShootSound, CTFWeaponBaseMelee::PlaySwingSound; a
+        // crit boost makes every attack one)
+        const crit=e.actor.conditions.crit && (kind==="single_shot" || kind==="melee_miss") && !!weaponSounds?.has("burst");
+        if(on===undefined) void weaponSounds?.play(crit ? "burst" : kind); else void weaponSounds?.loop(kind,on);
       },
+      viewPunch: () => settings().playViewPunch !== false,
       onShot: (direction,charge) => { v.fireWeapon(e.actor,direction,charge,play?.heldProfile()?.hurt?.kind==="sniper" ? play.sniperShot() : undefined,{minigunSpin:play?.minigunSpin()}); speakWeaponFire(); },
       voiceMenu: (menu) => { void showVoiceMenu(menu); },
       onVoiceCommand: (menu,item) => {
@@ -7460,23 +10093,56 @@ export function createViewTab(els: Els) {
           if(profile.weaponClass==="tf_weapon_flamethrower") {
             // the flamethrower: its burst as the flame starts, the flame's loop while it burns (the pilot light quiet meanwhile, as the
             // game's weapon channel has one at a time), its wind down as it stops and the pilot light again
-            if(firing) weaponSounds?.startFlame(); else weaponSounds?.stopFlame();
+            if(firing) weaponSounds?.startFlame(e.actor.conditions.crit); else weaponSounds?.stopFlame();
           } else void weaponSounds?.loop(weaponSounds?.has("double_shot") ? "double_shot" : "special1",firing);
         }
       },
       onAirblast: () => v.airblastWeapon(e.actor),
+      // the sniper rifle's zoom (CTFWeaponBaseGun::ZoomIn: the player's FOV to 20 over 0.1 s, the viewmodel put away) and, from his eyes, the
+      // scope and its charge meter (CHudScope, CHudScopeCharge: the Classic's own scope, the Sydney Sleeper's own numbers)
+      onScope: (zoomed, charge) => {
+        v.setZoomFov(zoomed ? 20 : null);
+        v.zoomHidesViewmodel = zoomed;
+        const cls = e.held ? profiles.get(e.held.id)?.weaponClass ?? "" : "";
+        (sniperScope ??= new SniperScope(v.renderer.domElement)).update(zoomed && v.following?.actor === e.actor && v.following.mode === "first" && !settings().playHideGameUi, charge, cls === "tf_weapon_sniperrifle_classic", e.held?.id === 230);
+        // the bell as the charge is full (CTFSniperRifle::ItemPostFrame: TFPlayer.ReCharged, once until it is spent; tf_sniper_fullcharge_bell)
+        if (zoomed && charge >= 1) {
+          if (!bellRung) { bellRung = true; if (settings().playSniperBell) void playSoundEntry("TFPlayer.ReCharged"); }
+        } else bellRung = false;
+      },
+      zoomSensitivity: () => v.zoomSensitivity(),
       // a taunt from the player's eyes: the game's taunt camera, out behind him while it plays and back into his eyes after
-      onTauntCamera: (on) => { if (v.following?.actor === e.actor) v.setTauntCamera(on); },
+      onTauntCamera: (on) => {
+        if (v.following?.actor === e.actor) v.setTauntCamera(on);
+        // (taunt_handler.nut: a Hale's High Five! and Schadenfreude have his own line)
+        const id = e.held?.slot === "taunt" ? e.held.id : null;
+        if (on && hale && (id === 167 || id === 463)) haleSay(id === 167 ? "high5" : "laugh");
+      },
       turnTauntCamera: (yaw, pitch) => v.turnTauntCamera(yaw, pitch),
-      switchClass: (index) => { const c = CLASSES[index]; if (c && selected === e && e.cls !== c[1]) pick(c[1]); },
+      // (as what the game mode made him: a robot stays a robot, a zombie a zombie; a Hale stays himself)
+      switchClass: (index) => { const c = CLASSES[index]; const to = c && sameKindAs(e.cls, c[2], c[1]); if (to && selected === e && e.cls !== to) pick(to); },
       onAmmo: text => {ammoLabel.textContent=text;},
       // the arrow on the floor in front of the character shows which way it faces (from a still view: behind it or in its eyes, the
       // view itself does)
+      // (MovespeedTrait: 1.4 times as fast at full health, up to 2.6 times as he loses it)
+      speedScale: () => {
+        if (!hale) return 1;
+        const max = maxHealthOfActor(e.actor) ?? 1000, health = Math.max(0, v.healthOf(e.actor));
+        return Math.max(1.4, 1.4 + ((max - health) * 1.2) / max);
+      },
       onFrame: (x, z, yaw) => {
+        const now = performance.now();
+        haleJarated(now);
+        if (!v.isDamaged(e.actor)) zombieFootfalls(x, z, now);
+        // (CTFPlayerShared::UpdateCritBoostEffect: crit boosted with a weapon out, and not cloaked, the player hears the hum)
+        syncCritHum(e.actor.conditions.crit && !!e.held && !e.actor.conditions.cloak);
         // in the player's eyes the view is the game's: the viewport's tools are put away (the keys' guide and Esc stay)
         els.wrap.classList.toggle("fpClean", v.following?.actor === e.actor && v.following.mode === "first");
         const mode = v.following?.actor === e.actor ? v.following.mode : null;
-        if (mode === "behind" || mode === "first") { v.setFacingMarker(null); return; }
+        // the held weapon's crosshair in the middle of the view, in his eyes, zoomed in too (CHudTFCrosshair: not while taunting)
+        const xhair = mode === "first" && !v.inTauntCamera && !v.isDamaged(e.actor) && !settings().playHideGameUi && e.held ? profiles.get(e.held.id)?.crosshair ?? null : null;
+        setCrosshair(xhair, [v.renderer.domElement.clientWidth, v.renderer.domElement.clientHeight]);
+        if (mode === "behind" || mode === "first" || !settings().playFacingArrow) { v.setFacingMarker(null); return; }
         const reach = v.frameRadius;
         v.setFacingMarker({ x: x + Math.sin(yaw) * reach * 0.95, z: z + Math.cos(yaw) * reach * 0.95, yaw, size: reach * 0.32 });
       },
@@ -7487,6 +10153,7 @@ export function createViewTab(els: Els) {
       captureMouse: (window as { __playCaptureMouse?: CaptureMouse }).__playCaptureMouse,
     });
     playActor = e.actor;
+    v.deathCamActor = e.actor;
     // the view as it was, to come back to; the player followed as it was last in Play mode (in its eyes, or behind it), or as the view
     // followed it already
     const before = v.following;
@@ -7497,8 +10164,11 @@ export function createViewTab(els: Els) {
     if (!held && available.length > 0) takeWeapon(available[0]);
     else if (e.held) takeWeapon(held!);
     play.start();
+    // (the canteens worn start charged, to be used: shown off, each play from the start)
+    void chargeCanteens(e);
     syncFollowChip();
-    if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
+    if (opts.tauntFromStart && heldSlotOf(e) === "taunt") void play.startTaunt(false);
+    else if (tauntBaked) void play.startTaunt(false, tauntFrom, true);
     else if (heldSlotOf(e) === "taunt") void play.startTaunt(false); // (its slot is the taunt playing)
     void v.startProps(); // the props with collision fall, are shoved and push back until play mode ends
     syncHud();
@@ -7534,38 +10204,85 @@ export function createViewTab(els: Els) {
   const lastSpawn = new Map<number, number>();
   let respawnTimer = 0;
   function cancelRespawn() { clearInterval(respawnTimer); respawnTimer = 0; }
+  /** The bots killed in Play mode, each back where it was placed after the Bot respawn time (none with Keep bots dead). */
+  const botRespawns = new Map<Actor, number>();
+  function cancelBotRespawns() { for (const t of botRespawns.values()) clearTimeout(t); botRespawns.clear(); }
+  function scheduleBotRespawn(actor: Actor) {
+    clearTimeout(botRespawns.get(actor));
+    botRespawns.delete(actor);
+    const s = settings();
+    if (s.playKeepBotsDead) return;
+    const seconds = Math.max(0, Number(s.playBotRespawn ?? 10) || 0);
+    botRespawns.set(actor, window.setTimeout(() => {
+      botRespawns.delete(actor);
+      const v = viewer;
+      if (!v || !play?.active || actor === playActor || !v.isDamaged(actor) || settings().playKeepBotsDead) return;
+      v.reviveActor(actor);
+      renderEntities();
+    }, seconds * 1000));
+  }
   /**
    * The player is dead: on a map with spawn points it comes back on one of its team's once the game would let it (GetMinTimeWhenPlayer
    * MaySpawn), the time left shown as the game's HUD says it ("Respawn in: 10 seconds").
    */
+  /**
+   * The player is dead: he comes back by himself after the respawn time (Settings, Play; not with Keep player dead), and, with Click to
+   * respawn, on a click once two seconds have gone (Garry's Mod: GM:PlayerDeathThink's NextSpawnTime, the death plus 2, then any attack).
+   * The time left and the click are said over the view.
+   */
+  let deadClickAt = Infinity, deadFor: Entity | null = null;
   function scheduleRespawn(e: Entity) {
     cancelRespawn();
-    if (!worldMap?.spawns.length) return;
-    const actor = e.actor, due = performance.now() + respawnDelay(settings().playRespawnWaves) * 1000;
-    let said = -1;
+    const s = settings();
+    const actor = e.actor, auto = !s.playKeepPlayerDead, due = performance.now() + Math.max(0, Number(s.playRespawn ?? 3) || 0) * 1000;
+    deadFor = e;
+    deadClickAt = s.playClickRespawn ? performance.now() + 2000 : Infinity;
+    let said = "";
     const tick = () => {
       if (!play?.active || playActor !== actor || !viewer?.isDamaged(actor)) { cancelRespawn(); return; }
-      const left = Math.ceil((due - performance.now()) / 1000);
-      if (left > 0) { if (left !== said) { said = left; playNotice(`Respawn in: ${left} second${left === 1 ? "" : "s"}`); } return; }
-      cancelRespawn();
-      respawn(e);
+      const now = performance.now(), left = Math.ceil((due - now) / 1000);
+      if (auto && left <= 0) { cancelRespawn(); respawn(e); return; }
+      const click = now >= deadClickAt ? "Click to respawn" : "";
+      const text = auto ? `Respawn in: ${left} second${left === 1 ? "" : "s"}${click ? ` (${click.toLowerCase()})` : ""}` : click;
+      if (text !== said) { said = text; if (text) playNotice(text); }
     };
     respawnTimer = window.setInterval(tick, 100);
     tick();
   }
-  /** Puts the dead player back on its team's next free spawn point (CTFPlayer::EntSelectSpawnPoint), alive and whole. */
-  function respawn(e: Entity) {
-    const v = viewer, map = worldMap, p = play;
-    if (!v || !map || !p?.active || playActor !== e.actor) return;
+  /** A click while dead (see scheduleRespawn): back at once, once he may. */
+  function deadClick() {
+    const e = deadFor;
+    if (!e || performance.now() < deadClickAt || !play?.active || playActor !== e.actor || !viewer?.isDamaged(e.actor)) return;
+    cancelRespawn();
+    respawn(e);
+  }
+  /** The spawn point a dead player comes back on (CTFPlayer::EntSelectSpawnPoint): his team's next free one, else another start. */
+  function spawnFor(map: MapScene, e: Entity) {
+    const v = viewer;
     const team = e.team === 1 ? 3 : 2;
-    const others = entities.filter((x) => x !== e && !v.isDamaged(x.actor)).map((x) => x.actor.offset);
+    const others = entities.filter((x) => x !== e && !v?.isDamaged(x.actor)).map((x) => x.actor.offset);
     let n = pickSpawn(map.spawns, team, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
+    // (another game's map, without team spawns: its own starts, read as either team's: Left 4 Dead 2's survivor positions)
+    n ??= pickSpawn(map.spawns, 0, gameClassOf(e.cls), lastSpawn.get(team) ?? null, (i) => map.spawnOccupied(i, others));
     // (none the game would use: one of its team's all the same, else any; the game would put it at the world's origin)
     n ??= map.spawns.findIndex((s) => s.team === team);
     if (n < 0) n = 0;
     lastSpawn.set(team, n);
-    const at = map.spawnPlacement(n);
-    if (!at) return;
+    return map.spawnPlacement(n);
+  }
+  /** Puts the dead player back on its team's next free spawn point (CTFPlayer::EntSelectSpawnPoint), alive and whole. */
+  function respawn(e: Entity) {
+    const v = viewer, map = worldMap, p = play;
+    if (!v || !p?.active || playActor !== e.actor) return;
+    // (no map, or one without spawn points, or none that can be stood on: back where he fell)
+    const at = map?.spawns.length ? spawnFor(map, e) : null;
+    if (!map || !at) {
+      v.reviveActor(e.actor);
+      const el = document.getElementById("playNotice");
+      if (el) el.hidden = true;
+      syncHud();
+      return;
+    }
     v.reviveActor(e.actor);
     v.placeActorAt(e.actor, at.position.x, at.position.y, at.position.z);
     p.respawnAt(at.position.x, at.position.y, at.position.z, at.yaw);
@@ -7578,6 +10295,52 @@ export function createViewTab(els: Els) {
    * Each frame on a map in Play mode: the trigger_hurts the living player is in hurt it (CTriggerHurt: half their damage a second, every
    * half second from the touch; through an ÜberCharge), and kill it when its health runs out.
    */
+  /**
+   * The Soldier statue speaking (CEntitySoldierStatue::StatueThink): once a second, to the player standing still within 250 units of it
+   * and in its sight, Soldier.Statue, then not again for 12 to 17 seconds.
+   */
+  let statueThink = 0, statueSpeak = 0;
+  function playStatue(map: MapScene, now: number) {
+    if (now < statueThink) return;
+    statueThink = now + 1000;
+    const v = viewer, e = entities.find((x) => x.actor === playActor);
+    const at = map.soldierStatueAt();
+    if (!v || !e || !at || !play?.active || now < statueSpeak || v.isDamaged(e.actor)) return;
+    const live = play.liveState();
+    if (!live || Math.hypot(live.velocity.x, live.velocity.y, live.velocity.z) > 0.1) return;
+    const feet = new THREE.Vector3(live.feet.x, live.feet.y, live.feet.z);
+    if (feet.distanceToSquared(at) >= 62500) return;
+    const eye = feet.clone().add(new THREE.Vector3(0, 64, 0)), target = at.clone().add(new THREE.Vector3(0, 48, 0));
+    const hit = v.worldTrace?.(eye, target, 0);
+    if (hit && hit.point.distanceTo(target) > 40) return;
+    statueSpeak = now + 12000 + Math.random() * 5000;
+    void startSoundEntry("Soldier.Statue", (lvl) => soundGain(lvl, v.camera.position.distanceTo(at)));
+  }
+  /**
+   * The resupply lockers (func_regenerate, CRegenerateZone::Touch): the living player in a zone of his team's (or of both), not taunting,
+   * at most every three seconds (TF_REGENERATE_NEXT_USE_TIME), is resupplied (CTFPlayer::Regenerate): his health back to his most (an
+   * overheal kept), the fire, Jarate, Mad Milk and Bonk taken off him, every weapon full, its sound (Regenerate.Touch, to him alone);
+   * and the locker opens.
+   */
+  let nextRegen = 0;
+  function playRegen(map: MapScene, now: number) {
+    const v = viewer, e = entities.find((x) => x.actor === playActor);
+    if (!v || !e || !play?.active || !map.hasRegens || now < nextRegen || play.isTaunting || v.isDamaged(e.actor)) return;
+    const live = play.liveState();
+    const feet = live ? new THREE.Vector3(live.feet.x, live.feet.y, live.feet.z) : e.actor.offset.clone();
+    if (!map.regenPlayer(feet, live?.ducked ?? false, e.team === 1 ? 3 : 2)) return;
+    nextRegen = now + 3000;
+    v.refillHealth(e.actor);
+    const c = e.actor.conditions;
+    if (c.burning || c.urine || c.milk || c.phase) {
+      v.setConditions(e.actor, { ...c, burning: false, urine: false, milk: false, phase: false });
+      void syncConditions(e);
+      if (e === selected) renderConditions();
+    }
+    play.resupply();
+    void playSoundEntry("Regenerate.Touch");
+    syncHud();
+  }
   function playHazards(map: MapScene, now: number) {
     const v = viewer, e = entities.find((x) => x.actor === playActor);
     if (!v || !e || !play?.active || !map.hasHurts || !v.damageEnabled || v.isDamaged(e.actor)) return;
@@ -7597,36 +10360,220 @@ export function createViewTab(els: Els) {
   /** How the player was followed last in Play mode (first person, behind, or not), for the next time. */
   let playFollowMode: FollowMode | null = (() => { try { const m = localStorage.getItem("tf2workbench.playFollow"); return m === "first" || m === "behind" ? m : null; } catch { return null; } })();
   /** Ends Play mode; `keepView`: the camera stays as it is (in the player's eyes, behind it), for Play to start again at once. */
+  /** Puts away the Engineer's PDAs of the Play mode that runs (see startPlay). */
+  let engyStop: (() => void) | null = null;
+  /**
+   * The buildings act as the game's do once they are up (buildingAi.ts), Play mode or not: a sentry running its own animation
+   * (ACT_OBJ_RUNNING, idle_off) looks about, turning 50 degrees either way and pinging at each turn, unless it fires, is wrangled or is
+   * set to hold its pose (Searching off), or the scene is paused. In Play mode a teleporter also spins up and points its arrow at its other
+   * end (one of the other kind in its team, finished) while that is there, and spins down when it goes; leaving Play mode puts it back as it
+   * was set. Their poses are evaluated each frame (the sentry's aim_pitch / aim_yaw, the teleporter's running cycle and direction); one that
+   * stops is put back on its own animation.
+   */
+  /** The aim of each sentry as last set (by its search or its aim target), for its aim target to start from. */
+  const sentryAims = new WeakMap<Entity, { aim_yaw: number; aim_pitch: number }>();
+  /** Per model, the bones its aim pose parameters move (found by turning it and seeing which bones change). */
+  const aimDriven = new Map<string, number[]>();
+  const aimRuns = new WeakMap<Entity, { busy: boolean; next: { aim_yaw: number; aim_pitch: number } | null }>();
+  function startBuildingAi() {
+    type Live = { cls: string; turret?: SentryTurret; acc: number; cycle: number; rate: number; ready: boolean; everReady: boolean; wasActive: boolean; busy: boolean; driven: boolean; playing: boolean };
+    const live = new Map<Entity, Live>();
+    let last = performance.now();
+    const at = (e: Entity) => e.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+    /** Back on its own animation (as baked, with its own pose parameters). */
+    const release = (e: Entity) => {
+      const name = e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.name;
+      if (name && entities.includes(e)) anim.selectByName(e.actor, e.anim, [name]);
+    };
+    /** Its pose for the frame: the sequence at `cycle`, the pose parameters given set over its own. */
+    const pose = (e: Entity, l: Live, seq: number, cycle: number, set: Record<string, number>) => {
+      const info = e.anim.info;
+      if (l.busy || !info) return;
+      const params = info.poseParams.map((p, i) => {
+        const val = set[p.name.toLowerCase()];
+        return val === undefined ? e.anim.encoded[i] ?? p.default : encodeParam(val, p.start, p.end);
+      });
+      l.busy = true;
+      const cls = e.cls;
+      evalPoses(classPath(cls), [[seq, cycle, []]], params)
+        .then((buf) => {
+          if (!l.driven || e.cls !== cls || !entities.includes(e)) return;
+          const f = new Float32Array(buf), nb = f.length / 7;
+          e.actor.setLive({ pos: f.subarray(0, nb * 3), quat: f.subarray(nb * 3) });
+        })
+        .catch(() => {})
+        .finally(() => { l.busy = false; });
+    };
+    const tick = () => {
+      requestAnimationFrame(tick);
+      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const v = viewer;
+      if (!v) return;
+      const playing = !!play?.active;
+      const paused = !playing && v.scenePaused();
+      for (const e of [...live.keys()]) if (!entities.includes(e) || !buildingOf(e.cls)) live.delete(e);
+      for (const e of entities) {
+        const info = buildingOf(e.cls);
+        // (one blown to gibs does nothing)
+        if (!info || v.isDamaged(e.actor)) continue;
+        let l = live.get(e);
+        if (!l || l.cls !== e.cls) {
+          // (going active: a sentry starts turning to its right bound, a teleporter waits for its other end)
+          const keep = l;
+          l = { cls: e.cls, acc: 0, cycle: 0, rate: keep?.rate ?? 0, ready: keep?.ready ?? false, everReady: keep?.everReady ?? false, wasActive: keep?.wasActive ?? e.fx.active, busy: false, turret: keep?.turret, driven: false, playing: keep?.playing ?? false };
+          live.set(e, l);
+        }
+        const seq = e.anim.info?.sequences.find((x) => x.index === e.anim.seq);
+        // a teleporter left Play mode: back as it was set
+        if (info.kind === "teleporter" && l.playing && !playing) {
+          l.playing = false;
+          l.ready = l.everReady = false;
+          l.rate = 0;
+          if (e.fx.active !== l.wasActive) setFx(e, { active: l.wasActive });
+        }
+        let drive = false;
+        // (one being posed, or holding a pose, is left as it was posed: its own aim target turns it, see aimBuilding)
+        const posed = e.actor.isPosing || e.actor.holdsPose;
+        if (info.stage === "finished" && seq && !v.isDamaged(e.actor) && !posed) {
+          if (info.kind === "sentry") {
+            // its own animation running, not firing or wrangled, set to look about
+            drive = seq.activity === "ACT_OBJ_RUNNING" && !e.fx.firing && !e.fx.shield && e.fx.searching;
+            if (drive && !paused) {
+              l.turret ??= new SentryTurret(info.mini);
+              l.acc += dt;
+              while (l.acc >= SENTRY_THINK) {
+                l.acc -= SENTRY_THINK;
+                if (l.turret.think()) {
+                  const where = at(e);
+                  void startSoundEntry(sentryIdleSound(info.mini ? 1 : info.level), (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+                }
+              }
+              l.cycle = (l.cycle + (dt * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
+              l.driven = true;
+              const aim = l.turret.pose();
+              sentryAims.set(e, aim);
+              pose(e, l, seq.index, l.cycle, aim);
+            }
+          } else if (info.kind === "teleporter" && playing && seq.activity === "ACT_OBJ_RUNNING") {
+            drive = true;
+            if (!l.playing) { l.playing = true; l.wasActive = e.fx.active; }
+            // its other end: a finished teleporter of the other kind in its team
+            const other = entities.find((o) => {
+              if (o === e || o.team !== e.team || v.isDamaged(o.actor)) return false;
+              const b = buildingOf(o.cls);
+              return b?.kind === "teleporter" && b.stage === "finished" && b.mode !== info.mode;
+            });
+            const ready = !!other;
+            if (ready && !l.ready) {
+              const where = at(e);
+              void startSoundEntry("Building_Teleporter.Ready", (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+            }
+            if (ready !== l.ready || e.fx.active !== ready) {
+              l.ready = ready;
+              if (ready) l.everReady = true;
+              if (e.fx.active !== ready) setFx(e, { active: ready });
+            }
+            l.rate = teleporterSpin(l.rate, ready, l.everReady, dt);
+            // the blades blur only at full speed (DeterminePlaybackRate: the blur body group as it reaches it or drops below)
+            const blur = l.rate >= 1 ? 1 : 0;
+            if ((e.bodyManual.get("teleporter_blur") ?? 0) !== blur) { e.bodyManual.set("teleporter_blur", blur); void applyBodygroups(e); }
+            l.cycle = (l.cycle + (dt * l.rate * seq.fps) / Math.max(seq.frames - 1, 1)) % 1;
+            const set: Record<string, number> = {};
+            if (other) {
+              // the other end along this one's left and its facing (the model's left is the viewer's x, its facing z, turned by its yaw)
+              const d = other.actor.offset.clone().sub(e.actor.offset), c = Math.cos(e.actor.yaw), sn = Math.sin(e.actor.yaw);
+              set.direction = teleporterDirection(d.x * c - d.z * sn, d.x * sn + d.z * c);
+            }
+            l.driven = true;
+            pose(e, l, seq.index, l.cycle, set);
+          }
+        }
+        // no longer driven: back on its own animation
+        if (!drive && l.driven) {
+          l.driven = false;
+          if (!posed) release(e);
+        }
+      }
+    };
+    requestAnimationFrame(tick);
+  }
+  startBuildingAi();
+
+  /** Takes away the Grappling Hook's hook, cable and sounds of the Play mode that runs. */
+  let grappleStop: (() => void) | null = null;
+  /** The sniper rifle's scope over the view (see sniperScope.ts). */
+  let sniperScope: SniperScope | null = null;
+  /** Whether the full-charge bell has rung since the charge was last spent. */
+  let bellRung = false;
+  /** The crit boost's hum the player hears (UpdateCritBoostEffect's Weapon_General.CritPower, to the local player only). */
+  let critHum: Promise<{ stop(): void } | null> | null = null;
+  function syncCritHum(on: boolean) {
+    if (on && !critHum) critHum = startSoundEntry("Weapon_General.CritPower", 1, "cue");
+    else if (!on && critHum) { const h = critHum; critHum = null; void h.then((x) => x?.stop()); }
+  }
+  /** Buildings blown up in play: kept (hidden) only while their gibs lie there. */
+  const wrecks: Entity[] = [];
+  function clearWrecks() { for (const w of wrecks.splice(0)) removeEntity(w); }
   function stopPlay(keepView = false) {
+    setCrosshair(null, [1, 1]);
+    clearWrecks();
+    // (how long leaving takes, step by step, and the first frames after: told in the status line when it is slow, to find the pause)
+    const t0 = performance.now(); let lastLap = t0; const laps: [string, number][] = [];
+    const lap = (what: string) => { const now = performance.now(); laps.push([what, now - lastLap]); lastLap = now; };
     cancelRespawn();
+    cancelBotRespawns();
+    if (viewer) viewer.onPyrovisionChange = null;
+    engyStop?.();
+    engyStop = null;
+    if (viewer) { viewer.onBuildingStruck = () => false; viewer.onBuildingDestroyed = () => {}; }
     void showVoiceMenu(null);
     weaponSounds?.dispose();
     weaponSounds = null;
+    lap("voice menu and weapon sounds");
     const p = play;
     const e = entities.find((x) => x.actor === playActor) ?? null;
     if (!p) return;
     play = null;
     playActor = null;
-    // the camera behind or in the eyes of the player is Play mode's: the view lets go of it (where it is), and its own field of view comes back
+    if (viewer) viewer.deathCamActor = null;
+    // the view stays as it is: in the player's eyes it stays in them; the camera behind him (Play mode's own) lets go of him where it is.
+    // (It used to go back to the view before Play mode, which jumped the camera somewhere else on leaving.)
     const followed = viewer?.following;
-    if (followed && followed.mode !== "static" && !keepView) viewer?.stopFollowing();
-    // the view as it was before Play mode (followed as it was then, or where it stood)
-    const back = keepView ? null : playReturn;
+    if (followed && followed.mode === "behind" && !keepView) viewer?.stopFollowing();
     playReturn = null;
-    if (back && viewer) {
-      // (in its eyes again when it was; otherwise the view exactly where it was, as near or as far: framing it again would zoom in)
-      if (back.follow?.mode === "first" && entities.some((x) => x.actor === back.follow!.actor)) viewer.focusActor(back.follow.actor, "first");
-      else viewer.glideBack(back.view);
-    }
     syncFollowChip();
     viewer?.stopProps();
+    lap("view and props");
     viewer?.setFacingMarker(null);viewer?.freezeHitReactions();viewer?.setConditionsPaused(true);
     const pose = e?.actor.snapshotPose() ?? null;
+    lap("pose");
     if(e) viewer?.freezeWeaponEffects(e.actor);
+    lap("weapon effects");
     p.stop();
+    // (the canteens back as they were picked)
+    restoreCanteens();
+    // (after the controller let go of its hook: its sounds, model and cable go)
+    grappleStop?.();
+    grappleStop = null;
+    syncCritHum(false);
+    sniperScope?.update(false, 0);
+    viewer?.setZoomFov(null);
+    if (viewer) viewer.zoomHidesViewmodel = false;
+    lap("play controls");
     // (a taunt Play mode was playing: its sounds and face go back to the Animation panel's)
-    if (e?.playTauntSeq) { e.playTauntSeq = null; void refreshTauntFx(e); void refreshFace(e); }
+    if (e) { e.actor.clipMix = null; stopTauntItemSounds(e, true); }
+    if (e?.playTauntSeq) { e.playTauntSeq = null; e.playTauntPart = null; void refreshTauntFx(e); void refreshFace(e); }
+    lap("taunt");
     e?.actor.clearPropTime();
+    lap("prop time");
+    // (Play mode's equipped melee: outside it, the arm he had before is his again)
+    if (e) {
+      const arm = e.armOutsidePlay ?? null;
+      e.armOutsidePlay = undefined;
+      if ((e.equippedArm ?? null) !== arm) { e.equippedArm = arm; void applyLoadout(e, e.applied); }
+    }
+    lap("Gunslinger");
     ammoLabel.textContent="";
     if (e && viewer) {
       const a = e.actor;
@@ -7641,8 +10588,39 @@ export function createViewTab(els: Els) {
         playWeaponAnimation(e, e.held);
       }
     }
+    lap("placing the character");
     syncHud();
+    lap("the HUD");
     renderEntities();
+    lap("the scene list and panels");
+    reportSlowStop(t0, laps);
+  }
+  /** When Esc was last pressed in Play mode (performance.now()): how long it took for leaving to begin. */
+  let playEscAt = 0;
+  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && play?.active) playEscAt = performance.now(); }, true);
+  /**
+   * Says what took long in leaving Play mode, when it all took over half a second: the wait from Esc to leaving, each step of leaving,
+   * and the frames over the next 3 seconds (their longest gap, and when), on screen and in the console.
+   */
+  function reportSlowStop(t0: number, laps: [string, number][]) {
+    const fromEsc = playEscAt && t0 - playEscAt < 10000 ? t0 - playEscAt : 0;
+    playEscAt = 0;
+    const end = performance.now();
+    let last = end, longest = 0, longestAt = 0;
+    const watch = (now: number) => {
+      const gap = now - last;
+      if (gap > longest) { longest = gap; longestAt = now - end; }
+      last = now;
+      if (now - end < 3000) { requestAnimationFrame(watch); return; }
+      const total = fromEsc + (end - t0) + Math.max(0, longest - 33);
+      if (total < 500) return;
+      const parts = [...(fromEsc >= 50 ? [["from Esc to leaving", fromEsc] as [string, number]] : []), ...laps.filter(([, ms]) => ms >= 50)];
+      const text = `Leaving Play mode was slow: ${parts.map(([w, ms]) => `${w} ${Math.round(ms)} ms`).join(", ") || "its steps were quick"}; the longest frame after it ${Math.round(longest)} ms, ${Math.round(longestAt)} ms in`;
+      console.warn(text);
+      els.info.textContent = text;
+      playNotice(text);
+    };
+    requestAnimationFrame(watch);
   }
 
   // The buttons in the corner of the 3D view: play / pause and pose mode on / off for the selected character.
@@ -7705,11 +10683,18 @@ export function createViewTab(els: Els) {
     hudPose.disabled = !actor || gaming || (!posing && !actor.hasModel);
     hudGame.innerHTML = ICON_GAME;
     hudGame.classList.toggle("on", gaming);
-    hudGame.title = gaming
-      ? "Leave play mode (Esc)"
-      : `Play mode: hold LMB to fire, RMB holds minigun rev / toggles sniper scope, R reloads, Esc exits, WASD moves, Space jumps, Ctrl crouches, ${displayBinding(binding("view.followMode"))} follow camera static / behind / first person, ${displayBinding(binding("view.stopFollow"))} stops following, 1-4, mouse wheel or Q switch weapons, K kill, J explode, L reset damage, 9 damage on/off, G taunts, F inspects, V noclip, F1-F9 change class, E calls for a medic, Z / X / C open the voice menus`;
+    const modeKey = binding("play.mode") ? ` (${displayBinding(binding("play.mode"))})` : "";
+    hudGame.title = gaming ? `Leave play mode${modeKey}` : `Play mode${modeKey}`;
     hudGame.disabled = !actor || posing || !actor.playback.clip;
-    for (const t of hotkeyTags) { const text = displayBinding(binding(t.id)); if (t.kbd.textContent !== text) t.kbd.textContent = text; }
+    for (const t of hotkeyTags) {
+      // (a run of keys next to each other, as 1 2 3 4 or F1 … F9: the first and the last)
+      const names = t.ids.map((id) => displayBinding(binding(id)));
+      const text = names.length > 4 ? `${names[0]}–${names[names.length - 1]}` : names.join(" ");
+      if (t.kbd.textContent !== text) t.kbd.textContent = text;
+    }
+    const exitKbd = playHint.querySelector("kbd");
+    const exitText = displayBinding(binding("play.exit"));
+    if (exitKbd && exitKbd.textContent !== exitText) exitKbd.textContent = exitText;
   }
   hudFly.onclick = () => {
     if (!viewer || play?.active) return;
@@ -7787,6 +10772,15 @@ export function createViewTab(els: Els) {
     if (!hotkeyMatches("view.stopFollow", ev) || ev.repeat || !play?.active || !viewer?.following) return;
     viewer.stopFollowing();
     ev.preventDefault();
+  });
+  // P: play mode on and off (as the play mode button)
+  window.addEventListener("keydown", ev => {
+    const target = ev.target as HTMLElement | null;
+    if (!hotkeyMatches("play.mode", ev) || ev.repeat || target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    if (document.getElementById("view")?.hidden || !viewer) return;
+    if (!play?.active && hudGame.disabled) return;
+    ev.preventDefault();
+    hudGame.click();
   });
   // Z: fly mode (the flight itself takes the key to leave it)
   window.addEventListener("keydown", ev => {
@@ -8352,6 +11346,7 @@ export function createViewTab(els: Els) {
 
   function setRolledFlexes(e: Entity, values: Map<string, number>) {
     e.flex = values;
+    e.poseFlex = undefined;
     e.heldFlex = undefined;
     e.rolledFlex = values.size > 0;
     if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -8542,7 +11537,7 @@ export function createViewTab(els: Els) {
     const seqName = e.playTauntSeq ?? e.anim.seqName;
     if (!sceneFaces || isBuildingCls(e.cls) || !seqName || (!e.playTauntSeq && e.anim.seq < 0)) { clearFace(e); return; }
     const plays = (s: SceneData | null) => !!s?.events.some((ev) => ev.kind === "sequence" && ev.params.toLowerCase() === seqName.toLowerCase());
-    const own = e.held?.slot === "taunt" ? e.held.tauntScenePaths?.[game] : undefined;
+    const own = e.playTauntPart?.scene ?? (e.held?.slot === "taunt" ? e.held.tauntScenePaths?.[game] : undefined);
     let scene = own ? await loadSceneCached(own) : null;
     if (!plays(scene)) scene = await loadSceneCached(`scenes/player/${game}/low/${seqName}.vcd`);
     if (!plays(scene)) {
@@ -8566,7 +11561,7 @@ export function createViewTab(els: Els) {
       Promise.all(speaks.map(async (s) => {
         const wave = waveFor(e, s.sound);
         const [buffer, lip] = await Promise.all([loadVoice(wave), lipOf(wave)]);
-        return { start: s.start, wave, buffer, lip } satisfies FaceLine;
+        return { start: s.start, wave, buffer, lip, channel: s.sound.channel || undefined } satisfies FaceLine;
       })),
     ]);
     if (token !== e.faceToken) return;
@@ -8578,15 +11573,70 @@ export function createViewTab(els: Els) {
       classes,
       controllers: controllersOf(e),
       base: () => flexBase(e),
-      clock: (pb) => (pb.clip ? pb.frame() / pb.clip.fps : 0) + at,
+      // (a part cut out of a longer animation: its clip starts that far into the sequence, see tauntSegments.ts)
+      clock: (pb) => (pb.clip ? pb.frame() / pb.clip.fps : 0) + at + (e.playTauntSeq ? e.playTauntPart?.offset ?? 0 : 0),
       audible: (pb) => (pb.playing || !!e.playTauntSeq) && !!pb.clip && e === selected && !e.hidden,
       running: (pb) => pb.playing || !!e.playTauntSeq,
       show: (values) => showFace(e, values),
+      // (Play mode's taunt says its lines as the game's scene does: once each, not again when it loops)
+      fire: !!e.playTauntSeq,
     });
     e.face = driver;
     e.faceSounds = speaks.map((s) => s.sound);
     e.actor.faceDriver = (pb) => driver.run(pb);
     if (e === selected) renderFaceUi();
+  }
+
+  /**
+   * The taunt item's own sounds as the game plays them when the taunt begins (CTFPlayer::Taunt): its "taunt success sound", emitted once that
+   * many seconds in (a wave with a cue point loops on from it, as the engine loops it: the Bumper Car's engine), and its "taunt success sound
+   * loop", until the outro or the end (StopTauntSoundLoop). The sounds of the taunt played before go.
+   */
+  function playTauntItemSounds(e: Entity, taunt: ItemInfo | null) {
+    stopTauntItemSounds(e, true);
+    if (!taunt?.tauntSounds?.length) return;
+    const list = (e.playTauntSounds = taunt.tauntSounds.map((s) => ({ name: s.name, looping: !!s.looping, channel: "", timer: 0, handle: null as { stop(): void } | null, stopped: false })));
+    void soundsNamed(list.map((x) => x.name)).then((entries) => { for (const x of list) x.channel = entries[x.name.toLowerCase()]?.channel ?? ""; });
+    for (const [i, x] of list.entries()) {
+      x.timer = window.setTimeout(() => {
+        if (x.stopped) return;
+        void startSoundEntry(x.name, 1, "cue").then((h) => { if (x.stopped) h?.stop(); else x.handle = h; });
+      }, Math.max(0, taunt.tauntSounds[i].offset) * 1000);
+    }
+  }
+
+  /** Stops the taunt item's sounds: its sound loops (the taunt ended: StopTauntSoundLoop), or `all` of them (Play mode ends, another taunt starts). */
+  function stopTauntItemSounds(e: Entity, all: boolean) {
+    for (const x of e.playTauntSounds ?? []) {
+      if (!all && !x.looping) continue;
+      x.stopped = true;
+      clearTimeout(x.timer);
+      x.handle?.stop();
+    }
+    if (all) e.playTauntSounds = [];
+  }
+
+  /**
+   * The taunt's outro begins (CTFPlayer::PlayTauntOutroScene): its sound loop stops, and a sound its sequence plays on the channel of the success
+   * sound takes that channel over when it plays (the engine plays one sound per entity channel, CHAN_STATIC and CHAN_AUTO aside): the Bumper
+   * Car's quit cuts its engine.
+   */
+  async function tauntOutroSounds(e: Entity, sequence: string) {
+    stopTauntItemSounds(e, false);
+    const seq = e.anim.info?.sequences.find((s) => s.name.toLowerCase() === sequence.toLowerCase());
+    if (!seq || !e.anim.modelPath) return;
+    const own = await sequenceEvents(e.anim.modelPath, seq.index).catch(() => null);
+    const plays = (own?.events ?? []).filter((ev) => ev.name === "AE_CL_PLAYSOUND" && !!ev.options);
+    // (the sound scripts' channels: the sequence's own list of its sounds has their waves only)
+    const entries = await soundsNamed(plays.map((ev) => ev.options));
+    for (const ev of plays) {
+      const channel = entries[ev.options.toLowerCase()]?.channel ?? "";
+      if (!channel || channel === "CHAN_STATIC" || channel === "CHAN_AUTO") continue;
+      for (const x of e.playTauntSounds ?? []) {
+        if (x.looping || x.stopped || x.channel !== channel) continue;
+        window.setTimeout(() => { x.stopped = true; clearTimeout(x.timer); x.handle?.stop(); }, ev.time * 1000);
+      }
+    }
   }
 
   function clearTauntFx(e: Entity) {
@@ -8623,7 +11673,8 @@ export function createViewTab(els: Els) {
     const path = e.anim.modelPath, seq = playSeq ? playSeq.index : e.anim.seq, seqName = (playSeq ? playSeq.name : e.anim.seqName).toLowerCase();
     // (the held taunt's sequence, as its scene names it: the Yeti Smash's yeti_taunt plays taunt_yeti)
     const heldName = e.held?.slot === "taunt" ? tauntSequence(e.held.tauntScenes[gameClassOf(e.cls)] ?? "", gameClassOf(e.cls), anim.sequenceNames(e.anim), itemModelFor(e.held, gameClassOf(e.cls)) ?? undefined)?.toLowerCase() : undefined;
-    const heldTaunt = !!heldName && heldName === seqName;
+    // (in Play mode, any part of the held taunt: its attack's and outro's scenes play other sequences)
+    const heldTaunt = (!!heldName && heldName === seqName) || (!!playSeq && !!e.playTauntPart?.own && e.held?.slot === "taunt");
     // a taunt: the held taunt's sequence, or one picked from the list (the class models name theirs taunt...)
     e.actor.setTaunting(seq >= 0 && (heldTaunt || seqName.startsWith("taunt") || seqName.startsWith("layer_taunt")));
     if (!viewer || isBuildingCls(e.cls) || !path || seq < 0) return;
@@ -8633,7 +11684,9 @@ export function createViewTab(els: Els) {
     const own = await lookup;
     if (token !== e.tauntFxToken) return;
     const held = e.held?.slot === "taunt" ? e.held : null;
-    const taunt = held && heldTaunt ? held : null;
+    // (Play mode plays the taunt item's own sounds from when the taunt begins, not on its sequence's clock: see playTauntItemSounds; its
+    // attack's sound goes with its main scene)
+    const taunt = held && heldTaunt ? (playSeq ? { ...held, tauntSounds: [], ...(e.playTauntPart?.kind === "main" ? {} : { tauntAttack: undefined }) } : held) : null;
     const taunting = !!taunt || seqName.startsWith("taunt");
     const worn = e.applied.map((x) => x.item).filter((it) => it.slot !== "taunt" && (it.tauntSounds?.length ?? 0) > 0);
     const entries = { ...(own?.sounds ?? {}), ...(taunting ? await soundsNamed(tauntSoundNames(taunt, worn)) : {}) };
@@ -8641,6 +11694,13 @@ export function createViewTab(els: Els) {
     // a class taunt played with its weapon puts it away where the taunt does (the guitar smashed)
     const weaponTaunt = !taunt && !!e.held && tauntWeaponIds(gameClassOf(e.cls), seqName).includes(e.held.id);
     const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting, weaponTaunt);
+    // (an imported taunt's own particles, as its maker set them on the compiler's Taunt side: from frames of its animation)
+    if (taunt?.workshop) {
+      const fps = e.anim.info?.sequences.find((q) => q.index === seq)?.fps || 30;
+      for (const p of loadBehavior(taunt.name)?.particles ?? []) {
+        if (p.system.trim()) plan.particles.push({ start: p.frame / fps, system: p.system.trim(), attachment: p.at.trim() || null, follow: p.follow, bone: true, timeScale: p.timeScale });
+      }
+    }
     if (!plan.sounds.length && !plan.particles.length && !plan.invisible.length && !plan.propHidden.length && !plan.weaponHidden.length) return;
     viewer.warmTauntParticles(plan.particles.map((p) => p.system));
     const buffers = await Promise.all(plan.sounds.map((s) => loadVoice(waveFor(e, s))));
@@ -8649,7 +11709,10 @@ export function createViewTab(els: Els) {
     const driver = new TauntFxDriver(`tauntfx${e.id}`, plan, buffers,
       (pb) => (pb.playing || !!e.playTauntSeq) && !!pb.clip && e === selected && !e.hidden,
       (running) => v.setTauntParticles(e.actor, e.hidden ? [] : running),
-      (body, prop, weapon) => e.actor.setTauntHidden(body, prop, weapon));
+      (body, prop, weapon) => e.actor.setTauntHidden(body, prop, weapon),
+      // (Play mode's taunt fires its sequence's sounds as the game does: once each, not again when its scene loops back)
+      !!playSeq,
+      playSeq ? e.playTauntPart?.offset ?? 0 : 0);
     e.tauntFx = driver;
     e.actor.fxDriver = (pb) => driver.run(pb);
   }
@@ -8699,6 +11762,7 @@ export function createViewTab(els: Els) {
     if (!e?.face) return;
     const values = new Map(e.face.face(e.face.setup.clock(e.actor.playback)));
     e.flex = values;
+    e.poseFlex = undefined;
     e.heldFlex = undefined;
     e.face.release();
     flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -8780,13 +11844,13 @@ export function createViewTab(els: Els) {
       ? scene.events.filter((ev) => ev.kind === "speak").map((ev) => ({ start: ev.start, sound: scene.sounds[ev.params.toLowerCase()] })).filter((s) => s.sound?.waves.length)
       : [{ start: 0, sound: line.sound }];
     // a robot says the line's robot waves (the scene names the class's sound)
-    if (robotOf(e.cls)) for (const s of speaks) if (s.sound.name.toLowerCase() === line.sound.name.toLowerCase()) s.sound = line.sound;
+    if (robotOf(e.cls) && !robotOf(e.cls)!.zombie) for (const s of speaks) if (s.sound.name.toLowerCase() === line.sound.name.toLowerCase()) s.sound = line.sound;
     const [classes, lines] = await Promise.all([
       mouthShapesOf(e),
       Promise.all(speaks.map(async (s) => {
         const wave = waveFor(e, s.sound);
         const [buffer, lip] = await Promise.all([loadVoice(wave), lipOf(wave)]);
-        return { start: s.start, wave, buffer, lip } satisfies FaceLine;
+        return { start: s.start, wave, buffer, lip, channel: ("channel" in s.sound ? s.sound.channel : undefined) || "CHAN_VOICE" } satisfies FaceLine;
       })),
     ]);
     if (selected !== e || token !== voicePick) return 0;
@@ -8824,7 +11888,10 @@ export function createViewTab(els: Els) {
         const bossKey = boss && Object.keys(BOSSES).find((k) => BOSSES[k] === boss);
         if (bossKey) return BOSSES[bossKey].voice ? { label: boss.label, game: `npc:${bossKey}` } : null;
         if (isBuildingCls(e.cls)) return null;
-        const robot = robotOf(e.cls);
+        // (a Hale's lines are his own NPC's)
+        const npc = robotOf(e.cls)?.npc;
+        if (npc && BOSSES[npc]?.voice) return { label: BOSSES[npc].label, game: `npc:${npc}` };
+        const robot = robotOf(e.cls)?.zombie ? null : robotOf(e.cls);
         return { label: classLabelOf(e.cls), game: robot ? `${robot.gameClass}|${robot.giant ? "mght" : "norm"}` : gameClassOf(e.cls) };
       },
       lines: async (game) => {
@@ -8847,6 +11914,7 @@ export function createViewTab(els: Els) {
         if (!e?.face) return;
         const values = new Map(e.face.face(voiceTime()));
         e.flex = values;
+        e.poseFlex = undefined;
         e.heldFlex = undefined;
         e.face.release();
         if (e === selected) flex.restore(values, models.get(modelPath(e)) ?? null);
@@ -9459,6 +12527,7 @@ export function createViewTab(els: Els) {
       }
       // the face it makes (the sliders hold it: a scene face of the animation is gone with the animation)
       e.flex = new Map(Object.entries(spec.flex ?? {}));
+      e.poseFlex = undefined;
       e.heldFlex = undefined;
       e.rolledFlex = false;
       if (e === selected) flex.restore(e.flex, models.get(modelPath(e)) ?? null);
@@ -11060,11 +14129,26 @@ export function createViewTab(els: Els) {
     const mapProp = pickedMapProp !== null && under.includes(pickedMapProp) ? pickedMapProp : (under[0] ?? null);
     if (mapProp !== null) pickMapProp(mapProp);
     const mapPropModel = mapProp !== null ? worldMap?.propPlacement(mapProp)?.model : undefined;
+    // a prop of the scene under the pointer (one put in, or one of the map's made movable): whether Play mode moves it
+    const hitActor = viewer?.actorAt(x, y) ?? null;
+    const sceneProp = hitActor ? entities.find((p) => p.actor === hitActor && isPropEntity(p)) ?? null : null;
+    const propName = (model: string) => model.replace(/^models\//, "").replace(/\.mdl$/, "");
     openMenu({ x, y }, [
       animationMenu(ents),
-      ...(mapProp !== null && mapPropModel
-        ? [{ label: "Make this prop movable", icon: "move" as const, hint: mapPropModel.replace(/^models\//, "").replace(/\.mdl$/, ""), separator: true, run: () => void moveMapProp(mapProp) }]
-        : []),
+      ...(sceneProp
+        ? [{
+            label: sceneProp.actor.physics ? "Stop being a physics prop" : "Make physics prop",
+            icon: "move" as const,
+            hint: sceneProp.actor.physics ? "stands still in Play mode" : "falls and is knocked about in Play mode",
+            separator: true,
+            run: () => setPropPhysics(sceneProp, !sceneProp.actor.physics),
+          }]
+        : mapProp !== null && mapPropModel
+          ? [
+              { label: "Make this prop movable", icon: "move" as const, hint: propName(mapPropModel), separator: true, run: () => void moveMapProp(mapProp) },
+              { label: "Make physics prop", icon: "move" as const, hint: propName(mapPropModel), run: () => void moveMapProp(mapProp).then((p) => { if (p) setPropPhysics(p, true); }) },
+            ]
+          : []),
       {
         label: ents.length > 1 ? `Random face for ${ents.length} characters` : "Random face",
         icon: "shuffle",
@@ -11085,6 +14169,7 @@ export function createViewTab(els: Els) {
             hint: pickHint,
             disabled: ents.length !== 1,
             children: ents.length === 1 ? mapList((name) => void previewEntityInGame(ents[0], mapLabel(name).replace(/\.bsp$/i, "")), true) : undefined,
+            deepSearch: true,
           },
           // (the preview's binds and camera settings are the game's own, kept in its config: given back, and its files deleted)
           { label: "Clean up TF2", icon: "trash2", hint: "binds back, files deleted", separator: true, run: () => void cleanUpPreview() },
@@ -11388,12 +14473,23 @@ export function createViewTab(els: Els) {
       ...(worldBackdrop ? { backdrop: worldBackdrop } : {}),
       wireframe: els.wire.checked,
       jiggle: els.jiggle.checked,
+      lods: els.worldLods.checked,
+      ...(els.worldHoliday.value !== "none" ? { holiday: els.worldHoliday.value as Holiday } : {}),
       selected: Math.max(0, savable.indexOf(selected)),
       ...(groups.length ? { groups: groups.map((g) => ({ ...g })) } : {}),
+      ...(sceneFx.length ? { effects: sceneFx.map((f) => {
+        const copy = structuredClone(f);
+        // (what it is on: by its place in the list, as the file keeps the characters)
+        if (copy.attach) { const at = savable.findIndex((x) => x.id === copy.attach!.to); if (at < 0) delete copy.attach; else copy.attach = { to: at, bone: copy.attach.bone }; }
+        return copy;
+      }) } : {}),
       // (what a prop is attached to: by its id while the app runs, in the file by the character's place in the list)
-      entities: savable.map(serializeEntity).map(({ attachedTo, ...s }) => {
+      entities: savable.map(serializeEntity).map(({ attachedTo, ...s }, i) => {
         const at = attachedTo === undefined ? -1 : savable.findIndex((x) => x.id === attachedTo);
-        return at < 0 ? s : { ...s, attachIndex: at };
+        // (what a pose brought and that is still the pose's: by the place of the one that brought it)
+        const e = savable[i], host = e.posePartnerAuto ? savable.findIndex((x) => x.posePartner === e || x.poseProp === e) : -1;
+        const pose = host < 0 ? {} : { poseOfIndex: host, poseRole: savable[host].poseProp === e ? `prop:${e.posePropOf ?? ""}` : "partner" };
+        return at < 0 ? { ...s, ...pose } : { ...s, attachIndex: at, ...pose };
       }),
     };
   }
@@ -11410,16 +14506,20 @@ export function createViewTab(els: Els) {
         ...(e.body ? { body: e.body } : {}),
         ...(e.tint !== undefined ? { tint: e.tint } : {}),
         ...(e.attachedTo !== undefined ? { attachedTo: e.attachedTo } : {}),
+        ...(e.attachedTo !== undefined && e.attachBone && e.attachLocal ? { attachBone: e.attachBone, attachLocal: e.attachLocal.toArray().map((v) => +v.toFixed(5)) } : {}),
         ...(e.tag ? { tag: e.tag } : {}),
         team: e.team,
         ...(e.name ? { name: e.name } : {}),
         ...(e.group ? { group: e.group } : {}),
         ...(e.hidden ? { hidden: true } : {}),
+        ...(e.actor.physics !== undefined ? { physics: e.actor.physics } : {}),
         placement: { x: e.actor.offset.x, y: e.actor.offset.y, z: e.actor.offset.z, yaw: e.actor.yaw, ...(e.actor.pitch !== 0 ? { pitch: e.actor.pitch } : {}), ...(e.actor.roll !== 0 ? { roll: e.actor.roll } : {}), scale: e.actor.scale.toArray() as [number, number, number], placed: v.isPlaced(e.actor) },
         loadout: e.items.loadout.map((l) => ({ item: l.item.id, paint: l.paint?.id ?? null, style: l.style, ...(l.hidden ? { hidden: true } : {}), ...(l.skin !== undefined ? { skin: l.skin } : {}), ...(l.pose ? { pose: l.pose } : {}) })),
         activeItem: e.items.activeId,
         held: e.held?.id ?? null,
         ...(e.wornWeapons.length ? { wornWeapons: e.wornWeapons.map((w) => w.id) } : {}),
+        ...(e.equippedArm ? { arm: e.equippedArm.id } : {}),
+        ...(e.slotWeapons?.size ? { slotWeapons: [...e.slotWeapons.values()].map((w) => w.id) } : {}),
         ...(e.killstreaks?.size ? { killstreaks: Object.fromEntries([...e.killstreaks].map(([id, k]) => [String(id), k])) } : {}),
         // (a weapon showing the compiler's preview is kept with the paint it had)
         ...(e.warPaints?.size ? { warPaints: Object.fromEntries([...e.warPaints].flatMap(([id, p]) => {
@@ -11429,6 +14529,10 @@ export function createViewTab(els: Els) {
         ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
+        ...(e.statClock?.size ? { statClock: Object.fromEntries(e.statClock) } : {}),
+        ...(e.giftsGiven !== undefined ? { giftsGiven: e.giftsGiven } : {}),
+        ...(e.itemAttrs?.size ? { itemAttrs: Object.fromEntries(e.itemAttrs) } : {}),
+        ...(e.spells?.size ? { spells: Object.fromEntries(e.spells) } : {}),
         ...(e.weaponStyles?.size ? { weaponStyles: Object.fromEntries(e.weaponStyles) } : {}),
         ...(e.packOnly?.size ? { packOnly: [...e.packOnly] } : {}),
         ...(isBuildingCls(e.cls) ? { building: { ...e.fx } } : {}),
@@ -11452,7 +14556,8 @@ export function createViewTab(els: Els) {
         bodyTris: e.actor.handMaskState,
         itemTris: e.actor.itemMaskState,
         fogged: e.actor.fogged ? undefined : false,
-        eyesFollowCamera: e.actor.followsCamera || undefined,
+        // (written either way: on is the default now, and a scene saved with it off keeps it off)
+        eyesFollowCamera: e.actor.followsCamera,
       };
   }
 
@@ -11494,10 +14599,15 @@ export function createViewTab(els: Els) {
       e.body = typeof s.body === "string" && /^models\/[^\\:]+\.mdl$/i.test(s.body) && !s.body.split("/").includes("..") ? s.body.toLowerCase() : undefined;
       e.tint = typeof s.tint === "number" && Number.isInteger(s.tint) && s.tint >= 0 && s.tint <= 0xffffff ? s.tint : undefined;
       e.attachedTo = typeof s.attachedTo === "number" ? s.attachedTo : undefined;
+      if (typeof s.attachBone === "string" && Array.isArray(s.attachLocal) && s.attachLocal.length === 16 && s.attachLocal.every((v) => typeof v === "number")) {
+        e.attachBone = s.attachBone;
+        e.attachLocal = new THREE.Matrix4().fromArray(s.attachLocal);
+      }
       e.tag = typeof s.tag === "string" && /^#[0-9a-f]{6}$/i.test(s.tag) ? s.tag.toLowerCase() : undefined;
       e.name = s.name;
       e.group = s.group;
       e.hidden = s.hidden === true;
+      e.actor.physics = s.physics;
       e.unusuals = parseUnusualSettings(s.unusuals);
       e.actor.setInspectOnly(s.inspectOnly === true);
       e.actor.setHandMaskState(s.bodyTris);
@@ -11508,6 +14618,8 @@ export function createViewTab(els: Els) {
       else if (s.inspectOnly) e.actor.setVisibleRegions([]); // scenes saved before the parts picker showed no body
       if (typeof s.cloak === "number") e.actor.setCloakAmount(s.cloak);
       if (s.conditions) e.actor.setConditions(s.conditions); // the materials follow when the model shows; syncConditions starts the rest
+      // (a saved Spy has had his class: his cigarette is as it was saved, not lit again as for a character that has just become a Spy)
+      e.classSeen = gameClassOf(e.cls);
       if (s.grayColor || s.grayBump) e.actor.setGrayLook(s.grayColor ?? [115, 115, 115], !!s.grayBump);
       if (s.gray) e.actor.setGray(true);
       e.lod = s.lod ?? 0;
@@ -11520,6 +14632,10 @@ export function createViewTab(els: Els) {
       e.items = { loadout, activeId: loadout.some((x) => x.item.id === s.activeItem) ? s.activeItem : loadout.at(-1)?.item.id ?? null };
       e.held = s.held !== null ? byId.get(s.held) ?? null : null;
       e.wornWeapons = (s.wornWeapons ?? []).map((id) => byId.get(id)).filter((w): w is ItemInfo => !!w);
+      e.equippedArm = s.arm !== undefined ? byId.get(s.arm) ?? null : null;
+      e.slotWeapons = undefined;
+      for (const id of s.slotWeapons ?? []) rememberSlotWeapon(e, byId.get(id));
+      rememberSlotWeapon(e, e.held);
       e.killstreaks = s.killstreaks ? new Map(Object.entries(s.killstreaks).map(([id, k]) => [Number(id), k])) : undefined;
       e.spyMask = s.spyMask ?? null;
       e.warPaints = new Map(Object.entries(s.warPaints ?? {}).map(([id, p]) => [Number(id), { ...p }]));
@@ -11528,10 +14644,15 @@ export function createViewTab(els: Els) {
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
+      e.statClock = s.statClock ? new Map(Object.entries(s.statClock).map(([id, v]) => [Number(id), v])) : undefined;
+      e.giftsGiven = s.giftsGiven;
+      e.itemAttrs = s.itemAttrs ? new Map(Object.entries(s.itemAttrs).map(([id, a]) => [Number(id), { ...a }])) : undefined;
+      e.spells = parseSpells(s.spells);
       e.weaponStyles = s.weaponStyles ? new Map(Object.entries(s.weaponStyles).map(([id, v]) => [Number(id), v])) : undefined;
       e.packOnly = s.packOnly?.length ? new Set(s.packOnly) : undefined;
       if (s.building) e.fx = { ...s.building };
       e.flex = new Map(Object.entries(s.flex));
+      e.poseFlex = undefined;
       const cls = gameClassOf(e.cls);
       e.applied = loadout.filter((x) => itemUsableBy(x.item, cls));
       if (s.placement.placed) v.placeActor(e.actor, s.placement.x, s.placement.y, s.placement.z, s.placement.yaw);
@@ -11564,6 +14685,10 @@ export function createViewTab(els: Els) {
     for (const e of [...entities]) v.removeActor(e.actor);
     entities.length = 0;
     groups = parseGroups(scene.groups);
+    sceneFx = (scene.effects ?? []).map((f) => structuredClone(f));
+    selFx = new Set();
+    nextFx = Math.max(1, ...sceneFx.map((f) => Number(f.id.replace(/\D/g, "")) + 1).filter(Number.isFinite));
+    syncFx();
     selected = null;
     gizmoEntity = null;
     v.setActorGizmo(null);
@@ -11594,12 +14719,26 @@ export function createViewTab(els: Els) {
     v.setWireframe(scene.wireframe);
     syncWireButton();
     els.jiggle.checked = scene.jiggle;
+    if (els.worldLods.checked !== !!scene.lods) { els.worldLods.checked = !!scene.lods; els.worldLods.onchange?.(new Event("change")); }
+    els.worldHoliday.value = scene.holiday ?? "none";
+    applyHoliday();
     v.setJiggle(scene.jiggle);
 
     for (const s of scene.entities) entities.push(buildEntity(s, byId, paints));
+    // (a placed effect on a character or prop: by its place in the file's list, now by its id)
+    for (const f of sceneFx) if (f.attach) { const host = entities[f.attach.to]; if (host) f.attach = { to: host.id, bone: f.attach.bone }; else delete f.attach; }
+    syncFx();
     scene.entities.forEach((s, i) => {
       const host = typeof s.attachIndex === "number" ? entities[s.attachIndex] : undefined;
       if (host && host !== entities[i]) entities[i].attachedTo = host.id;
+      // (what a pose brought goes on being the pose's)
+      const of = typeof s.poseOfIndex === "number" ? entities[s.poseOfIndex] : undefined;
+      if (of && of !== entities[i] && typeof s.poseRole === "string") {
+        const e = entities[i];
+        e.posePartnerAuto = true;
+        if (s.poseRole === "partner") { of.posePartner = e; e.posePartner = of; }
+        else if (s.poseRole.startsWith("prop:")) { of.poseProp = e; e.posePropOf = s.poseRole.slice(5); }
+      }
     });
     // (a scene saved without characters has none)
     selected = entities[scene.selected] ?? entities[0] ?? null;
@@ -11613,7 +14752,8 @@ export function createViewTab(els: Els) {
     await Promise.all(entities.map((e, i) => showSaved(e, scene.entities[i])));
     // the attached props go on their characters once everything is there
     applyListVisibility();
-    for (const host of entities) if (entities.some((p) => p.attachedTo === host.id)) refreshAttachments(host);
+    for (const host of entities) if (entities.some((p) => p.attachedTo === host.id && !p.attachBone)) refreshAttachments(host);
+    if (entities.some((p) => p.attachBone)) startBoneAttachments();
     renderEntities();
   }
 
@@ -11648,7 +14788,7 @@ export function createViewTab(els: Els) {
      * saved scene when it comes back: a switch to it is then a moment's work. Such a scene shares the lights and look of the scene that
      * is open.
      */
-    parked?: { entities: Entity[]; groups: HierarchyGroup[]; selected: Entity | null };
+    parked?: { entities: Entity[]; groups: HierarchyGroup[]; selected: Entity | null; effects?: PlacedEffect[] };
     /** A promo board (a set's pictures) in place of a scene: shown in the view's place while it is the tab in front. */
     board?: { root: HTMLElement; session: PromoSession; dispose: () => void; receive: ShownBoard["receive"] };
   }
@@ -11694,7 +14834,8 @@ export function createViewTab(els: Els) {
     const v = ensureViewer();
     if (!t) return;
     for (const e of entities) v.detachActor(e.actor);
-    t.parked = { entities: [...entities], groups, selected };
+    t.parked = { entities: [...entities], groups, selected, effects: sceneFx };
+    clearSceneFx();
     entities.length = 0;
     groups = [];
     selected = null;
@@ -11719,6 +14860,8 @@ export function createViewTab(els: Els) {
       void applyUnusuals(e);
     }
     groups = p.groups;
+    sceneFx = p.effects ?? [];
+    syncFx();
     selected = p.selected && entities.includes(p.selected) ? p.selected : entities[0] ?? null;
     if (selected) v.select(selected.actor);
     if (promoQuiet) uiStale = true;
@@ -11765,6 +14908,8 @@ export function createViewTab(els: Els) {
 
   /** Replaces the scene by a fresh one with a Soldier (the viewer settings stay as they are). */
   async function applyBlank() {
+    clearSceneFx();
+    viewer?.clearDecals();
     const v = ensureViewer();
     v.cameras.restore(null);
     setPostItems([{ id: "post-1", kind: "shadow", state: { ...DEFAULT_SHADOW } }]); // a new scene starts with the ground shadow and without fog
@@ -11798,7 +14943,10 @@ export function createViewTab(els: Els) {
     void loadItemDb().then(async (db) => {
       if (!entities.includes(e) || e.held || isBuildingCls(e.cls)) return;
       const seqName = e.anim.seqName || "stand_PRIMARY";
-      const stock = weaponForSequence(db.weapons, /^stand_/i.test(seqName) ? seqName : "stand_PRIMARY", gameClassOf(e.cls));
+      // (a zombie or a Hale has his melee out: his fists)
+      const robot = robotOf(e.cls), g = gameClassOf(e.cls);
+      const stock = robot?.zombie || robot?.hale ? db.weapons.find((w) => w.baseItem && itemUsableBy(w, g) && slotForClass(w, g) === "melee")
+        : weaponForSequence(db.weapons, /^stand_/i.test(seqName) ? seqName : "stand_PRIMARY", g);
       if (!stock) return;
       e.held = stock;
       e.autoHeld = true;
@@ -11824,6 +14972,9 @@ export function createViewTab(els: Els) {
       input.oninput?.(new Event("input"));
     }
     els.jiggle.checked = els.jiggle.defaultChecked;
+    if (els.worldLods.checked) { els.worldLods.checked = false; els.worldLods.onchange?.(new Event("change")); }
+    els.worldHoliday.value = "none";
+    applyHoliday();
     els.jiggle.onchange?.(new Event("change"));
     els.wire.checked = false;
     viewer?.setWireframe(false);
@@ -12282,6 +15433,9 @@ export function createViewTab(els: Els) {
       tab.path = path;
       tabs.push(tab);
       activeTab = tab;
+      // (the placed effects are the scene's: a new one starts without the last one's, nor the blood and holes it was left with)
+      clearSceneFx();
+      viewer?.clearDecals();
       if (scene) await applyScene(scene);
       else if (build) await build();
       else await applyBlank();
@@ -12507,8 +15661,37 @@ export function createViewTab(els: Els) {
   if (import.meta.env.DEV) (window as unknown as { __workbenchScene: unknown }).__workbenchScene = { serializeScene, applyScene, applyLights, postItemsOf, setPostItems, capturePost, saveScenePart, loadScenePart, loadShell: (path: string) => loadWeaponShell(path), recordVideo: (o: VideoOptions) => recordVideo(viewer!, o, () => {}, new AbortController().signal) };
 
   els.capture.paintChart.onclick = () => makePaintChart();
+  /**
+   * Reload models: what was read from the files (models, materials, textures, animations) is forgotten and the scene is built again from
+   * them as they are now, as it is (a model edited and compiled again shows without restarting the program).
+   */
+  let reloading = false;
+  async function reloadModels() {
+    if (reloading) return;
+    reloading = true;
+    const scene = serializeScene();
+    els.info.textContent = "Reloading the models…";
+    try {
+      await refreshCustomContent().catch(() => false);
+      await forgetReadFiles();
+      models.clear();
+      materials.clear();
+      materialErrors.clear();
+      forgetClips();
+      for (const cache of [clockClips, sequenceClips, activityClips, idleClips, flinchClips, vmSequenceIndex, swapSources]) cache.clear();
+      swapBuilt.clear();
+      viewer?.mats.textures.clear();
+      if (scene) await applyScene(scene);
+      els.info.textContent = "Models reloaded.";
+    } catch (err) {
+      els.info.textContent = `Could not reload the models: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      reloading = false;
+    }
+  }
   els.capture.menu.onclick = () => openMenu(els.capture.menu, [
-    { label: "New scene", children: [
+    { label: "Reload models", hint: "edited files", run: () => void reloadModels() },
+    { label: "New scene", separator: true, children: [
       { label: "Copy", hint: "of this scene", run: () => void newSceneCopy() },
       { label: "Default", hint: undefined, run: () => void newSceneDefault() },
     ] },
@@ -12661,13 +15844,53 @@ export function createViewTab(els: Els) {
   // The Add menu of the outliner: a character, a buildable, a light or a camera
   const ICON = {
     character: "userRound", buildable: "wrench", prop: "box", light: "lightbulb", camera: "video", sun: "sun", point: "circleDot", spot: "flashlight",
-    area: "rectangleHorizontal", folder: "folder", classes: "users", heads: "scanFace", map: "map", npc: "bot",
+    area: "rectangleHorizontal", folder: "folder", classes: "users", heads: "scanFace", map: "map", npc: "bot", effect: "sparkles",
   } as const satisfies Record<string, IconName>;
   const propsRoot = document.getElementById("propsPane");
   if (propsRoot) createPropPanel(propsRoot, {
     add: (path, at) => void addProp(path, at),
-    characters: () => entities.filter((h) => !isPropEntity(h) && h.attachedTo === undefined && !isBuildingCls(h.cls)).map((h) => ({ id: h.id, name: entityTitle(h) })),
+    characters: () => attachableHosts().map((h) => ({ id: h.id, name: entityTitle(h) })),
     attach: (path, id) => void addAttachedProp(path, id),
+  });
+  /** The props browser as a window (Add → Prop…): the Props panel's, made once and kept; a prop picked closes it. */
+  let propWindow: HTMLElement | null = null;
+  let closePropWindow: (() => void) | null = null;
+  function openPropBrowser() {
+    if (!propWindow) {
+      propWindow = document.createElement("div");
+      propWindow.className = "propPane propWindow";
+      createPropPanel(propWindow, {
+        add: (path) => { closePropWindow?.(); void addProp(path); },
+        characters: () => attachableHosts().map((h) => ({ id: h.id, name: entityTitle(h) })),
+        attach: (path, id) => { closePropWindow?.(); void addAttachedProp(path, id); },
+      });
+    }
+    const pane = propWindow;
+    void modal((card, done) => {
+      closePropWindow = () => done(null);
+      card.classList.add("effectBrowser", "propBrowser");
+      const title = document.createElement("h3");
+      title.textContent = "Add a prop";
+      const foot = document.createElement("div");
+      foot.className = "effectBrowserFoot";
+      const hint = document.createElement("span");
+      hint.className = "dim hint effectStatus";
+      hint.textContent = "Double-click a prop (or pick it and press Add) to put it where the view looks";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close";
+      close.onclick = () => done(null);
+      foot.append(hint, close);
+      pane.hidden = false;
+      card.append(title, pane, foot);
+      return pane.querySelector<HTMLInputElement>(".propSearch");
+    }).then(() => { closePropWindow = null; pane.remove(); });
+  }
+  const effectsRoot = document.getElementById("effectsPane");
+  if (effectsRoot) createEffectPanel(effectsRoot, {
+    systems: () => (fxNames ??= particleSystemNames().catch((err) => { fxNames = null; throw err; })),
+    thumbs: () => ensureViewer().particleThumbs,
+    add: (system) => placeEffect(system),
   });
   /** A prop put on a character at once (the props panel's right-click): added, then attached, as the Properties panel's Attach to does. */
   async function addAttachedProp(path: string, hostId: number) {
@@ -12677,11 +15900,9 @@ export function createViewTab(els: Els) {
     const prop = selected;
     if (!prop || !isPropEntity(prop) || !entities.includes(host)) return;
     const data = models.get(classPath(prop.cls));
-    if (sharedBones(data, models.get(modelPath(host))) === 0) {
-      els.info.textContent = `${entityTitle(prop)} has no bones in common with ${entityTitle(host)}: it was added to the scene but cannot go on that character`;
-      return;
-    }
-    attachProp(prop, host);
+    // bones in common: bonemerged, as a worn item; none: held on the host's head bone (the Properties panel's bone list changes it)
+    if (!isPropEntity(host) && sharedBones(data, modelOfEntity(host)) > 0) attachProp(prop, host);
+    else attachProp(prop, host, defaultAttachBone(host));
   }
   // the view's right-click menu: on a right click (a right-drag that moves the camera opens nothing), in a scene of the user's own (not
   // a promo's scene, nor a shot being edited in 3D)
@@ -12732,7 +15953,28 @@ export function createViewTab(els: Els) {
     worldSounds = sounds;
     v.setWorld(map.group, 1e5, map.skyboxDraw);
     v.setSkyExposure(1);
-    v.worldRaycast = (o, d, max) => map.raycast(o, d, max);
+    v.worldRaycast = (o, d, max, shot) => map.raycast(o, d, max, false, shot);
+    v.mapPhysicsProps = () => map.physicsBodies();
+    // GetColorForSurface: the surface's reflectivity, by the light where it was struck (its ambient cube's side facing out of the surface,
+    // gamma-corrected), for the debris a bullet knocks off it
+    const impactLight = new Map<string, Promise<MapLightAt | null>>();
+    v.surfaceColor = async (point, normal, surface) => {
+      const refl = surface?.material ? map.reflectivity(surface.material) : null;
+      if (!refl) return null;
+      const at = point.clone().applyMatrix4(SOURCE_TO_VIEWER), out = at.clone().add(normal.clone().transformDirection(SOURCE_TO_VIEWER));
+      const p = map.toMap(at), n = map.toMap(out).sub(p).normalize();
+      // (the light asked once per 16 units: a minigun's bullets land in the same few places)
+      const q = [p.x + n.x * 2, p.y + n.y * 2, p.z + n.z * 2].map((v) => Math.round(v / 16) * 16) as [number, number, number];
+      const key = q.join(",");
+      let asked = impactLight.get(key);
+      if (!asked) { asked = mapLightAt(map.name, [q]).then((r) => r?.[0] ?? null); impactLight.set(key, asked); if (impactLight.size > 512) impactLight.delete(impactLight.keys().next().value!); }
+      const light = await asked;
+      if (!light) return null;
+      const c = light.cube, w = [n.x * n.x, n.y * n.y, n.z * n.z];
+      const side = (axis: number) => c[axis * 2 + ((axis === 0 ? n.x : axis === 1 ? n.y : n.z) >= 0 ? 0 : 1)];
+      const diffuse = [0, 1, 2].map((ch) => w[0] * side(0)[ch] + w[1] * side(1)[ch] + w[2] * side(2)[ch]);
+      return [0, 1, 2].map((ch) => Math.min(1, Math.pow(Math.max(0, diffuse[ch]), 1 / 2.2) * refl[ch])) as [number, number, number];
+    };
     v.doorOffset = (i) => map.doorOffset(i);
     // (a door's sounds: SNDLVL_NORM, 75 dB, as loud as the camera's distance from the door makes it when it starts)
     map.onDoorSound = (name, at, loop) => {
@@ -12749,10 +15991,13 @@ export function createViewTab(els: Els) {
       if (worldMap !== map || isPromoTab(activeTab)) { eyeUnderwater(null); return; }
       const t = performance.now();
       // the doors: open while a character is in a trigger that opens them
-      map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.map((e) => e.actor.offset));
+      // (the players: the characters, not the buildings and props; each its team, as the doors' trigger filters ask)
+      map.updateDoors(doorsAt ? Math.min(0.1, (t - doorsAt) / 1000) : 0, entities.filter((e) => !isBuildingCls(e.cls) && !e.hidden).map((e) => ({ id: e.id, feet: e.actor.offset, team: e.team === 1 ? 3 as const : 2 as const })));
       doorsAt = t;
       // the pits and saws: the player in one is hurt, and killed
       playHazards(map, t);
+      playRegen(map, t);
+      playStatue(map, t);
       if (t - measured > 100 && map.exposure) {
         const lum = v.measureLuminance();
         if (lum && map.adaptExposure(lum, measured ? (t - measured) / 1000 : 0.1)) v.setSkyExposure(map.skyExposure);
@@ -12815,9 +16060,10 @@ export function createViewTab(els: Els) {
         mapStatus = text ? text.replace(`${name}: `, "").replace(/^Reading .*/, "reading") : "";
         syncMapRow();
       }));
+      // (a newer map's load has the status now: this one, superseded, leaves it alone)
+      if (worldMap !== map) return;
       mapStatus = "";
       syncMapRow();
-      if (worldMap !== map) return;
       applyMapSettings();
       mapPanel.refresh();
       for (const n of moved) map.setPropHidden(n, true);
@@ -12844,7 +16090,7 @@ export function createViewTab(els: Els) {
           const w = worldForPlay();
           if (!w) return null;
           const tr = w.collision.trace(w.toMap(start), w.toMap(end), [-radius, -radius, -radius], [radius, radius, radius]);
-          if (tr.startSolid) return { point: start.clone(), normal: end.clone().sub(start).normalize().negate() };
+          if (tr.startSolid) return { point: start.clone(), normal: end.clone().sub(start).normalize().negate(), startSolid: true };
           if (tr.fraction >= 1) return null;
           const p = w.fromMap(tr.end), n = w.dirFromMap(tr.normal);
           return { point: new THREE.Vector3(p.x, p.y, p.z), normal: new THREE.Vector3(n.x, n.y, n.z) };
@@ -12853,7 +16099,19 @@ export function createViewTab(els: Els) {
       syncWorldForTab();
       if (map.sky) {
         skyBeforeMap ??= { ...sky };
-        await setSkyState({ ...sky, name: map.sky });
+        // (as the engine does, an HDR sky that cannot be read is shown from its LDR pictures, `sky_x_hdr` as `sky_x`; a sky that cannot
+        // be read at all, another game's in a format the program does not read or not installed, leaves the map: the sky stays as it was)
+        const names = [map.sky, ...(/_hdr$/i.test(map.sky) ? [map.sky.replace(/_hdr$/i, "")] : [])];
+        let skyErr: unknown = null;
+        for (const skyName of names) {
+          try { await setSkyState({ ...sky, name: skyName }); skyErr = null; break; }
+          catch (err) { skyErr ??= err; }
+        }
+        if (skyErr) {
+          console.warn("map sky", skyErr);
+          if (skyBeforeMap) { const back = skyBeforeMap; await setSkyState(back).catch(() => undefined); }
+          if (worldMap === map) els.info.textContent = `${mapLabel(name)}: its sky ${map.sky} could not be read (${String(skyErr)})`;
+        }
       }
     } catch (err) {
       if (worldMap === map) {
@@ -12887,10 +16145,11 @@ export function createViewTab(els: Els) {
     if (viewer) viewer.worldTrace = null;
     mapStatus = "";
     viewer?.setWorld(null);
+    if (viewer) { viewer.pyroland = false; viewer.colorCorrection = null; }
     eyeUnderwater(null);
     viewer?.setSkyExposure(1);
     viewer?.setWorldLight(null);
-    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; }
+    if (viewer) { viewer.worldRaycast = null; viewer.doorOffset = null; viewer.surfaceColor = null; viewer.mapPhysicsProps = null; }
     if (propsKind === "map") propsKind = "character";
     syncMapRow();
     if (skyBeforeMap) {
@@ -12902,8 +16161,8 @@ export function createViewTab(els: Els) {
   /** The Add menu's Map entry: the game's maps by game mode (see mapList), and taking the map out. */
   function mapMenu(): MenuItem {
     const children = mapList((name) => {
-      // (another map starts as the game shows it)
-      if (worldMap?.name !== name) setMapSettings(DEFAULT_MAP_SETTINGS);
+      // (another map starts as the game shows it, or with the settings kept: all but its fog controller, which is the old map's own)
+      if (worldMap?.name !== name) setMapSettings(mapSettingsKept ? { ...mapSettings, fogController: null } : DEFAULT_MAP_SETTINGS);
       void loadWorldMap(name);
     });
     // (the list read again: a map downloaded since, from the workshop or a server, is in it)
@@ -12919,7 +16178,7 @@ export function createViewTab(els: Els) {
         void loadWorldMap(name, moved);
       } });
     }
-    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children };
+    return { label: "Map", icon: ICON.map, hint: worldMap ? mapLabel(worldMap.name) : undefined, separator: true, children, deepSearch: true };
   }
   /**
    * The maps as menu entries, by game mode (the part of the name before the first "_"), the scene's checked: the game's own, then the
@@ -12933,7 +16192,9 @@ export function createViewTab(els: Els) {
     const official = new Map<string, string[]>(), custom = new Map<string, string[]>(), workshop = new Map<string, string[]>(), sfm = new Map<string, string[]>();
     // the other Source games' maps, by game (its install folder, and its content folder when the install has several: hl2, episodic, ...)
     const games = new Map<string, Map<string, string[]>>();
-    const gameKey = (name: string) => {
+    const gameKey = (name: string): string => {
+      // (a Garry's Mod addon's map goes with Garry's Mod's own, under its game)
+      if (name.startsWith("gmod/")) { const own = (mapNames ?? []).find((n) => /^game\/GarrysMod\//i.test(n)); return own ? gameKey(own) : "GarrysMod"; }
       const [, install, dir] = name.split("/");
       const dirs = new Set((mapNames ?? []).filter((n) => n.startsWith(`game/${install}/`)).map((n) => n.split("/")[2]));
       return dirs.size > 1 ? `${install} · ${dir}` : install;
@@ -12955,31 +16216,142 @@ export function createViewTab(els: Els) {
       const mode = base.includes("_") ? base.slice(0, base.indexOf("_")) : "other";
       into.set(mode, [...(into.get(mode) ?? []), name]);
     }
+    // (a folder shows a map's picture only when it is one map's: a single map, or versions of one map, Half-Life 2's d2_coast_01 … 12 or
+    // cp_foo_b1 and cp_foo_rc2; then the first of them that has a picture)
+    const folderThumb = (names: string[]) => {
+      if (!names.length || (names.length > 1 && new Set(names.map(mapStem)).size > 1)) return undefined;
+      return async () => {
+        for (const name of names.slice(0, 12)) {
+          const url = await mapThumb(name).catch(() => null);
+          if (url) return url;
+        }
+        return null;
+      };
+    };
+    const mapEntry = (name: string): MenuItem => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name), preview: () => mapThumb(name) });
+    // (a map's versions or parts are a folder of their own, in its place: Half-Life 2's d2_coast_01 … 12 under "d2_coast")
+    const variantGroups = (names: string[]): MenuItem[] => {
+      const byStem = new Map<string, string[]>();
+      for (const n of names) byStem.set(mapStem(n), [...(byStem.get(mapStem(n)) ?? []), n]);
+      const out: MenuItem[] = [];
+      const done = new Set<string>();
+      for (const n of names) {
+        const stem = mapStem(n);
+        const group = byStem.get(stem)!;
+        if (group.length < 2 || byStem.size === 1) { out.push(mapEntry(n)); continue; }
+        if (done.has(stem)) continue;
+        done.add(stem);
+        out.push({ label: stem, hint: String(group.length), preview: folderThumb(group), children: group.map(mapEntry) });
+      }
+      return out;
+    };
+    const sortedNames = (groups: Map<string, string[]>) => [...groups].sort(([a], [b]) => a.localeCompare(b)).flatMap(([, names]) => names);
     const modes = (groups: Map<string, string[]>): MenuItem[] =>
       [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([mode, names]) => ({
         label: mode,
         hint: String(names.length),
-        children: names.map((name) => ({ label: mapLabel(name), hint: mapSource(name), checked: worldMap?.name === name, run: () => pick(name) })),
+        preview: folderThumb(names),
+        children: variantGroups(names),
       }));
     const count = (groups: Map<string, string[]>) => String([...groups.values()].reduce((n, l) => n + l.length, 0));
+    // (itemtest, the game's map for looking at items, first)
+    const itemtest = (mapNames ?? []).find((n) => n.toLowerCase() === "itemtest");
+    for (const [mode, names] of official) {
+      const rest = names.filter((n) => n !== itemtest);
+      if (rest.length) official.set(mode, rest); else official.delete(mode);
+    }
     return mapNames
       ? [
+          ...(itemtest ? [{ label: "itemtest", hint: mapSource(itemtest), checked: worldMap?.name === itemtest, run: () => pick(itemtest), preview: () => mapThumb(itemtest) }] : []),
           ...modes(official),
-          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, children: modes(custom) }] : []),
-          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, children: modes(workshop) }] : []),
-          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, children: modes(sfm) }] : []),
+          ...(custom.size ? [{ label: "Custom", hint: count(custom), separator: true, imageLater: mapIcon("tf2"), preview: folderThumb(sortedNames(custom)), children: modes(custom) }] : []),
+          ...(workshop.size ? [{ label: "Workshop", hint: count(workshop), separator: !custom.size, imageLater: mapIcon("tf2"), preview: folderThumb(sortedNames(workshop)), children: modes(workshop) }] : []),
+          ...(sfm.size ? [{ label: "Source Filmmaker workshop", hint: count(sfm), separator: !custom.size && !workshop.size, imageLater: mapIcon("sfm"), preview: folderThumb(sortedNames(sfm)), children: modes(sfm) }] : []),
           ...(games.size ? [{
             label: "Other games", hint: String([...games.values()].reduce((n, g) => n + Number(count(g)), 0)), separator: !custom.size && !workshop.size && !sfm.size,
-            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), children: modes(groups) })),
+            children: [...games].sort(([a], [b]) => a.localeCompare(b)).map(([game, groups]) => ({ label: game, hint: count(groups), imageLater: mapGameIcon(sortedNames(groups)[0]), preview: folderThumb(sortedNames(groups)), children: modes(groups) })),
           }] : []),
         ]
       : [{ label: "Reading the maps folder…", disabled: true }];
+  }
+  /**
+   * The app icons of the games the map menu lists (`tf2`, `sfm`, `maps:<install>/<content folder>` for another game's), as picture URLs:
+   * read once each, the menu drawn with them the next time it opens (undefined until then, or when the game has none).
+   */
+  const mapIcons = new Map<string, Promise<string | null>>();
+  function mapIcon(key: string): () => Promise<string | null> {
+    return () => {
+      let p = mapIcons.get(key);
+      if (!p) {
+        p = gameIcon(key).then((buf) => URL.createObjectURL(new Blob([buf], { type: "image/x-icon" })), () => null);
+        mapIcons.set(key, p);
+      }
+      return p;
+    };
+  }
+  /** The app icon of the game a map of another game is of (by its name, `game/<install>/<content folder>/<map>`). */
+  function mapGameIcon(name: string | undefined): () => Promise<string | null> {
+    if (name?.startsWith("gmod/")) return mapIcon("maps:GarrysMod/garrysmod");
+    const [, install, dir] = name?.split("/") ?? [];
+    return install && dir ? mapIcon(`maps:${install}/${dir}`) : async () => null;
+  }
+  /** A map's name without its version or part (`d2_coast_01`, `cp_foo_rc2`, `pl_bar_b4a`, `koth_baz_final`: `d2_coast`, `cp_foo` …). */
+  function mapStem(name: string): string {
+    let stem = mapLabel(name).toLowerCase().replace(/\.bsp$/, "").replace(/\.ugc\d+$/, "");
+    const tail = /[_-](?:v\d+[a-z]?|rc\d*[a-z]?|b\d+[a-z]?|a\d+[a-z]?|beta\d*|alpha\d*|final\d*|fix(?:ed)?\d*|\d+[a-z]?|[a-z])$/;
+    for (let i = 0; i < 4 && tail.test(stem); i++) stem = stem.replace(tail, "");
+    return stem;
+  }
+  /**
+   * A map's picture, as the game's map vote and Casual menu show it (materials/vgui/maps/menu_thumb_<map>, the game's or a custom
+   * folder's, cropped to 4:3 as the vote's clip shows it): a picture's URL, null when it has none. Read once.
+   */
+  const mapThumbs = new Map<string, Promise<string | null>>();
+  function mapThumb(name: string): Promise<string | null> {
+    const kind = mapKind(name);
+    const key = mapLabel(name).toLowerCase().replace(/\.bsp$/, "");
+    const cacheKey = kind === "game" || kind === "custom" ? key : name;
+    let thumb = mapThumbs.get(cacheKey);
+    if (!thumb) {
+      // the picture the game's menus show: TF2's map vote thumbnail (vgui/maps/menu_thumb_<map>), Left 4 Dead 2's chapter picture
+      // (vgui/maps/<map>, as its mission files name them); else another game's own (Garry's Mod's maps/thumb) or the Workshop's
+      const fromGame = kind === "game" || kind === "custom" || kind === "other";
+      const textures = !fromGame ? [] : kind === "other" ? [`vgui/maps/menu_thumb_${key}`, `vgui/maps/${key}`] : [`vgui/maps/menu_thumb_${key}`];
+      thumb = (async () => {
+        for (const t of textures) {
+          const url = await textureThumb(t).catch(() => null);
+          if (url) return url;
+        }
+        if (kind === "game" || kind === "custom") return null;
+        const buf = await mapThumbnail(name).catch(() => null);
+        if (!buf || !buf.byteLength) return null;
+        const bytes = new Uint8Array(buf);
+        return URL.createObjectURL(new Blob([bytes], { type: bytes[0] === 0x89 ? "image/png" : "image/jpeg" }));
+      })();
+      mapThumbs.set(cacheKey, thumb);
+    }
+    return thumb;
+  }
+  /** A menu picture of the game's as a data URL: a square TF2 thumbnail is shown as the game shows it, its top three quarters. */
+  async function textureThumb(path: string): Promise<string | null> {
+    const f = parseTextureFrames(await loadTextureFrames(path, 1))[0];
+    if (!f) return null;
+    // (the map vote's MapImageClip is as wide as the picture and 0.75 of that tall, with the picture at its top; the rest of the texture
+    // is padding. A picture that is not square, Left 4 Dead 2's 2:1 chapter pictures, is shown whole)
+    const canvas = document.createElement("canvas");
+    canvas.width = f.width;
+    canvas.height = f.width === f.height ? Math.round(f.width * 0.75) : f.height;
+    const g = canvas.getContext("2d");
+    if (!g) return null;
+    g.putImageData(new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height), 0, 0);
+    return canvas.toDataURL("image/png");
   }
   /** A map's own name (the last part of a custom or workshop map's path). */
   function mapLabel(name: string): string { return name.split("/").pop() ?? name; }
   /** Where a map comes from: the game's, a custom one (a server's download, a custom folder's) or the workshop's. */
   function mapKind(name: string): "game" | "custom" | "workshop" | "sfm" | "other" {
-    if (name.startsWith("game/")) return "other";
+    // (another game's, and a Garry's Mod addon's: listed with Garry's Mod's own maps)
+    if (name.startsWith("game/") || name.startsWith("gmod/")) return "other";
     if (name.startsWith("sfm/") || name.startsWith("sfm-workshop/")) return "sfm";
     return name.startsWith("maps/workshop/") || name.startsWith("steam-workshop/") ? "workshop" : name.includes("/") ? "custom" : "game";
   }
@@ -12988,50 +16360,74 @@ export function createViewTab(els: Els) {
     const p = name.split("/");
     if (p[0] === "download") return "download";
     if (p[0] === "game") return p[1];
+    if (p[0] === "gmod") return "workshop";
     if (p[0] === "sfm-workshop") return p[1];
     if (p[0] === "custom") return p[1];
     if (p[0] === "steam-workshop" || (p[0] === "maps" && p.length > 3)) return p[p.length - 2];
     return undefined;
   }
-  els.entities.add.onclick = () => {
+  /** An entry of the Add menu's NPCs: the NPC added (or dragged onto the view). */
+  const bossItem = (key: keyof typeof BOSSES) => ({ label: BOSSES[key].label, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) });
+  els.entities.add.onclick = async () => {
+    // (Left 4 Dead 2's characters only when the game is mounted: its own content, not an addon of it)
+    const l4d2 = (await listCustomContent().catch(() => [])).some((m) => m.game && (m.name === L4D2_GAME || m.name.startsWith(`${L4D2_GAME} · `)));
     openMenu(els.entities.add, [
-      { label: "Character", icon: ICON.character, hint: "Ctrl: copy", drag: { type: ADD_DRAG_TYPE, data: "character" }, run: ({ ctrl }) => void addEntity(ctrl) },
+      // (a folder on its own at the top; then what is put in the scene: the mercs, the NPCs and buildables, props, particles; then lights and cameras)
+      { label: "Folder", icon: ICON.folder, run: () => hierarchy().newFolder() },
+      { label: "Character", icon: ICON.character, separator: true, hint: "Ctrl: copy", drag: { type: ADD_DRAG_TYPE, data: "character" }, run: ({ ctrl }) => void addEntity(ctrl) },
       {
         label: "All classes",
         icon: ICON.classes,
-        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 6, run: () => void addAllClasses(start) })),
+        children: ALL_CLASSES_STARTS.map(([start, label], i) => ({ label, separator: i === 7, run: () => void addAllClasses(start) })),
       },
       { label: "Heads", icon: ICON.heads, run: () => void addHeads() },
       {
-        label: "Buildable",
-        icon: ICON.buildable,
-        children: [
-          { label: "Dispenser", drag: { type: ADD_DRAG_TYPE, data: "building:dispenser" }, run: () => void addBuilding("dispenser") },
-          { label: "Sentry", drag: { type: ADD_DRAG_TYPE, data: "building:sentry" }, run: () => void addBuilding("sentry") },
-          { label: "Teleporter", drag: { type: ADD_DRAG_TYPE, data: "building:teleporter" }, run: () => void addBuilding("teleporter") },
-        ],
-      },
-      {
         label: "NPC",
         icon: ICON.npc,
+        separator: true,
         children: [
+          // by game mode and by season
           {
-            label: "MvM robot",
-            children: Object.entries(ROBOTS).filter(([, r]) => !r.giant).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+            label: "Mann vs. Machine",
+            children: [
+              {
+                label: "Robots",
+                children: Object.entries(ROBOTS).filter(([, r]) => !r.giant && !r.zombie && !r.hale).map(([key, r]) => ({ label: r.label.replace(/^Robot /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+              },
+              {
+                label: "Giants",
+                children: Object.entries(ROBOTS).filter(([, r]) => r.giant).map(([key, r]) => ({ label: r.label.replace(/^Giant /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+              },
+              { label: BOSSES.buster.label, separator: true, run: () => void addBoss("buster") },
+              { label: BOSSES.tank.label, run: () => void addBoss("tank") },
+            ],
           },
+          // Zombie Infection's zombies, each class's, rising out of the ground
+          { label: "Zombie Infection", children: Object.entries(ROBOTS).filter(([, r]) => r.zombie).map(([key, r]) => ({ label: r.label.replace(/^Zombie /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
+          // the Hales: Heavies in Versus Saxton Hale's way (see Robot.hale), playable
+          { label: "VS Saxton Hale", children: Object.entries(ROBOTS).filter(([, r]) => r.hale).map(([key, r]) => ({ label: r.label, drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })) },
           {
-            label: "MvM giant",
-            children: Object.entries(ROBOTS).filter(([, r]) => r.giant).map(([key, r]) => ({ label: r.label.replace(/^Giant /, ""), drag: { type: ADD_DRAG_TYPE, data: `robot:${key}` }, run: () => void addRobot(key) })),
+            label: "Halloween",
+            children: [
+              ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing"] as const).map(bossItem),
+              // (the ghost and its hatless variant)
+              { label: "Ghosts", children: (["ghost", "ghostNoHat"] as const).map(bossItem) },
+              ...(["pumpkinBuster", "davyJones", "salmann", "toastmaster"] as const).map(bossItem),
+            ],
           },
-          { label: BOSSES.buster.label, run: () => void addBoss("buster") },
-          { label: BOSSES.tank.label, run: () => void addBoss("tank") },
-          ...(["hatman", "monoculus", "merasmus", "skeleton", "skeletonKing", "ghost", "ghostNoHat"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
-          ...(["saxton", "santaHale", "hellHale", "krampus"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
-          // the creatures of the maps
-          ...(["davyJones", "toastmaster", "botler", "botlerMedkit", "salmann", "seal", "sealSmall", "chicken"] as const).map((key, i) => ({ label: BOSSES[key].label, separator: i === 0, drag: { type: ADD_DRAG_TYPE, data: `boss:${key}` }, run: () => void addBoss(key) })),
+          { label: "Christmas", children: (["krampus", "deerPyro"] as const).map(bossItem) },
+          { label: "Summer", children: [{ label: "Botlers", children: (["botler", "botlerMedkit"] as const).map(bossItem) }] },
+          {
+            label: "Animals",
+            children: [
+              bossItem("chicken"),
+              // (the Selbyen seal and its small variant)
+              { label: "Selbyen seals", children: (["seal", "sealSmall"] as const).map(bossItem) },
+            ],
+          },
           // Half-Life 2's characters, from the HL2 content that comes with TF2
           {
-            label: "HL2",
+            label: "Half-Life 2",
             separator: true,
             children: [
               ...(["characters", "combine", "creatures"] as const).map((part) => ({
@@ -13047,9 +16443,30 @@ export function createViewTab(els: Els) {
               },
             ],
           },
+          // Left 4 Dead 2's characters, from the game's own content when it is mounted (Content sources)
+          ...(l4d2
+            ? [{
+                label: L4D2_GAME,
+                children: (["survivors", "special", "common", "uncommon"] as const).map((part) => ({
+                  label: { survivors: "Survivors", special: "Special Infected", common: "Common Infected", uncommon: "Uncommon Infected" }[part],
+                  children: l4d2Keys(part).map(bossItem),
+                })),
+              }]
+            : []),
         ],
       },
-      { label: "Prop…", icon: ICON.prop, run: () => document.dispatchEvent(new CustomEvent("workbench:reveal-panel", { detail: "props" })) },
+      {
+        label: "Buildable",
+        icon: ICON.buildable,
+        children: [
+          { label: "Dispenser", drag: { type: ADD_DRAG_TYPE, data: "building:dispenser" }, run: () => void addBuilding("dispenser") },
+          { label: "Sentry", drag: { type: ADD_DRAG_TYPE, data: "building:sentry" }, run: () => void addBuilding("sentry") },
+          { label: "Mini-Sentry", drag: { type: ADD_DRAG_TYPE, data: "building:minisentry" }, run: () => void addBuilding("minisentry") },
+          { label: "Teleporter", drag: { type: ADD_DRAG_TYPE, data: "building:teleporter" }, run: () => void addBuilding("teleporter") },
+        ],
+      },
+      { label: "Prop…", icon: ICON.prop, run: () => openPropBrowser() },
+      { label: "Particle…", icon: ICON.effect, run: () => void addEffectFromMenu() },
       {
         label: "Light",
         icon: ICON.light,
@@ -13064,7 +16481,6 @@ export function createViewTab(els: Els) {
         ],
       },
       { label: "Camera", icon: ICON.camera, run: () => addCameraFromView() },
-      { label: "Folder", icon: ICON.folder, run: () => hierarchy().newFolder() },
       mapMenu(),
     ]);
   };
@@ -13181,6 +16597,50 @@ export function createViewTab(els: Els) {
    * Puts a prop model (`models/props_c17/barrel001.mdl`) in the scene, on the floor where it was dropped (a position of the view) or, with
    * none, in front of the camera. It is a character whose "class" is the model's path, as a building is, and the camera stays where it is.
    */
+  /**
+   * Addon archives dropped on the program: each mounted (kept, as a folder added in Content sources is), and its models put in the scene
+   * side by side, in an outliner folder named after it, to place or edit. It replaces nothing: a model the game or another addon has too
+   * is put in as the addon's own copy (models/@<addon>/..., with its own materials), the game's staying as it was.
+   */
+  async function addDroppedVpks(paths: string[]) {
+    const MAX = 16;
+    for (const path of paths) {
+      const file = path.replace(/\\/g, "/").split("/").pop()!;
+      try {
+        els.info.textContent = `Mounting ${file}…`;
+        const mounted = await addCustomContent(path);
+        const name = mounted[0]?.name;
+        const list = name ? await customContentModels(name) : [];
+        // (its models by its own paths where others have them too: a copy of a game's model is the addon's, beside the game's)
+        window.dispatchEvent(new Event("tf2wb-content-changed"));
+        if (!list.length) { els.info.textContent = `${file}: mounted, but it has no models (its materials are used where the game's are)`; continue; }
+        const before = structure();
+        const group = crypto.randomUUID();
+        groups = [...groups, { id: group, name: name ?? file.replace(/\.vpk$/i, ""), ...(hierarchy().activeGroup() ? { parent: hierarchy().activeGroup()! } : {}) }];
+        let x = 0;
+        let first: Entity | null = null;
+        for (const model of list.slice(0, MAX)) {
+          const place = await addProp(model);
+          const e = selected;
+          if (!e || e.cls !== model.replace(/^models\//i, "").replace(/\.mdl$/i, "")) continue;
+          e.group = group;
+          first ??= e;
+          // side by side: each past the last one's width
+          const box = e.actor.modelBox;
+          const width = box.isEmpty() ? 32 : box.max.x - box.min.x;
+          ensureViewer().placeActorAt(e.actor, place.x + x, place.y, place.z);
+          x += Math.max(16, width) + 16;
+        }
+        recordStructure(`Add ${file}`, before);
+        renderEntities();
+        if (first) selectEntity(first);
+        els.info.textContent = `${file}: mounted as “${name}”, ${Math.min(list.length, MAX)} model${list.length === 1 ? "" : "s"} put in the scene` + (list.length > MAX ? ` (the other ${list.length - MAX} are in the Props panel)` : "");
+      } catch (err) {
+        els.info.textContent = `${file} could not be mounted: ${String(err)}`;
+      }
+    }
+  }
+
   async function addProp(path: string, at?: { clientX: number; clientY: number }): Promise<THREE.Vector3> {
     const v = ensureViewer();
     const base = selected;
@@ -13208,6 +16668,39 @@ export function createViewTab(els: Els) {
     return place;
   }
 
+  /**
+   * Makes an item a character wears a prop of its own, where it is on him now: its model placed as he is, posed as the item is on him (its
+   * bones as the bonemerge put them), in its skin and paint; the item comes off him (the caller takes it out of his loadout).
+   */
+  async function detachItem(host: Entity, item: ItemInfo) {
+    const worn = host.actor.wornItemPose(item.id);
+    const v = viewer;
+    if (!worn || !v) return;
+    const paint = host.items.loadout.find((x) => x.item.id === item.id)?.paint ?? null;
+    saveUi(host);
+    const cls = worn.path.replace(/^models\//i, "").replace(/\.mdl$/i, "");
+    const e = newEntity(v.addActor(), cls, worn.skin);
+    e.group = host.group ?? hierarchy().activeGroup();
+    e.name = item.displayName;
+    if (paint) e.tint = host.team === 1 && paint.rgb2 !== null ? paint.rgb2 : paint.rgb;
+    const a = host.actor;
+    e.actor.setScale(a.scale.clone());
+    e.actor.setPlacement(a.offset.x, a.offset.y, a.offset.z, a.yaw);
+    e.actor.setTilt(a.pitch, a.roll);
+    entities.push(e);
+    selected = e;
+    soleSelection(e);
+    v.select(e.actor);
+    restoreUi(e);
+    renderEntities();
+    recordAdd("Detach item", [{ kind: "character", id: String(e.id) }]);
+    await show(e, e.cls);
+    if (!entities.includes(e)) return;
+    // (still, posed as it was on him: no animation of its own)
+    e.actor.playback.playing = false;
+    e.actor.usePose(worn.pose);
+    e.actor.setBodyPaint(tintRgb(e));
+  }
   /** Puts a character's lowest point, as it is posed now (once its animation has posed it), on the floor at `floorY`. */
   async function settleOnFloor(e: Entity, floorY: number) {
     await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
@@ -13218,11 +16711,19 @@ export function createViewTab(els: Els) {
     if (Math.abs(dy) > 0.01) viewer.placeActorAt(e.actor, e.actor.offset.x, e.actor.offset.y + dy, e.actor.offset.z);
   }
 
-  /** Swaps a prop of the map for a prop of the scene in its place (same model, skin, turn and size), which can be moved. */
-  async function moveMapProp(n: number) {
+  /** Makes a prop of the scene a physics prop in Play mode, or not one (one step to undo). */
+  function setPropPhysics(e: Entity, on: boolean) {
+    const before = e.actor.physics;
+    const set = (value: boolean | undefined) => { e.actor.physics = value; if (play?.active) void viewer?.startProps(); };
+    set(on);
+    editHistory.push({ label: on ? "Make physics prop" : "Stop physics prop", undo: () => set(before), redo: () => set(on) });
+  }
+
+  /** Swaps a prop of the map for a prop of the scene in its place (same model, skin, turn and size), which can be moved; returns it. */
+  async function moveMapProp(n: number): Promise<Entity | null> {
     const map = worldMap;
     const info = map?.propPlacement(n);
-    if (!map || !info) return;
+    if (!map || !info) return null;
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
@@ -13254,13 +16755,15 @@ export function createViewTab(els: Els) {
     });
     await show(e, e.cls);
     place();
+    return e;
   }
 
-  async function addBuilding(kind: BuildingKind, at?: { clientX: number; clientY: number }) {
+  async function addBuilding(key: BuildingKey, at?: { clientX: number; clientY: number }) {
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
-    const e = newEntity(v.addActor(), buildingCls(kind, 1), base?.team ?? 0);
+    const e = newEntity(v.addActor(), buildingKeyCls(key), base?.team ?? 0);
+    if (key === "minisentry") e.actor.setScale(new THREE.Vector3(MINI_SENTRY_SCALE, MINI_SENTRY_SCALE, MINI_SENTRY_SCALE));
     // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
     // map: on the map's floor in front
     const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : v.mapShown ? v.floorInFront() : null;
@@ -13272,26 +16775,157 @@ export function createViewTab(els: Els) {
     restoreUi(e);
     renderEntities();
     recordAdd("Add building", [{ kind: "character", id: String(e.id) }]);
-    await show(e, e.cls);
+    // it goes up as the game puts it up: its construction, then it is finished
+    await runBuilding(e, 1, true);
     v.charactersChanged();
+  }
+
+  /** The buildings going up or upgrading now (runBuilding): the level each is going to. */
+  const buildRuns = new Map<Entity, { target: number }>();
+  /**
+   * Turns a posed sentry to aim as the pose parameters say: its pose, evaluated with them, is copied onto the bones they move (and no
+   * others, so the rest of the pose is kept). The latest asked for wins while one is being worked out.
+   */
+  async function aimBuilding(e: Entity, aim: { aim_yaw: number; aim_pitch: number }) {
+    let run = aimRuns.get(e);
+    if (!run) { run = { busy: false, next: null }; aimRuns.set(e, run); }
+    run.next = aim;
+    if (run.busy) return;
+    run.busy = true;
+    try {
+      while (run.next) {
+        const set = run.next;
+        run.next = null;
+        await applyAim(e, set).catch((err) => console.error("Could not aim", err));
+      }
+    } finally {
+      run.busy = false;
+    }
+  }
+  async function applyAim(e: Entity, set: { aim_yaw: number; aim_pitch: number }) {
+    const info = e.anim.info;
+    if (!info || !e.actor.isPosing) return;
+    const path = classPath(e.cls), seq = e.anim.seq;
+    const params = (s: Record<string, number>) => info.poseParams.map((p, i) => {
+      const v = s[p.name.toLowerCase()];
+      return v === undefined ? e.anim.encoded[i] ?? p.default : encodeParam(v, p.start, p.end);
+    });
+    const at = async (s: Record<string, number>) => new Float32Array(await evalPoses(path, [[seq, 0, []]], params(s)));
+    const key = `${path}#${seq}`;
+    let driven = aimDriven.get(key);
+    if (!driven) {
+      const [a, b, c] = await Promise.all([at({ aim_yaw: 0, aim_pitch: 0 }), at({ aim_yaw: 40, aim_pitch: 0 }), at({ aim_yaw: 0, aim_pitch: 25 })]);
+      const nb = a.length / 7, out: number[] = [];
+      for (let bone = 0; bone < nb; bone++) {
+        let moved = false;
+        for (const f of [b, c]) {
+          for (let k = 0; k < 3 && !moved; k++) moved = Math.abs(f[bone * 3 + k] - a[bone * 3 + k]) > 1e-3;
+          for (let k = 0; k < 4 && !moved; k++) moved = Math.abs(f[nb * 3 + bone * 4 + k] - a[nb * 3 + bone * 4 + k]) > 1e-4;
+        }
+        if (moved) out.push(bone);
+      }
+      driven = out;
+      aimDriven.set(key, driven);
+    }
+    const f = await at(set);
+    const pose = e.actor.pose, nb = f.length / 7;
+    if (!pose || !e.actor.isPosing || pose.pos.length !== nb * 3) return;
+    for (const bone of driven) {
+      e.actor.setBonePos(bone, f[bone * 3], f[bone * 3 + 1], f[bone * 3 + 2]);
+      e.actor.setBoneQuat(bone, new THREE.Quaternion(f[nb * 3 + bone * 4], f[nb * 3 + bone * 4 + 1], f[nb * 3 + bone * 4 + 2], f[nb * 3 + bone * 4 + 3]));
+    }
+    sentryAims.set(e, set);
+    viewer?.rig.refresh();
+  }
+
+  /**
+   * A building goes up and upgrades as the game's do (tf_obj.cpp): from its blueprint, its construction (its building model's build
+   * sequence, ACT_OBJ_ASSEMBLING, at half rate for its BuildTime: 10 s a sentry, 20 a dispenser or teleporter; a mini-sentry 2.5 times as
+   * fast, the Gunslinger's sentry_build_rate_multiplier), then its finished model and the sound of it going active; then each level up to
+   * `target` in turn (StartUpgrading: the upgrade sound, the next level's upgrade sequence, ACT_OBJ_UPGRADING, for UpgradeDuration 1.5 s; a
+   * teleporter has none and just waits it out), level 1 to 3 by way of 2. Asked again while it runs, it goes on to the new level; a lower one
+   * it is set to at once (the game has no going down).
+   */
+  async function runBuilding(e: Entity, target: number, construct: boolean) {
+    const running = buildRuns.get(e);
+    const info0 = buildingOf(e.cls);
+    if (!info0) return;
+    if (running) {
+      if (target >= running.target || target > info0.level) { running.target = target; return; }
+      buildRuns.delete(e);
+    }
+    if (!construct && target <= info0.level) {
+      setBuilding(e, target, "finished");
+      return;
+    }
+    const run = { target };
+    buildRuns.set(e, run);
+    const current = () => buildRuns.get(e) === run && entities.includes(e) && !viewer?.isDamaged(e.actor);
+    const wait = (s: number) => new Promise<void>((done) => window.setTimeout(done, s * 1000));
+    const sound = (name: string) => {
+      const v = viewer;
+      if (!v) return;
+      const where = e.actor.offset.clone().add(new THREE.Vector3(0, 30, 0));
+      void startSoundEntry(name, (lvl) => soundGain(lvl, v.camera.position.distanceTo(where)));
+    };
+    /** Its model at a level and stage, on a sequence at a playback rate from its start. */
+    const stage = async (level: number, stage: BuildingStage, speed: number) => {
+      const info = buildingOf(e.cls)!;
+      const cls = buildingCls(info.kind, level, stage, info.mode, info.mini);
+      e.cls = cls;
+      renderEntities();
+      if (e === selected) renderBuildingPanel();
+      await show(e, cls, { seqName: defaultBuildingSequence(cls), playback: () => ({ time: 0, speed, loopAll: stage === "finished", playing: true }) });
+    };
+    try {
+      let info = buildingOf(e.cls)!;
+      if (construct) {
+        const rate = info.mini ? 2.5 : 1;
+        await stage(1, "building", 0.5 * rate);
+        await wait((BUILD_OBJECTS.find((o) => o.kind === info.kind)?.buildTime ?? 10) / rate);
+        if (!current()) return;
+        await stage(1, "finished", 1);
+        sound("Building_Sentrygun.Built");
+        info = buildingOf(e.cls)!;
+      }
+      while (current() && !info.mini && info.level < Math.min(run.target, BUILDINGS[info.kind].levels.length)) {
+        const level = info.level + 1;
+        sound("Building_Sentrygun.Built");
+        if (info.kind !== "teleporter") await stage(level, "building", 1);
+        await wait(UPGRADE_DURATION);
+        if (!current()) return;
+        await stage(level, "finished", 1);
+        info = buildingOf(e.cls)!;
+      }
+    } finally {
+      if (buildRuns.get(e) === run) buildRuns.delete(e);
+    }
   }
 
   /** Puts an MvM robot in the scene: a character of the robot's model (a giant at the miniboss scale), in the selected one's team, with its class's stock primary weapon in hand. */
   async function addRobot(key: string, at?: { clientX: number; clientY: number }) {
     const robot = ROBOTS[key];
+    // (a zombie's model is packed in the zi_ maps)
+    if (robot.map) {
+      try { await mountMap(robot.map); }
+      catch (err) { els.info.textContent = `${robot.label} is in maps/${robot.map}.bsp, which could not be read:\n${String(err)}`; return; }
+    }
     const v = ensureViewer();
     const base = selected;
     if (base) saveUi(base);
-    const team = base && !isBuildingCls(base.cls) ? base.team : 1; // the robots are BLU unless a RED one is wanted
+    // the robots are BLU unless a RED one is wanted; the zombies are BLU (Zombie Infection's zombie team)
+    const team = robot.zombie || robot.hale ? 1 : base && !isBuildingCls(base.cls) ? base.team : 1;
     const e = newEntity(v.addActor(), key, team);
     // dropped: where the marker showed it, on the map's surface when there is one (the floor's height, not 0); added from the menu on a
     // map: on the map's floor in front
     const dropAt = at ? v.floorPointAt(at.clientX, at.clientY) : v.mapShown ? v.floorInFront() : null;
     if (dropAt) v.placeActorAt(e.actor, dropAt.x, dropAt.y, dropAt.z);
     e.group = hierarchy().activeGroup();
-    if (robot.giant) e.actor.setScale(new THREE.Vector3(GIANT_SCALE, GIANT_SCALE, GIANT_SCALE));
+    const size = robot.scale ?? (robot.giant ? GIANT_SCALE : 1);
+    if (size !== 1) e.actor.setScale(new THREE.Vector3(size, size, size));
     const db = await loadItemDb().catch(() => null);
-    const slot = MENU_SLOT[robot.gameClass] ?? "primary"; // (the Medic's medigun, the Engineer's wrench, the Spy's knife)
+    // (the Medic's medigun, the Engineer's wrench, the Spy's knife; a zombie his melee, his zombie fists, unseen)
+    const slot = robot.zombie || robot.hale ? "melee" : MENU_SLOT[robot.gameClass] ?? "primary";
     if (db) e.held = db.weapons.find((w) => w.baseItem && itemUsableBy(w, robot.gameClass) && slotForClass(w, robot.gameClass) === slot) ?? null;
     entities.push(e);
     selected = e;
@@ -13299,9 +16933,42 @@ export function createViewTab(els: Els) {
     v.select(e.actor);
     restoreUi(e);
     renderEntities();
-    recordAdd("Add robot", [{ kind: "character", id: String(e.id) }]);
+    recordAdd(robot.zombie ? "Add zombie" : robot.hale ? `Add ${robot.label}` : "Add robot", [{ kind: "character", id: String(e.id) }]);
     await show(e, e.cls);
     v.charactersChanged();
+    if (robot.zombie) void emergeZombie(e);
+  }
+  /** A zombie rising out of the ground (see ZOMBIE_EMERGE): its rise once, slowed, then the stand of what it holds. */
+  async function emergeZombie(e: Entity) {
+    const v = ensureViewer(), rise = ZOMBIE_EMERGE;
+    for (const name of rise.sounds) void playSoundEntry(name);
+    // (and his evil laugh at his zombie pitch, PlayZombieVO: not the Spy's, who keeps quiet to stay hidden)
+    const game = gameClassOf(e.cls);
+    if (game !== "spy") void startSoundEntry(`${game[0].toUpperCase()}${game.slice(1)}.LaughEvil`, 1, false, { local: true, rate: 0.7 });
+    void v.waterEffect(e.actor, rise.particle, { height: 0, seconds: 3 });
+    const seq = e.anim.info?.sequences.find((q) => q.name.toLowerCase() === rise.sequence.toLowerCase());
+    if (!seq) return;
+    const before = e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name;
+    anim.selectByName(e.actor, e.anim, [rise.sequence]);
+    const pb = e.actor.playback;
+    pb.speed = rise.rate;
+    pb.loopAll = false;
+    pb.time = 0;
+    pb.playing = true;
+    const seconds = seq.frames / Math.max(1, seq.fps) / rise.rate;
+    setTimeout(() => {
+      if (!entities.includes(e) || e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name !== seq.name) return;
+      e.actor.playback.speed = 1;
+      e.actor.playback.loopAll = true;
+      anim.selectByName(e.actor, e.anim, [before ?? "Stand_MELEE", "Stand_MELEE"]);
+      if (e === selected) anim.show(e.anim, e.actor);
+    }, seconds * 1000 + 200);
+  }
+  /** A zombie's melee is his zombie fists: held, its animations his own, the weapon not drawn (see Robot.zombie). */
+  function heldUnseen(e: Entity, weapon: ItemInfo | null): boolean {
+    const robot = robotOf(e.cls);
+    // (and anything a Hale holds: his fists drawn as nothing, visible_weapon_fix)
+    return !!e.weaponHidden || (!!weapon && !!robot?.hale) || (!!weapon && !!robot?.zombie && slotForClass(weapon, gameClassOf(e.cls)) === "melee");
   }
 
   /** Puts a boss in the scene: a prop of its model, at its size and in its skin, with what the game attaches to it. */
@@ -13324,13 +16991,37 @@ export function createViewTab(els: Els) {
     // (on a map: on its floor where it was put)
     ensureViewer().placeActorAt(e.actor, e.actor.offset.x, place.y + (boss.floats ? -e.actor.bindMinY * (boss.scale ?? 1) : 0), e.actor.offset.z);
     if (boss.skin && skinsOf(e) > boss.skin) await setTeam(e, boss.skin);
+    if (boss.emerge) void emergeBoss(e, boss);
+  }
+
+  /** A boss coming into the world (see Boss.emerge): its rise played once, slowed, then its stand; its sounds and the strike at its feet. */
+  async function emergeBoss(e: Entity, boss: (typeof BOSSES)[string]) {
+    const v = ensureViewer(), rise = boss.emerge!;
+    for (const name of rise.sounds) void playSoundEntry(name);
+    if (rise.particle) void v.waterEffect(e.actor, rise.particle, { height: 0, seconds: 3 });
+    const seq = e.anim.info?.sequences.find((q) => q.name.toLowerCase() === rise.sequence.toLowerCase());
+    if (!seq) return;
+    anim.selectByName(e.actor, e.anim, [rise.sequence]);
+    const pb = e.actor.playback;
+    pb.speed = rise.rate;
+    pb.loopAll = false;
+    pb.time = 0;
+    pb.playing = true;
+    // (then its stand, as the player is let go: FinishSpawnEmerge)
+    const seconds = seq.frames / Math.max(1, seq.fps) / rise.rate;
+    setTimeout(() => {
+      if (!entities.includes(e) || e.anim.info?.sequences.find((q) => q.index === e.anim.seq)?.name !== seq.name) return;
+      e.actor.playback.speed = 1;
+      if (boss.sequence) anim.selectByName(e.actor, e.anim, [boss.sequence]);
+      if (e === selected) anim.show(e.anim, e.actor);
+    }, seconds * 1000 + 200);
   }
 
   /** Swaps a building's model for another level or stage, keeping its place, team and animation clock. */
   function setBuilding(e: Entity, level: number, stage: BuildingStage, mode?: TeleporterMode) {
     const info = buildingOf(e.cls);
     if (!info) return;
-    const cls = buildingCls(info.kind, level, stage, mode ?? info.mode);
+    const cls = buildingCls(info.kind, level, stage, mode ?? info.mode, info.mini);
     if (cls === e.cls) return;
     const sameModel = classPath(cls) === classPath(e.cls);
     e.cls = cls;
@@ -13350,11 +17041,18 @@ export function createViewTab(els: Els) {
     viewer.setBuildingFx(e.actor, info ? e.cls : null, e.fx, e.team);
     if (!info) return;
     if (info.kind === "teleporter" && info.stage === "finished") {
-      // the arrow shows and the blades blur at full speed only while it is charged and connected; idle it stands still
-      e.bodyManual.set("teleporter_direction", e.fx.active ? 1 : 0);
+      // the arrow shows and the blades blur at full speed only while it is charged and connected; idle it stands still (the arrow on the
+      // entrance only: ShowDirectionArrow, IsEntrance)
+      e.bodyManual.set("teleporter_direction", e.fx.active && info.mode === "entrance" ? 1 : 0);
       e.bodyManual.set("teleporter_blur", e.fx.active ? 1 : 0);
       void applyBodygroups(e);
       if (settle) e.actor.playback.playing = e.fx.active;
+      if (e === selected) renderBodygroups();
+    }
+    if (info.mini) {
+      // the light on top, as the game turns it on for a mini-sentry (unless it was turned off here)
+      if (!e.bodyManual.has("mini_sentry_light")) e.bodyManual.set("mini_sentry_light", 1);
+      void applyBodygroups(e);
       if (e === selected) renderBodygroups();
     }
     if (info.kind === "sentry" && info.stage === "finished" && settle && e.fx.firing) anim.selectByName(e.actor, e.anim, ["fire"]);
@@ -13409,11 +17107,9 @@ export function createViewTab(els: Els) {
         ["Exit", info.mode === "exit", () => setBuilding(e, info.level, info.stage, "exit")],
       ]);
     }
-    row("Level", Array.from({ length: levels }, (_, i): [string, boolean, () => void] => [String(i + 1), info.level === i + 1, () => setBuilding(e, i + 1, info.stage)]));
-    row("Model", [
-      ["Finished", info.stage === "finished", () => setBuilding(e, info.level, "finished")],
-      ["Building", info.stage === "building", () => setBuilding(e, info.level, "building")],
-    ]);
+    // (a higher level upgrades to it as the game does, one level at a time; a lower one is set at once)
+    const going = buildRuns.get(e)?.target;
+    if (!info.mini) row("Level", Array.from({ length: levels }, (_, i): [string, boolean, () => void] => [String(i + 1), (going ?? info.level) === i + 1, () => void runBuilding(e, i + 1, false).then(() => { if (e === selected) renderBuildingPanel(); })]));
     if (info.stage === "building") return; // nothing runs on a building that is being built
     row("Damage", [0, 1, 2, 3, 4].map((n): [string, boolean, () => void] => [String(n), e.fx.damage === n, () => setFx(e, { damage: n })]));
     const toggle = (label: string, title: string, on: boolean, change: (on: boolean) => void) => {
@@ -13428,6 +17124,7 @@ export function createViewTab(els: Els) {
       box.appendChild(line);
     };
     if (info.kind === "sentry") {
+      toggle("Searching", "It looks about as it does in the game with nothing to shoot: turning 50° either way and pinging at each turn (off: it holds its pose)", e.fx.searching, (on) => setFx(e, { searching: on }));
       toggle("Firing", "The gun fires: its recoil plays over the running sentry and a muzzle flash comes out at every shot", e.fx.firing, (on) => setFx(e, { firing: on }));
       toggle("Wrangler shield", "The shield the Wrangler puts around the sentry", e.fx.shield, (on) => setFx(e, { shield: on }));
     } else if (info.kind === "teleporter") {
@@ -13484,10 +17181,30 @@ export function createViewTab(els: Els) {
   const looksOf = (items: readonly PostItem[]): LookStates => Object.fromEntries(LOOK_KINDS.flatMap((k) => { const s = statesOf<unknown>(items, k)[0]; return s ? [[k, s]] : []; })) as LookStates;
   /** The item that the controls of a kind are showing (the picked one), or null. */
   const editingItem = (kind: PostKind) => { const i = propsKind === "effect" ? postItems.find((p) => p.id === propsEffect) : undefined; return i?.kind === kind ? i : null; };
-  /** Hands the effects to the view. */
+  /** Every effect hidden at once (Hide all): the view gets none of them, each keeping its settings and its own switch. Kept, not saved with the scene. */
+  const postHideAll = propsEl("postHideAll") as HTMLButtonElement | null;
+  const showPostHideAll = () => {
+    if (!postHideAll) return;
+    postHideAll.classList.toggle("on", postAllHidden);
+    postHideAll.setAttribute("aria-pressed", String(postAllHidden));
+    postHideAll.textContent = postAllHidden ? "Show all" : "Hide all";
+    propsEl("postList")?.classList.toggle("postAllHidden", postAllHidden);
+  };
+  if (postHideAll) postHideAll.onclick = () => {
+    postAllHidden = !postAllHidden;
+    try { localStorage.setItem("tf2workbench.postAllHidden", postAllHidden ? "1" : "0"); } catch { /* not kept */ }
+    showPostHideAll();
+    pushPost();
+  };
+  showPostHideAll();
+  /** Hands the effects to the view (none while they are all hidden). */
   function pushPost() {
     const v = viewer;
     if (!v) return;
+    if (postAllHidden) {
+      v.setShadows([]); v.setFogs([]); v.setRimLights([]); v.setAo({ ...DEFAULT_AO, enabled: false }); v.setLook({});
+      return;
+    }
     v.setShadows(statesOf<ShadowParams>(postItems, "shadow"));
     v.setFogs(statesOf<FogState>(postItems, "fog"));
     v.setRimLights(statesOf<RimLightState>(postItems, "rim"));
@@ -13916,6 +17633,10 @@ export function createViewTab(els: Els) {
   async function setTeam(e: Entity, team: number) {
     if (e.team === team) return;
     e.team = team;
+    // what a pose brought and that has not been touched since follows: the other character on the other team, the prop in this one
+    const partner = e.posePartner, prop = e.poseProp;
+    if (partner?.posePartnerAuto && entities.includes(partner)) void setTeam(partner, team === 1 ? 0 : 1);
+    if (prop?.posePartnerAuto && entities.includes(prop)) void setTeam(prop, team);
     markTeams();
     renderEntities();
     if (compilerOn && e === selected) compiler.selectionChanged();
@@ -13961,6 +17682,30 @@ export function createViewTab(els: Els) {
     els.fov.oninput?.(new Event("input"));
   };
   els.jiggle.onchange = () => viewer?.setJiggle(els.jiggle.checked);
+  // LODs: every character, cosmetic, weapon and prop at the LOD the engine picks for it (CModelRender::ComputeLOD), each by its own
+  // model's switch points; looked at a few times a second, a character redrawn when one of its models crosses one
+  const relod = async (e: Entity) => {
+    if (e.lodBusy) return;
+    e.lodBusy = true;
+    try { await applyClassLod(e); await applyLoadout(e, e.applied); } finally { e.lodBusy = false; }
+  };
+  els.worldHoliday.onchange = () => applyHoliday();
+  els.worldLods.onchange = () => {
+    for (const e of entities) { e.lodSig = ""; e.lodMetric = null; if (!els.worldLods.checked) void relod(e); }
+  };
+  window.setInterval(() => {
+    const v = viewer;
+    if (!v || !els.worldLods.checked || document.getElementById("view")?.hidden) return;
+    for (const e of entities) {
+      if (e.lodBusy) continue;
+      const metric = v.lodMetric(e.actor.offset);
+      const sig = [lodForMetric(models.get(modelPath(e))?.lodSwitch, metric), ...[...(e.lodItems ?? [])].map((p) => lodForMetric(models.get(p)?.lodSwitch, metric))].join(",");
+      if (sig === e.lodSig) continue;
+      e.lodSig = sig;
+      e.lodMetric = metric;
+      void relod(e);
+    }
+  }, 200);
   els.wire.onchange = () => {
     viewer?.setWireframe(els.wire.checked);
     syncWireButton();
@@ -14053,7 +17798,7 @@ export function createViewTab(els: Els) {
         playingBeforeCompiler = null;
       }
       if (playingBeforeCompiler || !on) {
-        if (selected) els.anim.play.textContent = selected.actor.playback.playing ? "Pause" : "Play";
+        if (selected) setPlayButton(els.anim.play, selected.actor.playback.playing);
         syncHud();
       }
       if (on) {

@@ -8,7 +8,7 @@ import { icon as svgIcon } from "../icons";
 import { openMenu, type MenuItem } from "../viewer/popMenu";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../fileDrop";
 import { acceptedPath } from "../filePaths";
-import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, parsePropPaths, propGames, SFM_LABEL, subfolders, type GameFamily, type PropEntry } from "./propList";
+import { addonName, familyOf, filterProps, gameLabel, gameMatches, GMOD_LABEL, isCustomGame, L4D2_GAME, parsePropPaths, propGames, SFM_LABEL, subfolders, type GameFamily, type PropEntry } from "./propList";
 import { propThumbnail } from "./propThumbs";
 import { spinWhile } from "../loadingSpinner";
 import { CONTENT_CHANGED, openContentSources } from "../contentSources";
@@ -43,7 +43,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   <div class="propFolders" role="tree"></div>
   <div class="propGrid"></div>
 </div>
-<div class="itemFoot"><span class="propCount dim hint"></span></div>`;
+<div class="itemFoot"><span class="propCount dim hint"></span><span class="pickedPath"></span></div>`;
   const search = root.querySelector<HTMLInputElement>(".propSearch")!;
   const add = root.querySelector<HTMLButtonElement>(".propAdd")!;
   const gameBox = root.querySelector<HTMLButtonElement>(".propGame")!;
@@ -97,8 +97,12 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   let loaded = false;
   let observer: IntersectionObserver | null = null;
 
+  const pickedPath = root.querySelector<HTMLElement>(".pickedPath")!;
   const pick = (entry: PropEntry | null) => {
     picked = entry;
+    // the picked model's file exactly as the game has it, and where it comes from (a mounted game, an addon)
+    pickedPath.textContent = entry ? `${entry.path}${entry.game ? ` (${gameLabel(entry.game).replace(/^Custom: /, "")})` : ""}` : "";
+    pickedPath.title = pickedPath.textContent;
     add.disabled = !entry;
     for (const tile of grid.querySelectorAll<HTMLElement>(".propTile")) tile.classList.toggle("on", tile.dataset.path === entry?.path);
   };
@@ -234,7 +238,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   /** The key of a source's icon. */
   const iconKey = (id: string) => (isGameMount(id) ? `mount:${id.slice(7)}` : familyOf(id));
   const loadIcons = () => {
-    const keys = ["tf2", "hl2", "sfm", "gmod", ...[...mounts.values()].filter((m) => m.game).map((m) => `mount:${m.name}`)];
+    const keys = ["tf2", "hl2", "sfm", "gmod", "l4d2", ...[...mounts.values()].filter((m) => m.game).map((m) => `mount:${m.name}`)];
     for (const key of keys) {
       if (icons.has(key)) continue;
       icons.set(key, null);
@@ -255,7 +259,8 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     ];
     // the other Source games: one each, the games of one install (the Source SDK Base's Half-Life 2 games) in a list of their own
     const installs = new Map<string, typeof games>();
-    for (const g of games.filter((x) => isGameMount(x.id)).sort((a, b) => a.id.localeCompare(b.id))) {
+    // (Left 4 Dead 2 is listed with its addons, below, as Garry's Mod is)
+    for (const g of games.filter((x) => isGameMount(x.id) && familyOf(x.id) !== "l4d2").sort((a, b) => a.id.localeCompare(b.id))) {
       const name = g.id.slice(7);
       const key = name.includes(" · ") ? name.slice(0, name.indexOf(" · ")) : name;
       installs.set(key, [...(installs.get(key) ?? []), g]);
@@ -288,12 +293,15 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
         label, hint: `${members.length} addons`, image: iconOf(family), separator: items.length > 0,
         children: [
           { label: `All of ${label}`, hint: String(total), image: iconOf(family), run: pick(`group:${family}`) },
-          ...members.sort((a, b) => addonName(a.id).localeCompare(addonName(b.id))).map((g, i) => ({ label: addonName(g.id), hint: String(g.count), separator: i === 0, run: pick(g.id) })),
+          // (the game itself first, as Base game; then its addons by name)
+          ...members.sort((a, b) => Number(isGameMount(b.id)) - Number(isGameMount(a.id)) || addonName(a.id).localeCompare(addonName(b.id)))
+            .map((g, i) => ({ label: family === "l4d2" && isGameMount(g.id) && !g.id.includes(" · ") ? "Base game" : addonName(g.id), hint: String(g.count), separator: i === 0, run: pick(g.id) })),
         ],
       });
     };
     group("sfm", SFM_LABEL);
     group("gmod", GMOD_LABEL);
+    group("l4d2", L4D2_GAME);
     const folders = games.filter((g) => familyOf(g.id) === "folder" && !isGameMount(g.id));
     folders.forEach((g, i) => items.push({ label: g.id.slice(7), hint: String(g.count), icon: "folder", separator: i === 0, run: pick(g.id) }));
     items.push({ label: "All", hint: String(all.length), separator: true, run: pick("*") });
@@ -303,7 +311,7 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
   /** The button shows the source that is listed: its icon and its name. */
   function drawGameButton() {
     const family = game === "*" ? null : game.startsWith("group:") ? (game.slice(6) as GameFamily) : game.startsWith("install:") ? "folder" : familyOf(game);
-    const label = game === "*" ? "All" : game.startsWith("install:") ? `All of ${game.slice(8)}` : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : familyOf(game) === "gmod" || familyOf(game) === "sfm" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
+    const label = game === "*" ? "All" : game.startsWith("install:") ? `All of ${game.slice(8)}` : game === "group:gmod" ? `All of ${GMOD_LABEL}` : game === "group:sfm" ? `All of ${SFM_LABEL}` : game === "group:l4d2" ? `All of ${L4D2_GAME}` : familyOf(game) === "gmod" || familyOf(game) === "sfm" || familyOf(game) === "l4d2" ? addonName(game) : gameLabel(game).replace(/^Custom: /, "");
     const count = game === "*" ? all.length : all.filter((e) => gameMatches(e.game, game)).length;
     const firstOfInstall = game.startsWith("install:") ? all.find((e) => gameMatches(e.game, game))?.game : undefined;
     const image = family ? iconOf(firstOfInstall ? iconKey(firstOfInstall) : game === "*" || game.startsWith("group:") ? family : iconKey(game)) : undefined;
@@ -348,9 +356,13 @@ export function createPropPanel(root: HTMLElement, host: PropHost) {
     try { localStorage.setItem("tf2workbench.propGame", game); } catch { /* not remembered */ }
     reload();
   };
-  // a folder dragged from the file explorer onto the panel
+  // a folder or an addon .vpk dragged from the file explorer onto the panel: mounted, its models listed here
   root.dataset.fileDrop = "folder";
-  root.addEventListener(FILE_DROP_EVENT, (e) => { const dropped = acceptedPath("folder", (e as CustomEvent<FileDropDetail>).detail.paths); if (dropped) void mountFolder(dropped); });
+  root.addEventListener(FILE_DROP_EVENT, (e) => {
+    const paths = (e as CustomEvent<FileDropDetail>).detail.paths;
+    const dropped = acceptedPath("folder", paths) ?? paths.find((p) => p.toLowerCase().endsWith(".vpk"));
+    if (dropped) void mountFolder(dropped);
+  });
   function fillGames() {
     const games = propGames(all);
     // a saved choice of a game the install lacks (or a program none of whose addons are there) falls back to the first

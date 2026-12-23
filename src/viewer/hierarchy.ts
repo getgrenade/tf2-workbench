@@ -37,6 +37,29 @@ export interface OutlinerNode extends Pick {
   viewing?: boolean;
   /** Characters: how the view follows it (null: it does not). */
   follow?: "static" | "behind" | "first" | null;
+  /** Characters: what it wears and holds, as rows under it (folded with its arrow). */
+  items?: OutlinerItem[];
+}
+
+/** A cosmetic or weapon of a character, as a row under it. */
+export interface OutlinerItem {
+  /** The item's definition index, as text. */
+  id: string;
+  label: string;
+  kind: "cosmetic" | "weapon";
+  /** Its slot or what it is (head, misc, primary ...): dim text after the name. */
+  sub?: string;
+  /** Its backpack icon (a picture URL). */
+  icon?: string;
+  /** Not drawn (a cosmetic's eye shut, the held weapon hidden). */
+  off: boolean;
+  /** It can be hidden (has an eye) / taken off (has a ×). */
+  hideable: boolean;
+  removable: boolean;
+  /** The weapon in the hand (the others are worn: a shield, a backpack). */
+  held?: boolean;
+  /** The one the properties show. */
+  selected?: boolean;
 }
 
 export interface HierarchyHooks {
@@ -60,6 +83,8 @@ export interface HierarchyHooks {
   canPaste: () => boolean;
   /** A prop's attach entries for its menu (attach to a character of the scene, or detach); none for others. */
   attachMenu?: (id: number) => { label: string; run: () => void; disabled?: boolean }[];
+  /** A placed effect's right-click: attach it to a character or prop (one of its bones), or let it go. */
+  effectMenu?: (id: string) => { label: string; run: () => void; disabled?: boolean }[];
   frame: (id: number) => void;
   /** A character's row was double-clicked: the view frames it and follows it, as a double click on it in the view does. */
   focus: (id: number) => void;
@@ -84,6 +109,12 @@ export interface HierarchyHooks {
   /** The map's row was clicked: the properties show the map's settings. */
   selectMap?: () => void;
   mapRemove?: () => void;
+  /** A character's item row was clicked: the character is selected and its item shown (its card, its attributes). */
+  selectItem?: (character: number, item: OutlinerItem) => void;
+  /** A character's item hidden or shown (its eye). */
+  setItemOff?: (character: number, item: OutlinerItem, off: boolean) => void;
+  /** A character's item taken off (its ×). */
+  removeItem?: (character: number, item: OutlinerItem) => void;
 }
 
 /** The map in the scene, as its row at the top of the outliner shows it. */
@@ -101,7 +132,7 @@ export interface OutlinerMap {
 
 const ICONS = {
   folder: "folder", eye: "eye", hidden: "eyeOff", plus: "plus", fog: "cloudFog", reset: "rotateCcw", cross: "x", search: "search", bulb: "lightbulb",
-  camera: "video", viewfinder: "focus", map: "map", bulbOff: "lightbulbOff",
+  camera: "video", viewfinder: "focus", map: "map", bulbOff: "lightbulbOff", particle: "sparkles",
 } as const satisfies Record<string, IconName>;
 const icon = (name: keyof typeof ICONS) => svgIcon(ICONS[name]);
 
@@ -144,6 +175,8 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
   /** The folder that new characters, lights and cameras go into. */
   let active: string | undefined;
   const collapsed = new Set<string>();
+  /** The characters whose items are folded away (by id). */
+  const itemsFolded = new Set<string>();
   let renaming = false;
   let lastSignature = "";
   /** The things drawn, in order (what a Shift + click range runs over). */
@@ -435,6 +468,23 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     row.setAttribute("aria-selected", String(n.selected));
     row.tabIndex = -1;
 
+    // (a character with items: an arrow that folds them away under it, or shows them)
+    if (n.kind === "character") {
+      const has = !!n.items?.length;
+      const open = has && (!itemsFolded.has(n.id) || !!search.value.trim());
+      const chevron = span("hierChevron hierItemsChevron" + (has ? "" : " empty"), has ? (open ? "▾" : "▸") : "");
+      if (has) {
+        chevron.title = open ? "Fold its cosmetics and weapons away" : "Show its cosmetics and weapons";
+        chevron.onclick = (e) => {
+          e.stopPropagation();
+          if (itemsFolded.has(n.id)) itemsFolded.delete(n.id); else itemsFolded.add(n.id);
+          redraw();
+        };
+        chevron.ondblclick = (e) => e.stopPropagation();
+      }
+      row.setAttribute("aria-expanded", String(open));
+      row.append(chevron);
+    }
     const glyph = span(n.kind === "character" ? "hierIcon portrait" : "hierIcon");
     if (n.kind === "character") {
       // its class's icon, or its model's picture (a prop, an NPC, a building); a colour it is marked with in their place
@@ -447,7 +497,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       glyph.title = "Click: mark with a colour";
       glyph.onclick = (e) => { e.stopPropagation(); openTagMenu(glyph, Number(n.id), n.tag); };
       glyph.ondblclick = (e) => e.stopPropagation();
-    } else glyph.innerHTML = icon(n.kind === "light" ? "bulb" : "camera");
+    } else glyph.innerHTML = icon(n.kind === "light" ? "bulb" : n.kind === "particle" ? "particle" : "camera");
     const label = span("hierLabel", n.label);
     label.title = n.keywords && n.kind === "character" ? `${n.label}\n${n.keywords}` : n.label;
     row.append(glyph, label);
@@ -477,7 +527,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
     if (n.kind === "camera") row.append(button("hierTool hierLook" + (n.viewing ? " on" : ""), n.viewing ? "Leave this camera's view" : "Look through this camera", icon("viewfinder"), () => hooks.lookThrough(n.id), !!n.viewing));
     if (n.removable) row.append(button("hierTool hierRemove", `Delete the ${n.kind}`, icon("cross"), () => hooks.remove(targets(n))));
     if (n.kind !== "camera") {
-      const title = n.off ? `Show the ${n.kind}` : n.kind === "light" ? "Turn the light off" : "Hide the character in the view";
+      const title = n.off ? `Show the ${n.kind === "particle" ? "effect" : n.kind}` : n.kind === "light" ? "Turn the light off" : n.kind === "particle" ? "Hide the effect" : "Hide the character in the view";
       row.append(button("hierEye", title, icon(n.off ? "hidden" : "eye"), () => hooks.setOff(targets(n), !n.off), n.off));
     }
 
@@ -493,6 +543,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       showContextMenu(e.clientX, e.clientY, [
         ...(n.kind === "character" ? [{ label: "Frame", run: () => hooks.frame(Number(n.id)) }] : []),
         ...(n.kind === "character" ? hooks.attachMenu?.(Number(n.id)) ?? [] : []),
+        ...(n.kind === "particle" ? hooks.effectMenu?.(n.id) ?? [] : []),
         ...(n.kind === "camera" ? [{ label: n.viewing ? "Leave the view" : "Look through", run: () => hooks.lookThrough(n.id) }] : []),
         { label: "Rename", run: rename },
         ...(n.kind !== "camera" ? [{ label: n.off ? "Show" : n.kind === "light" ? "Turn off" : "Hide", run: () => hooks.setOff(mine, !n.off) }] : []),
@@ -513,6 +564,33 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       (e) => (n.kind === "character" && types(e).includes(CHARACTERS_MIME) ? (along(e, row) < 0.5 ? "before" : "after") : "into"),
       (e, zone) => dropped(e, place, undefined, n.kind === "character" ? { id: Number(n.id), after: zone === "after" } : undefined),
     );
+    return row;
+  }
+
+  /** The row of a character's cosmetic or weapon, under it. */
+  function itemRow(owner: OutlinerNode, item: OutlinerItem, depth: number, dimmed: boolean): HTMLElement {
+    const row = document.createElement("div");
+    row.setAttribute("role", "treeitem");
+    row.style.setProperty("--depth", String(depth));
+    row.className = "hierRow hierEntity hierObject hierItem" + (dimmed || item.off ? " dimmed" : "") + (item.held ? " held" : "") + (item.selected ? " selected primary" : "");
+    row.dataset.item = `${owner.id}:${item.kind}:${item.id}`;
+    const glyph = span("hierIcon hierItemIcon");
+    if (item.icon) glyph.style.backgroundImage = `url("${item.icon}")`;
+    const label = span("hierLabel", item.label);
+    label.title = `${item.label}${item.sub ? ` (${item.sub})` : ""}`;
+    row.append(glyph, label, span("hierCount", item.held ? "held" : item.sub ?? ""));
+    const character = Number(owner.id);
+    if (item.removable && hooks.removeItem) row.append(button("hierTool hierRemove", "Take it off", icon("cross"), () => hooks.removeItem!(character, item)));
+    if (item.hideable && hooks.setItemOff) row.append(button("hierEye", item.off ? "Show it" : "Hide it", icon(item.off ? "hidden" : "eye"), () => hooks.setItemOff!(character, item, !item.off), item.off));
+    row.onclick = () => hooks.selectItem?.(character, item);
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      showContextMenu(e.clientX, e.clientY, [
+        { label: "Show its card", run: () => hooks.selectItem?.(character, item) },
+        ...(item.hideable && hooks.setItemOff ? [{ label: item.off ? "Show" : "Hide", run: () => hooks.setItemOff!(character, item, !item.off) }] : []),
+        ...(item.removable && hooks.removeItem ? [{ label: "Take off", run: () => hooks.removeItem!(character, item) }] : []),
+      ]);
+    };
     return row;
   }
 
@@ -570,6 +648,13 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
         if (!n) continue;
         visible.push(pickOf(n));
         tree.append(nodeRow(n, item.depth, item.dimmed));
+        // (its cosmetics and weapons under it, unless folded away; a search shows the ones that match, or all when the character does)
+        if (n.kind === "character" && n.items?.length) {
+          const q = search.value.trim().toLowerCase();
+          if (!q && itemsFolded.has(n.id)) continue;
+          const own = !q || n.label.toLowerCase().includes(q);
+          for (const it of n.items) if (own || it.label.toLowerCase().includes(q)) tree.append(itemRow(n, it, item.depth + 1, item.dimmed));
+        }
       }
     }
     if (!items.length && !world) {
@@ -582,7 +667,7 @@ export function createHierarchy(host: HTMLElement, hooks: HierarchyHooks) {
       const c = nodes.filter((n) => n.kind === kind).length;
       return `${c} ${kind}${c === 1 ? "" : "s"}`;
     };
-    foot.textContent = [count("character"), count("light"), count("camera"), groups.length ? `${groups.length} folder${groups.length === 1 ? "" : "s"}` : "", active ? `new things go in ${groups.find((g) => g.id === active)?.name}` : ""].filter(Boolean).join(" · ");
+    foot.textContent = [count("character"), count("light"), count("camera"), ...(nodes.some((n) => n.kind === "particle") ? [(() => { const c = nodes.filter((n) => n.kind === "particle").length; return `${c} effect${c === 1 ? "" : "s"}`; })()] : []), groups.length ? `${groups.length} folder${groups.length === 1 ? "" : "s"}` : "", active ? `new things go in ${groups.find((g) => g.id === active)?.name}` : ""].filter(Boolean).join(" · ");
     if (hadFocus) tree.querySelector<HTMLElement>(".selected")?.focus({ preventScroll: true });
     tree.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
   }

@@ -167,6 +167,24 @@ export class NativeSimulation {
   drift(out = new THREE.Vector3()): THREE.Vector3 {
     return this.shown ? out.setFromMatrixPosition(this.cp()).sub(this.shownAt) : out.set(0, 0, 0);
   }
+  /** Control point 0's whole frame for the particles shown (see driftFrame). */
+  private readonly shownFrame = new THREE.Matrix4();
+  /**
+   * How control point 0 has moved and turned since the particles shown were made, as a matrix (identity before the first): what carries
+   * particles locked to anything fixed on the same thing (a weapon's control points 0 to 5) to where they are now, turning with it as it aims.
+   */
+  driftFrame(out = new THREE.Matrix4()): THREE.Matrix4 {
+    if (!this.shown) return out.identity();
+    return out.copy(this.shownFrame).invert().premultiply(this.cp());
+  }
+  /**
+   * Its nodes whose particles are locked to control point 0 (Movement Lock to Control Point): they ride it as it moves, so they are the
+   * ones to carry on by driftFrame (the helper's answer is a moment late), not the ones left in the air behind it.
+   */
+  lockedNodes(): Set<NativeRenderNode> {
+    const lock = (f: { name: string; attributes: Record<string, unknown> }) => ((f.attributes.functionName as string | undefined) ?? f.name) === "Movement Lock to Control Point";
+    return new Set(this.nodes.filter((node) => (node.definition.functions.operators ?? []).some(lock)));
+  }
   /** Restart burst emitters without allocating another helper; stopping leaves existing particles alive. */
   emission(action: 1 | 2 | 3) { this.commands.push(action); this.step(0); }
   step(dt: number) {
@@ -175,13 +193,15 @@ export class NativeSimulation {
     if (this.inFlight || (!this.ticks && !this.commands.length)) return;
     const action = this.commands.shift() ?? 0;
     const ticks = this.ticks; this.ticks = 0; this.inFlight = true;
-    const sent = this.cp();
+    // (a copy: a caller's control point may be a matrix it reuses, its other control points written into it before the answer comes)
+    const sent = this.cp().clone();
     void stepNativeParticles(this.handle, ticks, nativeControlPoint(sent), this.boxes(), action, this.flame, this.colors, this.instances(), this.target(), this.floor(), this.oriented).then((buffer) => {
       if (this.disposed) return;
       const frames = decodeNativeFrame(buffer);
       if (frames.length !== this.nodes.length) throw new Error("Native particle graph changed unexpectedly");
       for (let i = 0; i < frames.length; ++i) this.nodes[i].applyBinary(frames[i]);
       this.shownAt.setFromMatrixPosition(sent);
+      this.shownFrame.copy(sent);
       this.shown = true;
       this.appliedTicks += ticks;
     }).catch((error) => {

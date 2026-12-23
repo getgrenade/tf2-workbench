@@ -66,6 +66,14 @@ pub fn sfm_workshop_dirs(tf: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Left 4 Dead 2's addon folders: `left4dead2/addons` (the addons put there by hand) and `addons/workshop` (the Workshop's
+/// downloads), each a folder of `.vpk`s; none when the game is not installed.
+pub fn l4d2_addon_dirs(tf: &Path) -> Vec<PathBuf> {
+    let Some(game) = common_dir(tf, "Left 4 Dead 2") else { return Vec::new() };
+    let addons = game.join("left4dead2").join("addons");
+    [addons.clone(), addons.join("workshop")].into_iter().filter(|d| d.is_dir()).collect()
+}
+
 /// Garry's Mod's content folders in the Steam libraries (the one TF2 is in, the others it lists, and Steam's own): its addons folder
 /// (`garrysmod/addons`: addon folders and `.gma` files) and its workshop downloads (`steamapps/workshop/content/4000`), each once.
 pub fn gmod_dirs(tf: &Path) -> Vec<PathBuf> {
@@ -284,7 +292,7 @@ pub fn content_icon(dir: &Path) -> Option<Vec<u8>> {
     exes.iter().find_map(|exe| std::fs::read(exe).ok().and_then(|b| crate::peicon::exe_icon(&b)))
 }
 
-/// The app icon of a game the props can come from (`tf2`, `hl2`, `sfm`, `gmod`), as the bytes of an `.ico`: the game's own
+/// The app icon of a game the props can come from (`tf2`, `hl2`, `sfm`, `gmod`, `l4d2`), as the bytes of an `.ico`: the game's own
 /// `resource/game.ico`, else the icon of its program. None for a game that is not installed (or has no icon).
 pub fn game_icon(tf: &Path, game: &str) -> Option<Vec<u8>> {
     let tf2 = tf.parent()?;
@@ -298,6 +306,10 @@ pub fn game_icon(tf: &Path, game: &str) -> Option<Vec<u8>> {
         "gmod" => {
             let dir = common_dir(tf, "GarrysMod")?;
             (vec![dir.join("garrysmod/resource/game.ico")], vec![dir.join("gmod.exe"), dir.join("bin/win64/gmod.exe"), dir.join("hl2.exe")])
+        }
+        "l4d2" => {
+            let dir = common_dir(tf, "Left 4 Dead 2")?;
+            (vec![dir.join("left4dead2/resource/game.ico")], vec![dir.join("left4dead2.exe")])
         }
         _ => return None,
     };

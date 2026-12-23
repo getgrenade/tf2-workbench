@@ -1,3 +1,4 @@
+import { visionParticle } from "../vision";
 /**
  * A map's own particle systems: the info_particle_system entities that start active (CParticleSystem::Activate), each at its place and
  * turn, with the control points it names. The systems of the same name with no control points of their own run as the slots of one helper
@@ -104,7 +105,8 @@ export class MapParticles {
   }
 
   private async start(g: MapParticleJson[]) {
-    const system = g[0].system;
+    // (as Pyrovision sees it: C_ParticleSystem's TranslateEffectForVisionFilter)
+    const system = visionParticle(g[0].system);
     const file = await particleSystemFile(system);
     const definitions = await loadDefinitions(file);
     const frames = g.map((p) => placement(p.origin, p.angles));
@@ -182,7 +184,7 @@ export class MapParticles {
   get needsSceneDepth(): boolean { return this.running.some((r) => !r.sky && r.draws.some((d) => this.shown(d) && d.needsSceneDepth)); }
   get needsSceneColor(): boolean { return this.running.some((r) => !r.sky && r.draws.some((d) => this.shown(d) && d.needsSceneColor)); }
   setSceneDepth(texture: THREE.Texture | null, camera: THREE.Camera, width: number, height: number, color: THREE.Texture | null = null) {
-    for (const r of this.running) if (!r.sky) for (const d of r.draws) if ("setSceneDepth" in d) (d as ParticleDraw).setSceneDepth(texture, camera, width, height, color);
+    for (const r of this.running) if (!r.sky) for (const d of r.draws) d.setSceneDepth(texture, camera, width, height, color);
   }
 
   dispose() {
