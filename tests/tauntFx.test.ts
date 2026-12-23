@@ -81,3 +81,14 @@ test("the equipped taunt hides what its events hide: the Yeti Smash's Heavy, the
   // a taunt picked from the list (no taunt equipped): nothing hidden
   assert.deepEqual(planTauntFx([{ time: 0, name: "AE_WPN_HIDE", options: "" }], {}, null, [], true).propHidden, []);
 });
+
+test("the Rainblower's taunt has its rainbow where it starts and the blast 3 s in, as the game's code adds them", async () => {
+  const { classTauntSoundNames } = await import("../src/viewer/tauntFx.ts");
+  const entries = { "weapon_grenade_pipebomb.explode": { name: "Weapon_Grenade_Pipebomb.Explode", waves: ["weapons/explode1.wav"] } } as never;
+  assert.deepEqual(classTauntSoundNames("pyro", "taunt_bubbles"), ["Weapon_Grenade_Pipebomb.Explode"]);
+  const plan = planTauntFx([], entries, null, [], true, true, { gameClass: "pyro", sequence: "taunt_bubbles" });
+  assert.deepEqual(plan.particles.map((p) => [p.system, p.start, p.follow]), [["pyrotaunt_rainbow_norainbow", 0, false], ["ExplosionCore_MidAir", 3, false]]);
+  assert.deepEqual(plan.sounds.map((s) => [s.name, s.start]), [["Weapon_Grenade_Pipebomb.Explode", 3]]);
+  // (only with the weapon that plays it)
+  assert.equal(planTauntFx([], entries, null, [], true, false, { gameClass: "pyro", sequence: "taunt_bubbles" }).particles.length, 0);
+});

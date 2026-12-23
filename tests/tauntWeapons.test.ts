@@ -10,3 +10,11 @@ test("a class taunt comes with a weapon that plays it, the stock one first", () 
   assert.equal(tauntWeaponIds("scout", "taunt03")[0], 0); // the bat
   assert.deepEqual(tauntWeaponIds("spy", "taunt_laugh"), []);
 });
+
+test("a weapon with a taunt of its own plays that one, not its weapon class's", async () => {
+  const { TAUNT_WEAPONS, weaponTauntOf } = await import("../src/viewer/tauntWeapons.ts");
+  const pyro = Object.entries(TAUNT_WEAPONS.pyro);
+  assert.equal(weaponTauntOf(pyro, 741), "taunt_bubbles"); // the Rainblower
+  assert.equal(weaponTauntOf(pyro, 740), "taunt_scorch_shot");
+  assert.equal(weaponTauntOf(pyro, 21), "taunt01"); // the stock Flame Thrower
+});

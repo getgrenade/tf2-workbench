@@ -54,7 +54,7 @@ import { attachmentLocal, attachmentPlace } from "./qcAttachment";
 import { setCrosshair } from "./screenOverlay";
 import { behaviorPlan, loadBehavior, loadSegments, PARTNER_RANGE, segmentPlan } from "./tauntSegments";
 import { WORKSHOP_RELOADED_EVENT } from "../compiler/tauntImporterUi";
-import { planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
+import { classTauntSoundNames, planTauntFx, tauntSoundNames, TauntFxDriver } from "./tauntFx";
 import { sequenceEvents, soundEntries, speakConcept, classDeathSounds, voiceMenus, type AnimEvent, type SoundEntry } from "../api";
 import { lipSync, loadScene, npcVoiceLines, phonemeClasses, scenePlaying, voiceLines, type VoiceLine } from "../api";
 import { closeVoiceLines, openVoiceLines } from "./voiceLinesUi";
@@ -126,7 +126,7 @@ import type { PaintChartOpts, TransformHint } from "./viewer";
 import { isJunkSequence } from "./sequenceFilter";
 import { animationSets, weaponForSequence } from "./sequenceWeapon";
 import { npcWeaponFor, type NpcWeapon } from "./npcWeapons";
-import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, TAUNT_WEAPONS, tauntWeaponIds } from "./tauntWeapons";
+import { FRONTIER_JUSTICE_GUITAR, FRONTIER_JUSTICES, TAUNT_WEAPONS, tauntWeaponIds, weaponTauntOf } from "./tauntWeapons";
 import { paramsToSetup } from "../compiler/jiggleBones";
 import { turnTowards } from "../compiler/boneAxes";
 import type { JiggleParams } from "./jiggle";
@@ -9912,7 +9912,7 @@ export function createViewTab(els: Els) {
         const w = e.held && e.held.slot !== "taunt" ? e.held : null;
         if (!w) return null;
         const rules = Object.entries(TAUNT_WEAPONS[cls] ?? {});
-        const of = (id: number | undefined) => (id === undefined ? undefined : rules.find(([, ids]) => ids.includes(id))?.[0]);
+        const of = (id: number | undefined) => (id === undefined ? undefined : weaponTauntOf(rules, id));
         const slot = heldSlotOf(e);
         const name = of(w.id) ?? of(slot && slot !== "taunt" ? defaults.get(slot)?.id : undefined);
         const main = name ? await tauntPart(undefined, name) : null;
@@ -11691,11 +11691,12 @@ export function createViewTab(els: Els) {
     const taunt = held && heldTaunt ? (playSeq ? { ...held, tauntSounds: [], ...(e.playTauntPart?.kind === "main" ? {} : { tauntAttack: undefined }) } : held) : null;
     const taunting = !!taunt || seqName.startsWith("taunt");
     const worn = e.applied.map((x) => x.item).filter((it) => it.slot !== "taunt" && (it.tauntSounds?.length ?? 0) > 0);
-    const entries = { ...(own?.sounds ?? {}), ...(taunting ? await soundsNamed(tauntSoundNames(taunt, worn)) : {}) };
-    if (token !== e.tauntFxToken) return;
-    // a class taunt played with its weapon puts it away where the taunt does (the guitar smashed)
+    // a class taunt played with its weapon puts it away where the taunt does (the guitar smashed), and has what the game's code adds to it
     const weaponTaunt = !taunt && !!e.held && tauntWeaponIds(gameClassOf(e.cls), seqName).includes(e.held.id);
-    const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting, weaponTaunt);
+    const classTaunt = { gameClass: gameClassOf(e.cls), sequence: seqName };
+    const entries = { ...(own?.sounds ?? {}), ...(taunting ? await soundsNamed([...tauntSoundNames(taunt, worn), ...(weaponTaunt ? classTauntSoundNames(classTaunt.gameClass, seqName) : [])]) : {}) };
+    if (token !== e.tauntFxToken) return;
+    const plan = planTauntFx(own?.events ?? [], entries, taunt, worn, taunting, weaponTaunt, classTaunt);
     // (an imported taunt's own particles, as its maker set them on the compiler's Taunt side: from frames of its animation)
     if (taunt?.workshop) {
       const fps = e.anim.info?.sequences.find((q) => q.index === seq)?.fps || 30;

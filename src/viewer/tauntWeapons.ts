@@ -20,6 +20,17 @@ export function tauntWeaponIds(gameClass: string, sequence: string): number[] {
   return TAUNT_WEAPONS[gameClass]?.[sequence.toLowerCase()] ?? [];
 }
 
+/**
+ * The taunt a weapon plays of a class's rules (`[sequence, ids]`): of those naming it, the one the game would pick. The response system takes
+ * the rule of the highest score, and a weapon's own criterion (its `item_name`, weight 10: WeaponIsRainblower, WeaponIsScorchShot ...) outscores
+ * its weapon class's (`playerweapon`, weight 1: WeaponIsFlamethrower): here the rule that names the fewest items, the one made for it.
+ */
+export function weaponTauntOf(rules: readonly (readonly [string, readonly number[]])[], id: number): string | undefined {
+  let best: readonly [string, readonly number[]] | undefined;
+  for (const rule of rules) if (rule[1].includes(id) && (!best || rule[1].length < best[1].length)) best = rule;
+  return best?.[0];
+}
+
 /** CTFShotgun_Revenge::GetWorldModelIndex: the Frontier Justice is a guitar while the Engineer plays its taunt. */
 export const FRONTIER_JUSTICE_GUITAR = "models/player/items/engineer/guitar.mdl";
 export const FRONTIER_JUSTICES = [141, 1004];

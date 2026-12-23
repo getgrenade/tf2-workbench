@@ -75,6 +75,29 @@ const TAUNT_ATTACKS: Record<string, { sound?: string; particle?: Omit<TauntParti
   TAUNTATK_ALLCLASS_GUITAR_RIFF: { sound: "Taunt.GuitarRiff", particle: { system: "bl_killtaunt", attachment: null, follow: false } },
 };
 
+/**
+ * What the game's code adds to a class taunt played with its weapon, by class and sequence (CTFPlayer::Taunt sets the attack up by the
+ * scene played, CTFPlayer::DoTauntAttack makes it): sounds and particle systems, seconds into the taunt.
+ */
+const CLASS_TAUNT_ATTACKS: Record<string, { sounds: { name: string; start: number }[]; particles: TauntParticle[] }> = {
+  // the Rainblower's Armageddon (taunt_bubbles.vcd): its rainbow at the Pyro's feet when the taunt starts (`pyrotaunt_rainbow_norainbow`
+  // on an info_target left where he stood; the rainbow itself in Pyrovision), and 3 s in TE_TFExplosion as the grenade launcher's at a
+  // player (ExplosionPlayerEffect ExplosionCore_MidAir, its ExplosionSound)
+  "pyro/taunt_bubbles": {
+    sounds: [{ name: "Weapon_Grenade_Pipebomb.Explode", start: 3 }],
+    particles: [
+      { start: 0, system: "pyrotaunt_rainbow_norainbow", attachment: null, follow: false },
+      { start: 3, system: "ExplosionCore_MidAir", attachment: null, follow: false },
+    ],
+  },
+};
+const classTauntAttack = (gameClass: string, sequence: string) => CLASS_TAUNT_ATTACKS[`${gameClass}/${sequence.toLowerCase()}`];
+
+/** The sound script entries the game's code plays for a class taunt played with its weapon (to be looked up before planning). */
+export function classTauntSoundNames(gameClass: string, sequence: string): string[] {
+  return classTauntAttack(gameClass, sequence)?.sounds.map((s) => s.name) ?? [];
+}
+
 /** The sound script entries a taunt item and the worn items name (to be looked up before planning). */
 export function tauntSoundNames(taunt: ItemInfo | null, worn: readonly ItemInfo[]): string[] {
   const names = new Set<string>();
@@ -112,7 +135,7 @@ export function parseParticleEvent(options: string, start: number): TauntParticl
  * What a character playing a sequence hears and shows: the sequence's own events, then, when it is a taunt, the taunt item's sounds and
  * attack and the worn items' taunt sounds. `entries` are the sound script entries by lower case name.
  */
-export function planTauntFx(events: readonly AnimEvent[], entries: Readonly<Record<string, SoundEntry>>, taunt: ItemInfo | null, worn: readonly ItemInfo[], taunting: boolean, weaponTaunt = false): TauntFxPlan {
+export function planTauntFx(events: readonly AnimEvent[], entries: Readonly<Record<string, SoundEntry>>, taunt: ItemInfo | null, worn: readonly ItemInfo[], taunting: boolean, weaponTaunt = false, classTaunt?: { gameClass: string; sequence: string }): TauntFxPlan {
   const plan: TauntFxPlan = { sounds: [], particles: [], ...(taunting && taunt ? tauntHiding(events) : { propHidden: [], invisible: [] }), weaponHidden: weaponTaunt ? tauntHiding(events).propHidden : [] };
   const sound = (name: string, start: number, looping = false) => {
     const entry = entries[name.toLowerCase()];
@@ -127,6 +150,12 @@ export function planTauntFx(events: readonly AnimEvent[], entries: Readonly<Reco
     }
   }
   if (!taunting) return plan;
+  // (a class taunt played with its weapon: what the game's code adds to it, the Rainblower's rainbow and blast)
+  const classAttack = weaponTaunt && classTaunt ? classTauntAttack(classTaunt.gameClass, classTaunt.sequence) : undefined;
+  if (classAttack) {
+    for (const s of classAttack.sounds) sound(s.name, s.start);
+    plan.particles.push(...classAttack.particles);
+  }
   if (taunt) {
     const attack = taunt.tauntAttack ? TAUNT_ATTACKS[taunt.tauntAttack] : undefined;
     const at = taunt.tauntAttackTime ?? 0;
