@@ -525,15 +525,17 @@ export function newestFirst(a: ItemInfo, b: ItemInfo): number {
 }
 
 /**
- * Taunts newest first by when the game released them (`first_sale_date`: their numbers are not in that order, the community taunts'
- * 30xxx beside Valve's 11xx), a workshop taunt by its zip's date above them. A taunt without a date takes the one of the taunt
- * numbered just before it.
+ * Newest released first (taunts, weapons): by when the game first sold each (`first_sale_date`: their numbers are not in that order, the
+ * community items' 30xxx beside Valve's 11xx), then by number (the weapons from before the store all have its opening day); a workshop
+ * import by its zip's date above them. One without a date (a Festive or Botkiller weapon, a taunt or two) takes the one of the item
+ * numbered just before it; an Australium the one of its weapon, listed just after it.
  */
-export function tauntsNewestFirst(taunts: ItemInfo[]): (a: ItemInfo, b: ItemInfo) => number {
+export function releasedNewestFirst(list: ItemInfo[]): (a: ItemInfo, b: ItemInfo) => number {
   const date = new Map<number, string>();
   let last = "";
-  for (const t of [...taunts].filter((t) => !t.workshop).sort((a, b) => a.id - b.id)) date.set(t.id, (last = t.released || last));
-  return (a, b) => Number(!!b.workshop) - Number(!!a.workshop) || (b.added ?? 0) - (a.added ?? 0) || (date.get(b.id) ?? "").localeCompare(date.get(a.id) ?? "") || b.id - a.id;
+  for (const t of list.filter((t) => !t.workshop && schemaId(t.id) === t.id).sort((a, b) => a.id - b.id)) date.set(t.id, (last = t.released || last));
+  const when = (t: ItemInfo) => date.get(schemaId(t.id)) ?? "";
+  return (a, b) => Number(!!b.workshop) - Number(!!a.workshop) || (b.added ?? 0) - (a.added ?? 0) || when(b).localeCompare(when(a)) || sortId(b) - sortId(a);
 }
 
 /** The number added to a cosmetic's for its Pyroland look listed besides it (the Rust side's `PYROLAND_LOOK`). */
