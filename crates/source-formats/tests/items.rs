@@ -354,3 +354,25 @@ fn the_heavys_foods_can_be_bitten_and_the_caber_detonated() {
         assert_eq!(food.styles.len(), 2, "{}", food.name);
     }
 }
+
+#[test]
+fn banners_parachute_and_packs_that_stay_on() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let Ok(vpk) = source_formats::vpk::VpkSet::open_folder(&tf) else { return };
+    let Ok(db) = source_formats::items::load(&vpk) else { return };
+    let w = |id: u32| db.weapons.iter().find(|w| w.id == id).unwrap_or_else(|| panic!("weapon {id}"));
+    // the Buff Banner, the Battalion's Backup, the Concheror: their flag up as C_TFBuffBanner puts it, BannerModels by buff type
+    for (id, model) in [(129, "c_buffbanner/c_buffbanner.mdl"), (226, "c_battalion_buffbanner.mdl"), (354, "c_shogun_warbanner.mdl")] {
+        let banner = w(id).styles.get(1).and_then(|s| s.banner.as_ref()).expect("a flag-up style");
+        assert!(banner.model.ends_with(model) && banner.sequence == "idle", "{id}");
+        assert!(w(id).stowed_model.is_some(), "{id}: its pack stays on");
+    }
+    // the B.A.S.E. Jumper: listed, worn (never in the hands), its pack closed or open with the parachute
+    let jumper = w(1101);
+    assert!(jumper.worn_weapon() && jumper.model.is_none());
+    assert_eq!(jumper.styles[1].extra_models.as_deref(), Some(&["models/workshop/weapons/c_models/c_paratooper_pack/c_paratrooper_pack_open.mdl".to_string()][..]));
+    assert_eq!(jumper.styles[1].banner.as_ref().map(|b| b.sequence.as_str()), Some("deploy_idle"));
+    // the Thermal Thruster's tank stays on; a Botkiller's fob (an extra_wearable_vm too) goes with its weapon only
+    assert_eq!(w(1179).stowed_model.as_deref(), Some("models/weapons/c_models/c_rocketpack/c_rocketpack.mdl"));
+    assert!(w(792).stowed_model.is_none());
+}

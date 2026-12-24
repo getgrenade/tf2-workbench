@@ -328,6 +328,10 @@ export interface ItemStyleInfo {
   heldGroups?: Record<string, number>;
   /** The style puts out the item's pipe smoke (use_smoke_particle_effect 0). */
   noSmoke?: boolean;
+  /** The models that go with the item in this style in place of its own (the B.A.S.E. Jumper open: its open pack). */
+  extraModels?: string[];
+  /** A model put up on the wearer's back in this style (C_TFBuffBanner at bip_spine_3), playing its sequence: a banner's flag, a parachute. */
+  banner?: { model: string; sequence: string };
 }
 
 export interface ItemInfo {
@@ -341,6 +345,8 @@ export interface ItemInfo {
   extraModels: string[];
   /** What goes with the weapon on the first-person arms (its extra_wearable_vm and attached models; not the backpack it puts on the player). */
   vmExtraModels?: string[];
+  /** Its `extra_wearable` when it stays on the player whatever weapon is out (the Buff Banner's pack, the Thermal Thruster's tank). */
+  stowedModel?: string;
   /** Another weapon in a different look: the Festive, Botkiller and Australium weapons, the all-class pans (same class and stats). */
   reskin?: boolean;
   /** The first-person model when it is not the character's (model_player of a weapon with a model_world: the Hot Hand's c_slapping_glove). */

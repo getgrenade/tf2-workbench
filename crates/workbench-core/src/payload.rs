@@ -512,6 +512,16 @@ struct StyleJson<'a> {
     held_groups: &'a std::collections::BTreeMap<String, i32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     no_smoke: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extra_models: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    banner: Option<BannerJson<'a>>,
+}
+
+#[derive(Serialize)]
+struct BannerJson<'a> {
+    model: &'a str,
+    sequence: &'a str,
 }
 
 /// A particle effect an item always shows: by the game's effect id, or a system by name at an attachment of the item.
@@ -536,6 +546,8 @@ struct ItemJson<'a> {
     pose_params: &'a std::collections::BTreeMap<String, f32>,
     extra_models: &'a [String],
     vm_extra_models: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stowed_model: Option<&'a str>,
     /// Another weapon in a different look (the Festive, Botkiller and Australium weapons, the all-class pans).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reskin: bool,
@@ -717,6 +729,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         pose_params: &i.pose_params,
         extra_models: &i.extra_models,
         vm_extra_models: &i.vm_extra_models,
+        stowed_model: i.stowed_model.as_deref(),
         reskin: i.reskin,
         vm_model: i.vm_model.as_deref(),
         festive_models: &i.festive_models,
@@ -774,7 +787,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         styles: i
             .styles
             .iter()
-            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups, held_body: s.held_body, held_groups: &s.held_groups, no_smoke: s.no_smoke })
+            .map(|s| StyleJson { name: &s.name, model: s.model.as_deref(), per_class: &s.per_class, skin_red: s.skin_red, skin_blu: s.skin_blu, image: s.image.as_deref(), bodygroups: &s.bodygroups, held_body: s.held_body, held_groups: &s.held_groups, no_smoke: s.no_smoke, extra_models: s.extra_models.as_deref(), banner: s.banner.as_ref().map(|b| BannerJson { model: &b.model, sequence: &b.sequence }) })
             .collect(),
     }
 }

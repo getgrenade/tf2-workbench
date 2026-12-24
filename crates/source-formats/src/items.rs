@@ -10,6 +10,13 @@ use crate::{
     vpk::VpkSet,
 };
 
+/// A model a style puts up on the wearer's back (see `ItemStyle::banner`), and the sequence it plays.
+#[derive(Debug, Clone, Default)]
+pub struct StyleBanner {
+    pub model: String,
+    pub sequence: String,
+}
+
 /// One entry of an item's `visuals/styles` block: a variant that can swap the model, the team skin, the
 /// inventory icon and the hidden class bodygroups.
 #[derive(Debug, Clone, Default)]
@@ -33,6 +40,11 @@ pub struct ItemStyle {
     /// The style puts out the item's pipe smoke (`use_smoke_particle_effect` 0: the `drg_pipe_smoke` of its particle effects is not
     /// shown, as CEconEntity::SetParticleSystemsVisible leaves it out).
     pub no_smoke: bool,
+    /// The models that go with the item in this style in place of its own `extra_models` (the B.A.S.E. Jumper open: its open pack).
+    pub extra_models: Option<Vec<String>>,
+    /// A model put up on the wearer's back in this style, as the game's C_TFBuffBanner (AttachEntityToBone at `bip_spine_3`), playing
+    /// its sequence on its own clock: a banner's flag (its `idle`), the B.A.S.E. Jumper's parachute (`deploy_idle`).
+    pub banner: Option<StyleBanner>,
 }
 
 /// A particle effect an item always shows: the `attach particle effect` (`static`) attribute, an id in the game's table of attached
@@ -57,6 +69,8 @@ impl Item {
     /// A weapon that is worn, not held (a wearable of a weapon slot: the Demoman's shields, the Razorback, the Gunboats, the Booties).
     pub fn worn_weapon(&self) -> bool {
         (self.item_class.starts_with("tf_wearable") && matches!(self.slot.as_str(), "primary" | "secondary" | "melee")) || self.action_item()
+            // (the B.A.S.E. Jumper is never in the hands: CTFParachute::CanBeSelected is false; it is its pack on the back)
+            || self.item_class == "tf_weapon_parachute"
     }
 
     /// An action item that is worn (the MvM canteens, the Secret Diary, the ConTracker, the Duck Badge): listed with the weapons, worn
@@ -128,6 +142,9 @@ pub struct Item {
     /// model shows in both views, kAttachedModelDisplayFlag_MaskAll, unless its model_display_flags say otherwise), but not its
     /// `extra_wearable`, which the player wears (the Quick-Fix's and the Vaccinator's backpacks, the Thermal Thruster's tank).
     pub vm_extra_models: Vec<String>,
+    /// Its `extra_wearable` when the player wears it whatever weapon is out (CTFWearable::ShouldDraw: only one with an `extra_wearable_vm`
+    /// is drawn with its weapon alone): the Buff Banner's pack, the Razorback-like shields, the Thermal Thruster's tank.
+    pub stowed_model: Option<String>,
     /// `visuals/attached_models_festive`: what a Festivizer adds to the weapon (its string of lights), for the weapons that can be festivized.
     pub festive_models: Vec<String>,
     /// `weapon_stattrak_module_scale`: the size of the Strange counter (the Stat Clock's StatTrak module, stattrack.mdl) on the weapon, for
@@ -539,6 +556,8 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
                 held_groups: BTreeMap::new(),
                 // (UseSmokeParticleEffect: `use_smoke_particle_effect`, true unless set, read as KeyValues' GetBool reads it)
                 no_smoke: get_str(s, "use_smoke_particle_effect").is_some_and(|v| v.trim().parse::<f64>().map(|n| n == 0.0).unwrap_or(false)),
+                extra_models: None,
+                banner: None,
             }
         })
         .collect()
@@ -550,13 +569,35 @@ fn parse_styles(nodes: &[Node], names: &HashMap<String, String>) -> Vec<ItemStyl
 fn extra_styles(nodes: &[Node], mut styles: Vec<ItemStyle>) -> Vec<ItemStyle> {
     let class = get_str(nodes, "item_class").unwrap_or("");
     let model = get_str(nodes, "model_player").unwrap_or("").replace('\\', "/").to_ascii_lowercase();
-    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, held_groups: BTreeMap::new(), no_smoke: false };
+    let plain = |name: &str| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: None, skin_blu: None, image: None, bodygroups: BTreeMap::new(), held_body: None, held_groups: BTreeMap::new(), no_smoke: false, extra_models: None, banner: None };
     if styles.is_empty() && class == "tf_weapon_breakable_sign" {
         styles = vec![ItemStyle { held_body: Some(0), ..plain("Whole") }, ItemStyle { held_body: Some(1), ..plain("Broken") }];
     }
     // a food the Heavy eats: whole, or bitten (its `bites` body group, CTFLunchBox::SwitchBodyGroups once it is eaten from)
     if styles.is_empty() && class == "tf_weapon_lunchbox" {
         styles = vec![plain("Whole"), ItemStyle { held_groups: BTreeMap::from([("bites".to_string(), 1)]), ..plain("Bitten") }];
+    }
+    // a banner: put away, or its flag up over the Soldier's back as when it is blown (C_TFBuffBanner: the model of its buff type,
+    // BannerModels, at bip_spine_3, playing its idle); the B.A.S.E. Jumper: closed, or open (c_paratrooper_pack_open.mdl and the
+    // parachute over it, deploy_idle: CTFParachute while TF_COND_PARACHUTE_ACTIVE)
+    if styles.is_empty() && class == "tf_weapon_buff_item" {
+        let model = match attribute_number(nodes, "mod soldier buff type").map(|v| v as i64) {
+            Some(1) => Some("models/weapons/c_models/c_buffbanner/c_buffbanner.mdl"),
+            Some(2) => Some("models/workshop/weapons/c_models/c_battalion_buffbanner/c_battalion_buffbanner.mdl"),
+            Some(3) => Some("models/workshop_partner/weapons/c_models/c_shogun_warbanner/c_shogun_warbanner.mdl"),
+            _ => None,
+        };
+        if let Some(model) = model {
+            styles = vec![plain("Flag down"), ItemStyle { banner: Some(StyleBanner { model: model.to_string(), sequence: "idle".to_string() }), ..plain("Flag up") }];
+        }
+    }
+    if styles.is_empty() && class == "tf_weapon_parachute" {
+        let dir = "models/workshop/weapons/c_models/c_paratooper_pack";
+        styles = vec![plain("Closed"), ItemStyle {
+            extra_models: Some(vec![format!("{dir}/c_paratrooper_pack_open.mdl")]),
+            banner: Some(StyleBanner { model: format!("{dir}/c_paratrooper_parachute.mdl"), sequence: "deploy_idle".to_string() }),
+            ..plain("Parachute open")
+        }];
     }
     // the Ullapool Caber: whole, or once it has gone off (CTFStickBomb's world model then c_caber_exploded.mdl)
     if styles.is_empty() && class == "tf_weapon_stickbomb" {
@@ -583,7 +624,7 @@ fn canteen_styles() -> Vec<ItemStyle> {
     ["Default", "Charged"]
         .into_iter()
         .enumerate()
-        .map(|(k, name)| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: Some(k as i32), skin_blu: Some(k as i32), image: None, bodygroups: BTreeMap::new(), held_body: None, held_groups: BTreeMap::new(), no_smoke: false })
+        .map(|(k, name)| ItemStyle { name: name.to_string(), model: None, per_class: BTreeMap::new(), skin_red: Some(k as i32), skin_blu: Some(k as i32), image: None, bodygroups: BTreeMap::new(), held_body: None, held_groups: BTreeMap::new(), no_smoke: false, extra_models: None, banner: None })
         .collect()
 }
 
@@ -789,6 +830,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         zip: String::new(),
         extra_models: extra_models(nodes),
         vm_extra_models: vm_extra_models(nodes),
+        stowed_model: get_str(nodes, "extra_wearable").filter(|m| !m.is_empty() && get_str(nodes, "extra_wearable_vm").is_none_or(|v| v.trim().is_empty())).map(|m| m.trim().replace('\\', "/")),
         festive_models: festive_models(nodes),
         stat_clock_scale: attribute_number(nodes, "weapon_stattrak_module_scale").map(|s| s as f32).filter(|s| *s > 0.0),
         canteen: get_str(nodes, "item_class") == Some("tf_powerup_bottle"),
@@ -978,6 +1020,8 @@ fn is_held_weapon(item: &Item) -> bool {
     if item.item_class.starts_with("tf_wearable") {
         return false;
     }
+    // (the B.A.S.E. Jumper is no model of its own: its pack, its extra_wearable, is all there is of it)
+    if item.item_class == "tf_weapon_parachute" { return !item.extra_models.is_empty(); }
     let has = |needle: &str| item.model.iter().chain(item.per_class.values()).any(|m| m.to_ascii_lowercase().contains(needle));
     match item.slot.as_str() {
         "primary" | "secondary" | "melee" => has("weapons/c_models/"),

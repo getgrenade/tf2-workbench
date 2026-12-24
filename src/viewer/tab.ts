@@ -2151,6 +2151,23 @@ export function createViewTab(els: Els) {
       list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}), ...(itemId === SPIRIT_OF_GIVING ? { gifts: e.giftsGiven ?? SPIRIT_OF_GIVING_GIFTS } : {}) });
     };
     let prop: { data: ModelData; skin: number; clip: ClipData | null } | null = null;
+    /** What goes with an item in its style: the style's own models in place of the item's (the B.A.S.E. Jumper's open pack). */
+    const extrasOf = (it: ItemInfo, style: number) => it.styles[style]?.extraModels ?? it.extraModels ?? [];
+    /**
+     * A style's banner up on his back (C_TFBuffBanner: AttachEntityToBone at bip_spine_3, skin 0, its sequence on its own clock): a Buff
+     * Banner's flag, the B.A.S.E. Jumper's parachute.
+     */
+    const addBanner = async (it: ItemInfo, style: number) => {
+      const banner = it.styles[style]?.banner;
+      const bone = banner ? e.actor.boneNames.findIndex((n) => n.toLowerCase() === "bip_spine_3") : -1;
+      if (!banner || bone < 0) return;
+      const clip = await sequenceClip(banner.model, banner.sequence);
+      const before = list.length;
+      await add(banner.model, null, 0, clip, it.id, false, (clip?.frames ?? 0) > 1);
+      if (list.length > before) list[list.length - 1].followAttachment = { bone, local: new THREE.Matrix4() };
+    };
+    /** The Thermal Thruster's tank: out (its `deploy`'s end) while it is held, folded in (its `undeploy`'s end) while another weapon is (CTFRocketPack::OnDataChanged). */
+    const thrusterPose = (it: ItemInfo, out: boolean) => (isThermalThruster(it) ? sequenceClip(it.stowedModel!, out ? "deploy" : "undeploy", true) : Promise.resolve(null));
     for (const { item: it, paint, style: picked, skin: forced, pose } of everything) {
       // (a canteen in Play: charged until used, whatever style was picked; see chargeCanteens)
       const style = canteenStyle(e, it, picked);
@@ -2169,7 +2186,8 @@ export function createViewTab(els: Els) {
       if (!path) {
         // (an item with no model of its own, only one it brings: the Secret Diary's book; or one that is a body part of the wearer: the
         // Gunslinger's arm, its player_bodygroups)
-        for (const extra of it.extraModels ?? []) await add(extra, null, team, null, it.id);
+        for (const extra of extrasOf(it, style)) await add(extra, null, team, null, it.id);
+        await addBanner(it, style);
         Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
         continue;
       }
@@ -2237,13 +2255,18 @@ export function createViewTab(els: Els) {
       // an item drawn in one material of its own whatever its model says (the Golden Wrench's gold)
       // (a weapon with a backpack can be shown as the backpack alone)
       const packOnly = held(it) && e.packOnly?.has(it.id) && packModels(it).length > 0;
-      if (!packOnly) {
+      // (the Thermal Thruster in the hands is not drawn, only its tank on his back: CTFRocketPack::ShouldDraw, but while he taunts)
+      const taunting = /^taunt/i.test(e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.name ?? "");
+      const tankOnly = held(it) && isThermalThruster(it) && !taunting;
+      if (!packOnly && !tankOnly) {
         await add(path, rgb, skin, weaponClip, it.id, idle, loop, itemMaterialOverride(it) ?? undefined, tauntClip, paint?.spell, buildClip);
         if (buildClip && pose && list.length) list[list.length - 1].buildPose = pose;
         if (held(it) && list.length) list[list.length - 1].weapon = true;
       }
       // Models that travel with the item (a weapon's backpack, an attached part) share its paint and skin.
-      for (const extra of it.extraModels ?? []) if (!packOnly || packModels(it).includes(extra)) await add(extra, rgb, skin, null, it.id);
+      const tank = held(it) ? await thrusterPose(it, true) : null;
+      for (const extra of extrasOf(it, style)) if (!packOnly || packModels(it).includes(extra)) await add(extra, rgb, skin, extra === it.stowedModel ? tank : null, it.id, !!tank && extra === it.stowedModel);
+      await addBanner(it, style);
       // a pose with a weapon in the other hand (the Engineer's toolbox)
       if (held(it) && e.leftHeld && itemUsableBy(e.leftHeld, cls)) {
         const other = itemModelFor(e.leftHeld, cls, 0);
@@ -2271,6 +2294,19 @@ export function createViewTab(els: Els) {
         if (at) list[list.length - 1].followAttachment = at;
       }
       Object.assign(groups, it.bodygroups, it.styles[style]?.bodygroups);
+    }
+    // the weapons of his loadout not in his hands keep their backpacks on (the extra_wearable the game puts on him when he equips one,
+    // drawn whatever weapon is out: CTFWearable::ShouldDraw), and a banner put up stays up: the Buff Banner's pack, the B.A.S.E.
+    // Jumper's, the Thermal Thruster's tank folded in
+    const heldSlot = weapon ? slotForClass(weapon, cls) : null;
+    for (const w of e.slotWeapons?.values() ?? []) {
+      if (w === weapon || !w.stowedModel || !itemUsableBy(w, cls) || slotForClass(w, cls) === heldSlot) continue;
+      if (everything.some(({ item }) => item.id === w.id)) continue;
+      const style = styleOf(w);
+      const stowed = w.styles[style]?.extraModels?.find((m) => /pack/i.test(m)) ?? w.stowedModel;
+      const folded = await thrusterPose(w, false);
+      await add(stowed, null, e.team, folded, w.id, !!folded);
+      await addBanner(w, style);
     }
     // the item being built hides what its Hides chips say, as an item of the game does
     if (compilerPreview && e === compilerTarget && compilerPreview.cls === e.cls) Object.assign(groups, compilerPreview.bodygroups);
@@ -3757,6 +3793,26 @@ export function createViewTab(els: Els) {
 
   const activityClips = new Map<string, Promise<ClipData | null>>();
   /** A worn item's sequence of an activity (`playback_activity`), baked; null when its model has none. */
+  /** The Thermal Thruster (tf_weapon_rocketpack): its tank, c_rocketpack.mdl, worn as its extra_wearable. */
+  const isThermalThruster = (it: ItemInfo) => /\/c_rocketpack\.mdl$/i.test(it.stowedModel ?? "");
+  /** A model's sequence by name, baked (null: it has none of that name); `last`: its last frame alone, held. */
+  async function sequenceClip(path: string, name: string, last = false): Promise<ClipData | null> {
+    const key = `${path}|seq:${name}|${last}`;
+    let clip = activityClips.get(key);
+    if (!clip) {
+      clip = (async () => {
+        const info = parseAnimInfo(await listSequences(path));
+        const seq = info.sequences.find((s) => s.name.toLowerCase() === name.toLowerCase());
+        if (!seq) return null;
+        const baked = await bakeClip(path, seq.index, info.poseParams.map((p) => p.default));
+        if (!last || baked.frames <= 1) return baked;
+        const n = baked.numBones, f = baked.frames - 1;
+        return { ...baked, frames: 1, looping: false, pos: baked.pos.slice(f * n * 3, (f + 1) * n * 3), quat: baked.quat.slice(f * n * 4, (f + 1) * n * 4), ...(baked.scale ? { scale: baked.scale.slice(f * n * 3, (f + 1) * n * 3) } : {}) };
+      })().catch(() => null);
+      activityClips.set(key, clip);
+    }
+    return clip;
+  }
   async function cosmeticActivityClip(path: string, activity: string, still = false): Promise<ClipData | null> {
     const key = `${path}|${activity}|${still}`;
     let clip = activityClips.get(key);
@@ -3914,8 +3970,11 @@ export function createViewTab(els: Els) {
       if (weapon?.slot === "taunt" && !wasTaunt && !e.actor.isPosing && !e.actor.holdsPose) e.beforeTaunt = animationOf(e);
       // (and the weapon it held: a taunt that takes out a weapon of that slot takes out this one, see tauntWeaponFor)
       if (weapon?.slot === "taunt" && !wasTaunt) e.weaponBeforeTaunt = e.held;
+      const was = e.held;
       e.held = weapons.getHeld();
       rememberSlotWeapon(e, e.held);
+      // (a weapon put away by hand leaves his loadout: its pack comes off too)
+      if (!e.held && was && was.slot !== "taunt") e.slotWeapons?.delete(slotForClass(was, gameClassOf(e.cls)));
       // (a partner taunt put away: its partner stops too; a partner that picks something else is on his own again)
       if (e.tauntPartner && e.tauntPartner.held?.id !== e.held?.id) endPartnerTaunt(e);
       if (e.partnerOf) { if (e.partnerOf.tauntPartner === e) e.partnerOf.tauntPartner = undefined; e.partnerOf = undefined; }
@@ -9412,6 +9471,8 @@ export function createViewTab(els: Els) {
       }
       ammoLabel.textContent="";
       e.held = w;
+      // (in his loadout's slot: what stays on his back while another is out, a pack, the Thermal Thruster's tank)
+      rememberSlotWeapon(e, w);
       weapons.load(w);
       // the hand grip and arm parameters of the weapon go into the animation parameters the player mode builds on
       const { info, encoded } = e.anim;
