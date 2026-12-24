@@ -155,6 +155,9 @@ pub struct Item {
     /// Seen only in Pyroland (`vision_filter_flags` with the Pyro filter: the Rainblower, the Lollichop, Balloonicorn), not the
     /// Pyrovision Goggles that let one see it.
     pub pyroland: bool,
+    /// Puts its wearer in Pyrovision (`vision opt in flags` with the Pyro filter: the Rainblower, the Pyrovision Goggles, as
+    /// C_TFPlayer::GetVisionFilterFlags reads it from what he has equipped).
+    pub pyrovision: bool,
     /// What the item turns into in Pyroland (`model_vision_filtered`: the Jingle Belt's, A Whiff of the Old Brimstone's and the
     /// Captain's Cocktails' baby bottle).
     pub vision_model: Option<String>,
@@ -810,6 +813,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
             || ["attributes", "static_attrs"].iter().filter_map(|b| get_block(nodes, b)).flatten().any(|n| {
                 n.key.eq_ignore_ascii_case("pyrovision only DISPLAY ONLY") || n.block().and_then(|b| get_str(b, "attribute_class")).is_some_and(|c| c.eq_ignore_ascii_case("pyrovision_only_display"))
             }),
+        pyrovision: attribute_number(nodes, "vision opt in flags").is_some_and(|f| f as i64 & 1 != 0),
         pose_params: get_block(nodes, "visuals")
             .and_then(|v| get_block(v, "player_poseparam"))
             .map(|b| b.iter().filter_map(|n| Some((n.key.to_ascii_lowercase(), n.as_str()?.trim().parse::<f32>().ok()?))).collect())

@@ -354,3 +354,13 @@ fn the_heavys_foods_can_be_bitten_and_the_caber_detonated() {
         assert_eq!(food.styles.len(), 2, "{}", food.name);
     }
 }
+
+#[test]
+fn the_rainblower_puts_its_wearer_in_pyrovision() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let Ok(vpk) = source_formats::vpk::VpkSet::open_folder(&tf) else { return };
+    let Ok(db) = source_formats::items::load(&vpk) else { return };
+    assert!(db.weapons.iter().find(|w| w.id == 741).expect("Rainblower").pyrovision);
+    assert!(!db.weapons.iter().find(|w| w.id == 215).expect("Degreaser").pyrovision);
+    assert!(db.items.iter().find(|i| i.id == 744).expect("Pyrovision Goggles").pyrovision);
+}

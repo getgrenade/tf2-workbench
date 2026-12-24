@@ -410,6 +410,8 @@ export interface ItemInfo {
   drops?: boolean;
   /** Seen only in Pyroland (the Rainblower, the Lollichop, Balloonicorn). */
   pyroland?: boolean;
+  /** Puts its wearer in Pyrovision (`vision opt in flags`: the Rainblower, the Pyrovision Goggles). */
+  pyrovision?: boolean;
   /** Definition quality (`unique`, `vintage`, `selfmade`, ...), lowercase. */
   quality: string;
   /** Its grade (`common` Civilian … `ancient` Elite): its `item_rarity`, or the grade a collection lists it under. */

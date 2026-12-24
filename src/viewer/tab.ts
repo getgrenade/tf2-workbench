@@ -7212,22 +7212,39 @@ export function createViewTab(els: Els) {
       map.setSoldierStatue(s.soldierStatue);
     }
     if (v) v.colorCorrection = map && s.colorCorrection ? (eye) => (postAllHidden ? null : map.colorCorrection(eye)) : null;
+    applyVision();
+    syncMapRow();
+  }
+  /**
+   * Whether the character played has equipped what puts him in Pyrovision (`vision opt in flags`: the Rainblower, the Pyrovision Goggles;
+   * C_TFPlayer::GetVisionFilterFlags reads it from all he has equipped, his weapons held or not): then the view is his, through Pyrovision.
+   */
+  let wearerSees = false;
+  function wearerPyrovision(): boolean {
+    const e = play?.active ? selected : null;
+    if (!e) return false;
+    return [...e.applied.map((x) => x.item), e.held, ...(e.slotWeapons?.values() ?? [])].some((it) => !!it?.pyrovision);
+  }
+  /** Pyrovision: the World panel's Pyroland setting, or the character played seeing through it. */
+  function applyVision() {
+    const s = mapSettings, map = worldMap, v = viewer;
+    const wearer = wearerPyrovision();
     // Pyroland: on a map the game supports, or forced on another
     if (map) learnPyrolandMaps();
-    const pyro = !!map && s.pyroland && (pyrolandSupported(map.name) || s.pyrolandForce);
+    const pyro = !!map && (s.pyroland || wearer) && (pyrolandSupported(map.name) || s.pyrolandForce);
     map?.setPyroland(pyro);
     if (pyro !== pyrolandOn) { pyrolandOn = pyro; void applySky(); }
     // (and Pyrovision's look over the view: its painted frame and depth of field)
-    if (v) { v.pyroland = pyro; v.pyroBorder = s.pyroBorder !== false; }
+    if (v) { v.pyroland = pyro || wearer; v.pyroBorder = s.pyroBorder !== false; }
     applyHoliday();
-    syncMapRow();
   }
   /** The World panel's holiday, on the map's kits (and ropes): Pyrovision's look comes with the Pyroland setting, on any map. */
   function applyHoliday() {
     const s = mapSettings;
-    worldMap?.setHoliday(els.worldHoliday.value as Holiday, !!worldMap && s.pyroland);
-    // (and the gibs: Pyrovision's silly ones, the birthday's party ones, as the local player sees them)
-    viewer?.setGibVision(!!worldMap && s.pyroland, els.worldHoliday.value === "birthday");
+    const wearer = wearerPyrovision();
+    worldMap?.setHoliday(els.worldHoliday.value as Holiday, !!worldMap && (s.pyroland || wearer));
+    // (and the gibs: Pyrovision's silly ones, the birthday's party ones, as the local player sees them; and the particles and sounds it swaps)
+    viewer?.setGibVision((!!worldMap && s.pyroland) || wearer, els.worldHoliday.value === "birthday");
   }
   /** Looks at a spawn point of the map: from behind and above where a character stands on it, as it faces. */
   function viewSpawn(n: number) {
@@ -10135,6 +10152,8 @@ export function createViewTab(els: Els) {
       onFrame: (x, z, yaw) => {
         const now = performance.now();
         haleJarated(now);
+        // (Pyrovision as he sees it, when what he has on changes)
+        if (wearerPyrovision() !== wearerSees) { wearerSees = !wearerSees; applyVision(); }
         if (!v.isDamaged(e.actor)) zombieFootfalls(x, z, now);
         // (CTFPlayerShared::UpdateCritBoostEffect: crit boosted with a weapon out, and not cloaked, the player hears the hum)
         syncCritHum(e.actor.conditions.crit && !!e.held && !e.actor.conditions.cloak);
@@ -10539,6 +10558,7 @@ export function createViewTab(els: Els) {
     play = null;
     playActor = null;
     if (viewer) viewer.deathCamActor = null;
+    if (wearerSees) { wearerSees = false; applyVision(); }
     // the view stays as it is: in the player's eyes it stays in them; the camera behind him (Play mode's own) lets go of him where it is.
     // (It used to go back to the view before Play mode, which jumped the camera somewhere else on leaving.)
     const followed = viewer?.following;
