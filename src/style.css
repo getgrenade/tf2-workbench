@@ -1187,6 +1187,7 @@ header > button#pick { height: var(--ui-h-bar); }
 #itemEquipped { padding: var(--ui-2); background: var(--ui-canvas); border: 1px solid var(--line); border-radius: var(--ui-radius-l); }
 #itemEquipped:empty::before { flex: 1; text-align: center; padding: 0 var(--ui-5); line-height: 1.5; }
 .sortToggle svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.sortToggle[hidden] { display: none; }
 .lookSeed { display: flex; align-items: center; gap: var(--ui-4); margin: var(--ui-2) 0; color: var(--dim); }
 .lookSeed span { flex: 1; font-size: var(--ui-fs-label); }
 .lookSelect { display: flex; align-items: center; gap: var(--ui-4); margin: var(--ui-2) 0; color: var(--dim); font-size: var(--ui-fs-label); }

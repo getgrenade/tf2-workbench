@@ -660,6 +660,8 @@ struct ItemJson<'a> {
     added: u64,
     #[serde(skip_serializing_if = "str::is_empty")]
     zip: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    released: &'a str,
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -784,6 +786,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         workshop: i.workshop,
         added: i.added,
         zip: &i.zip,
+        released: &i.released,
         styles: i
             .styles
             .iter()

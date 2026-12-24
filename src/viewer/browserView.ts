@@ -123,7 +123,7 @@ export function createBrowserSort(bar: HTMLElement, key: string, fallback: Brows
   };
   bar.prepend(button);
   apply();
-  return { order: () => order };
+  return { order: () => order, button };
 }
 
 /**

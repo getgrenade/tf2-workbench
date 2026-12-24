@@ -7,7 +7,7 @@ import { itemIcon, trimmedItemIcon } from "./itemIcons";
 import { createBrowserSort, createBrowserView, makeTile, setTileImage } from "./browserView";
 import { loadItemDb } from "./itemCatalog";
 import { attachItemTooltip, itemTooltipLines } from "./itemTooltip";
-import { itemImageFor, schemaId, itemUsableBy, newestFirst, slotForClass, loadoutCategory, type ItemDb, type ItemInfo } from "./payload";
+import { itemImageFor, schemaId, itemUsableBy, newestFirst, tauntsNewestFirst, slotForClass, loadoutCategory, type ItemDb, type ItemInfo } from "./payload";
 
 import { UNUSUAL_ICON } from "./unusualIcon";
 import { OBJECTIVE_SLOT, objectiveFlag } from "./objectiveItems";
@@ -125,12 +125,16 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     const q = fold(els.search.value);
     const slot = category;
     // newest first (a workshop taunt by its zip's date, the game's by item id), or by name
-    const order = sorter.order() === "newest" ? newestFirst : (a: ItemInfo, b: ItemInfo) => a.displayName.localeCompare(b.displayName);
+    const byName = (a: ItemInfo, b: ItemInfo) => a.displayName.localeCompare(b.displayName);
+    const order = sorter.order() === "newest" ? newestFirst : byName;
+    // (the taunts keep their own order, newest released first unless A–Z is picked: the toggle shown is the tab's)
+    sorter.button.hidden = category === "taunt";
+    tauntSorter.button.hidden = category !== "taunt";
     // (the Objective tab's flags are everyone's: Hide multi-class leaves them; they are found by their map's name too)
     const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w) || w.slot === OBJECTIVE_SLOT) && (!noReskins || !w.reskin) && (!q || fold(w.displayName).includes(q) || fold(w.name).includes(q) || fold(w.typeName ?? "").includes(q) && w.slot === OBJECTIVE_SLOT);
     const matches = (category === "taunt"
       // (your imported taunts first, as your War Paints are above the game's; each group in the order picked)
-      ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop) || order(a, b))
+      ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort(tauntSorter.order() === "newest" ? tauntsNewestFirst(db.taunts) : (a, b) => Number(!!b.workshop) - Number(!!a.workshop) || byName(a, b))
       : db.weapons
       .filter((w) => itemUsableBy(w, cls) && loadoutCategory(w, cls) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
             // (the flags in the order of their groups, as the wiki lists them; the JACK's Halloween ball right after the JACK)
@@ -297,6 +301,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
 
   createBrowserView(els.foot, els.list, "weapons");
   const sorter = createBrowserSort(els.foot, "weapons", "alpha", () => render());
+  const tauntSorter = createBrowserSort(els.foot, "taunts", "newest", () => render());
+  tauntSorter.button.hidden = true;
   els.search.oninput = render;
   // Hide multi-class: the all-class taunts and the weapons several classes share leave the list
   const oneClassBtn = document.createElement("button");

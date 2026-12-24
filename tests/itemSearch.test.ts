@@ -57,3 +57,11 @@ test("a worn weapon that is only its pack (the B.A.S.E. Jumper) is listed for it
   assert.ok(itemUsableBy(jumper, "soldier") && itemUsableBy(jumper, "demoman"));
   assert.ok(!itemUsableBy(jumper, "pyro"));
 });
+
+test("taunts list newest released first, not by number; one without a date takes the one before it", async () => {
+  const { tauntsNewestFirst } = await import("../src/viewer/payload.ts");
+  const t = (id: number, released?: string, workshop = false) => ({ id, released, workshop }) as never;
+  const taunts = [t(1196, "2018/10/18"), t(30570, "2014/06/17"), t(30621), t(30618, "2015/12/14"), t(1157, "2015/06/01"), t(31660, "2026/12/01"), t(5, undefined, true)];
+  const ids = [...taunts].sort(tauntsNewestFirst(taunts)).map((x: { id: number }) => x.id);
+  assert.deepEqual(ids, [5, 31660, 1196, 30621, 30618, 1157, 30570]);
+});

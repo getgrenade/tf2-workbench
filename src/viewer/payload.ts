@@ -392,6 +392,8 @@ export interface ItemInfo {
   materialOverride?: string;
   /** A workshop item: when its zip was last written (seconds since 1970), its place in a newest-first list. Unset for the game's items. */
   added?: number;
+  /** When the game first sold it (its `first_sale_date`, "YYYY/MM/DD"); absent when the schema has none. */
+  released?: string;
   /** A workshop item: the file name of its zip (no `.zip`). */
   zip?: string;
   /**
@@ -520,6 +522,18 @@ export function itemSkinFor(item: ItemInfo, team: number, style = 0): number | n
 /** Newest first: a workshop item by when its zip was last written (its id is only a hash of its name), the game's by their number. */
 export function newestFirst(a: ItemInfo, b: ItemInfo): number {
   return (b.added ?? 0) - (a.added ?? 0) || sortId(b) - sortId(a) || a.displayName.localeCompare(b.displayName);
+}
+
+/**
+ * Taunts newest first by when the game released them (`first_sale_date`: their numbers are not in that order, the community taunts'
+ * 30xxx beside Valve's 11xx), a workshop taunt by its zip's date above them. A taunt without a date takes the one of the taunt
+ * numbered just before it.
+ */
+export function tauntsNewestFirst(taunts: ItemInfo[]): (a: ItemInfo, b: ItemInfo) => number {
+  const date = new Map<number, string>();
+  let last = "";
+  for (const t of [...taunts].filter((t) => !t.workshop).sort((a, b) => a.id - b.id)) date.set(t.id, (last = t.released || last));
+  return (a, b) => Number(!!b.workshop) - Number(!!a.workshop) || (b.added ?? 0) - (a.added ?? 0) || (date.get(b.id) ?? "").localeCompare(date.get(a.id) ?? "") || b.id - a.id;
 }
 
 /** The number added to a cosmetic's for its Pyroland look listed besides it (the Rust side's `PYROLAND_LOOK`). */

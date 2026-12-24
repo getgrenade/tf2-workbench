@@ -242,6 +242,8 @@ pub struct Item {
     pub added: u64,
     /// A workshop item: the file name of its zip, without `.zip` (what manages it: shown, revealed, deleted).
     pub zip: String,
+    /// When the game first sold it (its `first_sale_date`, "YYYY/MM/DD"); empty when the schema has none.
+    pub released: String,
 }
 
 impl Item {
@@ -828,6 +830,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         workshop: false,
         added: 0,
         zip: String::new(),
+        released: get_str(nodes, "first_sale_date").map(|d| d.trim().to_string()).unwrap_or_default(),
         extra_models: extra_models(nodes),
         vm_extra_models: vm_extra_models(nodes),
         stowed_model: get_str(nodes, "extra_wearable").filter(|m| !m.is_empty() && get_str(nodes, "extra_wearable_vm").is_none_or(|v| v.trim().is_empty())).map(|m| m.trim().replace('\\', "/")),
