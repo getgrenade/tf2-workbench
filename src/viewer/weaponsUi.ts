@@ -120,12 +120,14 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     iconObserver?.disconnect();
     if (!db) return;
     const cls = hooks.gameClass();
-    const q = els.search.value.trim().toLowerCase();
+    // (letters and digits only, both sides: "base jumper" finds The B.A.S.E. Jumper)
+    const fold = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    const q = fold(els.search.value);
     const slot = category;
     // newest first (a workshop taunt by its zip's date, the game's by item id), or by name
     const order = sorter.order() === "newest" ? newestFirst : (a: ItemInfo, b: ItemInfo) => a.displayName.localeCompare(b.displayName);
     // (the Objective tab's flags are everyone's: Hide multi-class leaves them; they are found by their map's name too)
-    const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w) || w.slot === OBJECTIVE_SLOT) && (!noReskins || !w.reskin) && (!q || w.displayName.toLowerCase().includes(q) || w.name.toLowerCase().includes(q) || (w.typeName ?? "").toLowerCase().includes(q) && w.slot === OBJECTIVE_SLOT);
+    const textMatch = (w: ItemInfo) => (!oneClass || !isMultiClass(w) || w.slot === OBJECTIVE_SLOT) && (!noReskins || !w.reskin) && (!q || fold(w.displayName).includes(q) || fold(w.name).includes(q) || fold(w.typeName ?? "").includes(q) && w.slot === OBJECTIVE_SLOT);
     const matches = (category === "taunt"
       // (your imported taunts first, as your War Paints are above the game's; each group in the order picked)
       ? db.taunts.filter((t) => itemUsableBy(t, cls) && textMatch(t)).sort((a, b) => Number(!!b.workshop) - Number(!!a.workshop) || order(a, b))
