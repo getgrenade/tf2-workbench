@@ -298,20 +298,6 @@ export function createMapPanel(host: {
   const statueRow = chips("Soldier statue", "The statue of the Soldier the game puts up on its own maps in the Soldier's holiday, in memory of Rick May, his voice (he speaks to a player standing still near him). Only on the maps the game puts it on", [["on", "On", "The statue put up where the game puts it"], ["off", "Off", "No statue (as the game the rest of the year)"]], (s) => (s.soldierStatue ? "on" : "off"), (s, v) => (s.soldierStatue = v === "on"));
   const worldVisRow = chips("Brush visibility", "The map's brush faces (walls, floors, terrain) are drawn only where its visibility data (its PVS) says the view can see them, and only in the areas seen through its area portals (a closed door's, a window's past its fade distance, or one off the screen shuts what is behind it), as in the game (from outside the map, all of them are)", [["on", "PVS", "As the game: only the faces in the parts of the map visible from the view"], ["off", "All", "Every face drawn, wherever the view is"]], (s) => (s.worldVis ? "on" : "off"), (s, v) => (s.worldVis = v === "on"));
 
-  // --- Pyroland ---------------------------------------------------------------------------------------------------------------
-  const pyroRow = chips("Pyroland", "The map as Pyrovision shows it (the Pyro's view: pastel colours, its own sky), as the game draws it with the Pyrovision Goggles", [["off", "Off", "The map as everyone sees it"], ["on", "On", "The map as Pyrovision shows it"]], (s) => (s.pyroland ? "on" : "off"), (s, v) => (s.pyroland = v === "on"));
-  const forceBox = make("input");
-  forceBox.type = "checkbox";
-  forceBox.onchange = () => change((s) => (s.pyrolandForce = forceBox.checked), true);
-  const forceLabel = make("label", "mapForce");
-  forceLabel.append(forceBox, document.createTextNode(" Force on unsupported maps"));
-  forceLabel.title = "The game only makes Pyroland of the maps it lists (2Fort, Badlands, Dustbowl, Gravel Pit, Viaduct, Hightower, Badwater, Gold Rush, Doomsday). Forced, this map's materials that have a Pyroland look (the game's shared textures) get it too; its own custom textures stay as they are";
-  const forceRow = row("", "", forceLabel);
-  const borderRow = chips("Border", "Pyrovision's painted border around the view, with its rippling edges, as the game draws it (pyro_vignette)", [["on", "On", "The painted border, as in the game"], ["off", "Off", "No border"]], (s) => (s.pyroBorder ? "on" : "off"), (s, v) => (s.pyroBorder = v === "on"));
-  const pyroNote = make("div", "mapNote", "TF2 doesn't make Pyroland of this map.");
-  const pyroNoteRow = row("", "", pyroNote);
-  updaters.push(() => { forceBox.checked = host.get().pyrolandForce; });
-
   // --- spawn points -----------------------------------------------------------------------------------------------------------
   const spawnSelect = make("select");
   spawnSelect.title = "The map's spawn points (where the game puts the players of a team)";
@@ -341,8 +327,6 @@ export function createMapPanel(host: {
     fogMode, sub(controllerRow, ...fogRows), doorsRow, propFadeRow, propVisRow, worldVisRow, ccRow,
     make("div", "mapGap"),
     statueRow,
-    make("div", "mapGap"),
-    pyroRow, sub(pyroNoteRow, forceRow, borderRow),
     spawnGap, spawnRow, spawnButtonsRow,
   );
 
@@ -362,9 +346,6 @@ export function createMapPanel(host: {
     for (const r of fogRows) r.hidden = s.fog !== "custom";
     controllerRow.hidden = s.fog !== "map" || info.fogControllers.length < 2;
     doorsRow.hidden = !info.hasDoors;
-    // (an unsupported map: a note, and the choice to force it)
-    pyroNoteRow.hidden = forceRow.hidden = info.pyrolandSupported || !s.pyroland;
-    borderRow.hidden = !s.pyroland || !(info.pyrolandSupported || s.pyrolandForce);
     const key = info.name + info.spawns.length;
     if (key !== spawnKey) {
       spawnKey = key;

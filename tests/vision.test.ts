@@ -5,7 +5,8 @@ import { setPyrovision, visionParticle, visionSound, visionVoicePitch } from "..
 test("Pyrovision swaps particles and sounds as TranslateEffectForVisionFilter does", () => {
   setPyrovision(false);
   assert.equal(visionParticle("blood_impact_red_01"), "blood_impact_red_01");
-  assert.equal(visionParticle("flamethrower_rainbow_new_flame"), "new_flame");
+  // (the Rainblower keeps its rainbow out of Pyrovision too, unlike the game: asked for)
+  assert.equal(visionParticle("flamethrower_rainbow_new_flame"), "flamethrower_rainbow_new_flame");
   assert.equal(visionSound("vo/scout_PainSharp01.mp3"), "vo/scout_PainSharp01.mp3");
   assert.equal(visionSound("Weapon_Rainblower.Fire"), "Weapon_FlameThrower.Fire");
   assert.equal(visionVoicePitch("vo/scout_PainSharp01.mp3", false), 1);

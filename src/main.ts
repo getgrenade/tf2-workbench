@@ -347,6 +347,8 @@ app.innerHTML = `
           <label class="slider" title="Horizontal field of view in degrees, as a camera's own setting">Field of view <output></output><input type="range" id="fov" min="10" max="100" step="1" value="30" /></label>
           <div class="checks"><label title="The hair, scarves and other loose parts of the characters swing with their movement"><input type="checkbox" id="jiggle" checked /> Jiggle bones</label><label title="Each model drawn at the level of detail the game draws it at for its size on screen: the characters, their cosmetics and weapons, and props each switch at their own QC's $lod distances as the camera moves away"><input type="checkbox" id="worldLods" /> LODs</label></div>
           <label class="colorRow" title="The holiday the game is celebrating: on a map, its health and ammo kits take the game's models for it (the birthday's, Halloween's medkits; Pyrovision shows the birthday's too), and at Christmas and in Pyrovision its ropes carry lights. A map's own custom kits stay as they are">Holiday <select id="worldHoliday"><option value="none">None</option><option value="birthday">TF2 Birthday</option><option value="halloween">Halloween</option><option value="christmas">Christmas</option></select></label>
+          <label class="colorRow" title="Pyrovision, the Pyro's view: the particles and sounds it swaps (rainbows, bubbles), silly gibs, its painted border, and on a map the game makes Pyroland of, the map's pastel look and sky">Pyroland <select id="worldPyroland"><option value="off">Off</option><option value="on">On</option></select></label>
+          <div class="checks" id="worldPyroChecks"><label title="Pyrovision's painted border around the view, with its rippling edges (pyro_vignette)"><input type="checkbox" id="worldPyroBorder" checked /> Border</label><label title="The game only makes Pyroland of the maps it lists (2Fort, Badlands, Dustbowl, Gravel Pit, Viaduct, Hightower, Badwater, Gold Rush, Doomsday). On, any other map's materials that have a Pyroland look (the game's shared textures) get it too; its own custom textures stay as they are"><input type="checkbox" id="worldPyroForce" /> Pyroland look on any map</label></div>
         </section>
         <section class="lightCol" hidden>
           <h3>Light <button id="lightReset" title="Reset light">Reset</button></h3>
@@ -409,6 +411,10 @@ const viewTab = createViewTab({
   jiggle: $<HTMLInputElement>("jiggle"),
   worldLods: $<HTMLInputElement>("worldLods"),
   worldHoliday: $<HTMLSelectElement>("worldHoliday"),
+  worldPyroland: $<HTMLSelectElement>("worldPyroland"),
+  worldPyroChecks: $<HTMLDivElement>("worldPyroChecks"),
+  worldPyroBorder: $<HTMLInputElement>("worldPyroBorder"),
+  worldPyroForce: $<HTMLInputElement>("worldPyroForce"),
   fov: $<HTMLInputElement>("fov"),
   info: $("info"),
   azimuth: $<HTMLInputElement>("azimuth"),

@@ -10,9 +10,8 @@ let pyro = false;
 export function pyrovision(): boolean { return pyro; }
 export function setPyrovision(on: boolean) { pyro = on; }
 
-const PARTICLES_ALWAYS: Record<string, string> = {
-  "flamethrower_rainbow_new_flame": "new_flame",
-};
+// (the game's "0" block also turns the Rainblower's rainbow flame into the plain one out of Pyrovision: here it is always its rainbow)
+const PARTICLES_ALWAYS: Record<string, string> = {};
 const PARTICLES_PYRO: Record<string, string> = {
   // (the stock flamethrower's flame too: "we weren't changing the default flamethrower previously; let's do that going forward")
   "new_flame": "flamethrower_rainbow_new_flame",

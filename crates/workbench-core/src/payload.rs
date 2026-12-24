@@ -597,8 +597,6 @@ struct ItemJson<'a> {
     drops: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pyroland: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pyrovision: bool,
     quality: &'a str,
     /// The localized item type and description (what the search looks in besides the name).
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -749,7 +747,6 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         grade: i.grade.as_deref(),
         drops: i.drops,
         pyroland: i.pyroland,
-        pyrovision: i.pyrovision,
         quality: &i.quality,
         type_name: &i.type_name,
         type_token: &i.type_token,
