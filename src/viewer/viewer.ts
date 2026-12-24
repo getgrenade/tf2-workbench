@@ -5569,8 +5569,7 @@ void main() {
 
   /**
    * While the view follows a character. Static: moves the camera and what it looks at by as much as the character moved. Behind: looks at
-   * its spine from where the camera is above it and as far as it is (dragging up or down and the wheel change those), swinging round behind
-   * it as it turns (a dragged-away view swings back).
+   * its spine from where the camera is above it and as far as it is, keeping its own angle as he turns (thirdperson_mayamode).
    */
   /** Who killed each dead character (null: himself, the world), for the death camera. */
   private readonly killers = new Map<Actor, Actor | null>();
@@ -5698,10 +5697,9 @@ void main() {
       const off = this.camera.position.clone().sub(this.controls.target);
       const dist = Math.max(1, off.length());
       const el = Math.asin(THREE.MathUtils.clamp(off.y / dist, -0.6, 1.3));
-      let az = Math.atan2(off.x, off.z);
-      const want = Math.atan2(-Math.sin(f.actor.yaw), -Math.cos(f.actor.yaw));
-      const diff = Math.atan2(Math.sin(want - az), Math.cos(want - az));
-      az += diff * (1 - Math.exp(-dt * 5));
+      // (as thirdperson_mayamode: the camera keeps its own angle in the world as he turns, CInput::CAM_Think turning its angle from his
+      // view by as much as his view turned; only Alt and the mouse move it, see orbitFollowed and zoomFollowed)
+      const az = Math.atan2(off.x, off.z);
       this.controls.target.copy(target);
       this.camera.position.set(target.x + Math.sin(az) * Math.cos(el) * dist, target.y + Math.sin(el) * dist, target.z + Math.cos(az) * Math.cos(el) * dist);
       return;
@@ -5720,7 +5718,20 @@ void main() {
    */
   orbitFollowed(dx: number, dy: number): boolean {
     const f = this.followed;
-    if (!f || f.mode !== "static" || this.cameras.active) return false;
+    if (!f || this.cameras.active) return false;
+    if (f.mode === "behind") {
+      // (thirdperson_mayamode's Alt + left drag: about him, still looking at him; CAM_ANGLE_MOVE .5 degree a pixel, kept from over the top
+      // and from under him)
+      const k = (0.5 * Math.PI) / 180;
+      const target = this.controls.target, off = this.camera.position.clone().sub(target);
+      const dist = Math.max(1, off.length());
+      const el = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(off.y / dist, -1, 1)) + dy * k, -0.6, 1.3);
+      const az = Math.atan2(off.x, off.z) - dx * k;
+      this.camera.position.set(target.x + Math.sin(az) * Math.cos(el) * dist, target.y + Math.sin(el) * dist, target.z + Math.cos(az) * Math.cos(el) * dist);
+      this.camera.lookAt(target);
+      return true;
+    }
+    if (f.mode !== "static") return false;
     const pivot = f.actor.offset.clone().add(new THREE.Vector3(0, f.spine, 0));
     const k = (0.25 * Math.PI) / 180; // (a quarter of a degree a pixel)
     const pos = this.camera.position.clone().sub(pivot), target = this.controls.target.clone().sub(pivot);
@@ -5739,6 +5750,20 @@ void main() {
     this.camera.position.copy(pivot).add(pos);
     this.controls.target.copy(pivot).add(target);
     this.camera.lookAt(this.controls.target);
+    return true;
+  }
+
+  /**
+   * The third-person camera nearer or farther by a mouse movement up or down (pixels): thirdperson_mayamode's Alt + right drag (or left and
+   * middle), from 30 to 200 units (c_mindistance, c_maxdistance) times his scale. False when the view is not behind a character.
+   */
+  zoomFollowed(dy: number): boolean {
+    const f = this.followed;
+    if (!f || f.mode !== "behind" || this.cameras.active) return false;
+    const target = this.controls.target, off = this.camera.position.clone().sub(target);
+    const dist = Math.max(1, off.length()), scale = f.actor.scale.y || 1;
+    const next = THREE.MathUtils.clamp(dist + dy * 0.5 * scale, 30 * scale, 200 * scale);
+    this.camera.position.copy(target).addScaledVector(off.normalize(), next);
     return true;
   }
 

@@ -191,6 +191,10 @@ export interface PlayHost {
    */
   /** Alt held: the mouse turns the camera about the character (pixels) instead of aiming; false when the view cannot (not following it statically). */
   orbitCamera?: (dx: number, dy: number) => boolean;
+  /** Whether the camera is the third-person one, moved as thirdperson_mayamode's: Alt and the left button turn it, the right button zooms. */
+  mayaCamera?: () => boolean;
+  /** Alt and the right button (or the left and middle) held: the third-person camera nearer or farther (pixels down: farther). */
+  zoomCamera?: (dy: number) => boolean;
   /** Slides the camera by a mouse movement (the middle button held), as panning the view does; false when the camera does not follow statically. */
   panCamera?: (dx: number, dy: number) => boolean;
   tauntPicker?: {
@@ -352,6 +356,10 @@ export class PlayController {
   private altHeld = false;
   /** The middle mouse button is held: the mouse pans the camera (following statically) instead of aiming. */
   private middleHeld = false;
+  /** The buttons held with Alt for the third-person camera (see onMouseButtons). */
+  private mayaLeft = false;
+  private mayaRight = false;
+  private mayaMiddle = false;
   private primaryDown = false;
   /** The voice command menu open (0..2), or none. */
   private voiceMenu: number | null = null;
@@ -929,6 +937,17 @@ export class PlayController {
   }
 
   private onMouseButtons(flags: number) {
+    // (the buttons held for the third-person camera: let go whatever else is going on)
+    if (flags & 2) this.mayaLeft = false;
+    if (flags & 8) this.mayaRight = false;
+    if (flags & 32) this.mayaMiddle = false;
+    // Alt held with the third-person camera: the buttons move the camera (thirdperson_mayamode), they do not fire
+    if (this.altHeld && this.host.mayaCamera?.() && (flags & (1 | 4 | 16))) {
+      if (flags & 1) this.mayaLeft = true;
+      if (flags & 4) this.mayaRight = true;
+      if (flags & 16) this.mayaMiddle = true;
+      return;
+    }
     if (flags & 16) this.middleHeld = true;
     if (flags & 32) this.middleHeld = false;
     // (dead: a click brings him back; the shot it would be is not fired)
@@ -1511,6 +1530,13 @@ export class PlayController {
   private onPointerMove(x: number, y: number) {
     if (!this.running || !document.hasFocus() || document.getElementById("view")?.hidden) return;
     if (this.picking) { this.host.tauntPicker?.move(x, y); return; }
+    // (Alt with the third-person camera, as thirdperson_mayamode: the left button turns it about him, the right (or the left and middle)
+    // zooms it, no button leaves it; the mouse does not aim meanwhile)
+    if (this.altHeld && this.host.mayaCamera?.()) {
+      if (this.mayaRight || (this.mayaLeft && this.mayaMiddle)) this.host.zoomCamera?.(y);
+      else if (this.mayaLeft) this.host.orbitCamera?.(x, y);
+      return;
+    }
     if (this.altHeld && this.host.orbitCamera?.(x, y)) return;
     if (this.middleHeld && this.host.panCamera?.(x, y)) return;
     // (a taunt holds the player as he stands: the mouse turns the taunt camera about him instead, as the game's does)

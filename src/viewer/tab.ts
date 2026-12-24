@@ -9937,6 +9937,8 @@ export function createViewTab(els: Els) {
         return main ? { main, outro: null, remaps: [], move: null } : null;
       },
       orbitCamera: (dx, dy) => v.orbitFollowed(dx, dy),
+      mayaCamera: () => v.following?.mode === "behind",
+      zoomCamera: (dy) => v.zoomFollowed(dy),
       panCamera: (dx, dy) => v.panFollowed(dx, dy),
       // G held: the class's taunts to pick from; the one picked goes on in the taunt's slot (in the hands, when the taunt is out) and plays
       tauntPicker: {
@@ -10215,6 +10217,7 @@ export function createViewTab(els: Els) {
     const out: TransformHint[] = [{ keys: keys("view.followMode"), label: next, widths: ["Third person", "First person", "Static"] }];
     if (f) out.push({ keys: keys("view.stopFollow"), label: "Stop following" });
     if (f?.mode === "static") out.push({ keys: ["Alt"], label: "Rotate camera" }, { keys: ["MMB"], label: "Pan camera" });
+    if (f?.mode === "behind") out.push({ keys: ["Alt", "LMB"], label: "Rotate camera" }, { keys: ["Alt", "RMB"], label: "Zoom camera" });
     v.setPlayHints(out);
   }
 
