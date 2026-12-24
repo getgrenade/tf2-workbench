@@ -55,6 +55,7 @@ export const DEFAULTS: Settings = {
   screenshotTransparent: true,
   studioLightsOnMap: false,
   hotkeys: {},
+  worldSetups: [],
 };
 
 let current: Settings = { ...DEFAULTS };

@@ -109,6 +109,8 @@ pub struct Settings {
     /// Key and mouse bindings the user changed, by action id ("tool.move" -> "KeyW"); an action that is missing has its default,
     /// an empty string is no binding. The ids and the default bindings are in `src/hotkeys.ts`.
     pub hotkeys: BTreeMap<String, String>,
+    /// The World panel's saved setups (`{ name, setup }`, see `src/viewer/worldSetups.ts`), kept as the page wrote them.
+    pub world_setups: Vec<serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -166,6 +168,7 @@ impl Default for Settings {
             screenshot_transparent: true,
             studio_lights_on_map: false,
             hotkeys: BTreeMap::new(),
+            world_setups: Vec::new(),
         }
     }
 }

@@ -659,6 +659,9 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .lightSetups h3 span { display: flex; gap: 4px; }
 .lightSetups h3 button, .lightSetupSave button, .lightSetupRow button { padding: 2px 5px; font-size: var(--ui-fs-small); }
 .lightSetupSave { display: flex; align-items: center; gap: 4px; }
+.worldSetupRow { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.worldSetupRow select, .worldSetupRow input.text { flex: 1; min-width: 0; margin: 0; }
+.worldSetupRow button { padding: 2px 6px; font-size: var(--ui-fs-small); }
 .lightSetupSave input.text { flex: 1; min-width: 0; margin: 0; padding: 3px; font-size: var(--ui-fs-small); }
 .lightPane .lightSetupFilter { margin: 6px 0; font-size: var(--ui-fs-small); }
 .lightSetupFilter input { margin: 0 4px 0 0; accent-color: var(--accent); }

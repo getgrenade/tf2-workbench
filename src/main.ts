@@ -340,6 +340,10 @@ app.innerHTML = `
       <div id="effectsPane" class="effectsPane" hidden></div>
       <div id="lightPane" class="lightPane" hidden>
         <section class="lightCol worldView" id="worldView">
+          <h3>World setup</h3>
+          <div class="worldSetupRow"><select id="worldSetup" aria-label="World setup" title="Puts a saved world on the scene: what is behind it, the sky, the reflections, the ground, the weather, the holiday and Pyroland (not the characters, the camera or the lights)"></select><button id="worldSetupDelete" title="Delete this saved world setup (the Default one stays)">Delete</button></div>
+          <div class="worldSetupRow"><input id="worldSetupName" class="text" placeholder="Setup name" maxlength="80" spellcheck="false" aria-label="World setup name" /><button id="worldSetupSave" title="Save the world as it is now under this name (the same name again: replaces it)">Save</button></div>
+          <div id="worldSetupStatus" class="dim hint" role="status"></div>
           <h3>Scene</h3>
           <input type="color" id="bgColor" value="#404040" hidden />
           <div id="worldBackdrop" class="worldBackdrop" title="What is behind the scene: a colour, a gradient or a picture (a skybox covers it)"></div>
@@ -412,6 +416,11 @@ const viewTab = createViewTab({
   worldLods: $<HTMLInputElement>("worldLods"),
   worldHoliday: $<HTMLSelectElement>("worldHoliday"),
   worldPyroland: $<HTMLSelectElement>("worldPyroland"),
+  worldSetup: $<HTMLSelectElement>("worldSetup"),
+  worldSetupDelete: $<HTMLButtonElement>("worldSetupDelete"),
+  worldSetupName: $<HTMLInputElement>("worldSetupName"),
+  worldSetupSave: $<HTMLButtonElement>("worldSetupSave"),
+  worldSetupStatus: $<HTMLDivElement>("worldSetupStatus"),
   worldPyroChecks: $<HTMLDivElement>("worldPyroChecks"),
   worldPyroBorder: $<HTMLInputElement>("worldPyroBorder"),
   worldPyroForce: $<HTMLInputElement>("worldPyroForce"),

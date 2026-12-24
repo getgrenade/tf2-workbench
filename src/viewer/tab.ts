@@ -107,6 +107,7 @@ import { DEFAULT_WEATHER, type WeatherState } from "./weather";
 import { DEFAULT_GROUND, type GroundState } from "./groundPlane";
 import { DEFAULT_SKY, loadSkyTexture, type SkyState } from "./skybox";
 import { MapScene, type Holiday, type MapSurface } from "./mapScene";
+import { DEFAULT_WORLD_SETUP, DEFAULT_WORLD_SETUP_NAME, readWorldSetups, withWorldSetup, withoutWorldSetup, type WorldSetup } from "./worldSetups";
 import { OBJECTIVE_ITEMS, OBJECTIVE_SLOT, flagStyles, objectiveFlag, objectiveMapOf } from "./objectiveItems";
 import { pickSpawn } from "./triggerHurt";
 import { countOf, newPostId, POST_KINDS, statesOf, type PostItem, type PostKind } from "./postStack";
@@ -303,6 +304,11 @@ interface Els {
   worldLods: HTMLInputElement;
   worldHoliday: HTMLSelectElement;
   worldPyroland: HTMLSelectElement;
+  worldSetup: HTMLSelectElement;
+  worldSetupDelete: HTMLButtonElement;
+  worldSetupName: HTMLInputElement;
+  worldSetupSave: HTMLButtonElement;
+  worldSetupStatus: HTMLDivElement;
   worldPyroChecks: HTMLDivElement;
   worldPyroBorder: HTMLInputElement;
   worldPyroForce: HTMLInputElement;
@@ -17707,6 +17713,78 @@ export function createViewTab(els: Els) {
     try { await applyClassLod(e); await applyLoadout(e, e.applied); } finally { e.lodBusy = false; }
   };
   els.worldHoliday.onchange = () => applyHoliday();
+  // --- world setups: the world as it is (behind, sky, reflections, ground, weather, holiday, Pyroland), saved by name ---
+  const captureWorldSetup = (): WorldSetup => ({
+    background: bgInput.value,
+    backdrop: worldBackdrop ? structuredClone(worldBackdrop) : null,
+    sky: { ...(skyBeforeMap ?? sky) },
+    reflection: { ...reflection },
+    ground: { ...ground },
+    weather: { ...weather },
+    holiday: els.worldHoliday.value as Holiday,
+    pyroland: mapSettings.pyroland,
+    pyroBorder: mapSettings.pyroBorder !== false,
+    pyrolandForce: mapSettings.pyrolandForce,
+  });
+  async function applyWorldSetup(w: WorldSetup) {
+    setBackgroundColor(w.background);
+    worldBackdrop = w.backdrop ? structuredClone(w.backdrop) : null;
+    const backdrop = worldBackdrop;
+    void loadBackdropPictures([backdrop]).then(() => { if (worldBackdrop === backdrop) viewer?.setWorldBackdrop(backdrop); });
+    worldPicker.refresh();
+    setGroundState(w.ground);
+    setWeatherState(w.weather);
+    els.worldHoliday.value = w.holiday;
+    // (Pyroland with the map's settings: its change can be undone there)
+    if (mapSettings.pyroland !== w.pyroland || mapSettings.pyroBorder !== w.pyroBorder || mapSettings.pyrolandForce !== w.pyrolandForce)
+      changeMapSettings({ ...mapSettings, pyroland: w.pyroland, pyroBorder: w.pyroBorder, pyrolandForce: w.pyrolandForce });
+    else applyHoliday();
+    await Promise.all([setSkyState(w.sky), setReflectionState(w.reflection)]);
+  }
+  const worldSetups = () => readWorldSetups(settings().worldSetups);
+  function renderWorldSetups(selectName = els.worldSetup.value) {
+    const list = worldSetups();
+    els.worldSetup.replaceChildren(...[DEFAULT_WORLD_SETUP_NAME, ...list.map((e) => e.name)].map((name) => {
+      const o = document.createElement("option");
+      o.value = o.textContent = name;
+      return o;
+    }));
+    els.worldSetup.value = list.some((e) => e.name === selectName) ? selectName : DEFAULT_WORLD_SETUP_NAME;
+    els.worldSetupDelete.disabled = els.worldSetup.value === DEFAULT_WORLD_SETUP_NAME;
+  }
+  els.worldSetup.onchange = () => {
+    const name = els.worldSetup.value;
+    const setup = name === DEFAULT_WORLD_SETUP_NAME ? DEFAULT_WORLD_SETUP : worldSetups().find((e) => e.name === name)?.setup;
+    els.worldSetupDelete.disabled = name === DEFAULT_WORLD_SETUP_NAME;
+    if (!setup) return;
+    void applyWorldSetup(setup).then(() => { els.worldSetupStatus.textContent = `Applied '${name}'.`; }).catch((error) => { els.worldSetupStatus.textContent = String(error); });
+  };
+  const saveWorldSetup = () => {
+    let name = els.worldSetupName.value.trim();
+    const list = worldSetups();
+    if (!name) { let i = 1; do { name = `World ${i++}`; } while (list.some((e) => e.name.toLowerCase() === name.toLowerCase())); }
+    const next = withWorldSetup(list, name, captureWorldSetup());
+    if (!next) { els.worldSetupStatus.textContent = `'${DEFAULT_WORLD_SETUP_NAME}' can't be replaced: choose another name.`; return; }
+    const replaced = list.some((e) => e.name.toLowerCase() === name.toLowerCase());
+    void updateSetting("worldSetups", next).then(() => {
+      const saved = next.find((e) => e.name.toLowerCase() === name.toLowerCase())!.name;
+      els.worldSetupName.value = "";
+      renderWorldSetups(saved);
+      els.worldSetupStatus.textContent = replaced ? `Replaced '${saved}'.` : `Saved '${saved}'.`;
+    }).catch((error) => { els.worldSetupStatus.textContent = String(error); });
+  };
+  els.worldSetupSave.onclick = saveWorldSetup;
+  els.worldSetupName.onkeydown = (event) => { event.stopPropagation(); if (event.key === "Enter") { event.preventDefault(); saveWorldSetup(); } };
+  els.worldSetupDelete.onclick = () => {
+    const name = els.worldSetup.value;
+    if (name === DEFAULT_WORLD_SETUP_NAME) return;
+    void updateSetting("worldSetups", withoutWorldSetup(worldSetups(), name)).then(() => {
+      renderWorldSetups(DEFAULT_WORLD_SETUP_NAME);
+      els.worldSetupStatus.textContent = `Deleted '${name}'.`;
+    }).catch((error) => { els.worldSetupStatus.textContent = String(error); });
+  };
+  renderWorldSetups();
+  void loadSettings().then(() => renderWorldSetups());
   // (Pyroland is kept with the map's settings, as a scene saves them, but set here: it needs no map)
   els.worldPyroland.onchange = () => changeMapSettings({ ...mapSettings, pyroland: els.worldPyroland.value === "on" });
   els.worldPyroBorder.onchange = () => changeMapSettings({ ...mapSettings, pyroBorder: els.worldPyroBorder.checked });

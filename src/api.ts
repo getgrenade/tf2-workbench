@@ -104,6 +104,8 @@ export interface Settings {
   studioLightsOnMap: boolean;
   /** The bindings the user changed, by action id (see hotkeys.ts); the others have their default. */
   hotkeys: Record<string, string>;
+  /** The World panel's saved setups (see viewer/worldSetups.ts). */
+  worldSetups: unknown[];
 }
 export const getSettings = () => invoke<Settings>("get_settings");
 export const clearTauntCache = () => invoke<{ removed: number; deferred: number; bytes: number }>("clear_taunt_cache");
