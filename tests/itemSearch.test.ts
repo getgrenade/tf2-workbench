@@ -50,3 +50,10 @@ test("a graded item is found by its grade, as the game names it", () => {
   assert.equal(itemMatches({ ...hat, grade: "rare" }, "mercenary grade"), true);
   assert.equal(itemMatches({ ...hat, grade: undefined }, "elite"), false);
 });
+
+test("a worn weapon that is only its pack (the B.A.S.E. Jumper) is listed for its classes", async () => {
+  const { itemUsableBy } = await import("../src/viewer/payload.ts");
+  const jumper = { id: 1101, slot: "secondary", classSlots: { demoman: "primary" }, classes: ["soldier", "demoman"], model: null, perClass: {}, styles: [], worn: true, baseItem: false, extraModels: ["models/workshop/weapons/c_models/c_paratooper_pack/c_paratrooper_pack.mdl"] } as never;
+  assert.ok(itemUsableBy(jumper, "soldier") && itemUsableBy(jumper, "demoman"));
+  assert.ok(!itemUsableBy(jumper, "pyro"));
+});

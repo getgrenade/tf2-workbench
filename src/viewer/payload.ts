@@ -621,6 +621,8 @@ export function itemUsableBy(item: ItemInfo, gameClass: string): boolean {
   if (isArmWeapon(item)) return item.classes.includes(gameClass);
   // a taunt without a prop is only an animation: it needs no model, just a scene for the class
   if (item.slot === "taunt" && itemModelFor(item, gameClass) === null) return item.tauntScenes[gameClass] !== undefined && (item.classes.length === 0 || item.classes.includes(gameClass));
+  // nor a worn weapon that is only the pack it brings (the B.A.S.E. Jumper: its extra_wearable)
+  if (item.worn && itemModelFor(item, gameClass) === null && (item.extraModels?.length ?? 0) > 0) return item.classes.includes(gameClass);
   if (item.classes.length === 0) return itemModelFor(item, gameClass) !== null;
   return item.classes.includes(gameClass) && itemModelFor(item, gameClass) !== null;
 }
