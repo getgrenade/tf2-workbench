@@ -314,10 +314,10 @@ export class Viewer {
   selfExplode(actor:Actor,direction:THREE.Vector3,floor:number,load:ShellLoader){this.reactionSystem().explodeActor(actor,direction,floor,load);}
   setHitReactions(enabled:boolean){this.hitReactionsEnabled=enabled;this.reactions?.setEnabled(enabled);}
   reactionSceneState(actor:Actor){return this.reactions?.original(actor);}
-  resetHitReactions(){this.reactions?.reset();this.health.clear();}
+  resetHitReactions(){this.reactions?.reset();const hurt=[...this.health.keys()];this.health.clear();for(const a of hurt)this.syncHealth(a);}
   /** One character back from the dead, its health whole again (a respawn): the others stay as they are. */
   reviveActor(actor:Actor){
-    this.reactions?.remove(actor);this.health.delete(actor);
+    this.reactions?.remove(actor);this.health.delete(actor);this.syncHealth(actor);
     // (and out of the conditions Play mode put it in, as CTFPlayer::Spawn's RemoveAllCond: the ones switched on by hand stay)
     const timers=this.conditionTimers.get(actor);
     if(timers){const off=Object.fromEntries([...timers.keys()].map(k=>[k,false]));this.conditionTimers.delete(actor);this.burnClock.delete(actor);actor.setConditions({...actor.conditions,...off});this.syncConditionParticles(actor);this.onConditionsChanged(actor);}
@@ -330,7 +330,9 @@ export class Viewer {
   /** A character's most health (null: not known yet: 125, the least a class has). */
   maxHealthOf:(actor:Actor)=>number|null=()=>null;
   /** Its health back to its most (a resupply locker: CTFPlayer::Regenerate's InitClass), an overheal kept (`bBoosted`). */
-  refillHealth(actor:Actor){const left=this.health.get(actor);if(left===undefined)return;const most=this.maxHealthOf(actor)??125;if(left<most)this.health.delete(actor);}
+  refillHealth(actor:Actor){const left=this.health.get(actor);if(left===undefined)return;const most=this.maxHealthOf(actor)??125;if(left<most){this.health.delete(actor);this.syncHealth(actor);}}
+  /** What the Health material proxy reads of him (C_TFPlayer::HealthFraction: his health over his most, kept within 0..1). */
+  private syncHealth(actor:Actor){actor.setHealthFraction?.(this.healthOf(actor)/(this.maxHealthOf(actor) ?? 125));}
   /** How much health a character has left (its most while it has not been hurt). */
   healthOf(actor:Actor){return this.health.get(actor) ?? this.maxHealthOf(actor) ?? 125;}
   /**
@@ -345,6 +347,7 @@ export class Viewer {
     const reactions=this.reactionSystem();if(reactions.has(victim))return false;
     const left=this.healthOf(victim)-amount;
     this.health.set(victim,left);
+    this.syncHealth(victim);
     // (who killed him: the death camera turns to face them, C_TFPlayer::CalcDeathCamView's observer target)
     if(left<=0)this.killers.set(victim,hit.attacker && hit.attacker!==victim ? hit.attacker : null);
     // (a crit boosted attacker's hit is critical: "CRITICAL HIT!!!" over the head of who it hit and its sound, to the attacker,
@@ -366,7 +369,7 @@ export class Viewer {
     return true;
   }
   /** Sets a character's (or a building's) health, as a repair does. */
-  setHealth(actor:Actor,value:number){this.health.set(actor,value);}
+  setHealth(actor:Actor,value:number){this.health.set(actor,value);this.syncHealth(actor);}
   /** A building's health ran out: it explodes (the tab takes it away, with its sound, its effect and what it leaves). */
   onBuildingDestroyed:(actor:Actor,direction:THREE.Vector3)=>void=()=>{};
   /** A building blown to its gibs (its model's break pieces, metal: no blood), where it stood. */

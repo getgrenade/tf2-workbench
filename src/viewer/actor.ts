@@ -282,6 +282,14 @@ export class Actor {
     this.cloakAmount = next;
     if (this.conditions.cloak) this.applyConditions();
   }
+  /** His health, 0..1 of his most: what the Health material proxy reads (on his body, and on what he wears and holds). */
+  healthFraction = 1;
+  setHealthFraction(fraction: number) {
+    const next = Math.round(Math.max(0, Math.min(1, fraction)) * 100) / 100;
+    if (next === this.healthFraction) return;
+    this.healthFraction = next;
+    this.applyConditions();
+  }
   /** The invulnerability material of each team (RED, BLU), which replaces every material while the character is uber. */
   private uberData: [MaterialData | null, MaterialData | null] = [null, null];
   /** Team skin family: 0 RED, 1 BLU. Models without that family fall back to family 0. */
@@ -1028,10 +1036,11 @@ export class Actor {
   /** Takes another character's conditions, cloak and Ubercharge materials (the viewmodel takes its player's). */
   mirrorConditions(from: Actor) {
     const same = (Object.keys(from.conditions) as (keyof Conditions)[]).every((k) => from.conditions[k] === this.conditions[k])
-      && from.cloakAmount === this.cloakAmount && from.uberData[0] === this.uberData[0] && from.uberData[1] === this.uberData[1];
+      && from.cloakAmount === this.cloakAmount && from.healthFraction === this.healthFraction && from.uberData[0] === this.uberData[0] && from.uberData[1] === this.uberData[1];
     if (same) return;
     this.conditions = { ...from.conditions };
     this.cloakAmount = from.cloakAmount;
+    this.healthFraction = from.healthFraction;
     this.uberData = [from.uberData[0], from.uberData[1]];
     this.applyConditions();
   }
@@ -1065,7 +1074,7 @@ export class Actor {
   }
 
   private applyConditions() {
-    const fx = materialEffects(this.conditions, this.skin, this.cloakAmount);
+    const fx = materialEffects(this.conditions, this.skin, this.cloakAmount, this.healthFraction);
     const uberData = this.conditions.uber ? this.uberData[this.skin === 1 ? 1 : 0] : null;
     const uber = uberData ? this.ctx.mats.material(uberData, undefined, null, { invuln: 1 }) : null;
     for (const group of [this.classGroup, this.cosmeticGroup]) {

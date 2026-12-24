@@ -40,7 +40,7 @@ const YELLOW: Record<"red" | "blue", Rgb> = { red: [6, 9, 2], blue: [7, 5, 1] };
 const CRIT_GLOW: Record<"red" | "blue", Rgb> = { red: [80, 8, 5], blue: [5, 20, 80] };
 
 /** What the player proxies read for a character in this state (undefined: nothing, so the ordinary shared materials are used). */
-export function materialEffects(c: Readonly<Conditions>, team: number, cloak = DEFAULT_CLOAK): MaterialEffects | undefined {
+export function materialEffects(c: Readonly<Conditions>, team: number, cloak = DEFAULT_CLOAK, health = 1): MaterialEffects | undefined {
   const side = team === BLUE ? "blue" : "red";
   const fx: MaterialEffects = {};
   // a cloaking Spy (TF_COND_STEALTHED): every material's cloak pass at this $cloakfactor (see uCloak in sourceShader.ts)
@@ -48,6 +48,8 @@ export function materialEffects(c: Readonly<Conditions>, team: number, cloak = D
   if (c.urine) fx.yellow = YELLOW[side];
   if (c.crit) fx.glow = CRIT_GLOW[side];
   if (c.burning) fx.burn = 1; // BurnLevel at its peak: the fire layer on the skin is fully in
+  // (hurt: what the Health proxy reads, on his body and what he wears; to the hundredth, as a material is made for each value)
+  if (health < 1) fx.health = Math.max(0, Math.round(health * 100) / 100);
   return Object.keys(fx).length ? fx : undefined;
 }
 

@@ -48,6 +48,8 @@ export interface MaterialEffects {
   spell?: [number, number];
   /** The Spirit of Giving's count of gifts given (its "kill eater"): how big its beating heart is (the BenefactorLevel proxy). */
   gifts?: number;
+  /** The character's health, 0..1 of his most (the Health proxy; 1 when not given). */
+  health?: number;
 }
 
 export interface TintContext {
@@ -245,6 +247,14 @@ export function benefactorLevel(gifts: number): number {
 }
 
 /** CProxyHeartbeatScale: the heart's beat at a time (seconds). */
+/** A proxy's float input (CFloatInput): a number, or the value of a variable of the material. */
+function healthScale(vars: Vars, value: string): number {
+  const v = value.trim();
+  if (v.startsWith("$")) return vars.float(splitRef(v.toLowerCase()).name);
+  const n = Number.parseFloat(v);
+  return Number.isFinite(n) ? n : 1;
+}
+
 export function heartbeatScale(time: number): number {
   const thump = (t: number) => {
     let s = Math.min(1, Math.max(0, Math.sin(t * 2 * Math.PI)));
@@ -356,6 +366,11 @@ function runProxy(vars: Vars, proxy: ProxyDef, ctx: TintContext, time: number) {
     // to 250, from 5 (small) to 1 (the whole screen), eased; with no count the material's own value stays (as an item without one)
     case "benefactorlevel":
       if (result && ctx.fx?.gifts !== undefined) vars.setFloat(result, benefactorLevel(ctx.fx.gifts));
+      break;
+    // The character's health, 0..1 of his most, times `scale` (a number or a variable; 1 when not given): CProxyHealth, which since the
+    // December 8, 2026 update reads a cosmetic's or a weapon's wearer's (GetTFHealthFraction: an econ item has no health of its own)
+    case "health":
+      if (result) vars.setFloat(result, Math.min(1, Math.max(0, ctx.fx?.health ?? 1)) * (p["scale"] === undefined ? 1 : healthScale(vars, p["scale"])));
       break;
     // State proxies read their idle values: not a community weapon, ...
     case "communityweapon":

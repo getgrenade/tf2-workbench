@@ -164,6 +164,11 @@ export class SourceMaterials {
    */
   material(m: MaterialData | null, eye?: EyeballData, paint: Rgb | null = null, fx?: MaterialEffects, skin?: THREE.Texture | null): THREE.ShaderMaterial {
     if (m && eye && (m.shader === "eyerefract" || m.shader === "eyes")) return this.makeMaterial(m, eye, paint);
+    // (his health matters only to a material with a Health proxy: the others are not made again for every hit)
+    if (fx?.health !== undefined && !m?.proxies.some((p) => p.name === "health")) {
+      const { health: _health, ...rest } = fx;
+      fx = Object.keys(rest).length ? rest : undefined;
+    }
     const key = `${m?.path ?? ""}|${paint ? paint.join(",") : ""}${fx ? `|${JSON.stringify(fx)}` : ""}${skin ? `|skin:${skin.uuid}` : ""}`;
     let mat = this.cache.get(key);
     if (!mat) {

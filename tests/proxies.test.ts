@@ -455,3 +455,26 @@ test("the Spirit of Giving's heart: its size by the gifts given and its beat (CP
   assert.ok(Math.abs(heartbeatScale(0.5) - 0.6) < 1e-6);
   assert.ok(Math.abs(heartbeatScale(0.25) - 0.48) < 1e-6);
 });
+
+test("the Health proxy reads the wearer's health, 0..1 of his most, times its scale (a number or a variable)", async () => {
+  const { materialEffects } = await import("../src/viewer/conditions.ts");
+  const proxies: ProxyDef[] = [
+    { name: "health", params: { resultvar: "$hp" } },
+    { name: "health", params: { resultvar: "$color2", scale: "2" } },
+    { name: "health", params: { resultvar: "$selfillumtint[0]", scale: "$k" } },
+  ];
+  const params = { $hp: "0", $k: "0.5", $selfillumtint: "[1 1 1]" };
+  // (unhurt: 1, as a character outside Play is)
+  let out = evaluateMaterialVars(params, proxies, { paint: null });
+  assert.deepEqual(out.$hp, [1]);
+  // (hurt to 40 of 125: what the character's materials get, his cosmetics' too)
+  const fx = materialEffects({} as never, 0, undefined, 40 / 125);
+  assert.equal(fx?.health, 0.32);
+  out = evaluateMaterialVars(params, proxies, { paint: null, fx });
+  assert.deepEqual(out.$hp, [0.32]);
+  assert.deepEqual(out.$color2, [0.64, 0.64, 0.64]);
+  assert.deepEqual(out.$selfillumtint, [0.16, 1, 1]);
+  // (overhealed: still 1; dead: 0)
+  assert.equal(materialEffects({} as never, 0, undefined, 1.5), undefined);
+  assert.deepEqual(evaluateMaterialVars(params, proxies, { paint: null, fx: { health: -0.2 } }).$hp, [0]);
+});
