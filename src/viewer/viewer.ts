@@ -417,6 +417,26 @@ export class Viewer {
     this.waterTimers.set(actor, at?.seconds ?? (system === "water_playeremerge" ? 4 : 2));
   }
   /**
+   * A one-off effect at one of the character's attachments, following it (a noise maker's: CTFPlayer::DoNoiseMaker's TE_TFParticleEffect,
+   * PATTACH_POINT_FOLLOW at "head"), let go after `seconds`. Nothing when the class model has no such attachment.
+   */
+  async attachmentEffect(actor: Actor, system: string, attachmentName: string, seconds: number) {
+    const path = actor.particleModel?.path;
+    const model = path ? await loadParticleModel(path).catch(() => null) : null;
+    if (!model || !this.actorList.includes(actor)) return;
+    const named = attachmentName.toLowerCase();
+    const attachment = model.attachments.find((a) => a.name.toLowerCase() === named);
+    if (!attachment) return;
+    const at = () => {
+      const bone = actor.particleBoneFrame(attachment.bone);
+      return bone ? bone.clone().multiply(attachment.local) : new THREE.Matrix4();
+    };
+    this.attachmentParticles.sync(actor, [{ system: visionParticle(system), key: `${system}:${++this.waterShots}`, target: () => ({ actor, cp: at, boxes: () => [] }) }]);
+    this.attachmentTimers.set(actor, seconds);
+  }
+  private readonly attachmentParticles = new ConditionParticles();
+  private readonly attachmentTimers = new Map<Actor, number>();
+  /**
    * How the local player sees gibs (HitReactions.vision): in Pyrovision every gib is a silly one, on the birthday most are party gibs;
    * either way a burst throws confetti ("bday_confetti" 32 units over the feet), and on the birthday plays its song (C_TFRagdoll::CreateTFGibs).
    */
@@ -1264,6 +1284,12 @@ void main() {
       this.gibParticles.step(pdt, this.camera);
       this.waterParticles.step(pdt, this.camera);
       this.spellParticles.step(pdt, this.camera);
+      this.attachmentParticles.step(pdt, this.camera);
+      for (const [owner, left] of [...this.attachmentTimers]) {
+        if (left - pdt > 0) { this.attachmentTimers.set(owner, left - pdt); continue; }
+        this.attachmentTimers.delete(owner);
+        this.attachmentParticles.sync(owner, []);
+      }
       this.stepModelEffects();
       this.modelParticles.step(pdt, this.camera);
       for (const stamps of this.spellStampsMade) stamps.step(pdt, this.camera);
@@ -1476,6 +1502,7 @@ void main() {
     for (const lane of this.gibParticles.all) effects.push(lane);
     for (const lane of this.waterParticles.all) effects.push(lane);
     for (const lane of this.spellParticles.all) effects.push(lane);
+    for (const lane of this.attachmentParticles.all) effects.push(lane);
     for (const lane of this.modelParticles.all) effects.push(lane);
     for (const stamps of this.spellStampsMade) effects.push(stamps);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
@@ -1818,6 +1845,7 @@ void main() {
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
+    this.attachmentParticles.forget(actor);
     this.modelParticles.forget(actor);
     this.modelEffectOwners.delete(actor);
     this.tauntTokens.delete(actor);
@@ -1849,6 +1877,7 @@ void main() {
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
+    this.attachmentParticles.forget(actor);
     this.tauntTokens.delete(actor);
     this.conditionTokens.delete(actor);
     this.conditionTimers.delete(actor);
@@ -3543,6 +3572,7 @@ void main() {
     this.conditionParticles.forget(actor);
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
+    this.attachmentParticles.forget(actor);
     this.clearBuildingScreens(actor);
     actor.setModel(data, materials);
     this.frameAfterClip = !this.cameraPlaced; // only the very first model is framed on its animated pose
@@ -6876,6 +6906,7 @@ void main() {
     this.conditionParticles.dispose();
     this.waterParticles.dispose();
     this.spellParticles.dispose();
+    this.attachmentParticles.dispose();
     this.modelParticles.dispose();
     for (const stamps of this.spellStampsMade) stamps.dispose();
     this.tauntParticles.dispose();

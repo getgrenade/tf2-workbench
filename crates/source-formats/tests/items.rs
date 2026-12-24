@@ -376,3 +376,20 @@ fn banners_parachute_and_packs_that_stay_on() {
     assert_eq!(w(1179).stowed_model.as_deref(), Some("models/weapons/c_models/c_rocketpack/c_rocketpack.mdl"));
     assert!(w(792).stowed_model.is_none());
 }
+
+#[test]
+fn every_noise_maker_is_an_action_item_with_its_effect() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let Ok(vpk) = source_formats::vpk::VpkSet::open_folder(&tf) else { return };
+    let Ok(db) = source_formats::items::load(&vpk) else { return };
+    let w = |id: u32| db.weapons.iter().find(|w| w.id == id).unwrap_or_else(|| panic!("noise maker {id}"));
+    // (no model of their own: a sound at random and the visuals' particle_effect at the head, CTFPlayer::DoNoiseMaker)
+    for (id, sound, particle) in [(280, "Halloween.BlackCat", Some("halloween_notes")), (362, "Fundraiser.Bell", None), (536, "Game.HappyBirthdayNoiseMaker", Some("bday_confetti")), (673, "xmas.jingle_noisemaker", Some("xms_snowburst"))] {
+        let n = w(id);
+        assert!(n.worn_weapon() && n.slot == "action", "{id}");
+        assert_eq!(n.noise_sounds, [sound], "{id}");
+        assert_eq!(n.noise_particle.as_deref(), particle, "{id}");
+    }
+    // (a bundle of them is not one)
+    assert!(db.weapons.iter().all(|w| w.id != 2006));
+}

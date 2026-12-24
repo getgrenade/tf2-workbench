@@ -120,6 +120,15 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     iconObserver?.disconnect();
     if (!db) return;
     const cls = hooks.gameClass();
+    // (the PDA tab only for a class with PDA items: the Engineer and the Spy; on it with another class, his primaries instead)
+    const pdaButton = els.slots.querySelector<HTMLButtonElement>('button[data-slot="pda"]');
+    if (pdaButton) {
+      pdaButton.hidden = !db.weapons.some((w) => itemUsableBy(w, cls) && loadoutCategory(w, cls) === "pda");
+      if (pdaButton.hidden && category === "pda") {
+        category = "primary";
+        for (const b of els.slots.querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.slot === "primary");
+      }
+    }
     // (letters and digits only, both sides: "base jumper" finds The B.A.S.E. Jumper)
     const fold = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
     const q = fold(els.search.value);

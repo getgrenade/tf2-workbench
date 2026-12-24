@@ -3381,7 +3381,7 @@ export function createViewTab(els: Els) {
   }
   /** The hands' sequences in tabs by loadout slot, as the weapons that play them are (a slot the class has no animation of is not shown). */
   vmAnim.tabs = {
-    list: [["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"], ["pda", "PDA"], ["action", "Utility"], ["other", "Other"]],
+    list: [["primary", "Primary"], ["secondary", "Secondary"], ["melee", "Melee"], ["pda", "PDA"], ["action", "Action"], ["other", "Other"]],
     of: (q) => {
       const set = vmActivitySet(q.activity ?? "");
       if (!set) return "other";
@@ -9232,6 +9232,8 @@ export function createViewTab(els: Els) {
     if (now < (noiseReady.get(e) ?? 0)) return true;
     const sounds = maker.noiseSounds!;
     void playSoundEntry(sounds[Math.floor(Math.random() * sounds.length)], 1);
+    // (and its effect, at his head and following it: TE_TFParticleEffect, PATTACH_POINT_FOLLOW "head")
+    if (maker.noiseParticle) void viewer?.attachmentEffect(e.actor, maker.noiseParticle, "head", 3);
     noiseReady.set(e, now + (1 + (maker.noiseDelay ?? 1)) * 1000);
     return true;
   }

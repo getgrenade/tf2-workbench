@@ -361,6 +361,8 @@ export interface ItemInfo {
   noiseSounds?: string[];
   /** Seconds after its sound before a noise maker can be used again. */
   noiseDelay?: number;
+  /** A noise maker's effect, put out at the wearer's head with each sound (its visuals' `particle_effect`). */
+  noiseParticle?: string;
   /** `particle_suffix`: the name a weapon unusual effect has on this weapon (`medigun`); absent: it takes the base one. */
   particleSuffix?: string;
   /** `anim_slot` (uppercase): the animation set a weapon uses (`MELEE_ALLCLASS`, `ITEM1`, ...); empty = by slot. */
@@ -638,7 +640,8 @@ export function itemUsableBy(item: ItemInfo, gameClass: string): boolean {
   // a taunt without a prop is only an animation: it needs no model, just a scene for the class
   if (item.slot === "taunt" && itemModelFor(item, gameClass) === null) return item.tauntScenes[gameClass] !== undefined && (item.classes.length === 0 || item.classes.includes(gameClass));
   // nor a worn weapon that is only the pack it brings (the B.A.S.E. Jumper: its extra_wearable)
-  if (item.worn && itemModelFor(item, gameClass) === null && (item.extraModels?.length ?? 0) > 0) return item.classes.includes(gameClass);
+  // (or a noise maker, nothing to see but its sound and effect)
+  if (item.worn && itemModelFor(item, gameClass) === null && ((item.extraModels?.length ?? 0) > 0 || (item.noiseSounds?.length ?? 0) > 0)) return item.classes.includes(gameClass);
   if (item.classes.length === 0) return itemModelFor(item, gameClass) !== null;
   return item.classes.includes(gameClass) && itemModelFor(item, gameClass) !== null;
 }

@@ -158,6 +158,9 @@ pub struct Item {
     pub noise_sounds: Vec<String>,
     /// How long after its sound a noise maker can be used again (DoNoiseMaker: 5 s for the Duck Badge, its "duck badge level", else 1 s).
     pub noise_delay: f32,
+    /// A noise maker's effect (its visuals' `particle_effect`: the Halloween ones' halloween_notes), put out at the wearer's head with
+    /// each sound (DoNoiseMaker: TE_TFParticleEffect, PATTACH_POINT_FOLLOW, "head"). None for the others.
+    pub noise_particle: Option<String>,
     /// Worn only at Halloween or a full moon (`holiday_restriction` halloween_or_fullmoon).
     pub halloween: bool,
     /// The seasonal events the item belongs to, as the game's data tells (lowercase: `halloween`, `smissmas`, `summer`, `birthday`): its
@@ -838,6 +841,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         stat_clock_scale: attribute_number(nodes, "weapon_stattrak_module_scale").map(|s| s as f32).filter(|s| *s > 0.0),
         canteen: get_str(nodes, "item_class") == Some("tf_powerup_bottle"),
         noise_sounds: noise_sounds(nodes),
+        noise_particle: if noise_sounds(nodes).is_empty() { None } else { get_block(nodes, "visuals").and_then(|v| get_str(v, "particle_effect")).map(str::trim).filter(|p| !p.is_empty()).map(str::to_string) },
         // (a badge's level is on each one owned, not its definition: a duck-upgradable item is a badge that has one)
         noise_delay: if attribute_number(nodes, "duck badge level").is_some() || get_block(nodes, "capabilities").and_then(|c| get_str(c, "duck_upgradable")).is_some_and(|v| v.trim() == "1") { 5.0 } else { 1.0 },
         vision_model: get_str(nodes, "model_vision_filtered").map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()),
@@ -1041,7 +1045,8 @@ fn is_action_kept(item: &Item) -> bool {
     match item.item_class.as_str() {
         "tf_powerup_bottle" | "tf_wearable_campaign_item" => true,
         "tf_weapon_spellbook" => item.name == "Secret Diary",
-        _ => item.name == "Duck Badge",
+        // (and every noise maker: the Halloween ones, the charity bells, the Vuvuzela... used with the action key, CTFPlayer::DoNoiseMaker)
+        _ => item.name == "Duck Badge" || !item.noise_sounds.is_empty(),
     }
 }
 
@@ -1414,7 +1419,7 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
             let has_model = item.model.is_some() || !item.per_class.is_empty() || item.styles.iter().any(|s| s.model.is_some() || !s.per_class.is_empty());
             if wearable && cosmetic_slot && has_model {
                 items.push(item);
-            } else if is_held_weapon(&item) || (wearable && has_model && matches!(item.slot.as_str(), "primary" | "secondary" | "melee")) || (item.action_item() && (has_model || !item.extra_models.is_empty()) && is_action_kept(&item)) {
+            } else if is_held_weapon(&item) || (wearable && has_model && matches!(item.slot.as_str(), "primary" | "secondary" | "melee")) || (item.action_item() && (has_model || !item.extra_models.is_empty() || !item.noise_sounds.is_empty()) && is_action_kept(&item)) {
                 // (and the weapons that are worn: the Demoman's shields, the Razorback, the Gunboats, the Booties, the Darwin's Danger
                 // Shield: a weapon of their slot, worn whatever is held; see `Item::worn_weapon`)
                 item.stats = weapon_stats(&item.item_class, &resolved, &hidden_attributes);
