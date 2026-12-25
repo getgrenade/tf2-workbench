@@ -25,7 +25,16 @@ export interface AttachmentImporterHost {
   /** Festivizes the selected character's held weapon with it; what to say when it cannot. */
   tryOn(name: string): Promise<string | null>;
   reveal?(path: string): void;
+  /** The weapons a Festivizer goes on (one item of each, with the classes that hold it), and the selected character's held one's id. */
+  weapons(): Promise<{ id: number; name: string; classes: string[] }[]>;
+  heldId(): number | null;
+  /** Gives the selected character that weapon to hold (switching to a class that holds it when its own can't). */
+  previewOn(id: number, gameClass?: string): Promise<void>;
+  /** A class's icon (its scoreboard icon's URL), or "". */
+  classIcon(gameClass: string): string;
 }
+
+import { openMenu, type MenuItem } from "../viewer/popMenu";
 
 type Child = Node | string | null | false | undefined;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { className?: string; title?: string } = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -42,11 +51,12 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
   let statusError = false;
   let busy = false;
   let active = false;
+  let weaponList: { id: number; name: string; classes: string[] }[] = [];
 
   const say = (text: string, error = false) => { status = text; statusError = error; render(); };
 
   async function reload() {
-    list = await host.list();
+    [list, weaponList] = await Promise.all([host.list(), weaponList.length ? Promise.resolve(weaponList) : host.weapons()]);
     render();
   }
 
@@ -58,6 +68,28 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
     try { await what(); } catch (err) { busy = false; say(String(err), true); return; }
     busy = false;
     render();
+  }
+
+  /** "Preview on", as the War Paint side has it: the weapon the character holds, by class; the ones a replacement has a model for marked. */
+  function previewOnRow(): HTMLElement {
+    const held = host.heldId();
+    const covered = (name: string) => list.filter((f) => f.weapons.includes(name)).length;
+    const CLASS_ORDER = ["scout", "soldier", "pyro", "demoman", "heavy", "engineer", "medic", "sniper", "spy"];
+    const title = (c: string) => c[0].toUpperCase() + c.slice(1);
+    const groups: MenuItem[] = [];
+    for (const c of CLASS_ORDER) {
+      const own = weaponList.filter((w) => w.classes.includes(c));
+      if (!own.length) continue;
+      groups.push({ label: title(c), image: host.classIcon(c) || undefined, icon: host.classIcon(c) ? undefined : "userRound", hint: String(own.length),
+        children: own.map((w) => { const n = covered(w.name); return { label: w.name, hint: n ? `${n} replacement${n === 1 ? "" : "s"}` : undefined, checked: held === w.id, run: () => void host.previewOn(w.id, c) }; }) });
+    }
+    const weapon = weaponList.find((w) => w.id === held);
+    const heldClass = weapon?.classes.length === 1 ? weapon.classes[0] : null;
+    const button = h("button", { className: "wpWeaponPick", type: "button", title: "The weapon to preview on" });
+    if (heldClass && host.classIcon(heldClass)) button.append(h("img", { src: host.classIcon(heldClass), alt: "", draggable: false }));
+    button.append(h("span", { textContent: weapon?.name ?? "Choose a weapon…" }), h("span", { className: "wpCaret", textContent: "▾" }));
+    button.onclick = () => openMenu(button, groups);
+    return h("div", { className: "cmpRow" }, h("label", { textContent: "Preview on" }), button);
   }
 
   function render() {
@@ -89,7 +121,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
       h("div", { className: "wpBoxBody" },
         h("div", { className: "dim hint", textContent: "A mod whose models replace the Festivizer's (barbed wire in place of the lights). Each one shows under Attachment in the held weapon's options, beside the Festivizer, for the weapons it has a model for." }),
         rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet." })));
-    element.replaceChildren(box);
+    element.replaceChildren(previewOnRow(), box);
     if (status) element.append(h("div", { className: statusError ? "cmpError" : "dim hint", textContent: status }));
   }
 

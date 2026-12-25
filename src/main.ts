@@ -256,8 +256,7 @@ app.innerHTML = `
           <div id="hatUnusualSection" class="paintUnusual" hidden title="The unusual effect over this cosmetic (one per character)"><div class="weaponPopHead">Unusual effect</div><div class="particlePickerRow"><select id="unusualHat" aria-label="Hat unusual effect"><option value="">None</option><option value="silver">Silver Serenade</option></select><button id="unusualHatClear" title="Remove hat effect" aria-label="Remove hat effect" disabled>×</button></div></div>
           <div class="weaponPopSection" id="weaponStyleSection" hidden><div class="weaponPopHead">Style</div><select id="weaponStyle" aria-label="Style"></select></div>
           <div class="weaponPopSection" id="weaponAttachSection" hidden title="What can be put on the held weapon"><div class="weaponPopHead">Attachment</div>
-            <label id="weaponFestive" class="festiveRow" hidden title="Put a Festivizer on the held weapon: its string of lights, as in game"><input type="checkbox" /> Festivizer</label>
-            <div id="festiveTypes" class="festiveTypes" title="Festivizer replacements imported in the Compiler (Attachment): one of them in place of the Festivizer's lights"></div>
+            <div id="weaponFestive" class="festiveRow festivePick" hidden title="A Festivizer on the held weapon: its lights as in game, or a Festivizer replacement imported in the Compiler (Attachment)"><span>Festivizer</span><select id="festiveSelect" aria-label="Festivizer"></select></div>
             <div id="weaponStatClock" class="statClockRow" hidden title="Put a Strange counter on the held weapon (a Stat Clock: the counter on the weapon, its dials showing the count), as in game">
               <label class="festiveRow"><input type="checkbox" /> Strange counter</label>
               <input type="number" id="statClockCount" class="text" min="0" max="999999" step="1" value="0" aria-label="Strange counter count" title="The count its dials show (up to six digits)" />

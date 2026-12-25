@@ -1009,9 +1009,9 @@ Choose another .tga` : "Choose the backpack icon (.tga)" });
       // the item stays on the character: the viewer lists it as a temporary item
     },
     /** The selected character (or its class, or its team) changed. */
-    selectionChanged() { if (!active) return; if (mode === "prop") propUi?.refresh(); else if (mode === "warpaint") warPaintUi?.refresh(); else if (mode === "taunt") tauntUi?.render(); else { render(); schedule(); } },
+    selectionChanged() { if (!active) return; if (mode === "prop") propUi?.refresh(); else if (mode === "warpaint") warPaintUi?.refresh(); else if (mode === "taunt") tauntUi?.render(); else if (mode === "attachment") attachUi?.render(); else { render(); schedule(); } },
     /** The selected character's held weapon changed (what the War paint side makes paints for). */
-    weaponChanged() { if (active && mode === "warpaint") warPaintUi?.refresh(); },
+    weaponChanged() { if (active && mode === "warpaint") warPaintUi?.refresh(); if (active && mode === "attachment") attachUi?.render(); },
     /** Brings the preview up to date now (the item is on the selected character when this returns). */
     async updatePreviewNow() { window.clearTimeout(timer); await updatePreview(); },
     render,

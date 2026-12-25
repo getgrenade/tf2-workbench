@@ -2004,6 +2004,16 @@ export function createViewTab(els: Els) {
         return null;
       },
       reveal: (path) => void revealFile(path),
+      async weapons() {
+        const db = await loadItemDb();
+        // (one of each look: a reskin festivized is the weapon's own Festivizer model, listed once)
+        const seen = new Set<string>();
+        return db.weapons.filter((w) => !w.workshop && (w.festiveModels?.length ?? 0) > 0 && !seen.has(w.displayName) && !!seen.add(w.displayName))
+          .map((w) => ({ id: w.id, name: w.displayName, classes: w.classes })).sort((a, b) => a.name.localeCompare(b.name));
+      },
+      heldId: () => selected?.held?.id ?? null,
+      previewOn: holdForPreview,
+      classIcon: (c) => { const mdl = CLASSES.find(([, , g]) => g === c)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
     };
   }
 
@@ -6836,19 +6846,16 @@ export function createViewTab(els: Els) {
   // --- the Attachment section of the weapon's options: the Festivizer and the Strange counter, each while the held weapon can take it ---
   const attachSection = document.getElementById("weaponAttachSection");
   const festiveRow = document.getElementById("weaponFestive");
-  const festiveBox = festiveRow?.querySelector("input") ?? null;
+  const festiveSelect = document.getElementById("festiveSelect") as HTMLSelectElement | null;
   const statClockRow = document.getElementById("weaponStatClock");
   const statClockBox = statClockRow?.querySelector<HTMLInputElement>("input[type=checkbox]") ?? null;
   const statClockCount = document.getElementById("statClockCount") as HTMLInputElement | null;
   function refreshFestive() {
-    if (!festiveRow || !festiveBox) return;
+    if (!festiveRow || !festiveSelect) return;
     const weapon = optionsHeld();
     const can = !!weapon && weapon.slot !== "taunt" && !!weapon.festiveModels?.length;
     festiveRow.hidden = !can;
-    const type = can ? selected!.festiveTypes?.get(weapon!.id) : undefined;
-    festiveBox.checked = can && !!selected!.festive?.has(weapon!.id) && !type;
-    // (and the Festivizer replacements imported in the Compiler that have one for this weapon, each in place of the lights)
-    if (festiveTypeList) { if (can) void fillFestiveTypes(weapon!); else festiveTypeList.replaceChildren(); }
+    if (can) void fillFestive(weapon!);
     // (a Stat Clock goes on what is made for one: weapon_stattrak_module_scale)
     const clock = !!weapon && weapon.slot !== "taunt" && !!weapon.statClockScale && statClockModels.get(weapon.id) === true;
     const count = clock ? selected!.statClock?.get(weapon!.id) : undefined;
@@ -6880,29 +6887,27 @@ export function createViewTab(els: Els) {
       showStatClockCounts(t);
     }
   };
-  const festiveTypeList = document.getElementById("festiveTypes");
-  let festiveTypeToken = 0;
-  /** One box per Festivizer replacement with a model for the held weapon: on, it is festivized with that in place of the lights. */
-  async function fillFestiveTypes(weapon: ItemInfo) {
-    if (!festiveTypeList) return;
-    const token = ++festiveTypeToken;
+  let festiveToken = 0;
+  /** The Festivizer menu for the held weapon: none, the game's lights, and each Festivizer replacement with a model for it (self made). */
+  async function fillFestive(weapon: ItemInfo) {
+    if (!festiveSelect) return;
+    const token = ++festiveToken;
     const types = await festiveTypes();
-    if (token !== festiveTypeToken) return;
+    if (token !== festiveToken) return;
     const e = selected;
-    const on = e?.festive?.has(weapon.id) ? e.festiveTypes?.get(weapon.id) : undefined;
-    const fits = [...types].filter(([, files]) => (weapon.festiveModels ?? []).some((m) => files.has(m.toLowerCase())));
-    festiveTypeList.replaceChildren(...fits.map(([name]) => {
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.checked = on === name;
-      box.onchange = () => setFestive(weapon, box.checked, box.checked ? name : undefined);
-      const label = document.createElement("label");
-      label.className = "festiveRow";
-      label.title = `${name}: a Festivizer replacement (imported in the Compiler, Attachment), in place of the Festivizer's lights`;
-      label.append(box, ` ${name}`);
-      return label;
-    }));
+    const on = !!e?.festive?.has(weapon.id);
+    const type = on ? e!.festiveTypes?.get(weapon.id) : undefined;
+    const fits = [...types].filter(([, files]) => (weapon.festiveModels ?? []).some((m) => files.has(m.toLowerCase()))).map(([name]) => name);
+    const own = (name: string) => { const o = new Option(name, `type:${name}`); o.className = "selfMade"; return o; };
+    festiveSelect.replaceChildren(new Option("None", ""), new Option("Festivizer", "lights"), ...fits.map(own));
+    festiveSelect.value = !on ? "" : type && fits.includes(type) ? `type:${type}` : "lights";
+    festiveSelect.classList.toggle("selfMade", festiveSelect.value.startsWith("type:"));
   }
+  if (festiveSelect) festiveSelect.onchange = () => {
+    const weapon = selected?.held;
+    const v = festiveSelect.value;
+    if (weapon) setFestive(weapon, !!v, v.startsWith("type:") ? v.slice(5) : undefined);
+  };
   /** Festivizes the held weapon (with a replacement, or the game's lights) or takes it off, for every selected character holding it. */
   function setFestive(weapon: ItemInfo, on: boolean, type?: string) {
     const e = selected;
@@ -6916,10 +6921,6 @@ export function createViewTab(els: Els) {
     }
     refreshFestive();
   }
-  if (festiveBox) festiveBox.onchange = () => {
-    const weapon = selected?.held;
-    if (weapon) setFestive(weapon, festiveBox.checked);
-  };
 
   // --- the Halloween spells of the held weapon (offered with the spell paints: Settings, General) ---
   const spellSection = document.getElementById("weaponSpellSection");
