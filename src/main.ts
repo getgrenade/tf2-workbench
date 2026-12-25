@@ -257,8 +257,8 @@ app.innerHTML = `
           <div class="weaponPopSection" id="weaponStyleSection" hidden><div class="weaponPopHead">Style</div><select id="weaponStyle" aria-label="Style"></select></div>
           <div class="weaponPopSection" id="weaponAttachSection" hidden title="What can be put on the held weapon"><div class="weaponPopHead">Attachment</div>
             <div id="weaponFestive" class="festiveRow festivePick" hidden title="A Festivizer on the held weapon: its lights as in game, or a Festivizer replacement imported in the Compiler (Attachment)"><span>Festivizer</span><select id="festiveSelect" aria-label="Festivizer"></select></div>
-            <div id="weaponStatClock" class="statClockRow" hidden title="Put a Strange counter on the held weapon (a Stat Clock: the counter on the weapon, its dials showing the count), as in game">
-              <label class="festiveRow"><input type="checkbox" /> Strange counter</label>
+            <div id="weaponStatClock" class="statClockRow festivePick" hidden title="Put a Strange counter on the held weapon (a Stat Clock: the counter on the weapon, its dials showing the count), as in game">
+              <span>Stat Clock</span><select id="statClockSelect" aria-label="Stat Clock"></select>
               <input type="number" id="statClockCount" class="text" min="0" max="999999" step="1" value="0" aria-label="Strange counter count" title="The count its dials show (up to six digits)" />
             </div>
           </div>

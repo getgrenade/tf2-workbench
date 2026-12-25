@@ -43,7 +43,7 @@ import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
 import { askConfirm, modal } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
-import { removeCustomContent, importFestivizer } from "../api";
+import { removeCustomContent, importFestivizer, editFestivizer, setFestivizerModel } from "../api";
 import type { AttachmentImporterHost } from "../compiler/attachmentImporterUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
 import { particleSystemFile } from "../api";
@@ -522,6 +522,8 @@ interface Entity {
   itemAttrs?: Map<number, { jingle?: number; footsteps?: number; canteen?: boolean }>;
   /** The weapons with a Strange counter on them (by item id: the count it shows), drawn on them while held. */
   statClock?: Map<number, number>;
+  /** The Stat Clock replacement on a weapon with a Strange counter (item id -> a mounted content source's name); not in it: the game's. */
+  statClockTypes?: Map<number, string>;
   /** The Spirit of Giving's gifts given (its strange count): how big its heart beats (unset: SPIRIT_OF_GIVING_GIFTS). */
   giftsGiven?: number;
   /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
@@ -1941,78 +1943,181 @@ export function createViewTab(els: Els) {
    * again after an import or a change of the content sources.
    */
   let festiveTypeCache: Promise<Map<string, Map<string, string>>> | null = null;
+  let statClockTypeCache: Promise<Map<string, Map<string, string>>> | null = null;
+  /** The mounted content sources (not other games) with a copy of one of `plains` (the game's model paths), with those copies. */
+  async function mountCopies(plains: Set<string>): Promise<Map<string, Map<string, string>>> {
+    const out = new Map<string, Map<string, string>>();
+    for (const mount of await listCustomContent().catch(() => [])) {
+      if (mount.game) continue;
+      const files = new Map<string, string>();
+      for (const path of await customContentModels(mount.name).catch(() => [] as string[])) {
+        const plain = path.replace(/^(models|materials)\/@[^/]+\//i, "$1/").toLowerCase();
+        if (plains.has(plain)) files.set(plain, path);
+      }
+      if (files.size) out.set(mount.name, files);
+    }
+    return out;
+  }
   function festiveTypes(): Promise<Map<string, Map<string, string>>> {
     return (festiveTypeCache ??= (async () => {
       const db = await loadItemDb();
-      const festive = new Set(db.weapons.flatMap((w) => w.festiveModels ?? []).map((m) => m.toLowerCase()));
-      const out = new Map<string, Map<string, string>>();
-      for (const mount of await listCustomContent().catch(() => [])) {
-        if (mount.game) continue;
-        const files = new Map<string, string>();
-        for (const path of await customContentModels(mount.name).catch(() => [] as string[])) {
-          const plain = path.replace(/^(models|materials)\/@[^/]+\//i, "$1/").toLowerCase();
-          if (festive.has(plain)) files.set(plain, path);
-        }
-        if (files.size) out.set(mount.name, files);
-      }
-      return out;
+      return mountCopies(new Set(db.weapons.flatMap((w) => w.festiveModels ?? []).map((m) => m.toLowerCase())));
     })());
   }
+  /** The Stat Clock replacements (a charm, say): the content sources with a model of their own at the Stat Clock's path (stattrack.mdl). */
+  function statClockTypes(): Promise<Map<string, Map<string, string>>> {
+    return (statClockTypeCache ??= mountCopies(new Set([STAT_CLOCK_MODEL])));
+  }
+  /** The Stat Clock's model to load for a weapon: its replacement's copy, or the game's. */
+  async function statClockModelPath(e: Entity, weapon: number): Promise<string> {
+    const type = e.statClockTypes?.get(weapon);
+    return (type && (await statClockTypes()).get(type)?.get(STAT_CLOCK_MODEL)) || STAT_CLOCK_MODEL;
+  }
+  const forgetReplacements = () => { festiveTypeCache = null; statClockTypeCache = null; };
   // (asked again once the content sources change: a mod dropped in tf/custom, a .vpk dropped on the view, the Content sources window)
-  document.addEventListener("workbench:custom-content-changed", () => { festiveTypeCache = null; });
-  window.addEventListener("tf2wb-content-changed", () => { festiveTypeCache = null; });
+  document.addEventListener("workbench:custom-content-changed", forgetReplacements);
+  window.addEventListener("tf2wb-content-changed", forgetReplacements);
   /** The compiler's Attachment side (attachmentImporterUi.ts): the Festivizer replacements, imported as content sources are. */
   function attachmentImporterHost(): AttachmentImporterHost {
+    /** Each character's replacements of a name, under another (a rename), or taken off (none). */
+    const renameIn = (from: string, to: string | null) => {
+      for (const e of entities) {
+        let changed = false;
+        for (const map of [e.festiveTypes, e.statClockTypes]) for (const [id, name] of [...(map ?? [])]) {
+          if (name !== from) continue;
+          if (to) map!.set(id, to); else map!.delete(id);
+          changed = true;
+        }
+        if (changed) void applyLoadout(e, e.applied);
+      }
+    };
+    /** Read its models again (their files changed): the ones of mounts by their scoped paths. */
+    const forgetScoped = () => { for (const k of [...models.keys()]) if (/^models\/@/i.test(k)) models.delete(k); };
+    const reapply = () => { for (const e of entities) if (e.festiveTypes?.size || e.statClockTypes?.size) void applyLoadout(e, e.applied); };
+    const ours = (root: string) => /[\\/]festivizers[\\/]/i.test(root);
+    const festiveWeapons = async () => {
+      const db = await loadItemDb();
+      const seen = new Set<string>();
+      return db.weapons.filter((w) => !w.workshop && (w.festiveModels?.length ?? 0) > 0 && !seen.has(w.displayName) && !!seen.add(w.displayName));
+    };
     return {
       async list() {
-        const [types, mounts, db] = await Promise.all([festiveTypes(), listCustomContent().catch(() => []), loadItemDb()]);
-        return [...types].map(([name, files]) => {
+        const [festive, clocks, mounts, db] = await Promise.all([festiveTypes(), statClockTypes(), listCustomContent().catch(() => []), loadItemDb()]);
+        const entry = (kind: "festivizer" | "statclock", name: string, weapons: string[]) => {
           const mount = mounts.find((m) => m.name === name);
-          const weapons = db.weapons.filter((w) => (w.festiveModels ?? []).some((m) => files.has(m.toLowerCase()))).map((w) => w.displayName);
-          return { name, root: mount?.root ?? "", weapons: [...new Set(weapons)].sort((a, b) => a.localeCompare(b)), removable: !!mount && !mount.auto };
-        }).sort((a, b) => a.name.localeCompare(b.name));
+          return { kind, name, root: mount?.root ?? "", weapons: [...new Set(weapons)].sort((a, b) => a.localeCompare(b)), removable: !!mount && !mount.auto, editable: !!mount && ours(mount.root) };
+        };
+        return [
+          ...[...festive].map(([name, files]) => entry("festivizer", name, db.weapons.filter((w) => (w.festiveModels ?? []).some((m) => files.has(m.toLowerCase()))).map((w) => w.displayName))),
+          ...[...clocks.keys()].map((name) => entry("statclock", name, [])),
+        ].sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
       },
       async importFile() {
-        const picked = await open({ multiple: false, directory: false, filters: [{ name: "Festivizer replacement mod", extensions: ["vpk", "zip"] }] });
+        const picked = await open({ multiple: false, directory: false, filters: [{ name: "Festivizer or Stat Clock replacement", extensions: ["vpk", "zip"] }] });
         if (typeof picked !== "string") return null;
         const mounted = await importFestivizer(picked);
-        festiveTypeCache = null;
-        const types = await festiveTypes();
-        const found = mounted.find((m) => types.has(m.name));
+        forgetReplacements();
+        const [festive, clocks] = await Promise.all([festiveTypes(), statClockTypes()]);
         if (selected) refreshFestive();
-        if (!found) return { message: "That mod has no Festivizer models in it (models at the game's festivizer model paths). It is still mounted as a content source.", name: null };
-        const n = types.get(found.name)!.size;
-        return { message: `Imported ${found.name}: ${n} Festivizer model${n === 1 ? "" : "s"}. It is under Attachment in the held weapon's options.`, name: found.name };
+        const found = mounted.find((m) => festive.has(m.name) || clocks.has(m.name));
+        if (!found) return { message: "It has no Festivizer or Stat Clock models in it (models at the game's paths). It is still mounted as a content source.", name: null };
+        const what = [festive.has(found.name) ? `${festive.get(found.name)!.size} Festivizer model${festive.get(found.name)!.size === 1 ? "" : "s"}` : "", clocks.has(found.name) ? "a Stat Clock" : ""].filter(Boolean).join(" and ");
+        return { message: `Imported ${found.name}: ${what}. It is under Attachment in the held weapon's options.`, name: found.name };
       },
       async remove(root) {
+        const name = (await listCustomContent().catch(() => [])).find((m) => m.root === root)?.name;
         await removeCustomContent(root);
-        festiveTypeCache = null;
-        for (const e of entities) {
-          if (!e.festiveTypes?.size) continue;
-          const types = await festiveTypes();
-          for (const [id, name] of [...e.festiveTypes]) if (!types.has(name)) e.festiveTypes.delete(id);
-          void applyLoadout(e, e.applied);
-        }
+        forgetReplacements();
+        if (name) renameIn(name, null);
         if (selected) refreshFestive();
       },
-      async tryOn(name) {
+      async tryOn(kind, name) {
         const weapon = selected?.held;
         if (!weapon) return "The selected character holds no weapon.";
+        if (kind === "statclock") {
+          if (!weapon.statClockScale) return `A Stat Clock does not go on the ${weapon.displayName}.`;
+          setStatClock(weapon, true, name);
+          return null;
+        }
         const files = (await festiveTypes()).get(name);
         if (!(weapon.festiveModels ?? []).some((m) => files?.has(m.toLowerCase()))) return `${name} has no model for the ${weapon.displayName}.`;
         setFestive(weapon, true, name);
         return null;
+      },
+      async rename(root, name) {
+        const before = (await listCustomContent().catch(() => [])).find((m) => m.root === root)?.name;
+        const now = await editFestivizer(root, name);
+        forgetReplacements();
+        forgetScoped();
+        if (before && before !== now.name) renameIn(before, now.name);
+        reapply();
+        if (selected) refreshFestive();
+        return now.name;
+      },
+      async makeEditable(root) {
+        const before = (await listCustomContent().catch(() => [])).find((m) => m.root === root)?.name;
+        const now = await editFestivizer(root, null);
+        forgetReplacements();
+        forgetScoped();
+        if (before && before !== now.name) renameIn(before, now.name);
+        reapply();
+        return now.root;
+      },
+      async models(kind, name) {
+        if (kind === "statclock") {
+          const own = !!(await statClockTypes()).get(name)?.has(STAT_CLOCK_MODEL);
+          return [{ target: STAT_CLOCK_MODEL, label: "Stat Clock", own }];
+        }
+        const files = (await festiveTypes()).get(name) ?? new Map<string, string>();
+        const seen = new Set<string>();
+        const out: { target: string; label: string; own: boolean }[] = [];
+        for (const w of (await festiveWeapons()).sort((a, b) => a.displayName.localeCompare(b.displayName))) {
+          const paths = (w.festiveModels ?? []).map((m) => m.toLowerCase());
+          paths.forEach((target, i) => {
+            if (seen.has(target)) return;
+            seen.add(target);
+            out.push({ target, label: paths.length > 1 ? `${w.displayName} (${i + 1})` : w.displayName, own: files.has(target) });
+          });
+        }
+        return out;
+      },
+      async setModel(root, target, clear) {
+        let source: string | null = null;
+        if (!clear) {
+          const picked = await open({ multiple: false, directory: false, filters: [{ name: "Model", extensions: ["mdl"] }] });
+          if (typeof picked !== "string") return null;
+          source = picked;
+        }
+        await setFestivizerModel(root, target, source);
+        forgetReplacements();
+        forgetScoped();
+        reapply();
+        if (selected) refreshFestive();
+        return clear ? "The game's model is back in its place." : "Set.";
+      },
+      async previewModel(kind, name, target) {
+        if (kind === "festivizer") {
+          const weapon = (await festiveWeapons()).find((w) => (w.festiveModels ?? []).some((m) => m.toLowerCase() === target));
+          if (weapon) await holdForPreview(weapon.id);
+        }
+        const why = await this.tryOn(kind, name);
+        if (why) throw new Error(why);
       },
       reveal: (path) => void revealFile(path),
       async weapons() {
         const db = await loadItemDb();
         // (one of each look: a reskin festivized is the weapon's own Festivizer model, listed once)
         const seen = new Set<string>();
-        return db.weapons.filter((w) => !w.workshop && (w.festiveModels?.length ?? 0) > 0 && !seen.has(w.displayName) && !!seen.add(w.displayName))
+        return db.weapons.filter((w) => !w.workshop && ((w.festiveModels?.length ?? 0) > 0 || !!w.statClockScale) && !seen.has(w.displayName) && !!seen.add(w.displayName))
           .map((w) => ({ id: w.id, name: w.displayName, classes: w.classes })).sort((a, b) => a.name.localeCompare(b.name));
       },
       heldId: () => selected?.held?.id ?? null,
-      heldType: () => { const e = selected, w = e?.held; return w && e!.festive?.has(w.id) ? e!.festiveTypes?.get(w.id) ?? null : null; },
+      heldType: (kind) => {
+        const e = selected, w = e?.held;
+        if (!w) return null;
+        if (kind === "statclock") return e!.statClock?.has(w.id) ? e!.statClockTypes?.get(w.id) ?? null : null;
+        return e!.festive?.has(w.id) ? e!.festiveTypes?.get(w.id) ?? null : null;
+      },
       previewOn: holdForPreview,
       classIcon: (c) => { const mdl = CLASSES.find(([, , g]) => g === c)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
       inspect: (on) => {
@@ -2421,7 +2526,7 @@ export function createViewTab(els: Els) {
       if (held(it) && it.statClockScale && e.statClock?.has(it.id)) {
         const weapon = models.get(path);
         const before = list.length;
-        if (weapon && statClockAt(weapon, e.actor.boneNames)) await add(STAT_CLOCK_MODEL, null, team, null, it.id);
+        if (weapon && statClockAt(weapon, e.actor.boneNames)) await add(await statClockModelPath(e, it.id), null, team, null, it.id);
         const at = weapon && list.length > before ? statClockAt(weapon, e.actor.boneNames, list[list.length - 1].data, it.statClockScale) : null;
         if (at) list[list.length - 1].followAttachment = at;
       }
@@ -3713,10 +3818,11 @@ export function createViewTab(els: Els) {
     const effect = held ? e.weaponUnusuals?.get(held.id) : undefined;
     const festive = !!held && !!e.festive?.has(held.id);
     const statClock = !!held?.statClockScale && !!e.statClock?.has(held.id);
+    const statClockType = statClock ? e.statClockTypes?.get(held!.id) ?? null : null;
     // (the ball, while the bat has one: CTFBat_Wood::AddBallChild, bonemerged on the arms, BLU's skin 1)
     const ballInfo = held ? (await getWeaponProfile(held.id, cls, e.team).catch(() => null))?.viewmodel?.ball ?? null : null;
     const ballShown = !!ballInfo && performance.now() >= vm.ballReadyAt;
-    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, festive ? e.festiveTypes?.get(held!.id) ?? null : null, statClock, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, festive ? e.festiveTypes?.get(held!.id) ?? null : null, statClock, statClockType, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
     if (key === vm.extrasKey) return;
     vm.extrasKey = key;
     const load = async (path: string, skin: number) => {
@@ -3742,7 +3848,7 @@ export function createViewTab(els: Els) {
         const hands = v.viewmodelActor().boneNames;
         if (statClock && statClockAt(weaponData, hands)) {
           const clockSkin = e.team === 1 ? 1 : 0;
-          const module = await load(STAT_CLOCK_MODEL, clockSkin);
+          const module = await load(await statClockModelPath(e, held.id), clockSkin);
           const at = statClockAt(weaponData, hands, module, held.statClockScale);
           if (at) list.push({ data: module, paint: null, skin: clockSkin, clip: null, itemId: held.id, followAttachment: at });
         }
@@ -6853,7 +6959,7 @@ export function createViewTab(els: Els) {
   const festiveRow = document.getElementById("weaponFestive");
   const festiveSelect = document.getElementById("festiveSelect") as HTMLSelectElement | null;
   const statClockRow = document.getElementById("weaponStatClock");
-  const statClockBox = statClockRow?.querySelector<HTMLInputElement>("input[type=checkbox]") ?? null;
+  const statClockSelect = document.getElementById("statClockSelect") as HTMLSelectElement | null;
   const statClockCount = document.getElementById("statClockCount") as HTMLInputElement | null;
   function refreshFestive() {
     if (!festiveRow || !festiveSelect) return;
@@ -6865,22 +6971,46 @@ export function createViewTab(els: Els) {
     const clock = !!weapon && weapon.slot !== "taunt" && !!weapon.statClockScale && statClockModels.get(weapon.id) === true;
     const count = clock ? selected!.statClock?.get(weapon!.id) : undefined;
     if (statClockRow) statClockRow.hidden = !clock;
-    if (statClockBox) statClockBox.checked = count !== undefined;
-    if (statClockCount) { statClockCount.disabled = count === undefined; if (count !== undefined && document.activeElement !== statClockCount) statClockCount.value = String(count); }
+    const clockType = count !== undefined ? selected!.statClockTypes?.get(weapon!.id) : undefined;
+    if (clock) void fillStatClock(weapon!);
+    // (the count is the Strange counter's dials: a replacement has none)
+    if (statClockCount) { statClockCount.hidden = count === undefined || !!clockType; if (count !== undefined && document.activeElement !== statClockCount) statClockCount.value = String(count); }
     if (attachSection) attachSection.hidden = !can && !clock;
   }
   /** The weapon's count, as typed (whole, 0 to 999999). */
   const typedCount = () => Math.max(0, Math.min(999999, Math.floor(Number(statClockCount?.value) || 0)));
-  if (statClockBox) statClockBox.onchange = () => {
-    const e = selected, weapon = e?.held;
-    if (!e || !weapon) return;
-    const on = statClockBox.checked;
+  let statClockToken = 0;
+  /** The Stat Clock menu for the held weapon: none, the game's Strange counter, and each Stat Clock replacement (self made). */
+  async function fillStatClock(weapon: ItemInfo) {
+    if (!statClockSelect) return;
+    const token = ++statClockToken;
+    const types = [...(await statClockTypes()).keys()];
+    if (token !== statClockToken) return;
+    const e = selected;
+    const on = !!e?.statClock?.has(weapon.id);
+    const type = on ? e!.statClockTypes?.get(weapon.id) : undefined;
+    const own = (name: string) => { const o = new Option(name, `type:${name}`); o.className = "selfMade"; return o; };
+    statClockSelect.replaceChildren(new Option("None", ""), new Option("Strange counter", "counter"), ...types.map(own));
+    statClockSelect.value = !on ? "" : type && types.includes(type) ? `type:${type}` : "counter";
+    statClockSelect.classList.toggle("selfMade", statClockSelect.value.startsWith("type:"));
+  }
+  /** Puts a Stat Clock on the held weapon (a replacement, or the game's) or takes it off, for every selected character holding it. */
+  function setStatClock(weapon: ItemInfo, on: boolean, type?: string) {
+    const e = selected;
+    if (!e) return;
     for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
       t.statClock ??= new Map();
-      if (on) t.statClock.set(weapon.id, typedCount()); else t.statClock.delete(weapon.id);
+      t.statClockTypes ??= new Map();
+      if (on) t.statClock.set(weapon.id, t.statClock.get(weapon.id) ?? typedCount()); else t.statClock.delete(weapon.id);
+      if (on && type) t.statClockTypes.set(weapon.id, type); else t.statClockTypes.delete(weapon.id);
       void applyLoadout(t, t.applied);
     }
     refreshFestive();
+  }
+  if (statClockSelect) statClockSelect.onchange = () => {
+    const weapon = selected?.held;
+    const v = statClockSelect.value;
+    if (weapon) setStatClock(weapon, !!v, v.startsWith("type:") ? v.slice(5) : undefined);
   };
   if (statClockCount) statClockCount.oninput = () => {
     const e = selected, weapon = e?.held;
@@ -8538,6 +8668,7 @@ export function createViewTab(els: Els) {
       if (source.festive) e.festive = new Set(source.festive);
       if (source.festiveTypes) e.festiveTypes = new Map(source.festiveTypes);
       if (source.statClock) e.statClock = new Map(source.statClock);
+      if (source.statClockTypes) e.statClockTypes = new Map(source.statClockTypes);
       if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
       e.classSeen = source.classSeen;
       if (source.itemAttrs) e.itemAttrs = new Map([...source.itemAttrs].map(([id, a]) => [id, { ...a }]));
@@ -14815,6 +14946,7 @@ export function createViewTab(els: Els) {
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
         ...(e.festiveTypes?.size ? { festiveTypes: Object.fromEntries([...e.festiveTypes].map(([id, name]) => [String(id), name])) } : {}),
         ...(e.statClock?.size ? { statClock: Object.fromEntries(e.statClock) } : {}),
+        ...(e.statClockTypes?.size ? { statClockTypes: Object.fromEntries([...e.statClockTypes].map(([id, name]) => [String(id), name])) } : {}),
         ...(e.giftsGiven !== undefined ? { giftsGiven: e.giftsGiven } : {}),
         ...(e.itemAttrs?.size ? { itemAttrs: Object.fromEntries(e.itemAttrs) } : {}),
         ...(e.spells?.size ? { spells: Object.fromEntries(e.spells) } : {}),
@@ -14931,6 +15063,7 @@ export function createViewTab(els: Els) {
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
       e.festiveTypes = s.festiveTypes ? new Map(Object.entries(s.festiveTypes).map(([id, name]) => [Number(id), name])) : undefined;
       e.statClock = s.statClock ? new Map(Object.entries(s.statClock).map(([id, v]) => [Number(id), v])) : undefined;
+      e.statClockTypes = s.statClockTypes ? new Map(Object.entries(s.statClockTypes).map(([id, name]) => [Number(id), name])) : undefined;
       e.giftsGiven = s.giftsGiven;
       e.itemAttrs = s.itemAttrs ? new Map(Object.entries(s.itemAttrs).map(([id, a]) => [Number(id), { ...a }])) : undefined;
       e.spells = parseSpells(s.spells);

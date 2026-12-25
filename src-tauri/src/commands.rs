@@ -683,6 +683,93 @@ pub async fn import_festivizer(app: tauri::AppHandle, state: State<'_, AppState>
     Ok(added.into_iter().map(custom_dto).collect())
 }
 
+/// A name a folder can take (nothing a path would not take, no spaces or dots at the ends).
+fn folder_name(name: &str) -> Result<String, String> {
+    let plain: String = name.trim().chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ') { c } else { '_' }).collect();
+    let plain = plain.trim().trim_matches('.').to_owned();
+    if plain.is_empty() { Err("Not a usable name".into()) } else { Ok(plain) }
+}
+
+/// Puts a mounted content source in place of another: the old one forgotten (and in the list kept between runs), the new one mounted.
+fn swap_mount(app: &tauri::AppHandle, state: &State<'_, AppState>, old: &std::path::Path, new: &std::path::Path) -> Result<source_formats::vpk::CustomInfo, String> {
+    let vpk = state.vpk()?;
+    vpk.unmount_custom(old);
+    let mut saved = saved_custom_content(app);
+    saved.retain(|p| p != old && plain_path(p) != plain_path(old));
+    save_custom_content(app, &saved)?;
+    let added = vpk.mount_custom(new, false)?;
+    keep_custom_content(app, state, &added)?;
+    added.into_iter().next().ok_or_else(|| "Nothing was mounted".to_string())
+}
+
+/// Makes a Festivizer replacement one of the app's folders, under a name (`name`, else the one it has): one imported before as a .vpk
+/// (mounted where it was) is unpacked into `festivizers/<name>`; one there already is renamed. What it is mounted as now.
+#[tauri::command]
+pub async fn edit_festivizer(app: tauri::AppHandle, state: State<'_, AppState>, root: String, name: Option<String>) -> Result<CustomDto, String> {
+    let old = PathBuf::from(&root);
+    let dir = festivizers_dir(&app)?;
+    let current = old.file_stem().map(|s| s.to_string_lossy().trim_end_matches("_dir").to_string()).unwrap_or_default();
+    let wanted = folder_name(name.as_deref().unwrap_or(&current))?;
+    let ours = old.is_dir() && std::fs::canonicalize(&old).ok().zip(std::fs::canonicalize(&dir).ok()).is_some_and(|(o, d)| o.starts_with(d));
+    let dest = dir.join(&wanted);
+    if ours && plain_path(&std::fs::canonicalize(&old).unwrap_or(old.clone())) == plain_path(&std::fs::canonicalize(&dest).unwrap_or(dest.clone())) {
+        return state.vpk()?.custom_mounts().into_iter().find(|m| plain_path(&m.root) == plain_path(&std::fs::canonicalize(&old).unwrap_or(old.clone()))).map(custom_dto).ok_or_else(|| "Not mounted".to_string());
+    }
+    if dest.exists() { return Err(format!("There is one named {wanted} already")); }
+    if ours {
+        state.vpk()?.unmount_custom(&old);
+        std::fs::rename(&old, &dest).map_err(|e| format!("Cannot rename it: {e}"))?;
+    } else {
+        let (source, to) = (old.clone(), dest.clone());
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            if source.is_dir() { copy_tree(&source, &to) } else if let Err(e) = VpkSet::unpack_mod(&source, &to) { let _ = std::fs::remove_dir_all(&to); Err(e) } else { Ok(()) }
+        }).await.map_err(|e| e.to_string())??;
+    }
+    Ok(custom_dto(swap_mount(&app, &state, &old, &dest)?))
+}
+
+/// Copies a folder's models and materials into another.
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if path.is_dir() { copy_tree(&path, &target)?; } else {
+            std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+            std::fs::copy(&path, &target).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Sets one model of a Festivizer replacement (one of the app's folders, see edit_festivizer): `target` (models/....mdl, the game's path
+/// of a weapon's Festivizer model) becomes a copy of the model at `source` (its .mdl and the files beside it: .vvd, .vtx, .phy), or with
+/// no `source` is taken out (the weapon shows the game's lights again). Read again at once.
+#[tauri::command]
+pub async fn set_festivizer_model(app: tauri::AppHandle, state: State<'_, AppState>, root: String, target: String, source: Option<String>) -> Result<CustomDto, String> {
+    let root = PathBuf::from(root);
+    let dir = festivizers_dir(&app)?;
+    if !std::fs::canonicalize(&root).ok().zip(std::fs::canonicalize(&dir).ok()).is_some_and(|(r, d)| r.starts_with(d)) { return Err("Edit it first (it is not one of the app's folders)".into()); }
+    let target = target.replace('\\', "/").to_ascii_lowercase();
+    if !target.starts_with("models/") || !target.ends_with(".mdl") || target.split('/').any(|p| p == "..") { return Err("Not a model path".into()); }
+    let stem = target.trim_end_matches(".mdl").to_string();
+    const SIBLINGS: [&str; 7] = [".mdl", ".vvd", ".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".vtx", ".phy"];
+    for ext in SIBLINGS { let _ = std::fs::remove_file(root.join(format!("{stem}{ext}"))); }
+    if let Some(source) = source {
+        let source = PathBuf::from(source);
+        let from = source.to_string_lossy();
+        let from_stem = from.strip_suffix(".mdl").or_else(|| from.strip_suffix(".MDL")).ok_or("Pick a .mdl")?.to_string();
+        if let Some(parent) = root.join(&target).parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+        let mut copied = 0;
+        for ext in SIBLINGS {
+            let file = PathBuf::from(format!("{from_stem}{ext}"));
+            if file.is_file() { std::fs::copy(&file, root.join(format!("{stem}{ext}"))).map_err(|e| format!("{}: {e}", file.display()))?; copied += 1; }
+        }
+        if copied < 2 || !root.join(format!("{stem}.vvd")).is_file() { return Err("A model needs its .vvd and .vtx beside its .mdl".into()); }
+    }
+    let info = swap_mount(&app, &state, &root, &root)?;
+    Ok(custom_dto(info))
+}
+
 /// The mounted folders of loose files.
 #[tauri::command]
 pub fn list_custom_content(state: State<'_, AppState>) -> Result<Vec<CustomDto>, String> {
