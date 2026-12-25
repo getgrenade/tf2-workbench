@@ -136,6 +136,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     // newest first (a workshop taunt by its zip's date, the game's by item id), or by name
     const byName = (a: ItemInfo, b: ItemInfo) => a.displayName.localeCompare(b.displayName);
     const order = sorter.order() === "newest" ? releasedNewestFirst(db.weapons) : byName;
+    // (the stock weapon of a slot at its top, whichever the order: a workshop import of one stays with the imports)
+    const stockFirst = (a: ItemInfo, b: ItemInfo) => Number(!!b.baseItem && !b.workshop) - Number(!!a.baseItem && !a.workshop);
     // (the taunts keep their own order, newest released first unless A–Z is picked: the toggle shown is the tab's)
     sorter.button.hidden = category === "taunt";
     tauntSorter.button.hidden = category !== "taunt";
@@ -147,7 +149,7 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
       : db.weapons
       .filter((w) => itemUsableBy(w, cls) && loadoutCategory(w, cls) === slot && textMatch(w) && !(settings().hideRobotItems && isRobotOnlyItem(w)))
             // (the flags in the order of their groups, as the wiki lists them; the JACK's Halloween ball right after the JACK)
-            .sort((a, b) => category === OBJECTIVE_SLOT ? schemaId(a.id) - schemaId(b.id) || a.id - b.id : (SLOT_ORDER[loadoutCategory(a, cls)] ?? 9) - (SLOT_ORDER[loadoutCategory(b, cls)] ?? 9) || order(a, b)));
+            .sort((a, b) => category === OBJECTIVE_SLOT ? schemaId(a.id) - schemaId(b.id) || a.id - b.id : (SLOT_ORDER[loadoutCategory(a, cls)] ?? 9) - (SLOT_ORDER[loadoutCategory(b, cls)] ?? 9) || stockFirst(a, b) || order(a, b)));
 
     iconObserver = new IntersectionObserver(
       (entries) => {

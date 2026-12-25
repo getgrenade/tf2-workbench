@@ -393,3 +393,14 @@ fn every_noise_maker_is_an_action_item_with_its_effect() {
     // (a bundle of them is not one)
     assert!(db.weapons.iter().all(|w| w.id != 2006));
 }
+
+#[test]
+fn poker_night_items_once() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let Ok(vpk) = source_formats::vpk::VpkSet::open_folder(&tf) else { return };
+    let Ok(db) = source_formats::items::load(&vpk) else { return };
+    let listed = |id: u32| db.weapons.iter().chain(&db.items).any(|w| w.id == id);
+    // (one Lugermorph, the first; the 2026 reissues gone, the originals kept)
+    for id in [160, 298, 292, 295, 296, 161] { assert!(listed(id), "{id} kept"); }
+    for id in [294, 1202, 1206, 1201, 1203, 1204] { assert!(!listed(id), "{id} dropped"); }
+}

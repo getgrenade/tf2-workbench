@@ -1068,6 +1068,22 @@ fn drop_promo_copies(items: &mut Vec<Item>) {
     });
 }
 
+/// The Poker Night items listed once: the game has them again as their reissues ("Poker Visor 2026", "Iron Curtain 2026", ...) and
+/// the Lugermorph three times (TTG Max Pistol, its Poker Night copy, that copy's 2026 one), each the same model under the same name:
+/// one of their `ttg_*` / `iron_curtain` prefabs that an earlier item of the same model is the start of the name of goes.
+fn drop_poker_night_copies(items: &mut Vec<Item>) {
+    let poker = |w: &Item| w.prefabs.iter().any(|p| p.starts_with("ttg_") || p == "iron_curtain");
+    let copies: Vec<bool> = items
+        .iter()
+        .map(|w| poker(w) && items.iter().any(|v| v.id < w.id && v.model == w.model && w.name.starts_with(&v.name)))
+        .collect();
+    let mut i = 0;
+    items.retain(|_| {
+        i += 1;
+        !copies[i - 1]
+    });
+}
+
 /// An item picture shipped with the program (the frontend's `src/assets/<name>.png`) in place of one of the game's.
 pub const BUILTIN_ICON: &str = "builtin:";
 
@@ -1467,6 +1483,8 @@ pub fn parse_with_schema(text: &str, names: &HashMap<String, String>, workshop: 
         w.image = Some(format!("{BUILTIN_ICON}toolbox"));
     }
     drop_promo_copies(&mut items);
+    drop_poker_night_copies(&mut weapons);
+    drop_poker_night_copies(&mut items);
     add_pyroland_looks(&mut items);
     add_event_tags(game, &mut items);
 
