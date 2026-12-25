@@ -203,6 +203,9 @@ pub struct Item {
     /// Taunts only: class -> the player's intro scene file name without folder or extension (`taunt_brutalLegend`), which is
     /// also the name of the sequence the scene plays.
     pub taunt_scenes: BTreeMap<String, String>,
+    /// Taunts only: class -> every intro scene path of a class that has more than one (the first is `taunt_scene_paths`'); the game
+    /// plays one of them at random.
+    pub taunt_scene_variants: BTreeMap<String, Vec<String>>,
     /// Taunts only: class -> the prop's own scene file name (the prop plays a sequence of that name on its model).
     pub taunt_prop_scenes: BTreeMap<String, String>,
     /// Taunts only: class -> the player's scene path (`scenes/player/heavy/low/taunt_x.vcd`, lower case, forward slashes): its face.
@@ -641,8 +644,24 @@ fn team_skin(nodes: &[Node], team_block: &str) -> Option<i32> {
 
 /// `class -> value` of a block like `custom_taunt_prop_per_class`, values mapped by `f`.
 fn class_map(block: Option<&[Node]>, f: impl Fn(&str) -> String) -> BTreeMap<String, String> {
+    class_lists(block).into_iter().filter_map(|(c, v)| Some((c, f(v.first()?)))).filter(|(_, v)| !v.is_empty()).collect()
+}
+
+/// A per-class block whose class can name several (InitPerClassStringVectorArray: the Pyro's two Director's Vision scenes, under
+/// "1" and "2"), each class's in order.
+fn class_lists(block: Option<&[Node]>) -> BTreeMap<String, Vec<String>> {
     block
-        .map(|b| b.iter().filter_map(|n| Some((n.key.to_ascii_lowercase(), f(n.as_str()?.trim())))).filter(|(_, v)| !v.is_empty()).collect())
+        .map(|b| {
+            b.iter()
+                .filter_map(|n| {
+                    let values: Vec<String> = match n.block() {
+                        Some(list) => list.iter().filter_map(|v| v.as_str()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect(),
+                        None => n.as_str().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).into_iter().collect(),
+                    };
+                    (!values.is_empty()).then(|| (n.key.to_ascii_lowercase(), values))
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -663,6 +682,12 @@ fn taunt_item(item: &mut Item, nodes: &[Node]) -> bool {
     }
     item.taunt_scenes = scenes;
     item.taunt_scene_paths = class_map(get_block(taunt, "custom_taunt_scene_per_class"), |p| p.replace('\\', "/").to_ascii_lowercase());
+    // (a class with more than one: the game plays one of them at random each time, CTFPlayer::PlayTauntSceneFromItem)
+    item.taunt_scene_variants = class_lists(get_block(taunt, "custom_taunt_scene_per_class"))
+        .into_iter()
+        .filter(|(_, v)| v.len() > 1)
+        .map(|(c, v)| (c, v.iter().map(|p| p.replace('\\', "/").to_ascii_lowercase()).collect()))
+        .collect();
     item.taunt_prop_scenes = class_map(get_block(taunt, "custom_taunt_prop_scene_per_class"), scene_name);
     let path = |p: &str| p.replace('\\', "/").to_ascii_lowercase();
     item.taunt_outro_paths = class_map(get_block(taunt, "custom_taunt_outro_scene_per_class"), path);
@@ -807,6 +832,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         max_level: get_str(nodes, "max_ilevel").and_then(|v| v.trim().parse().ok()).unwrap_or(0),
         prefabs: Vec::new(),
         taunt_scenes: BTreeMap::new(),
+        taunt_scene_variants: BTreeMap::new(),
         taunt_prop_scenes: BTreeMap::new(),
         taunt_scene_paths: BTreeMap::new(),
         taunt_attack: attribute_text(nodes, "taunt_attack_name").map(|a| a.to_ascii_uppercase()).unwrap_or_default(),

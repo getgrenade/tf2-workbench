@@ -404,3 +404,15 @@ fn poker_night_items_once() {
     for id in [160, 298, 292, 295, 296, 161] { assert!(listed(id), "{id} kept"); }
     for id in [294, 1202, 1206, 1201, 1203, 1204] { assert!(!listed(id), "{id} dropped"); }
 }
+
+#[test]
+fn a_taunt_with_two_scenes_for_a_class() {
+    let Some(tf) = std::env::var_os("TF2_TF_DIR").map(std::path::PathBuf::from) else { return };
+    let Ok(vpk) = source_formats::vpk::VpkSet::open_folder(&tf) else { return };
+    let Ok(db) = source_formats::items::load(&vpk) else { return };
+    // the Director's Vision: the Pyro's two scenes ("1", "2"), the first his to list it by, both to pick from
+    let t = db.taunts.iter().find(|t| t.id == 438).expect("Director's Vision");
+    assert_eq!(t.taunt_scenes.get("pyro").map(String::as_str), Some("taunt_replay"));
+    assert_eq!(t.taunt_scene_variants.get("pyro").map(Vec::as_slice), Some(&["scenes/player/pyro/low/taunt_replay.vcd".to_string(), "scenes/player/pyro/low/taunt_replay2.vcd".to_string()][..]));
+    assert!(!t.taunt_scene_variants.contains_key("scout"));
+}

@@ -626,6 +626,8 @@ struct ItemJson<'a> {
     taunt_scenes: &'a std::collections::BTreeMap<String, String>,
     taunt_prop_scenes: &'a std::collections::BTreeMap<String, String>,
     taunt_scene_paths: &'a std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    taunt_scene_variants: &'a std::collections::BTreeMap<String, Vec<String>>,
     /// A taunt's `taunt attack name` (upper case) and the seconds after the taunt's start it happens at.
     #[serde(skip_serializing_if = "str::is_empty")]
     taunt_attack: &'a str,
@@ -773,6 +775,7 @@ fn item_json(i: &source_formats::items::Item) -> ItemJson<'_> {
         taunt_scenes: &i.taunt_scenes,
         taunt_prop_scenes: &i.taunt_prop_scenes,
         taunt_scene_paths: &i.taunt_scene_paths,
+        taunt_scene_variants: &i.taunt_scene_variants,
         taunt_attack: &i.taunt_attack,
         taunt_attack_time: i.taunt_attack_time,
         taunt_weapon_slot: &i.taunt_weapon_slot,

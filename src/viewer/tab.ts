@@ -9930,9 +9930,18 @@ export function createViewTab(els: Els) {
     let tauntPlan: Promise<TauntPlan | null> | null = null;
     const makeTauntPlan = async (): Promise<TauntPlan | null> => {
       if (!taunt) return null;
-      const main = await tauntPart(taunt.tauntScenePaths?.[cls], tauntName, tauntBaked);
+      // (a class with more than one scene for it plays one of them at random each time: CTFPlayer::PlayTauntSceneFromItem)
+      const variants = taunt.tauntSceneVariants?.[cls];
+      let scenePath = taunt.tauntScenePaths?.[cls], sceneSeq = tauntName, baked = tauntBaked;
+      const pick = variants?.length ? variants[Math.floor(Math.random() * variants.length)] : undefined;
+      if (pick && pick !== scenePath) {
+        scenePath = pick;
+        sceneSeq = tauntSequence(pick.split("/").pop()!.replace(/\.vcd$/i, ""), cls, anim.sequenceNames(e.anim), itemModelFor(taunt, cls) ?? undefined)?.toLowerCase();
+        baked = null;
+      }
+      const main = await tauntPart(scenePath, sceneSeq, baked);
       if (!main) return null;
-      tauntBaked = main.clip;
+      if (!variants?.length) tauntBaked = main.clip;
       const propScenePath = taunt.tauntPropScenePaths?.[cls];
       const [outro, propScene, remaps] = await Promise.all([
         tauntPart(taunt.tauntOutroPaths?.[cls]),
@@ -9987,7 +9996,7 @@ export function createViewTab(els: Els) {
         const w = e.held?.slot === "taunt" ? tauntWeapon ?? (e.weaponBeforeTaunt && itemUsableBy(e.weaponBeforeTaunt, cls) ? e.weaponBeforeTaunt : defaults.get(available[0])) : e.held;
         return w && w.slot !== "taunt" ? setsOf(weaponIdleSequences(w, cls)) : [];
       },
-      tauntPlan: () => (tauntPlan ??= makeTauntPlan()),
+      tauntPlan: () => (taunt?.tauntSceneVariants?.[cls]?.length ? makeTauntPlan() : (tauntPlan ??= makeTauntPlan())),
       // the held weapon's own taunt (scripts/talker/tf.txt's rules, by the weapon): a weapon they do not name has its slot's stock one's
       weaponTauntPlan: async () => {
         const w = e.held && e.held.slot !== "taunt" ? e.held : null;
