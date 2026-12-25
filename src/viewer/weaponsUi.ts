@@ -178,7 +178,8 @@ export function createWeaponsUi(els: WeaponsEls, hooks: WeaponsHooks) {
     for (const w of matches) {
       const tile = makeTile({
         title: `${w.displayName}\n${w.name} (#${w.id}) · ${slotForClass(w, cls)}${w.workshop ? " · Workshop import" : ""}`,
-        quality: w.workshop ? "#70b04a" : QUALITY_COLOR[w.quality] ?? QUALITY_COLOR.unique,
+        // (a stock weapon in Normal's grey, as the loadout shows it: the schema's "Upgradeable" copies of them are Unique)
+        quality: w.workshop ? "#70b04a" : w.baseItem ? QUALITY_COLOR.normal : QUALITY_COLOR[w.quality] ?? QUALITY_COLOR.unique,
         on: current?.id === w.id || wornNow.some((x) => x.id === w.id) || hooks.otherHeld?.()?.id === w.id,
         name: w.displayName,
         sub: category === "taunt" ? "taunt" : w.slot === OBJECTIVE_SLOT ? w.typeName ?? "objective" : w.worn ? `${slotForClass(w, cls)} · worn` : slotForClass(w, cls),
