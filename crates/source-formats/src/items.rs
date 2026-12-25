@@ -206,6 +206,8 @@ pub struct Item {
     /// Taunts only: class -> every intro scene path of a class that has more than one (the first is `taunt_scene_paths`'); the game
     /// plays one of them at random.
     pub taunt_scene_variants: BTreeMap<String, Vec<String>>,
+    /// Taunts only: the sequence each of `taunt_scene_variants` plays, in the same order (filled where the scenes can be read).
+    pub taunt_variant_sequences: BTreeMap<String, Vec<String>>,
     /// Taunts only: class -> the prop's own scene file name (the prop plays a sequence of that name on its model).
     pub taunt_prop_scenes: BTreeMap<String, String>,
     /// Taunts only: class -> the player's scene path (`scenes/player/heavy/low/taunt_x.vcd`, lower case, forward slashes): its face.
@@ -833,6 +835,7 @@ fn build_item(id: u32, nodes: &[Node], names: &HashMap<String, String>) -> Item 
         prefabs: Vec::new(),
         taunt_scenes: BTreeMap::new(),
         taunt_scene_variants: BTreeMap::new(),
+        taunt_variant_sequences: BTreeMap::new(),
         taunt_prop_scenes: BTreeMap::new(),
         taunt_scene_paths: BTreeMap::new(),
         taunt_attack: attribute_text(nodes, "taunt_attack_name").map(|a| a.to_ascii_uppercase()).unwrap_or_default(),

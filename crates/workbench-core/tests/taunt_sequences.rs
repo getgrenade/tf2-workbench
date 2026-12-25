@@ -13,4 +13,7 @@ fn taunt_sequences_are_their_scenes() {
     assert_eq!(seq(1106, "scout").as_deref(), Some("taunt_dosido_intro"));
     assert_eq!(seq(438, "pyro").as_deref(), Some("pyro_taunt_replay2"));
     assert_eq!(seq(438, "heavy").as_deref(), Some("heavy_taunt_replay"));
+    // (both of the Pyro's, in order)
+    let pyro = db.taunts.iter().find(|t| t.id == 438).and_then(|t| t.taunt_variant_sequences.get("pyro").cloned()).unwrap_or_default();
+    assert_eq!(pyro.len(), 2);
 }

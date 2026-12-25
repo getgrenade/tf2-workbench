@@ -73,6 +73,9 @@ const within = (spans: readonly TauntSpan[], t: number) => spans.some((s) => t >
 const TAUNT_ATTACKS: Record<string, { sound?: string; particle?: Omit<TauntParticle, "start"> }> = {
   // the riff and its lightning, at the player's feet where the taunt started
   TAUNTATK_ALLCLASS_GUITAR_RIFF: { sound: "Taunt.GuitarRiff", particle: { system: "bl_killtaunt", attachment: null, follow: false } },
+  // Meet the Medic: the choir and the light from above, on him (the PlayerGodRayEffect message: god_rays, PATTACH_ABSORIGIN_FOLLOW); the
+  // doves three seconds later are the program's own (TAUNTATK_MEDIC_RELEASE_DOVES, see tab.ts)
+  TAUNTATK_MEDIC_HEROIC_TAUNT: { sound: "Taunt.MedicHeroic", particle: { system: "god_rays", attachment: null, follow: true } },
 };
 
 /**
@@ -211,6 +214,8 @@ export class TauntFxDriver {
   ) {}
   private readonly cues = new CueClock();
   private readonly loops: { stop(): void }[] = [];
+  /** The plan's looping sounds already started (fired once, see run). */
+  private readonly looped = new Set<number>();
 
   /** Whether the plan hides anything (else it needs no driver for that). */
   get hides(): boolean { return this.plan.invisible.length > 0 || this.plan.propHidden.length > 0 || this.plan.weaponHidden.length > 0; }
@@ -222,17 +227,21 @@ export class TauntFxDriver {
     if (this.fire) {
       for (const { i, offset } of this.cues.step(time, this.plan.sounds.map((s) => s.start))) {
         const buffer = this.buffers[i], s = this.plan.sounds[i];
+        // (a loop is started once and goes on: not again each time the taunt's own animation starts over, PlayTauntSoundLoop)
+        if (s.looping && this.looped.has(i)) continue;
         const fired = buffer && audible ? fireVoice(buffer, offset, s.looping, exclusiveChannel(s.channel) ? `${this.owner}|${s.channel}` : undefined, s.channel === "CHAN_VOICE" ? this.owner : undefined) : null;
-        if (fired && s.looping) this.loops.push(fired);
+        if (fired && s.looping) { this.loops.push(fired); this.looped.add(i); }
       }
     } else {
       const cut = cutOff(this.plan.sounds, time);
+      const clip = pb.clip;
+      const total = time + (clip && clip.fps > 0 ? pass * (clip.frames - 1) / clip.fps : 0);
       this.plan.sounds.forEach((s, i) => {
         const buffer = this.buffers[i];
         if (!buffer) return;
-        let offset = time - s.start;
-        if (s.looping && offset >= 0) offset %= buffer.duration;
-        syncVoice(this.owner, String(i), buffer, offset, audible && !cut[i], s.channel === "CHAN_VOICE");
+        // (a loop runs on through the animation's own loops: the time since it started, not since the animation last started over)
+        const offset = (s.looping ? total : time) - s.start;
+        syncVoice(this.owner, String(i), buffer, offset, audible && (s.looping || !cut[i]), s.channel === "CHAN_VOICE", s.looping);
       });
     }
     if (this.hides) {
@@ -250,6 +259,7 @@ export class TauntFxDriver {
   dispose() {
     stopAll(this.owner);
     for (const l of this.loops.splice(0)) l.stop();
+    this.looped.clear();
     if (this.lastParticles) this.particles([]);
     this.lastParticles = "";
     if (this.lastHidden) this.hiding(false, false, false);

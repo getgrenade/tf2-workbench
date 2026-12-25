@@ -3917,7 +3917,10 @@ export function createViewTab(els: Els) {
     if (e.autoHeld && weapon === e.held) return; // (held for the sequence picked, which keeps playing)
     if ((weapon.workshop && weapon.slot === "taunt") || e.anim.targetPath) return;
     // A taunt plays its own animation (always, it is the point of picking one) instead of a weapon idle.
-    const taunt = weapon.slot === "taunt" ? tauntSequence(weapon.tauntScenes[cls] ?? "", cls, anim.sequenceNames(e.anim), itemModelFor(weapon, cls) ?? undefined) : null;
+    // (a class with several scenes for it, the Pyro's Director's Vision, one of them at random each time, as the game picks)
+    const variants = weapon.slot === "taunt" ? weapon.tauntVariantSequences?.[cls] : undefined;
+    const sceneSeq = variants?.length ? variants[Math.floor(Math.random() * variants.length)] : weapon.tauntScenes[cls];
+    const taunt = weapon.slot === "taunt" ? tauntSequence(sceneSeq ?? "", cls, anim.sequenceNames(e.anim), itemModelFor(weapon, cls) ?? undefined) : null;
     const names = taunt ? [taunt] : settings().autoWeaponAnimation ? weaponIdleSequences(weapon, cls) : null;
     anim.applyHeld(e.actor, e.anim, names, { r_arm: 0, r_hand_grip: 0, ...weapon.poseParams });
   }
@@ -9933,10 +9936,12 @@ export function createViewTab(els: Els) {
       // (a class with more than one scene for it plays one of them at random each time: CTFPlayer::PlayTauntSceneFromItem)
       const variants = taunt.tauntSceneVariants?.[cls];
       let scenePath = taunt.tauntScenePaths?.[cls], sceneSeq = tauntName, baked = tauntBaked;
-      const pick = variants?.length ? variants[Math.floor(Math.random() * variants.length)] : undefined;
+      const index = variants?.length ? Math.floor(Math.random() * variants.length) : -1;
+      const pick = index >= 0 ? variants![index] : undefined;
       if (pick && pick !== scenePath) {
         scenePath = pick;
-        sceneSeq = tauntSequence(pick.split("/").pop()!.replace(/\.vcd$/i, ""), cls, anim.sequenceNames(e.anim), itemModelFor(taunt, cls) ?? undefined)?.toLowerCase();
+        const named = taunt.tauntVariantSequences?.[cls]?.[index] ?? pick.split("/").pop()!.replace(/\.vcd$/i, "");
+        sceneSeq = tauntSequence(named, cls, anim.sequenceNames(e.anim), itemModelFor(taunt, cls) ?? undefined)?.toLowerCase();
         baked = null;
       }
       const main = await tauntPart(scenePath, sceneSeq, baked);
@@ -11637,7 +11642,7 @@ export function createViewTab(els: Els) {
     if (!plays(scene)) scene = await loadSceneCached(`scenes/player/${game}/low/${seqName}.vcd`);
     if (!plays(scene)) {
       const db = await loadItemDb();
-      const paths = [...new Set(db.taunts.map((t) => t.tauntScenePaths?.[game]).filter((p): p is string => !!p))];
+      const paths = [...new Set(db.taunts.flatMap((t) => [t.tauntScenePaths?.[game], ...(t.tauntSceneVariants?.[game] ?? [])]).filter((p): p is string => !!p))];
       // (asked once per class and sequence: the answer reads every taunt scene of the class, and most sequences are not a taunt's)
       const key = `${game}|${seqName.toLowerCase()}`;
       let lookup = playingCache.get(key);

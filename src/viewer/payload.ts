@@ -437,6 +437,8 @@ export interface ItemInfo {
   tauntScenePaths?: Record<string, string>;
   /** Class -> every intro scene path of a class with more than one (the Pyro's Director's Vision): the game plays one at random. */
   tauntSceneVariants?: Record<string, string[]>;
+  /** The sequence each of `tauntSceneVariants` plays, in the same order. */
+  tauntVariantSequences?: Record<string, string[]>;
   /** Taunts only: the `taunt attack name` (`TAUNTATK_ALLCLASS_GUITAR_RIFF`) and the seconds after the taunt's start it happens at. */
   tauntAttack?: string;
   tauntAttackTime?: number;

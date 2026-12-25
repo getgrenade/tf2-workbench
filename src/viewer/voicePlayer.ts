@@ -122,12 +122,15 @@ export function stopAll(owner?: string) {
  * Keeps one sound of `owner` in step with a clock: playing from `offset` seconds into it while `run` (and not muted), stopped otherwise
  * or when the offset is outside the sound. Called every frame; it only (re)starts the sound when it drifted or was not playing.
  */
-export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offset: number, run: boolean, voice = false) {
+export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offset: number, run: boolean, voice = false, loop = false) {
   const key = `${owner}|${slot}`;
   // (a voice at another pitch plays longer or shorter: `offset` is the clock's, the sound's own position is offset * rate)
   const rate = voice ? voicePitchOf(owner) : 1;
+  // (a looping one goes on from its wave's cue point, the whole wave when it has none, as long as it runs: `offset` is how long it has
+  // played, past its end too; it is kept as one sound looping, not started again at each end)
+  const cue = loop ? Math.min(waveLoopStart.get(buffer) ?? 0, Math.max(0, buffer.duration - 0.05)) : undefined;
   // (a voice at pitch 0 is not heard: the engine ignores a sound started at pitch 0, as a Hale's class voice is)
-  if (!run || muted || rate <= 0 || offset < 0 || offset * rate >= buffer.duration - 0.02) {
+  if (!run || muted || rate <= 0 || offset < 0 || (cue === undefined && offset * rate >= buffer.duration - 0.02)) {
     stop(key);
     return;
   }
@@ -139,7 +142,14 @@ export function syncVoice(owner: string, slot: string, buffer: AudioBuffer, offs
   source.buffer = buffer;
   source.playbackRate.value = rate;
   source.connect(soundOutput());
-  source.start(0, offset * rate);
+  let at = offset * rate;
+  if (cue !== undefined) {
+    source.loop = true;
+    source.loopStart = cue;
+    source.loopEnd = buffer.duration;
+    if (at >= buffer.duration) at = cue + ((at - cue) % Math.max(1e-3, buffer.duration - cue));
+  }
+  source.start(0, at);
   const entry = { source, zero: a.currentTime - offset, rate };
   source.onended = () => { if (playing.get(key) === entry) playing.delete(key); };
   playing.set(key, entry);

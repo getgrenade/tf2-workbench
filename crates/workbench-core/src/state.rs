@@ -234,11 +234,19 @@ impl AppState {
 pub fn taunt_sequences_from_scenes(db: &mut source_formats::items::ItemDb, vpk: &source_formats::vpk::VpkSet) {
     use source_formats::choreo;
     let Some(image) = vpk.read("scenes/scenes.image").ok().and_then(|b| choreo::SceneImage::parse(b).ok()) else { return };
+    let sequence_of = |path: &str| -> Option<String> {
+        let scene = image.scene(path).ok().flatten()?;
+        let first = scene.all_events().filter(|e| e.kind == choreo::SEQUENCE && !e.params.trim().to_ascii_lowercase().starts_with("layer_")).min_by(|a, b| a.start.total_cmp(&b.start))?;
+        Some(first.params.trim().to_string()).filter(|s| !s.is_empty())
+    };
     for taunt in db.taunts.iter_mut().filter(|t| !t.workshop) {
         for (class, path) in &taunt.taunt_scene_paths {
-            let Some(scene) = image.scene(path).ok().flatten() else { continue };
-            let Some(sequence) = scene.all_events().filter(|e| e.kind == choreo::SEQUENCE && !e.params.trim().to_ascii_lowercase().starts_with("layer_")).min_by(|a, b| a.start.total_cmp(&b.start)).map(|e| e.params.trim().to_string()) else { continue };
-            if !sequence.is_empty() { taunt.taunt_scenes.insert(class.clone(), sequence); }
+            if let Some(sequence) = sequence_of(path) { taunt.taunt_scenes.insert(class.clone(), sequence); }
+        }
+        // (and each of a class's several scenes: the Pyro's two Director's Vision ones), all of them or none
+        for (class, paths) in &taunt.taunt_scene_variants {
+            let sequences: Option<Vec<String>> = paths.iter().map(|p| sequence_of(p)).collect();
+            if let Some(sequences) = sequences { taunt.taunt_variant_sequences.insert(class.clone(), sequences); }
         }
     }
 }
