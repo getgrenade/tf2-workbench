@@ -234,7 +234,7 @@ app.innerHTML = `
       <div class="itemFoot" id="itemFoot"><button id="itemMedals" class="iconBtn" title="Show medals &amp; badges" aria-pressed="false">${icon("medal")}</button><button id="itemWorkshopRefresh" class="iconBtn" title="Reload the workshop cosmetics from tf/workshop/import_source (this also happens when you come back to this window and the zips changed)" aria-label="Reload workshop cosmetics">${icon("refreshCw")}</button><span id="itemCount" class="dim hint"></span></div>
       </section>
       <section id="weaponsPane" class="dockSection">
-        <h3 class="first">Weapons</h3>
+        <h3 class="first">Loadout</h3>
         <div class="row2"><input id="weaponSearch" class="text" placeholder="Search weapons…" spellcheck="false" /><button id="weaponsClear" title="Clear the search">Clear</button></div>
         <div id="weaponSlots" class="slotBtns"><button data-slot="taunt" title="Taunts with a prop; picking one plays the taunt">Taunt</button><button data-slot="primary" class="on">Primary</button><button data-slot="secondary">Secondary</button><button data-slot="melee">Melee</button><button data-slot="pda" title="PDAs, sappers, toolbox, disguise kit">PDA</button><button data-slot="action" title="Canteens, Secret Diary, ConTracker, Duck Badge, noise makers, Grappling Hook">Action</button><button data-slot="objective" title="The Intelligence briefcases (flags) of the game's maps, carried on the back as in game, and the PASS Time JACK">Objective</button></div>
         <div id="weaponPop" class="paintMenu weaponPop" hidden>

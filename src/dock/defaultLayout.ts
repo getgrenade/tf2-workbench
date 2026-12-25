@@ -6,7 +6,7 @@ export const PANEL_DEFS: { id: string; title: string; element: string }[] = [
   { id: "properties", title: "Properties", element: "panelProperties" },
   { id: "textures", title: "Textures", element: "panelTextures" },
   { id: "cosmetics", title: "Cosmetics", element: "cosmeticsPane" },
-  { id: "weapons", title: "Weapons", element: "weaponsPane" },
+  { id: "weapons", title: "Loadout", element: "weaponsPane" },
   { id: "animation", title: "Animation", element: "animPane" },
   { id: "flex", title: "Flex", element: "flexPane" },
   { id: "poses", title: "Pose Library", element: "posePane" },

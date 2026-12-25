@@ -11877,7 +11877,15 @@ export function createViewTab(els: Els) {
     if (token !== playScene || voiceEntity !== e) return;
     voiceClock = { time: 0, playing: true, since: performance.now() };
     e.face?.invalidate();
-    window.setTimeout(() => { if (token === playScene && voiceEntity === e) void playVoiceLine(null); }, (duration + 0.3) * 1000);
+    // (its clock stops with the animation's pause button, and its sound with it, as the rest of the scene does; it ends when it has run)
+    const step = () => {
+      if (token !== playScene || voiceEntity !== e) return;
+      const playing = e.actor.playback.playing;
+      if (playing !== voiceClock.playing) voiceClock = { time: voiceTime(), playing, since: performance.now() };
+      if (voiceTime() >= duration + 0.3) { void playVoiceLine(null); return; }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
   /** The voice command menus, read once. */
   let voiceMenuList: Promise<{ concept: string; label: string; activity: string }[][]> | null = null;
