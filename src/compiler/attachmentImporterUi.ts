@@ -1,6 +1,5 @@
 /**
- * The Attachment side of the compiler: Festivizer replacements (a mod with models of its own at the game's Festivizer model paths: barbed
- * wire in place of the string of lights). Imported here, each is offered under Attachment in the held weapon's options, beside the
+ * The Attachment side of the compiler: Festivizer replacements (a mod with models of its own at the game's Festivizer model paths). Imported here, each is offered under Attachment in the held weapon's options, beside the
  * Festivizer, for the weapons it has a model for.
  */
 
@@ -136,7 +135,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
     const box = h("details", { className: "wpBox", open: true },
       h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Festivizer replacements" }), h("span", { className: "wpBoxCount", textContent: String(list.length) }), h("span", { className: "wpButtons" }, importBtn)),
       h("div", { className: "wpBoxBody" },
-        h("div", { className: "dim hint", textContent: "A mod whose models replace the Festivizer's (barbed wire in place of the lights). Each one shows under Attachment in the held weapon's options, beside the Festivizer, for the weapons it has a model for." }),
+        h("div", { className: "dim hint", textContent: "A mod whose models replace the Festivizer's. Each one shows under Attachment in the held weapon's options, beside the Festivizer, for the weapons it has a model for." }),
         rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet." })));
     element.replaceChildren(previewOnRow(), box);
     if (status) element.append(h("div", { className: statusError ? "cmpError" : "dim hint", textContent: status }));
