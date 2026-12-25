@@ -1887,10 +1887,6 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .weaponPop .ksLast .ksSpeed > span:first-child { opacity: 0.75; }
 .weaponPop .ksLast .ksHigh { display: flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; }
 .weaponPop .festiveRow { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.weaponPop .festiveTypeRow { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px 22px; }
-.weaponPop .festiveTypeRow[hidden] { display: none; }
-.weaponPop .festiveTypeRow select { flex: 1; min-width: 0; }
-.weaponPop .festiveTypeStatus { margin: 0 0 4px 22px; font-size: 11px; opacity: 0.8; }
 #weaponEquipped .equip { cursor: pointer; }
 
 /* the face rig of an HWM head (faceRig.ts): its switch under the Flex tab, and the selected control's channel box over the view */

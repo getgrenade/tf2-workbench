@@ -43,6 +43,8 @@ import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
 import { askConfirm, modal } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
+import { removeCustomContent } from "../api";
+import type { AttachmentImporterHost } from "../compiler/attachmentImporterUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
 import { particleSystemFile } from "../api";
 import { loadDefinitions } from "./particles/assets";
@@ -514,8 +516,8 @@ interface Entity {
   killstreaks?: Map<number, Killstreak>;
   /** The weapons the character has festivized (by item id): a Festivizer's lights are drawn on them while held. */
   festive?: Set<number>;
-  /** The Festivizer replacement mod (a mounted content source, by name) its festivized weapons show; none: the game's lights. */
-  festiveType?: string;
+  /** The Festivizer replacement on a festivized weapon (item id -> a mounted content source's name); a weapon not in it shows the game's lights. */
+  festiveTypes?: Map<number, string>;
   /** What an item does set by hand in the Attributes panel (by item id), over what it does in the game: its jingle with each step, a canteen. */
   itemAttrs?: Map<number, { jingle?: number; footsteps?: number; canteen?: boolean }>;
   /** The weapons with a Strange counter on them (by item id: the count it shows), drawn on them while held. */
@@ -982,6 +984,7 @@ export function createViewTab(els: Els) {
   const compiler = createCompilerUi({
     warPaint: warPaintCompilerHost(),
     taunt: tauntImporterHost(),
+    attachment: attachmentImporterHost(),
     root: document.getElementById("compilerPane")!,
     flyout: document.getElementById("compilerFlyout")!,
     io: {
@@ -1958,10 +1961,57 @@ export function createViewTab(els: Els) {
   // (asked again once the content sources change: a mod dropped in tf/custom, a .vpk dropped on the view, the Content sources window)
   document.addEventListener("workbench:custom-content-changed", () => { festiveTypeCache = null; });
   window.addEventListener("tf2wb-content-changed", () => { festiveTypeCache = null; });
-  /** The model to load for a Festivizer model of the game: the character's type's copy of it when it has one, else the game's. */
-  async function festiveModelPath(e: Entity, path: string): Promise<string> {
-    if (!e.festiveType) return path;
-    return (await festiveTypes()).get(e.festiveType)?.get(path.toLowerCase()) ?? path;
+  /** The compiler's Attachment side (attachmentImporterUi.ts): the Festivizer replacements, imported as content sources are. */
+  function attachmentImporterHost(): AttachmentImporterHost {
+    return {
+      async list() {
+        const [types, mounts, db] = await Promise.all([festiveTypes(), listCustomContent().catch(() => []), loadItemDb()]);
+        return [...types].map(([name, files]) => {
+          const mount = mounts.find((m) => m.name === name);
+          const weapons = db.weapons.filter((w) => (w.festiveModels ?? []).some((m) => files.has(m.toLowerCase()))).map((w) => w.displayName);
+          return { name, root: mount?.root ?? "", weapons: [...new Set(weapons)].sort((a, b) => a.localeCompare(b)), removable: !!mount && !mount.auto };
+        }).sort((a, b) => a.name.localeCompare(b.name));
+      },
+      async importFile() {
+        const picked = await open({ multiple: false, directory: false, filters: [{ name: "Festivizer replacement mod", extensions: ["vpk"] }] });
+        if (typeof picked !== "string") return null;
+        const mounted = await addCustomContent(picked);
+        festiveTypeCache = null;
+        const types = await festiveTypes();
+        const found = mounted.find((m) => types.has(m.name));
+        if (selected) refreshFestive();
+        if (!found) return { message: "That mod has no Festivizer models in it (models at the game's festivizer model paths). It is still mounted as a content source.", name: null };
+        const n = types.get(found.name)!.size;
+        return { message: `Imported ${found.name}: ${n} Festivizer model${n === 1 ? "" : "s"}. It is under Attachment in the held weapon's options.`, name: found.name };
+      },
+      async remove(root) {
+        await removeCustomContent(root);
+        festiveTypeCache = null;
+        for (const e of entities) {
+          if (!e.festiveTypes?.size) continue;
+          const types = await festiveTypes();
+          for (const [id, name] of [...e.festiveTypes]) if (!types.has(name)) e.festiveTypes.delete(id);
+          void applyLoadout(e, e.applied);
+        }
+        if (selected) refreshFestive();
+      },
+      async tryOn(name) {
+        const weapon = selected?.held;
+        if (!weapon) return "The selected character holds no weapon.";
+        const files = (await festiveTypes()).get(name);
+        if (!(weapon.festiveModels ?? []).some((m) => files?.has(m.toLowerCase()))) return `${name} has no model for the ${weapon.displayName}.`;
+        setFestive(weapon, true, name);
+        return null;
+      },
+      reveal: (path) => void revealFile(path),
+    };
+  }
+
+  /** The model to load for a Festivizer model of a weapon: its replacement's copy of it when it has one, else the game's. */
+  async function festiveModelPath(e: Entity, weapon: number, path: string): Promise<string> {
+    const type = e.festiveTypes?.get(weapon);
+    if (!type) return path;
+    return (await festiveTypes()).get(type)?.get(path.toLowerCase()) ?? path;
   }
 
   /**
@@ -2345,7 +2395,7 @@ export function createViewTab(els: Els) {
       const ball = held(it) && e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.ball ? BALLS[it.id] : undefined;
       if (ball) await add(ball, rgb, skin, null, it.id, false, false, undefined, null, undefined, null, "weapon_bone_L");
       // a festivized weapon: the Festivizer's lights, on the weapon's bones (they are not painted)
-      if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(await festiveModelPath(e, lights), null, skin, null, it.id);
+      if (held(it) && e.festive?.has(it.id)) for (const lights of it.festiveModels ?? []) await add(await festiveModelPath(e, it.id, lights), null, skin, null, it.id);
       // a Strange counter: the Stat Clock's module (stattrack.mdl) merged to the weapon's c_weapon_stattrack bone, at the weapon's size for
       // it (weapon_stattrak_module_scale), in its team's happy skin (CTFWeaponBase::AddStatTrakModel); its dials show the count
       // (whether its model has the bone a Strange counter goes on: the option is offered only then)
@@ -3651,7 +3701,7 @@ export function createViewTab(els: Els) {
     // (the ball, while the bat has one: CTFBat_Wood::AddBallChild, bonemerged on the arms, BLU's skin 1)
     const ballInfo = held ? (await getWeaponProfile(held.id, cls, e.team).catch(() => null))?.viewmodel?.ball ?? null : null;
     const ballShown = !!ballInfo && performance.now() >= vm.ballReadyAt;
-    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, festive ? e.festiveType ?? null : null, statClock, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, festive ? e.festiveTypes?.get(held!.id) ?? null : null, statClock, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
     if (key === vm.extrasKey) return;
     vm.extrasKey = key;
     const load = async (path: string, skin: number) => {
@@ -3672,7 +3722,7 @@ export function createViewTab(els: Els) {
         const own = handsBones.size && weaponData.bones.some((b) => !handsBones.has(b.name.toLowerCase())) ? await weaponIdleClip(weaponPath) : null;
         list.push({ data: weaponData, paint: null, skin, clip: own, idle: !!own, itemId: held.id, weapon: true });
         for (const extra of held.vmExtraModels ?? []) list.push({ data: await load(extra, skin), paint: null, skin, clip: null, itemId: held.id });
-        if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(await festiveModelPath(e, lights), skin), paint: null, skin, clip: null, itemId: held.id });
+        if (festive) for (const lights of held.festiveModels ?? []) list.push({ data: await load(await festiveModelPath(e, held.id, lights), skin), paint: null, skin, clip: null, itemId: held.id });
         // its Strange counter, as on the character (the game puts one on the viewmodel's weapon too: CTFWeaponBase::AddStatTrakModel)
         const hands = v.viewmodelActor().boneNames;
         if (statClock && statClockAt(weaponData, hands)) {
@@ -6795,12 +6845,10 @@ export function createViewTab(els: Els) {
     const weapon = optionsHeld();
     const can = !!weapon && weapon.slot !== "taunt" && !!weapon.festiveModels?.length;
     festiveRow.hidden = !can;
-    festiveBox.checked = can && !!selected!.festive?.has(weapon!.id);
-    // (its type: shown once it is on, the mods that have one for this weapon)
-    if (festiveTypeRow && festiveTypeSelect) {
-      festiveTypeRow.hidden = !festiveBox.checked;
-      if (festiveBox.checked) void fillFestiveTypes(weapon!);
-    }
+    const type = can ? selected!.festiveTypes?.get(weapon!.id) : undefined;
+    festiveBox.checked = can && !!selected!.festive?.has(weapon!.id) && !type;
+    // (and the Festivizer replacements imported in the Compiler that have one for this weapon, each in place of the lights)
+    if (festiveTypeList) { if (can) void fillFestiveTypes(weapon!); else festiveTypeList.replaceChildren(); }
     // (a Stat Clock goes on what is made for one: weapon_stattrak_module_scale)
     const clock = !!weapon && weapon.slot !== "taunt" && !!weapon.statClockScale && statClockModels.get(weapon.id) === true;
     const count = clock ? selected!.statClock?.get(weapon!.id) : undefined;
@@ -6832,61 +6880,45 @@ export function createViewTab(els: Els) {
       showStatClockCounts(t);
     }
   };
-  const festiveTypeRow = document.getElementById("festiveTypeRow");
-  const festiveTypeSelect = document.getElementById("festiveType") as HTMLSelectElement | null;
-  const festiveTypeImport = document.getElementById("festiveTypeImport") as HTMLButtonElement | null;
-  /** The type menu for the held weapon: the game's lights, and each mounted mod with this weapon's Festivizer model in it. */
+  const festiveTypeList = document.getElementById("festiveTypes");
+  let festiveTypeToken = 0;
+  /** One box per Festivizer replacement with a model for the held weapon: on, it is festivized with that in place of the lights. */
   async function fillFestiveTypes(weapon: ItemInfo) {
-    if (!festiveTypeSelect) return;
+    if (!festiveTypeList) return;
+    const token = ++festiveTypeToken;
     const types = await festiveTypes();
-    const want = selected?.festiveType ?? "";
+    if (token !== festiveTypeToken) return;
+    const e = selected;
+    const on = e?.festive?.has(weapon.id) ? e.festiveTypes?.get(weapon.id) : undefined;
     const fits = [...types].filter(([, files]) => (weapon.festiveModels ?? []).some((m) => files.has(m.toLowerCase())));
-    festiveTypeSelect.replaceChildren(new Option("Lights (game)", ""), ...fits.map(([name]) => new Option(name, name)));
-    // (a type without this weapon's model shows the game's lights on it, as the game would; said in the menu)
-    if (want && !fits.some(([name]) => name === want)) festiveTypeSelect.append(new Option(`${want} (none for this weapon)`, want));
-    festiveTypeSelect.value = want;
+    festiveTypeList.replaceChildren(...fits.map(([name]) => {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = on === name;
+      box.onchange = () => setFestive(weapon, box.checked, box.checked ? name : undefined);
+      const label = document.createElement("label");
+      label.className = "festiveRow";
+      label.title = `${name}: a Festivizer replacement (imported in the Compiler, Attachment), in place of the Festivizer's lights`;
+      label.append(box, ` ${name}`);
+      return label;
+    }));
   }
-  if (festiveTypeSelect) festiveTypeSelect.onchange = () => {
+  /** Festivizes the held weapon (with a replacement, or the game's lights) or takes it off, for every selected character holding it. */
+  function setFestive(weapon: ItemInfo, on: boolean, type?: string) {
     const e = selected;
     if (!e) return;
-    for (const t of entities.filter((x) => x === e || multi.has(x.id))) {
-      t.festiveType = festiveTypeSelect.value || undefined;
-      if (t.festive?.size) void applyLoadout(t, t.applied);
-    }
-  };
-  if (festiveTypeImport) festiveTypeImport.onclick = async () => {
-    const picked = await open({ multiple: false, directory: false, filters: [{ name: "Festivizer replacement mod", extensions: ["vpk"] }] });
-    if (typeof picked !== "string") return;
-    const status = document.getElementById("festiveTypeStatus");
-    const say = (text: string) => { if (status) { status.textContent = text; status.hidden = !text; } };
-    festiveTypeImport.disabled = true;
-    say("Importing…");
-    try {
-      const mounted = await addCustomContent(picked);
-      festiveTypeCache = null;
-      const types = await festiveTypes();
-      const found = mounted.find((m) => types.has(m.name));
-      if (!found) { say("That mod has no Festivizer models in it (models at the game's festivizer model paths)."); return; }
-      say(`${found.name}: ${types.get(found.name)!.size} weapon${types.get(found.name)!.size === 1 ? "" : "s"}.`);
-      const e = selected;
-      if (e) for (const t of entities.filter((x) => x === e || multi.has(x.id))) { t.festiveType = found.name; if (t.festive?.size) void applyLoadout(t, t.applied); }
-      refreshFestive();
-    } catch (error) {
-      say(`Could not import the mod: ${String(error)}`);
-    } finally {
-      festiveTypeImport.disabled = false;
-    }
-  };
-  if (festiveBox) festiveBox.onchange = () => {
-    const e = selected, weapon = e?.held;
-    if (!e || !weapon) return;
-    const on = festiveBox.checked;
-    // every selected character holding that weapon, as the other weapon edits go
     for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
       t.festive ??= new Set();
+      t.festiveTypes ??= new Map();
       if (on) t.festive.add(weapon.id); else t.festive.delete(weapon.id);
+      if (on && type) t.festiveTypes.set(weapon.id, type); else t.festiveTypes.delete(weapon.id);
       void applyLoadout(t, t.applied);
     }
+    refreshFestive();
+  }
+  if (festiveBox) festiveBox.onchange = () => {
+    const weapon = selected?.held;
+    if (weapon) setFestive(weapon, festiveBox.checked);
   };
 
   // --- the Halloween spells of the held weapon (offered with the spell paints: Settings, General) ---
@@ -8498,7 +8530,7 @@ export function createViewTab(els: Els) {
       e.equippedArm = source.equippedArm ?? null;
       if (source.slotWeapons) e.slotWeapons = new Map(source.slotWeapons);
       if (source.festive) e.festive = new Set(source.festive);
-      if (source.festiveType) e.festiveType = source.festiveType;
+      if (source.festiveTypes) e.festiveTypes = new Map(source.festiveTypes);
       if (source.statClock) e.statClock = new Map(source.statClock);
       if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
       e.classSeen = source.classSeen;
@@ -14775,7 +14807,7 @@ export function createViewTab(els: Els) {
         ...(e.weaponUnusuals?.size ? { weaponUnusuals: Object.fromEntries(e.weaponUnusuals) } : {}),
         ...(e.heldByClass?.size ? { heldByClass: Object.fromEntries(e.heldByClass) } : {}),
         ...(e.festive?.size ? { festive: [...e.festive] } : {}),
-        ...(e.festiveType ? { festiveType: e.festiveType } : {}),
+        ...(e.festiveTypes?.size ? { festiveTypes: Object.fromEntries([...e.festiveTypes].map(([id, name]) => [String(id), name])) } : {}),
         ...(e.statClock?.size ? { statClock: Object.fromEntries(e.statClock) } : {}),
         ...(e.giftsGiven !== undefined ? { giftsGiven: e.giftsGiven } : {}),
         ...(e.itemAttrs?.size ? { itemAttrs: Object.fromEntries(e.itemAttrs) } : {}),
@@ -14891,7 +14923,7 @@ export function createViewTab(els: Els) {
       if (s.warPaint && e.held && !e.warPaints.has(e.held.id)) e.warPaints.set(e.held.id, { ...s.warPaint });
       e.heldByClass = new Map(Object.entries(s.heldByClass ?? {}));
       e.festive = s.festive?.length ? new Set(s.festive) : undefined;
-      e.festiveType = s.festiveType || undefined;
+      e.festiveTypes = s.festiveTypes ? new Map(Object.entries(s.festiveTypes).map(([id, name]) => [Number(id), name])) : undefined;
       e.statClock = s.statClock ? new Map(Object.entries(s.statClock).map(([id, v]) => [Number(id), v])) : undefined;
       e.giftsGiven = s.giftsGiven;
       e.itemAttrs = s.itemAttrs ? new Map(Object.entries(s.itemAttrs).map(([id, a]) => [Number(id), { ...a }])) : undefined;

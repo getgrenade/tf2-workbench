@@ -257,11 +257,7 @@ app.innerHTML = `
           <div class="weaponPopSection" id="weaponStyleSection" hidden><div class="weaponPopHead">Style</div><select id="weaponStyle" aria-label="Style"></select></div>
           <div class="weaponPopSection" id="weaponAttachSection" hidden title="What can be put on the held weapon"><div class="weaponPopHead">Attachment</div>
             <label id="weaponFestive" class="festiveRow" hidden title="Put a Festivizer on the held weapon: its string of lights, as in game"><input type="checkbox" /> Festivizer</label>
-            <div id="festiveTypeRow" class="festiveTypeRow" hidden title="What the Festivizer looks like: the game's lights, or a Festivizer replacement mod (a .vpk or folder that replaces the festivizer models, such as barbed wire)">
-              <select id="festiveType" aria-label="Festivizer type"><option value="">Lights (game)</option></select>
-              <button id="festiveTypeImport" title="Import a Festivizer replacement mod (.vpk)">Import…</button>
-            </div>
-            <div id="festiveTypeStatus" class="festiveTypeStatus" hidden></div>
+            <div id="festiveTypes" class="festiveTypes" title="Festivizer replacements imported in the Compiler (Attachment): one of them in place of the Festivizer's lights"></div>
             <div id="weaponStatClock" class="statClockRow" hidden title="Put a Strange counter on the held weapon (a Stat Clock: the counter on the weapon, its dials showing the count), as in game">
               <label class="festiveRow"><input type="checkbox" /> Strange counter</label>
               <input type="number" id="statClockCount" class="text" min="0" max="999999" step="1" value="0" aria-label="Strange counter count" title="The count its dials show (up to six digits)" />

@@ -1,0 +1,103 @@
+/**
+ * The Attachment side of the compiler: Festivizer replacements (a mod with models of its own at the game's Festivizer model paths: barbed
+ * wire in place of the string of lights). Imported here, each is offered under Attachment in the held weapon's options, beside the
+ * Festivizer, for the weapons it has a model for.
+ */
+
+/** A Festivizer replacement, as the list shows it. */
+export interface FestiveReplacement {
+  /** Its name (the mounted content source's). */
+  name: string;
+  /** Where it is read from (a .vpk or a folder). */
+  root: string;
+  /** The weapons it has a model for (their names). */
+  weapons: string[];
+  /** Whether it was imported (it can be taken away here); else found by itself (tf/custom). */
+  removable: boolean;
+}
+
+export interface AttachmentImporterHost {
+  list(): Promise<FestiveReplacement[]>;
+  /** Asks for a .vpk and imports it; what to say, and the replacement it brought (null: none). */
+  importFile(): Promise<{ message: string; name: string | null } | null>;
+  /** Takes an imported one away (it is no longer read; the file stays where it is). */
+  remove(root: string): Promise<void>;
+  /** Festivizes the selected character's held weapon with it; what to say when it cannot. */
+  tryOn(name: string): Promise<string | null>;
+  reveal?(path: string): void;
+}
+
+type Child = Node | string | null | false | undefined;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { className?: string; title?: string } = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  Object.assign(el, props);
+  for (const c of children) if (c) el.append(c);
+  return el;
+}
+
+export function createAttachmentImporterUi(host: AttachmentImporterHost) {
+  const element = h("div", { className: "cmpWarPaint cmpTaunt cmpAttach" });
+  let list: FestiveReplacement[] = [];
+  let status = "";
+  let statusError = false;
+  let busy = false;
+  let active = false;
+
+  const say = (text: string, error = false) => { status = text; statusError = error; render(); };
+
+  async function reload() {
+    list = await host.list();
+    render();
+  }
+
+  /** Runs one thing at a time, the panel showing it is busy. */
+  async function run(what: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
+    render();
+    try { await what(); } catch (err) { busy = false; say(String(err), true); return; }
+    busy = false;
+    render();
+  }
+
+  function render() {
+    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "Import a Festivizer replacement mod (.vpk)", disabled: busy });
+    importBtn.onclick = () => void run(async () => {
+      const r = await host.importFile();
+      if (!r) return;
+      await reload();
+      say(r.message, !r.name);
+    });
+    const rows = list.map((f) => {
+      const on = h("button", { textContent: "Put on", title: "Festivize the held weapon with it", disabled: busy });
+      on.onclick = () => void run(async () => { const why = await host.tryOn(f.name); say(why ?? `${f.name} is on the held weapon.`, !!why); });
+      const more: Child[] = [on];
+      if (host.reveal) { const b = h("button", { textContent: "Show", title: "Show where it is read from" }); b.onclick = () => host.reveal!(f.root); more.push(b); }
+      if (f.removable) {
+        const remove = h("button", { textContent: "Remove", title: "Stop reading it (the file stays where it is)", disabled: busy });
+        remove.onclick = () => void run(async () => { await host.remove(f.root); await reload(); say(`Removed ${f.name}.`); });
+        more.push(remove);
+      }
+      const shown = f.weapons.slice(0, 6).join(", ") + (f.weapons.length > 6 ? `, and ${f.weapons.length - 6} more` : "");
+      const text = h("div", { className: "wpRowText", title: f.weapons.join("\n") },
+        h("span", { className: "wpRowName", textContent: f.name }),
+        h("span", { className: "dim tiRowSub", textContent: `${f.weapons.length} weapon${f.weapons.length === 1 ? "" : "s"}: ${shown}${f.removable ? "" : " · tf/custom"}` }));
+      return h("div", { className: "wpRow tiRow" }, text, ...more);
+    });
+    const box = h("details", { className: "wpBox", open: true },
+      h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Festivizer replacements" }), h("span", { className: "wpBoxCount", textContent: String(list.length) }), h("span", { className: "wpButtons" }, importBtn)),
+      h("div", { className: "wpBoxBody" },
+        h("div", { className: "dim hint", textContent: "A mod whose models replace the Festivizer's (barbed wire in place of the lights). Each one shows under Attachment in the held weapon's options, beside the Festivizer, for the weapons it has a model for." }),
+        rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet." })));
+    element.replaceChildren(box);
+    if (status) element.append(h("div", { className: statusError ? "cmpError" : "dim hint", textContent: status }));
+  }
+
+  return {
+    element,
+    async show() { active = true; render(); await reload().catch((e) => say(String(e), true)); },
+    hide() { active = false; },
+    render,
+    refresh() { if (active) void reload().catch(() => {}); },
+  };
+}
