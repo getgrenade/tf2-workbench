@@ -1285,6 +1285,7 @@ void main() {
       this.waterParticles.step(pdt, this.camera);
       this.spellParticles.step(pdt, this.camera);
       this.attachmentParticles.step(pdt, this.camera);
+      this.propParticles.step(pdt, this.camera);
       for (const [owner, left] of [...this.attachmentTimers]) {
         if (left - pdt > 0) { this.attachmentTimers.set(owner, left - pdt); continue; }
         this.attachmentTimers.delete(owner);
@@ -1503,6 +1504,7 @@ void main() {
     for (const lane of this.waterParticles.all) effects.push(lane);
     for (const lane of this.spellParticles.all) effects.push(lane);
     for (const lane of this.attachmentParticles.all) effects.push(lane);
+    for (const lane of this.propParticles.all) effects.push(lane);
     for (const lane of this.modelParticles.all) effects.push(lane);
     for (const stamps of this.spellStampsMade) effects.push(stamps);
     for (const entry of this.weaponEffects.values()) if (entry.effect) effects.push(entry.effect);
@@ -1846,6 +1848,7 @@ void main() {
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
     this.attachmentParticles.forget(actor);
+    this.propParticles.forget(actor);
     this.modelParticles.forget(actor);
     this.modelEffectOwners.delete(actor);
     this.tauntTokens.delete(actor);
@@ -1878,6 +1881,7 @@ void main() {
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
     this.attachmentParticles.forget(actor);
+    this.propParticles.forget(actor);
     this.tauntTokens.delete(actor);
     this.conditionTokens.delete(actor);
     this.conditionTimers.delete(actor);
@@ -2059,6 +2063,31 @@ void main() {
       this.tauntParticles.sync(actor, wants);
     }).catch((error) => console.error("Taunt effects unavailable", error));
   }
+
+  /**
+   * The particle systems a taunt prop's own sequence starts (AE_CL_CREATE_PARTICLE_EFFECT on the prop: the Roasty Toasty's fire in its
+   * fire pit, the smoke of its marshmallows), at the prop's attachments (`attachments`: the prop model's), the prop's origin without one.
+   */
+  setPropParticles(actor: Actor, running: { id: string; key: string; system: string; attachment: string | null; follow: boolean }[], attachments: { name: string; bone: number; local: THREE.Matrix4 }[]) {
+    const wants: LaneWant[] = [];
+    for (const p of running) {
+      const named = p.attachment?.toLowerCase();
+      const attachment = named ? attachments.find((a) => a.name.toLowerCase() === named) : null;
+      if (p.attachment && !attachment) continue; // (the game starts none without it either)
+      const at = () => {
+        const bone = actor.propBoneFrame(attachment?.bone ?? 0);
+        const frame = bone ? bone.clone() : new THREE.Matrix4();
+        if (attachment && bone) frame.multiply(attachment.local);
+        return frame;
+      };
+      wants.push({ system: visionParticle(p.system), id: p.id, key: `${p.key}|${visionParticle(p.system)}`, target: () => {
+        const start = p.follow ? null : at();
+        return { actor, cp: () => start ? start.clone() : at(), boxes: () => [] };
+      } });
+    }
+    this.propParticles.sync(actor, wants);
+  }
+  private readonly propParticles = new ConditionParticles();
 
   /** Puts out a character's taunt particles at once, what is in the air too (its own particles were changed in the Taunt importer). */
   cutTauntParticles(actor: Actor) {
@@ -3573,6 +3602,7 @@ void main() {
     this.tauntParticles.forget(actor);
     this.waterParticles.forget(actor);
     this.attachmentParticles.forget(actor);
+    this.propParticles.forget(actor);
     this.clearBuildingScreens(actor);
     actor.setModel(data, materials);
     this.frameAfterClip = !this.cameraPlaced; // only the very first model is framed on its animated pose
@@ -6300,6 +6330,7 @@ void main() {
     for (const entry of [...this.unusualEffects.values(), ...this.heldUnusualEffects.values()]) if (entry.effect) groups.push(entry.effect.group);
     for (const lane of this.conditionParticles.all) groups.push(lane.group);
     for (const lane of this.tauntParticles.all) groups.push(lane.group);
+    for (const lane of this.propParticles.all) groups.push(lane.group);
     for (const lane of this.probeParticles.all) groups.push(lane.group);
     for (const lane of this.gibParticles.all) groups.push(lane.group);
     for (const lane of this.modelParticles.all) groups.push(lane.group);
@@ -6907,6 +6938,7 @@ void main() {
     this.waterParticles.dispose();
     this.spellParticles.dispose();
     this.attachmentParticles.dispose();
+    this.propParticles.dispose();
     this.modelParticles.dispose();
     for (const stamps of this.spellStampsMade) stamps.dispose();
     this.tauntParticles.dispose();

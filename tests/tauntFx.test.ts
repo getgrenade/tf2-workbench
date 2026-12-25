@@ -92,3 +92,21 @@ test("the Rainblower's taunt has its rainbow where it starts and the blast 3 s i
   // (only with the weapon that plays it)
   assert.equal(planTauntFx([], entries, null, [], true, false, { gameClass: "pyro", sequence: "taunt_bubbles" }).particles.length, 0);
 });
+
+test("a press and hold taunt's scene loop: the intro once, then the loop for ever, what it started still running", () => {
+  // (the Roasty Toasty's: 502 frames at 24 fps, its scene back from 20.85 s to 3.666 s)
+  const pb = new Playback();
+  pb.clip = { fps: 24, looping: false, frames: 502, numBones: 0, pos: new Float32Array(), quat: new Float32Array() } as ClipData;
+  pb.sceneLoop = { from: 20.85, to: 3.666, frames: 502 };
+  pb.time = 2;
+  assert.ok(Math.abs(pb.frame() - 48) < 1e-6);
+  pb.time = 20.85 + 1;
+  assert.ok(Math.abs(pb.frame() / 24 - 4.666) < 1e-6);
+  pb.time = 100;
+  const t = pb.frame() / 24;
+  assert.ok(t >= 3.666 && t < 20.85);
+  assert.equal(sequenceClock(pb).pass, 0);
+  // (read for another clip: nothing)
+  pb.sceneLoop = { from: 20.85, to: 3.666, frames: 100 };
+  assert.equal(pb.activeSceneLoop(), null);
+});

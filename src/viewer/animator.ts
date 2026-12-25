@@ -136,12 +136,28 @@ export class Playback {
   speed = 1;
   /** Restart non-looping sequences when they finish. */
   loopAll = true;
+  /**
+   * A taunt scene's loop over its sequence (the scene's loop event: from `from` seconds back to `to`, for ever), for the clip of `frames`
+   * frames it was read for: the intro is played once, then the loop, as the game plays a press and hold taunt. Null: none.
+   */
+  sceneLoop: { from: number; to: number; frames: number } | null = null;
+
+  /** The scene loop for the clip now playing, if it is the one it was read for. */
+  activeSceneLoop(): { from: number; to: number } | null {
+    const l = this.sceneLoop, c = this.clip;
+    return l && c && c.frames === l.frames && l.from > l.to && l.to >= 0 ? l : null;
+  }
 
   /** Current frame (fractional). */
   frame(): number {
     const c = this.clip;
     if (!c || c.frames <= 1) return 0;
     const span = c.frames - 1;
+    const loop = this.activeSceneLoop();
+    if (loop) {
+      const t = this.time >= loop.from ? loop.to + ((this.time - loop.to) % (loop.from - loop.to)) : Math.max(0, this.time);
+      return Math.min(t * c.fps, span);
+    }
     const f = this.time * c.fps;
     if (c.looping || this.loopAll) return ((f % span) + span) % span;
     return Math.min(Math.max(f, 0), span);

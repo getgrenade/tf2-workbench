@@ -569,6 +569,9 @@ interface Entity {
   /** What keeps the sounds and particles of the animation now playing in step with it (a taunt's); see tauntFx.ts. */
   tauntFx?: TauntFxDriver | null;
   tauntFxToken?: number;
+  /** What runs a taunt prop's own sequence's sounds and particles (see refreshPropFx), and the token of the latest asked for. */
+  propFx?: TauntFxDriver | null;
+  propFxToken?: number;
   /** The sequence of the taunt Play mode is playing (its sounds, particles and face follow it, not the Animation panel's). */
   playTauntSeq?: string | null;
   /** Which part of the taunt that is, its scene, and whether the taunt is the held one's (not a weapon's own). */
@@ -1918,7 +1921,37 @@ export function createViewTab(els: Els) {
     // (an autoplay sequence runs on the game's clock, CalcAutoplaySequences, whatever the model is asked to play: baked at the clock's
     // moments, or it is held at its start; the Panzer Pants' tracks)
     const clip = seq ? (seq.onClock ? await cosmeticClockClip(path) : await bakeClip(path, seq.index, defaults)) : null;
-    return { data, skin: team, clip, onClock: !!seq?.onClock };
+    // (a prop of its own plays its sequence's events too, as an entity does: its body groups set as it goes, its sounds and particles)
+    const events = separate && seq ? await sequenceEvents(path, seq.index).catch(() => null) : null;
+    const bodygroupEvents = (events?.events ?? []).filter((ev) => ev.name === "AE_CL_BODYGROUP_SET_VALUE").flatMap((ev) => {
+      const [part, value] = ev.options.trim().split(/\s+/);
+      return part && /^\d+$/.test(value ?? "") ? [{ time: ev.time, part: part.toLowerCase(), value: Number(value) }] : [];
+    });
+    return { data, skin: team, clip, onClock: !!seq?.onClock, path, bodygroupEvents, events };
+  }
+
+  /**
+   * A taunt prop's own sequence's sounds and particles (AE_CL_PLAYSOUND, AE_CL_CREATE_PARTICLE_EFFECT on the prop: the Roasty Toasty's
+   * fire pit and marshmallow smoke), on the prop's clock, at its attachments; none when the prop is gone or has none.
+   */
+  async function refreshPropFx(e: Entity, prop: Awaited<ReturnType<typeof loadProp>> | null) {
+    const token = (e.propFxToken = (e.propFxToken ?? 0) + 1);
+    e.propFx?.dispose();
+    e.propFx = null;
+    e.actor.propFxDriver = null;
+    const v = viewer;
+    if (!v || !prop?.events) return;
+    const plan = planTauntFx(prop.events.events, prop.events.sounds, null, [], false);
+    if (!plan.particles.length && !plan.sounds.length) return;
+    const [model, buffers] = await Promise.all([loadParticleModel(prop.path).catch(() => null), Promise.all(plan.sounds.map((x) => loadVoice(waveFor(e, x))))]);
+    if (token !== e.propFxToken) return;
+    v.warmTauntParticles(plan.particles.map((x) => x.system));
+    const attachments = model?.attachments ?? [];
+    const driver = new TauntFxDriver(`propfx${e.id}`, plan, buffers,
+      () => (e.actor.playback.playing || !!e.playTauntSeq) && e === selected && !e.hidden,
+      (running) => v.setPropParticles(e.actor, e.hidden ? [] : running, attachments));
+    e.propFx = driver;
+    e.actor.propFxDriver = (pb) => driver.run(pb);
   }
 
   /** Loads the equipped cosmetics for a character's class and bonemerges them onto its skeleton. */
@@ -2150,7 +2183,7 @@ export function createViewTab(els: Els) {
       else await ensureMaterials(data!, skin);
       list.push({ data: data!, paint: rgb === null ? null : unpackRgb(rgb), skin, clip, itemId, idle, loop, material, tauntClip, buildClip, ...(spell !== undefined ? { spell: { index: spell, blu: team === 1 } } : {}), ...(followBone ? { followBone } : {}), ...(itemId === SPIRIT_OF_GIVING ? { gifts: e.giftsGiven ?? SPIRIT_OF_GIVING_GIFTS } : {}) });
     };
-    let prop: { data: ModelData; skin: number; clip: ClipData | null } | null = null;
+    let prop: Awaited<ReturnType<typeof loadProp>> | null = null;
     /** What goes with an item in its style: the style's own models in place of the item's (the B.A.S.E. Jumper's open pack). */
     const extrasOf = (it: ItemInfo, style: number) => it.styles[style]?.extraModels ?? it.extraModels ?? [];
     /**
@@ -2357,6 +2390,7 @@ export function createViewTab(els: Els) {
     // (their keyvalues' particles with the body's, and those of what his kind always wears: a Hale's auras)
     void viewer?.setModelEffects(e.actor, true, robotOf(e.cls)?.wears ?? []);
     e.actor.setProp(prop);
+    void refreshPropFx(e, prop);
     e.actor.setDoves(doves);
     if (viewer?.firstPersonActor === e.actor) void refreshViewmodel(); // (the weapon in the first-person hands follows)
     syncSheen(e, forced ?? weapon);
@@ -3922,7 +3956,23 @@ export function createViewTab(els: Els) {
     const sceneSeq = variants?.length ? variants[Math.floor(Math.random() * variants.length)] : weapon.tauntScenes[cls];
     const taunt = weapon.slot === "taunt" ? tauntSequence(sceneSeq ?? "", cls, anim.sequenceNames(e.anim), itemModelFor(weapon, cls) ?? undefined) : null;
     const names = taunt ? [taunt] : settings().autoWeaponAnimation ? weaponIdleSequences(weapon, cls) : null;
+    e.actor.playback.sceneLoop = null;
     anim.applyHeld(e.actor, e.anim, names, { r_arm: 0, r_hand_grip: 0, ...weapon.poseParams });
+    // (a press and hold taunt's scene loops a part of it for as long as it is held: the intro once, then that part over and over)
+    if (taunt) void sceneLoopOf(weapon, cls, variants?.length ? variants.indexOf(sceneSeq ?? "") : -1).then((loop) => {
+      const seq = e.anim.info?.sequences.find((q) => q.name.toLowerCase() === taunt.toLowerCase());
+      if (loop && seq && e.held === weapon) e.actor.playback.sceneLoop = { ...loop, frames: seq.frames };
+    });
+  }
+  /** A taunt's scene loop for a class (its intro scene's loop event, in seconds of its sequence), the `variant`th of its scenes when it has several. */
+  async function sceneLoopOf(taunt: ItemInfo, cls: string, variant = -1): Promise<{ from: number; to: number } | null> {
+    const path = variant >= 0 ? taunt.tauntSceneVariants?.[cls]?.[variant] : taunt.tauntScenePaths?.[cls];
+    const scene = path ? await loadSceneCached(path).catch(() => null) : null;
+    const loop = scene?.events.find((x) => x.kind === "loop");
+    if (!loop) return null;
+    const offset = scene!.events.find((x) => x.kind === "sequence")?.start ?? 0;
+    const to = Number(loop.params) - offset, from = loop.start - offset;
+    return from > to && to >= 0 ? { from, to } : null;
   }
   /** What picking a weapon in the Weapons panel does (the held one changed by hand): also what the compiler's "Preview on" does. */
   let weaponPicked: (weapon: ItemInfo | null, picked: boolean) => Promise<void> | void = () => {};

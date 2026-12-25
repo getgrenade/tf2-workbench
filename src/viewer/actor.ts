@@ -59,6 +59,9 @@ function tintMaterial(show: boolean): THREE.ShaderMaterial {
 }
 
 /** A selection over the character's body in progress: a box, a lasso or a brush stroke (see {@link Actor.beginSelect}). */
+/** A taunt prop's sequence setting one of its body groups (AE_CL_BODYGROUP_SET_VALUE "<body part> <value>"), seconds into it. */
+export interface PropBodygroupEvent { time: number; part: string; value: number }
+
 export interface ViewSelection {
   /** Tints what the shape would hide red, or with `show` what it would bring back green (null: nothing). */
   preview(shape: ScreenShape | null, show?: boolean): void;
@@ -307,7 +310,9 @@ export class Actor {
   private boneOverride = new Set<string>();
   private weaponBarrelAngle: number | null = null;
   /** A taunt prop with its own skeleton and animation (not bonemerged); it follows the class animation's clock. */
-  private prop: { rig: Rig; bones: THREE.Bone[]; group: THREE.Group; playback: Playback } | null = null;
+  private prop: { rig: Rig; bones: THREE.Bone[]; group: THREE.Group; playback: Playback; parts: { name: string; subs: THREE.Group[] }[]; bodygroupEvents: PropBodygroupEvent[] } | null = null;
+  /** Runs the prop's own sequence's sounds and particles on its clock (see tab.ts refreshPropFx), each time it is posed. */
+  propFxDriver: ((playback: Playback) => void) | null = null;
   /** Eye materials with their bind-pose constants; updated every frame from the posed bones. */
   private eyes: { material: THREE.ShaderMaterial; data: EyeballData; headUp?: THREE.Vector3; headForward?: THREE.Vector3 }[] = [];
   /** The lid weights last put on the face (FACS eyelids follow the gaze, so a turn of the head or the eyes re-flexes the face). */
@@ -1342,7 +1347,7 @@ export class Actor {
     return [...this.cosmeticList, ...(this.propSpec ? [{ ...this.propSpec, prop: true }] : [])];
   }
 
-  setProp(prop: { data: ModelData; skin: number; clip: ClipData | null } | null) {
+  setProp(prop: { data: ModelData; skin: number; clip: ClipData | null; bodygroupEvents?: PropBodygroupEvent[] } | null) {
     this.propSpec = prop ? { data: prop.data, skin: prop.skin } : null;
     if (this.prop) {
       this.ctx.scene.remove(this.prop.group);
@@ -1365,19 +1370,27 @@ export class Actor {
     const skeleton = new THREE.Skeleton(bones, rig.poseToBone);
     const group = new THREE.Group();
     group.matrixAutoUpdate = false;
-    for (const bp of data.bodyParts) {
-      const sub = bp.models[0];
-      if (!sub) continue;
-      for (const m of sub.meshes) {
-        if (m.indices.length === 0) continue;
-        const material = this.ctx.mats.material(this.materials.get(m.materials[skin] ?? m.material) ?? null, undefined, null);
-        group.add(this.makeSkinnedMesh(m, material, skeleton, data, []));
-      }
-    }
+    // (every body part's every model, the one of its value shown: the Pool Party's pool, gas can and duck are body groups its own
+    // sequence sets as it goes, AE_CL_BODYGROUP_SET_VALUE, from empty ones)
+    const parts = data.bodyParts.map((bp) => ({
+      name: bp.name.toLowerCase(),
+      subs: bp.models.map((sub, index) => {
+        const holder = new THREE.Group();
+        holder.matrixAutoUpdate = false;
+        holder.visible = index === 0;
+        for (const m of sub.meshes) {
+          if (m.indices.length === 0) continue;
+          const material = this.ctx.mats.material(this.materials.get(m.materials[skin] ?? m.material) ?? null, undefined, null);
+          holder.add(this.makeSkinnedMesh(m, material, skeleton, data, []));
+        }
+        group.add(holder);
+        return holder;
+      }),
+    }));
     this.ctx.scene.add(group);
     const playback = new Playback();
     playback.clip = clip;
-    this.prop = { rig, bones, group, playback };
+    this.prop = { rig, bones, group, playback, parts, bodygroupEvents: [...(prop.bodygroupEvents ?? [])].sort((a, b) => a.time - b.time) };
     group.visible = !(this.reactionHidden || this.listHidden || this.propHidden);
     this.propOver = false;
     this.poseProp();
@@ -1474,6 +1487,22 @@ export class Actor {
     p.group.matrixWorldNeedsUpdate = true;
     const world = p.rig.boneWorld;
     for (let i = 0; i < world.length; i++) p.bones[i].matrixWorld.copy(world[i]);
+    // (its body groups as its sequence has set them by now: from their first models each time it starts over)
+    if (p.bodygroupEvents.length) {
+      const t = p.playback.clip && p.playback.clip.fps > 0 ? p.playback.frame() / p.playback.clip.fps : p.playback.time;
+      const value = new Map<string, number>();
+      for (const ev of p.bodygroupEvents) { if (ev.time > t + 1e-4) break; value.set(ev.part, ev.value); }
+      for (const part of p.parts) {
+        const v = value.get(part.name) ?? 0;
+        part.subs.forEach((sub, i) => { sub.visible = i === v; });
+      }
+    }
+    this.propFxDriver?.(p.playback);
+  }
+
+  /** The prop's bone's frame now (as particleBoneFrame is the class model's): null without a prop or such a bone. */
+  propBoneFrame(bone: number): THREE.Matrix4 | null {
+    return this.prop?.rig.boneWorld[bone] ?? null;
   }
 
   /** Whether the class model is drawn in its zombie skin family (the Voodoo-Cursed souls): the team's family + 4. */

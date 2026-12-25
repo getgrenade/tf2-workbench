@@ -182,7 +182,7 @@ export function sequenceClock(pb: Playback): { time: number; pass: number } {
   if (!clip || clip.frames <= 1 || clip.fps <= 0) return { time: 0, pass: 0 };
   const span = clip.frames - 1;
   const frames = pb.time * clip.fps;
-  const loops = clip.looping || pb.loopAll;
+  const loops = (clip.looping || pb.loopAll) && !pb.activeSceneLoop(); // (a scene's loop does not start it over: what it started goes on)
   return { time: pb.frame() / clip.fps, pass: loops ? Math.floor(frames / span) : 0 };
 }
 
@@ -234,8 +234,8 @@ export class TauntFxDriver {
       }
     } else {
       const cut = cutOff(this.plan.sounds, time);
-      const clip = pb.clip;
-      const total = time + (clip && clip.fps > 0 ? pass * (clip.frames - 1) / clip.fps : 0);
+      // (how long it has been playing: through the animation's loops and its scene's)
+      const total = Math.max(0, pb.time) + this.offset;
       this.plan.sounds.forEach((s, i) => {
         const buffer = this.buffers[i];
         if (!buffer) return;
