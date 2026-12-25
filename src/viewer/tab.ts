@@ -524,6 +524,8 @@ interface Entity {
   statClock?: Map<number, number>;
   /** The Stat Clock replacement on a weapon with a Strange counter (item id -> a mounted content source's name); not in it: the game's. */
   statClockTypes?: Map<number, string>;
+  /** The weapon replacement a weapon is drawn with (item id -> a mounted content source's name); not in it: the game's model. */
+  weaponTypes?: Map<number, string>;
   /** The Spirit of Giving's gifts given (its strange count): how big its heart beats (unset: SPIRIT_OF_GIVING_GIFTS). */
   giftsGiven?: number;
   /** The weapons with a backpack of their own (packModels) drawn as the backpack alone: the weapon is held but not shown. */
@@ -1944,6 +1946,7 @@ export function createViewTab(els: Els) {
    */
   let festiveTypeCache: Promise<Map<string, Map<string, string>>> | null = null;
   let statClockTypeCache: Promise<Map<string, Map<string, string>>> | null = null;
+  let weaponTypeCache: Promise<Map<string, Map<string, string>>> | null = null;
   /** The mounted content sources (not other games) with a copy of one of `plains` (the game's model paths), with those copies. */
   async function mountCopies(plains: Set<string>): Promise<Map<string, Map<string, string>>> {
     const out = new Map<string, Map<string, string>>();
@@ -1973,7 +1976,31 @@ export function createViewTab(els: Els) {
     const type = e.statClockTypes?.get(weapon);
     return (type && (await statClockTypes()).get(type)?.get(STAT_CLOCK_MODEL)) || STAT_CLOCK_MODEL;
   }
-  const forgetReplacements = () => { festiveTypeCache = null; statClockTypeCache = null; };
+  const forgetReplacements = () => { festiveTypeCache = null; statClockTypeCache = null; weaponTypeCache = null; };
+  /** Every model path a weapon is drawn with (its own, its classes', its styles'), lowercase. */
+  function weaponModelPaths(w: ItemInfo): string[] {
+    const paths = [w.model, ...Object.values(w.perClass ?? {}), ...w.styles.flatMap((st) => [st.model, ...Object.values(st.perClass ?? {})])];
+    return [...new Set(paths.filter((p): p is string => typeof p === "string" && !!p).map((p) => p.toLowerCase()))];
+  }
+  /** The weapon replacements: the content sources with models of their own at weapons' model paths (a charm's base pack, a reskin). */
+  function weaponTypes(): Promise<Map<string, Map<string, string>>> {
+    return (weaponTypeCache ??= (async () => {
+      const db = await loadItemDb();
+      return mountCopies(new Set(db.weapons.filter((w) => !w.workshop).flatMap(weaponModelPaths)));
+    })());
+  }
+  /**
+   * The model a held weapon is drawn with: its weapon replacement's copy of it; else, with a Stat Clock replacement on it whose content
+   * has its own copy of the weapon (a charm's base pack: the weapon with a bone of its own for the charm), that copy; else the game's.
+   */
+  async function weaponModelPath(e: Entity, weapon: number, path: string): Promise<string> {
+    const plain = path.toLowerCase();
+    const type = e.weaponTypes?.get(weapon);
+    if (type) return (await weaponTypes()).get(type)?.get(plain) ?? path;
+    const clock = e.statClock?.has(weapon) ? e.statClockTypes?.get(weapon) : undefined;
+    if (clock) return (await weaponTypes()).get(clock)?.get(plain) ?? path;
+    return path;
+  }
   // (asked again once the content sources change: a mod dropped in tf/custom, a .vpk dropped on the view, the Content sources window)
   document.addEventListener("workbench:custom-content-changed", forgetReplacements);
   window.addEventListener("tf2wb-content-changed", forgetReplacements);
@@ -1983,7 +2010,7 @@ export function createViewTab(els: Els) {
     const renameIn = (from: string, to: string | null) => {
       for (const e of entities) {
         let changed = false;
-        for (const map of [e.festiveTypes, e.statClockTypes]) for (const [id, name] of [...(map ?? [])]) {
+        for (const map of [e.festiveTypes, e.statClockTypes, e.weaponTypes]) for (const [id, name] of [...(map ?? [])]) {
           if (name !== from) continue;
           if (to) map!.set(id, to); else map!.delete(id);
           changed = true;
@@ -1993,7 +2020,7 @@ export function createViewTab(els: Els) {
     };
     /** Read its models again (their files changed): the ones of mounts by their scoped paths. */
     const forgetScoped = () => { for (const k of [...models.keys()]) if (/^models\/@/i.test(k)) models.delete(k); };
-    const reapply = () => { for (const e of entities) if (e.festiveTypes?.size || e.statClockTypes?.size) void applyLoadout(e, e.applied); };
+    const reapply = () => { for (const e of entities) if (e.festiveTypes?.size || e.statClockTypes?.size || e.weaponTypes?.size) void applyLoadout(e, e.applied); };
     const ours = (root: string) => /[\\/]festivizers[\\/]/i.test(root);
     const festiveWeapons = async () => {
       const db = await loadItemDb();
@@ -2002,14 +2029,15 @@ export function createViewTab(els: Els) {
     };
     return {
       async list() {
-        const [festive, clocks, mounts, db] = await Promise.all([festiveTypes(), statClockTypes(), listCustomContent().catch(() => []), loadItemDb()]);
-        const entry = (kind: "festivizer" | "statclock", name: string, weapons: string[]) => {
+        const [festive, clocks, arms, mounts, db] = await Promise.all([festiveTypes(), statClockTypes(), weaponTypes(), listCustomContent().catch(() => []), loadItemDb()]);
+        const entry = (kind: "festivizer" | "statclock" | "weapon", name: string, weapons: string[]) => {
           const mount = mounts.find((m) => m.name === name);
           return { kind, name, root: mount?.root ?? "", weapons: [...new Set(weapons)].sort((a, b) => a.localeCompare(b)), removable: !!mount && !mount.auto, editable: !!mount && ours(mount.root) };
         };
         return [
           ...[...festive].map(([name, files]) => entry("festivizer", name, db.weapons.filter((w) => (w.festiveModels ?? []).some((m) => files.has(m.toLowerCase()))).map((w) => w.displayName))),
           ...[...clocks.keys()].map((name) => entry("statclock", name, [])),
+          ...[...arms].map(([name, files]) => entry("weapon", name, db.weapons.filter((w) => !w.workshop && weaponModelPaths(w).some((p) => files.has(p))).map((w) => w.displayName))),
         ].sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
       },
       async importFile() {
@@ -2017,11 +2045,12 @@ export function createViewTab(els: Els) {
         if (typeof picked !== "string") return null;
         const mounted = await importFestivizer(picked);
         forgetReplacements();
-        const [festive, clocks] = await Promise.all([festiveTypes(), statClockTypes()]);
+        const [festive, clocks, arms] = await Promise.all([festiveTypes(), statClockTypes(), weaponTypes()]);
         if (selected) refreshFestive();
-        const found = mounted.find((m) => festive.has(m.name) || clocks.has(m.name));
-        if (!found) return { message: "It has no Festivizer or Stat Clock models in it (models at the game's paths). It is still mounted as a content source.", name: null };
-        const what = [festive.has(found.name) ? `${festive.get(found.name)!.size} Festivizer model${festive.get(found.name)!.size === 1 ? "" : "s"}` : "", clocks.has(found.name) ? "a Stat Clock" : ""].filter(Boolean).join(" and ");
+        const found = mounted.find((m) => festive.has(m.name) || clocks.has(m.name) || arms.has(m.name));
+        if (!found) return { message: "It has no Festivizer, Stat Clock or weapon models in it (models at the game's paths). It is still mounted as a content source.", name: null };
+        const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+        const what = [festive.has(found.name) ? count(festive.get(found.name)!.size, "Festivizer model") : "", clocks.has(found.name) ? "a Stat Clock" : "", arms.has(found.name) ? count(arms.get(found.name)!.size, "weapon model") : ""].filter(Boolean).join(", ");
         return { message: `Imported ${found.name}: ${what}. It is under Attachment in the held weapon's options.`, name: found.name };
       },
       async remove(root, shown) {
@@ -2039,6 +2068,12 @@ export function createViewTab(els: Els) {
         if (kind === "statclock") {
           if (!weapon.statClockScale) return `A Stat Clock does not go on the ${weapon.displayName}.`;
           setStatClock(weapon, true, name);
+          return null;
+        }
+        if (kind === "weapon") {
+          const files = (await weaponTypes()).get(name);
+          if (!weaponModelPaths(weapon).some((p) => files?.has(p))) return `${name} has no model for the ${weapon.displayName}.`;
+          setWeaponModel(weapon, name);
           return null;
         }
         const files = (await festiveTypes()).get(name);
@@ -2069,6 +2104,21 @@ export function createViewTab(els: Els) {
         if (kind === "statclock") {
           const own = !!(await statClockTypes()).get(name)?.has(STAT_CLOCK_MODEL);
           return [{ target: STAT_CLOCK_MODEL, label: "Stat Clock", own }];
+        }
+        if (kind === "weapon") {
+          const files = (await weaponTypes()).get(name) ?? new Map<string, string>();
+          const db = await loadItemDb();
+          const seen = new Set<string>();
+          const out: { target: string; label: string; own: boolean }[] = [];
+          for (const w of db.weapons.filter((x) => !x.workshop && x.slot !== "taunt").sort((a, b) => a.displayName.localeCompare(b.displayName))) {
+            const paths = weaponModelPaths(w);
+            const target = paths.find((p) => files.has(p)) ?? paths[0];
+            if (!target || seen.has(target)) continue;
+            seen.add(target);
+            out.push({ target, label: w.displayName, own: files.has(target) });
+          }
+          // (its own first: a weapon replacement has a few of the hundreds)
+          return out.sort((a, b) => Number(b.own) - Number(a.own));
         }
         const files = (await festiveTypes()).get(name) ?? new Map<string, string>();
         const seen = new Set<string>();
@@ -2102,6 +2152,10 @@ export function createViewTab(els: Els) {
           const weapon = (await festiveWeapons()).find((w) => (w.festiveModels ?? []).some((m) => m.toLowerCase() === target));
           if (weapon) await holdForPreview(weapon.id);
         }
+        if (kind === "weapon") {
+          const weapon = (await loadItemDb()).weapons.find((w) => !w.workshop && weaponModelPaths(w).includes(target));
+          if (weapon) await holdForPreview(weapon.id);
+        }
         const why = await this.tryOn(kind, name);
         if (why) throw new Error(why);
       },
@@ -2118,6 +2172,7 @@ export function createViewTab(els: Els) {
         const e = selected, w = e?.held;
         if (!w) return null;
         if (kind === "statclock") return e!.statClock?.has(w.id) ? e!.statClockTypes?.get(w.id) ?? null : null;
+        if (kind === "weapon") return e!.weaponTypes?.get(w.id) ?? null;
         return e!.festive?.has(w.id) ? e!.festiveTypes?.get(w.id) ?? null : null;
       },
       previewOn: holdForPreview,
@@ -2421,7 +2476,9 @@ export function createViewTab(els: Els) {
       // and the Frontier Justice is a guitar while the Engineer plays its taunt
       const guitar = it === weapon && cls === "engineer" && FRONTIER_JUSTICES.includes(it.id) && e.anim.info?.sequences.find((s) => s.index === e.anim.seq)?.name.toLowerCase() === "taunt07";
       if (it === weapon) e.heldSwapped = oldRevolver || guitar;
-      const path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : guitar ? FRONTIER_JUSTICE_GUITAR : itemModelFor(it, cls, style);
+      let path = oldRevolver ? "models/weapons/w_models/w_revolver.mdl" : guitar ? FRONTIER_JUSTICE_GUITAR : itemModelFor(it, cls, style);
+      // (a weapon replacement's copy of it, a charm's base pack's)
+      if (path && held(it) && !oldRevolver && !guitar && (e.weaponTypes?.has(it.id) || e.statClockTypes?.has(it.id))) path = await weaponModelPath(e, it.id, path);
       if (!path) {
         // (an item with no model of its own, only one it brings: the Secret Diary's book; or one that is a body part of the wearer: the
         // Gunslinger's arm, its player_bodygroups)
@@ -3824,7 +3881,7 @@ export function createViewTab(els: Els) {
     // (the ball, while the bat has one: CTFBat_Wood::AddBallChild, bonemerged on the arms, BLU's skin 1)
     const ballInfo = held ? (await getWeaponProfile(held.id, cls, e.team).catch(() => null))?.viewmodel?.ball ?? null : null;
     const ballShown = !!ballInfo && performance.now() >= vm.ballReadyAt;
-    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, festive ? e.festiveTypes?.get(held!.id) ?? null : null, statClock, statClockType, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
+    const key = JSON.stringify([held?.id ?? null, vm.attached, e.team, festive, festive ? e.festiveTypes?.get(held!.id) ?? null : null, statClock, statClockType, held ? e.weaponTypes?.get(held.id) ?? null : null, k ?? null, effect ?? null, warPaintKey(e), v.viewmodelShown, ballShown]);
     if (key === vm.extrasKey) return;
     vm.extrasKey = key;
     const load = async (path: string, skin: number) => {
@@ -3835,7 +3892,8 @@ export function createViewTab(els: Els) {
     };
     const list: CosmeticSpec[] = [];
     try {
-      const weaponPath = held && vm.attached ? held.vmModel ?? itemModelFor(held, cls, 0) : null;
+      const gamePath = held && vm.attached ? held.vmModel ?? itemModelFor(held, cls, 0) : null;
+      const weaponPath = gamePath && held ? await weaponModelPath(e, held.id, gamePath) : gamePath;
       if (held && weaponPath) {
         const skin = itemSkinFor(held, e.team, 0) ?? e.team;
         // (its bones the arms do not have are posed by its own first sequence, as the game's bone merge poses them from the weapon's
@@ -6977,10 +7035,47 @@ export function createViewTab(els: Els) {
     if (clock) void fillStatClock(weapon!);
     // (the count is the Strange counter's dials: a replacement has none)
     if (statClockCount) { statClockCount.hidden = count === undefined || !!clockType; if (count !== undefined && document.activeElement !== statClockCount) statClockCount.value = String(count); }
-    if (attachSection) attachSection.hidden = !can && !clock;
+    if (weapon && weapon.slot !== "taunt") void fillWeaponModel(weapon); else if (weaponModelRow) weaponModelRow.hidden = true;
+    if (attachSection) attachSection.hidden = !can && !clock && (weaponModelRow?.hidden ?? true);
   }
   /** The weapon's count, as typed (whole, 0 to 999999). */
   const typedCount = () => Math.max(0, Math.min(999999, Math.floor(Number(statClockCount?.value) || 0)));
+  const weaponModelRow = document.getElementById("weaponModelRow");
+  const weaponModelSelect = document.getElementById("weaponModelSelect") as HTMLSelectElement | null;
+  let weaponModelToken = 0;
+  /** The Model menu for the held weapon: the game's, and each weapon replacement with its own copy of it (self made); shown when there is one. */
+  async function fillWeaponModel(weapon: ItemInfo) {
+    if (!weaponModelRow || !weaponModelSelect) return;
+    const token = ++weaponModelToken;
+    const types = await weaponTypes();
+    if (token !== weaponModelToken) return;
+    const paths = weaponModelPaths(weapon);
+    const fits = [...types].filter(([, files]) => paths.some((p) => files.has(p))).map(([name]) => name);
+    weaponModelRow.hidden = !fits.length;
+    if (attachSection && fits.length) attachSection.hidden = false;
+    const type = selected?.weaponTypes?.get(weapon.id);
+    const own = (name: string) => { const o = new Option(name, `type:${name}`); o.className = "selfMade"; return o; };
+    weaponModelSelect.replaceChildren(new Option("Game", ""), ...fits.map(own));
+    weaponModelSelect.value = type && fits.includes(type) ? `type:${type}` : "";
+    weaponModelSelect.classList.toggle("selfMade", weaponModelSelect.value.startsWith("type:"));
+  }
+  /** Draws the held weapon with a weapon replacement (or the game's model), for every selected character holding it. */
+  function setWeaponModel(weapon: ItemInfo, type?: string) {
+    const e = selected;
+    if (!e) return;
+    for (const t of entities.filter((x) => x === e || (multi.has(x.id) && x.held?.id === weapon.id))) {
+      t.weaponTypes ??= new Map();
+      if (type) t.weaponTypes.set(weapon.id, type); else t.weaponTypes.delete(weapon.id);
+      statClockModels.delete(weapon.id);
+      void applyLoadout(t, t.applied);
+    }
+    refreshFestive();
+  }
+  if (weaponModelSelect) weaponModelSelect.onchange = () => {
+    const weapon = selected?.held;
+    const v = weaponModelSelect.value;
+    if (weapon) setWeaponModel(weapon, v.startsWith("type:") ? v.slice(5) : undefined);
+  };
   let statClockToken = 0;
   /** The Stat Clock menu for the held weapon: none, the game's Strange counter, and each Stat Clock replacement (self made). */
   async function fillStatClock(weapon: ItemInfo) {
@@ -8671,6 +8766,7 @@ export function createViewTab(els: Els) {
       if (source.festiveTypes) e.festiveTypes = new Map(source.festiveTypes);
       if (source.statClock) e.statClock = new Map(source.statClock);
       if (source.statClockTypes) e.statClockTypes = new Map(source.statClockTypes);
+      if (source.weaponTypes) e.weaponTypes = new Map(source.weaponTypes);
       if (source.giftsGiven !== undefined) e.giftsGiven = source.giftsGiven;
       e.classSeen = source.classSeen;
       if (source.itemAttrs) e.itemAttrs = new Map([...source.itemAttrs].map(([id, a]) => [id, { ...a }]));
@@ -8830,7 +8926,10 @@ export function createViewTab(els: Els) {
    */
   function statClockAt(weapon: ModelData, boneNames: string[], module?: ModelData, scale = 1): { bone: number; local: THREE.Matrix4 } | null {
     const wb = weapon.bones.findIndex((b) => b.name.toLowerCase() === "weapon_bone");
-    const st = weapon.bones.findIndex((b) => b.name.toLowerCase() === "c_weapon_stattrack");
+    // (a Stat Clock replacement whose root bone the weapon has goes on that bone: a charm's c_weapon_charm, on a weapon with one)
+    const rootName = module ? module.bones.find((b) => b.parent < 0)?.name.toLowerCase() : undefined;
+    const own = rootName && rootName !== "weapon_bone" ? weapon.bones.findIndex((b) => b.name.toLowerCase() === rootName) : -1;
+    const st = own >= 0 ? own : weapon.bones.findIndex((b) => b.name.toLowerCase() === "c_weapon_stattrack");
     const bone = boneNames.findIndex((n) => n.toLowerCase() === "weapon_bone");
     if (wb < 0 || st < 0 || bone < 0) return null;
     if (!module) return { bone, local: new THREE.Matrix4() };
@@ -14949,6 +15048,7 @@ export function createViewTab(els: Els) {
         ...(e.festiveTypes?.size ? { festiveTypes: Object.fromEntries([...e.festiveTypes].map(([id, name]) => [String(id), name])) } : {}),
         ...(e.statClock?.size ? { statClock: Object.fromEntries(e.statClock) } : {}),
         ...(e.statClockTypes?.size ? { statClockTypes: Object.fromEntries([...e.statClockTypes].map(([id, name]) => [String(id), name])) } : {}),
+        ...(e.weaponTypes?.size ? { weaponTypes: Object.fromEntries([...e.weaponTypes].map(([id, name]) => [String(id), name])) } : {}),
         ...(e.giftsGiven !== undefined ? { giftsGiven: e.giftsGiven } : {}),
         ...(e.itemAttrs?.size ? { itemAttrs: Object.fromEntries(e.itemAttrs) } : {}),
         ...(e.spells?.size ? { spells: Object.fromEntries(e.spells) } : {}),
@@ -15066,6 +15166,7 @@ export function createViewTab(els: Els) {
       e.festiveTypes = s.festiveTypes ? new Map(Object.entries(s.festiveTypes).map(([id, name]) => [Number(id), name])) : undefined;
       e.statClock = s.statClock ? new Map(Object.entries(s.statClock).map(([id, v]) => [Number(id), v])) : undefined;
       e.statClockTypes = s.statClockTypes ? new Map(Object.entries(s.statClockTypes).map(([id, name]) => [Number(id), name])) : undefined;
+      e.weaponTypes = s.weaponTypes ? new Map(Object.entries(s.weaponTypes).map(([id, name]) => [Number(id), name])) : undefined;
       e.giftsGiven = s.giftsGiven;
       e.itemAttrs = s.itemAttrs ? new Map(Object.entries(s.itemAttrs).map(([id, a]) => [Number(id), { ...a }])) : undefined;
       e.spells = parseSpells(s.spells);

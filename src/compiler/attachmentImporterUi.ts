@@ -5,7 +5,7 @@
  */
 import { openMenu, type MenuItem } from "../viewer/popMenu";
 
-export type ReplacementKind = "festivizer" | "statclock";
+export type ReplacementKind = "festivizer" | "statclock" | "weapon";
 
 /** A replacement, as the list shows it. */
 export interface Replacement {
@@ -63,7 +63,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
   return el;
 }
 
-const KIND_LABEL: Record<ReplacementKind, string> = { festivizer: "Festivizer", statclock: "Stat Clock" };
+const KIND_LABEL: Record<ReplacementKind, string> = { festivizer: "Festivizer", statclock: "Stat Clock", weapon: "Weapon" };
 
 export function createAttachmentImporterUi(host: AttachmentImporterHost) {
   const element = h("div", { className: "cmpWarPaint cmpTaunt cmpAttach" });
@@ -100,8 +100,9 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
 
   /** Holds another weapon; what was on the one held before goes on it too, when it has a model for it. */
   async function switchTo(id: number, gameClass: string) {
-    const festive = host.heldType("festivizer"), clock = host.heldType("statclock");
+    const festive = host.heldType("festivizer"), clock = host.heldType("statclock"), weapon = host.heldType("weapon");
     await host.previewOn(id, gameClass);
+    if (weapon) await host.tryOn("weapon", weapon);
     if (festive) await host.tryOn("festivizer", festive);
     if (clock) await host.tryOn("statclock", clock);
     render();
@@ -110,7 +111,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
   /** "Preview on", as the War Paint side has it, and Inspect. */
   function previewOnRow(): HTMLElement {
     const held = host.heldId();
-    const covered = (name: string) => list.filter((f) => f.kind === "festivizer" && f.weapons.includes(name)).length;
+    const covered = (name: string) => list.filter((f) => f.kind !== "statclock" && f.weapons.includes(name)).length;
     const CLASS_ORDER = ["scout", "soldier", "pyro", "demoman", "heavy", "engineer", "medic", "sniper", "spy"];
     const title = (c: string) => c[0].toUpperCase() + c.slice(1);
     const groups: MenuItem[] = [];
@@ -150,7 +151,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
   }
 
   function render() {
-    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "Import a Festivizer or Stat Clock replacement (.vpk or .zip)", disabled: busy });
+    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "Import a Festivizer, Stat Clock or weapon replacement (.vpk or .zip)", disabled: busy });
     importBtn.onclick = () => void run(async () => {
       const r = await host.importFile();
       if (!r) return;
@@ -214,7 +215,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
     const box = h("details", { className: "wpBox", open: true },
       h("summary", { className: "wpBoxHead" }, h("span", { className: "wpBoxTitle", textContent: "Your attachments" }), h("span", { className: "wpBoxCount", textContent: String(list.length) }), h("span", { className: "wpButtons" }, importBtn)),
       h("div", { className: "wpBoxBody" },
-        h("div", { className: "dim hint", textContent: "Festivizer and Stat Clock replacements. Each shows under Attachment in the held weapon's options." }),
+        h("div", { className: "dim hint", textContent: "Festivizer, Stat Clock and weapon replacements. Each shows under Attachment in the held weapon's options." }),
         rows.length ? h("div", { className: "wpList" }, ...rows) : h("div", { className: "dim hint", textContent: "None yet." })));
     const shownEdit = editing ? list.find((r) => key(r) === key(editing!)) : undefined;
     element.replaceChildren(previewOnRow(), box);

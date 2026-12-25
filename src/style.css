@@ -1811,6 +1811,7 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .wpBoxHead .wpButtons { margin-left: auto; }
 .wpBoxBody { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
 .wpRow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); align-items: center; gap: 4px; padding: 5px 7px; border: 1px solid color-mix(in srgb, var(--q, #70b04a) 55%, transparent); border-radius: var(--ui-radius-l); background: var(--ui-raised); }
+.cmpAttach .wpRow { grid-template-columns: minmax(0, 1fr) repeat(5, auto); }
 .wpRow .wpRowName { color: var(--q, #70b04a); font-weight: 600; }
 .wpRow.on { border-color: var(--q, #70b04a); box-shadow: 0 0 0 1px var(--q, #70b04a); }
 .wpRowText { display: flex; flex-direction: column; min-width: 0; }

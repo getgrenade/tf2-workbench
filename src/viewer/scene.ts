@@ -89,6 +89,8 @@ export interface SceneEntity {
   statClock?: Record<string, number>;
   /** The Stat Clock replacement on a weapon with a Strange counter (item id -> the mounted content source's name). */
   statClockTypes?: Record<string, string>;
+  /** The weapon replacement a weapon is drawn with (item id -> the mounted content source's name). */
+  weaponTypes?: Record<string, string>;
   /** The Spirit of Giving's gifts given (the size of its heart). */
   giftsGiven?: number;
   /** What items do set by hand in the Attributes panel (by item id): their jingle with each step, a canteen. */
@@ -266,6 +268,7 @@ export function parseScene(text: string): SceneFile {
       ...(e.festiveTypes && typeof e.festiveTypes === "object" && Object.values(e.festiveTypes).every((v) => typeof v === "string") && Object.keys(e.festiveTypes).length ? { festiveTypes: e.festiveTypes } : {}),
       ...(isNum(e.giftsGiven) ? { giftsGiven: e.giftsGiven } : {}),
       ...(e.itemAttrs && typeof e.itemAttrs === "object" ? { itemAttrs: Object.fromEntries(Object.entries(e.itemAttrs).filter(([id, a]) => /^\d+$/.test(id) && a && typeof a === "object").map(([id, a]: [string, any]) => [id, { ...(isNum(a.jingle) ? { jingle: a.jingle } : {}), ...(isNum(a.footsteps) ? { footsteps: a.footsteps } : {}), ...(typeof a.canteen === "boolean" ? { canteen: a.canteen } : {}) }])) } : {}),
+      ...(e.weaponTypes && typeof e.weaponTypes === "object" && Object.values(e.weaponTypes).every((v) => typeof v === "string") && Object.keys(e.weaponTypes).length ? { weaponTypes: e.weaponTypes } : {}),
       ...(e.statClockTypes && typeof e.statClockTypes === "object" && Object.values(e.statClockTypes).every((v) => typeof v === "string") && Object.keys(e.statClockTypes).length ? { statClockTypes: e.statClockTypes } : {}),
       ...(e.statClock && typeof e.statClock === "object" ? { statClock: Object.fromEntries(Object.entries(e.statClock).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
       ...((): { spells?: Record<string, ItemSpells> } => { const s = parseSpells(e.spells); return s ? { spells: Object.fromEntries(s) } : {}; })(),
