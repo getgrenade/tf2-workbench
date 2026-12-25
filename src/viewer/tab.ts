@@ -2012,6 +2012,7 @@ export function createViewTab(els: Els) {
           .map((w) => ({ id: w.id, name: w.displayName, classes: w.classes })).sort((a, b) => a.name.localeCompare(b.name));
       },
       heldId: () => selected?.held?.id ?? null,
+      heldType: () => { const e = selected, w = e?.held; return w && e!.festive?.has(w.id) ? e!.festiveTypes?.get(w.id) ?? null : null; },
       previewOn: holdForPreview,
       classIcon: (c) => { const mdl = CLASSES.find(([, , g]) => g === c)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
     };

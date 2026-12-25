@@ -28,6 +28,8 @@ export interface AttachmentImporterHost {
   /** The weapons a Festivizer goes on (one item of each, with the classes that hold it), and the selected character's held one's id. */
   weapons(): Promise<{ id: number; name: string; classes: string[] }[]>;
   heldId(): number | null;
+  /** The Festivizer replacement on the held weapon, or null. */
+  heldType(): string | null;
   /** Gives the selected character that weapon to hold (switching to a class that holds it when its own can't). */
   previewOn(id: number, gameClass?: string): Promise<void>;
   /** A class's icon (its scoreboard icon's URL), or "". */
@@ -70,6 +72,14 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
     render();
   }
 
+  /** Holds another weapon; the replacement on the one held before goes on it too, when it has a model for it. */
+  async function switchTo(id: number, gameClass: string) {
+    const wearing = host.heldType();
+    await host.previewOn(id, gameClass);
+    if (wearing) await host.tryOn(wearing);
+    render();
+  }
+
   /** "Preview on", as the War Paint side has it: the weapon the character holds, by class; the ones a replacement has a model for marked. */
   function previewOnRow(): HTMLElement {
     const held = host.heldId();
@@ -81,7 +91,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
       const own = weaponList.filter((w) => w.classes.includes(c));
       if (!own.length) continue;
       groups.push({ label: title(c), image: host.classIcon(c) || undefined, icon: host.classIcon(c) ? undefined : "userRound", hint: String(own.length),
-        children: own.map((w) => { const n = covered(w.name); return { label: w.name, hint: n ? `${n} replacement${n === 1 ? "" : "s"}` : undefined, checked: held === w.id, run: () => void host.previewOn(w.id, c) }; }) });
+        children: own.map((w) => { const n = covered(w.name); return { label: w.name, hint: n ? `${n} replacement${n === 1 ? "" : "s"}` : undefined, checked: held === w.id, run: () => void switchTo(w.id, c) }; }) });
     }
     const weapon = weaponList.find((w) => w.id === held);
     const heldClass = weapon?.classes.length === 1 ? weapon.classes[0] : null;
@@ -101,7 +111,8 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
       say(r.message, !r.name);
     });
     const rows = list.map((f) => {
-      const on = h("button", { textContent: "Put on", title: "Festivize the held weapon with it", disabled: busy });
+      const worn = host.heldType() === f.name;
+      const on = h("button", { textContent: worn ? "On" : "Put on", className: worn ? "on" : "", title: "Festivize the held weapon with it (and each weapon picked in Preview on)", disabled: busy || worn });
       on.onclick = () => void run(async () => { const why = await host.tryOn(f.name); say(why ?? `${f.name} is on the held weapon.`, !!why); });
       const more: Child[] = [on];
       if (host.reveal) { const b = h("button", { textContent: "Show", title: "Show where it is read from" }); b.onclick = () => host.reveal!(f.root); more.push(b); }
