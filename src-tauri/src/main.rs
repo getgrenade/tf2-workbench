@@ -97,6 +97,7 @@ fn main() {
             commands::import_festivizer,
             commands::edit_festivizer,
             commands::set_festivizer_model,
+            commands::delete_festivizer,
             commands::remove_custom_content,
             commands::list_content_sources,
             commands::set_content_enabled,

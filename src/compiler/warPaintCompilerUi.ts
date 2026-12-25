@@ -214,7 +214,7 @@ export function createWarPaintCompilerUi(host: WarPaintCompilerHost) {
         // (a custom coded paint is not one of the game's: no mod of it)
         ...(p.kind === "clone" ? [{ label: "Export as Mod…", hint: ".vtf for tf/custom", run: () => void run(async () => { const built = await host.exportPaint(p.folder, "mod"); if (built) { lastBuilt = built.path; say(built.message); } }) }] : []),
       ]);
-      const remove = h("button", { textContent: "Delete", title: "Forget it" });
+      const remove = h("button", { className: "danger", textContent: "Delete", title: "Forget it" });
       remove.onclick = () => void run(async () => { if (await host.remove(p.folder)) { if (draft?.folder === p.folder) draft = null; await reload(); say(`Deleted ${p.name}.`); } });
       return h("div", { className: "wpRow" + (draft?.folder === p.folder ? " on" : "") },
         h("div", { className: "wpRowText" }, h("span", { className: "wpRowName", textContent: p.name }), h("span", { className: "dim", textContent: sub })),

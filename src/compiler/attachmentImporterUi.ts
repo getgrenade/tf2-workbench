@@ -29,8 +29,8 @@ export interface AttachmentImporterHost {
   list(): Promise<Replacement[]>;
   /** Asks for a .vpk or .zip and imports it; what to say, and the replacement it brought (null: none). */
   importFile(): Promise<{ message: string; name: string | null } | null>;
-  /** Takes an imported one away (it is no longer read). */
-  remove(root: string): Promise<void>;
+  /** Deletes an imported one (asking first): its folder, when it is one of the app's; else it is no longer read. Whether it was. */
+  remove(root: string, name: string): Promise<boolean>;
   /** Puts it on the selected character's held weapon; what to say when it cannot. */
   tryOn(kind: ReplacementKind, name: string): Promise<string | null>;
   /** Renames it (making it one of the app's folders first); its name now. */
@@ -180,8 +180,8 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
       const more: Child[] = [on, edit, rename];
       if (host.reveal && f.root) { const b = h("button", { textContent: "Show", title: "Show where it is read from" }); b.onclick = () => host.reveal!(f.root); more.push(b); }
       if (f.removable) {
-        const remove = h("button", { textContent: "Remove", title: "Stop reading it", disabled: busy });
-        remove.onclick = () => void run(async () => { await host.remove(f.root); if (open) editing = null; await reload(); say(`Removed ${f.name}.`); });
+        const remove = h("button", { className: "danger", textContent: "Delete", title: f.editable ? "Delete it (its folder in the app's folder)" : "Stop reading it", disabled: busy });
+        remove.onclick = () => void run(async () => { if (!(await host.remove(f.root, f.name))) return; if (open) editing = null; await reload(); say(`Deleted ${f.name}.`); });
         more.push(remove);
       }
       const shown = f.kind === "statclock" ? "any weapon a Strange counter goes on" : `${f.weapons.length} weapon${f.weapons.length === 1 ? "" : "s"}: ${f.weapons.slice(0, 6).join(", ")}${f.weapons.length > 6 ? `, and ${f.weapons.length - 6} more` : ""}`;

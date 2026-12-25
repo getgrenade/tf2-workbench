@@ -728,6 +728,22 @@ pub async fn edit_festivizer(app: tauri::AppHandle, state: State<'_, AppState>, 
     Ok(custom_dto(swap_mount(&app, &state, &old, &dest)?))
 }
 
+/// Deletes a replacement that is one of the app's folders (see edit_festivizer): it is no longer read, and its folder is deleted.
+#[tauri::command]
+pub fn delete_festivizer(app: tauri::AppHandle, state: State<'_, AppState>, root: String) -> Result<(), String> {
+    let root = PathBuf::from(root);
+    let dir = festivizers_dir(&app)?;
+    let canonical = std::fs::canonicalize(&root).map_err(|e| e.to_string())?;
+    if !std::fs::canonicalize(&dir).is_ok_and(|d| canonical.starts_with(&d) && canonical != d) { return Err("Not one of the app's folders".into()); }
+    state.vpk()?.unmount_custom(&root);
+    let mut saved = saved_custom_content(&app);
+    saved.retain(|p| *p != root && plain_path(p) != plain_path(&canonical));
+    save_custom_content(&app, &saved)?;
+    std::fs::remove_dir_all(&canonical).map_err(|e| format!("Cannot delete it: {e}"))?;
+    state.forget_read_files();
+    Ok(())
+}
+
 /// Copies a folder's models and materials into another.
 fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
     for entry in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {

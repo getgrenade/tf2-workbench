@@ -1796,6 +1796,8 @@ h1, h2, h3, h4, .panel h3, .setGroup h3, nav button, .sceneTab, .dockTabs button
 .cmpWarPaint .cmpRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 6px; }
 .cmpWarPaint .cmpRow select, .cmpWarPaint .cmpRow input { min-width: 0; width: 100%; }
 .cmpWarPaint .cmpStatus { padding: 4px 6px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); white-space: pre-line; }
+.cmpWarPaint .wpRow button.danger { color: var(--ui-danger, #e0645c); border-color: color-mix(in srgb, var(--ui-danger, #e0645c) 60%, transparent); }
+.cmpWarPaint .wpRow button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-danger, #e0645c) 22%, transparent); border-color: var(--ui-danger, #e0645c); }
 .cmpWarPaint .cmpStatus.err { color: var(--ui-danger, #e0645c); border-color: var(--ui-danger, #e0645c); }
 .wpList, .wpTexList { display: flex; flex-direction: column; gap: 4px; }
 /* your War Paints: a box of their own that folds away, each outlined in the Community quality's green as the workshop's items are */

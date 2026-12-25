@@ -188,7 +188,7 @@ export function createTauntImporterUi(host: TauntImporterHost) {
       const more: Child[] = [edit];
       if (t.zip && host.reveal) { const b = h("button", { textContent: "Show zip", title: "Show in folder" }); b.onclick = () => host.reveal!(t.zip!); more.push(b); }
       if (t.zip) {
-        const remove = h("button", { textContent: "Delete", title: "Delete its zip", disabled: busy });
+        const remove = h("button", { className: "danger", textContent: "Delete", title: "Delete its zip", disabled: busy });
         remove.onclick = () => void run(async () => { if (await host.remove(t.zip!, t.displayName)) { if (selectedId === t.id) selectedId = null; await reload(); say(`Deleted ${t.displayName}.`); } });
         more.push(remove);
       }

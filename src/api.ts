@@ -367,6 +367,8 @@ export const importFestivizer = (path: string) => invoke<CustomContent[]>("impor
 /** Makes a Festivizer or Stat Clock replacement one of the app's folders (unpacked or copied), renamed when `name` is given; what it is mounted as now. */
 export const editFestivizer = (root: string, name: string | null) => invoke<CustomContent>("edit_festivizer", { root, name });
 /** Sets one model of a replacement (one of the app's folders): `target` (the game's path) a copy of the .mdl at `source` (and the files beside it), or none. */
+/** Deletes a replacement that is one of the app's folders: no longer read, its folder deleted. */
+export const deleteFestivizer = (root: string) => invoke<void>("delete_festivizer", { root });
 export const setFestivizerModel = (root: string, target: string, source: string | null) => invoke<CustomContent>("set_festivizer_model", { root, target, source });
 /** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
 export interface ContentSource {

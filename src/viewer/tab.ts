@@ -43,7 +43,7 @@ import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
 import { askConfirm, modal } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
-import { removeCustomContent, importFestivizer, editFestivizer, setFestivizerModel } from "../api";
+import { removeCustomContent, importFestivizer, editFestivizer, setFestivizerModel, deleteFestivizer } from "../api";
 import type { AttachmentImporterHost } from "../compiler/attachmentImporterUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
 import { particleSystemFile } from "../api";
@@ -2024,12 +2024,14 @@ export function createViewTab(els: Els) {
         const what = [festive.has(found.name) ? `${festive.get(found.name)!.size} Festivizer model${festive.get(found.name)!.size === 1 ? "" : "s"}` : "", clocks.has(found.name) ? "a Stat Clock" : ""].filter(Boolean).join(" and ");
         return { message: `Imported ${found.name}: ${what}. It is under Attachment in the held weapon's options.`, name: found.name };
       },
-      async remove(root) {
+      async remove(root, shown) {
+        if (!(await confirm(`Delete ${shown}?`, { title: "Delete", kind: "warning" }))) return false;
         const name = (await listCustomContent().catch(() => [])).find((m) => m.root === root)?.name;
-        await removeCustomContent(root);
+        if (ours(root)) await deleteFestivizer(root); else await removeCustomContent(root);
         forgetReplacements();
         if (name) renameIn(name, null);
         if (selected) refreshFestive();
+        return true;
       },
       async tryOn(kind, name) {
         const weapon = selected?.held;
