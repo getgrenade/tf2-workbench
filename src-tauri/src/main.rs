@@ -94,6 +94,7 @@ fn main() {
             commands::list_custom_content,
             commands::add_custom_content,
             commands::custom_content_models,
+            commands::import_festivizer,
             commands::remove_custom_content,
             commands::list_content_sources,
             commands::set_content_enabled,

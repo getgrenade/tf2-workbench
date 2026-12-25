@@ -34,6 +34,8 @@ export interface AttachmentImporterHost {
   previewOn(id: number, gameClass?: string): Promise<void>;
   /** A class's icon (its scoreboard icon's URL), or "". */
   classIcon(gameClass: string): string;
+  /** Looks through the character's eyes with the held weapon brought up in its inspect (on), or puts the view back (off). */
+  inspect(on: boolean): void;
 }
 
 import { openMenu, type MenuItem } from "../viewer/popMenu";
@@ -54,6 +56,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
   let busy = false;
   let active = false;
   let weaponList: { id: number; name: string; classes: string[] }[] = [];
+  let inspecting = false;
 
   const say = (text: string, error = false) => { status = text; statusError = error; render(); };
 
@@ -99,11 +102,14 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
     if (heldClass && host.classIcon(heldClass)) button.append(h("img", { src: host.classIcon(heldClass), alt: "", draggable: false }));
     button.append(h("span", { textContent: weapon?.name ?? "Choose a weapon…" }), h("span", { className: "wpCaret", textContent: "▾" }));
     button.onclick = () => openMenu(button, groups);
-    return h("div", { className: "cmpRow" }, h("label", { textContent: "Preview on" }), button);
+    // (inspecting: the weapon brought up to the eyes and held there, as the War Paint side has it, to see the attachment close)
+    const inspectBtn = h("button", { textContent: inspecting ? "Stop inspecting" : "Inspect", className: inspecting ? "on" : "", title: "Inspect the weapon, as in the game", disabled: held === null });
+    inspectBtn.onclick = () => { inspecting = !inspecting; host.inspect(inspecting); render(); };
+    return h("div", { className: "cmpRow" }, h("label", { textContent: "Preview on" }), button, inspectBtn);
   }
 
   function render() {
-    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "Import a Festivizer replacement mod (.vpk)", disabled: busy });
+    const importBtn = h("button", { className: "primary", textContent: "Import…", title: "Import a Festivizer replacement mod (.vpk or .zip)", disabled: busy });
     importBtn.onclick = () => void run(async () => {
       const r = await host.importFile();
       if (!r) return;
@@ -139,7 +145,7 @@ export function createAttachmentImporterUi(host: AttachmentImporterHost) {
   return {
     element,
     async show() { active = true; render(); await reload().catch((e) => say(String(e), true)); },
-    hide() { active = false; },
+    hide() { active = false; if (inspecting) { inspecting = false; host.inspect(false); } },
     render,
     refresh() { if (active) void reload().catch(() => {}); },
   };

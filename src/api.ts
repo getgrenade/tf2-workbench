@@ -362,6 +362,8 @@ export const addCustomContent = (path: string) => invoke<CustomContent[]>("add_c
 /** The models (models/....mdl) of one mounted folder or addon, by its name. */
 export const customContentModels = (name: string) => invoke<string[]>("custom_content_models", { name });
 export const removeCustomContent = (root: string) => invoke<void>("remove_custom_content", { root });
+/** Imports a Festivizer replacement (.vpk, or .zip of its files or of its .vpk): unpacked into a folder of its own in the app's folder and mounted. */
+export const importFestivizer = (path: string) => invoke<CustomContent[]>("import_festivizer", { path });
 /** A content source for the Content sources window: a mounted folder, addon or game, or one switched off (`enabled` false). */
 export interface ContentSource {
   name: string; root: string; auto: boolean; files: number; models: number; game: boolean; enabled: boolean;

@@ -650,6 +650,39 @@ fn keep_custom_content(app: &tauri::AppHandle, state: &State<'_, AppState>, adde
     Ok(())
 }
 
+/// Where the Festivizer replacements are kept, a folder each (`festivizers/<name>`): unpacked there, they can be edited a model at a time.
+fn festivizers_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = config_dir(app)?.join("festivizers");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Imports a Festivizer replacement (a .vpk, or a .zip of its files or of its .vpk): unpacked into a folder of its own in the app's
+/// folder, under the file's name, and mounted as content of its own (kept between runs). The mounts it made.
+#[tauri::command]
+pub async fn import_festivizer(app: tauri::AppHandle, state: State<'_, AppState>, path: String) -> Result<Vec<CustomDto>, String> {
+    let vpk = state.vpk()?;
+    let source = PathBuf::from(&path);
+    let stem: String = source.file_stem().ok_or("Not a file")?.to_string_lossy().trim_end_matches("_dir").trim().chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ') { c } else { '_' }).collect();
+    let stem = stem.trim().trim_matches('.').to_owned();
+    if stem.is_empty() { return Err("Not a usable file name".into()); }
+    let root = festivizers_dir(&app)?;
+    let mut dest = root.join(&stem);
+    let mut n = 2;
+    while dest.exists() { dest = root.join(format!("{stem} {n}")); n += 1; }
+    let added = tauri::async_runtime::spawn_blocking({
+        let vpk = vpk.clone();
+        let dest = dest.clone();
+        move || -> Result<Vec<source_formats::vpk::CustomInfo>, String> {
+            if let Err(e) = VpkSet::unpack_mod(&source, &dest) { let _ = std::fs::remove_dir_all(&dest); return Err(e); }
+            vpk.mount_custom(&dest, false)
+        }
+    }).await.map_err(|e| e.to_string())??;
+    keep_custom_content(&app, &state, &added)?;
+    Ok(added.into_iter().map(custom_dto).collect())
+}
+
 /// The mounted folders of loose files.
 #[tauri::command]
 pub fn list_custom_content(state: State<'_, AppState>) -> Result<Vec<CustomDto>, String> {

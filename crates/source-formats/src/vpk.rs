@@ -835,6 +835,52 @@ impl VpkSet {
     /// Mounts one addon archive (`<name>.vpk`: a Left 4 Dead 2 addon, a TF2 custom .vpk), named by its addoninfo's title or its file's name.
     /// It replaces nothing: a file the games or other addons have too is still theirs by its plain path, and the addon's own copy is read
     /// by its mount's path (`models/@<name>/...`, see [`split_scope`]). Mounted again: its archive is read again.
+    /// Unpacks a mod into a folder of loose files (`dest`, made if need be): a `.vpk` (its `_dir`), or a `.zip` of loose files (its
+    /// `models/` and `materials/`, wherever they are in it) or of `.vpk`s. How many files were written.
+    pub fn unpack_mod(path: &Path, dest: &Path) -> Result<usize, String> {
+        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let write = |rel: &str, bytes: &[u8]| -> Result<(), String> {
+            let out = dest.join(rel);
+            if let Some(dir) = out.parent() { std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?; }
+            std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))
+        };
+        let mut count = 0;
+        match ext.as_str() {
+            "vpk" => {
+                let set = Self::open_dirs(std::slice::from_ref(&path.to_path_buf())).map_err(|e| format!("{}: {e}", path.display()))?;
+                for key in set.files.keys().filter(|k| k.starts_with("models/") || k.starts_with("materials/")) {
+                    let bytes = set.read(key).map_err(|e| e.to_string())?;
+                    write(key, &bytes)?;
+                    count += 1;
+                }
+            }
+            "zip" => {
+                let all = crate::zipfs::ZipFile::open_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let names: Vec<String> = all.paths().map(str::to_string).collect();
+                for name in &names {
+                    let Some(bytes) = all.read(name) else { continue };
+                    if name.ends_with("_dir.vpk") || (name.ends_with(".vpk") && !names.iter().any(|n| n.ends_with("_dir.vpk"))) {
+                        // (a mod zipped as its .vpk: that unpacked; split archives are not read)
+                        let tmp = std::env::temp_dir().join(format!("tf2wb_unpack_{}_{}", std::process::id(), name.rsplit('/').next().unwrap_or("mod.vpk")));
+                        std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+                        let n = Self::unpack_mod(&tmp, dest);
+                        let _ = std::fs::remove_file(&tmp);
+                        count += n?;
+                        continue;
+                    }
+                    let parts: Vec<&str> = name.split('/').collect();
+                    let Some(at) = parts.iter().position(|p| *p == "models" || *p == "materials") else { continue };
+                    if at + 1 >= parts.len() { continue }
+                    write(&parts[at..].join("/"), &bytes)?;
+                    count += 1;
+                }
+            }
+            _ => return Err("Pick a .vpk or a .zip".into()),
+        }
+        if count == 0 { return Err(format!("{} has no models or materials in it", path.display())); }
+        Ok(count)
+    }
+
     pub fn mount_vpk_file(&self, path: &Path, auto: bool) -> Result<CustomInfo, String> {
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let name = stem.strip_suffix("_dir").map(str::to_string).unwrap_or(stem.clone());

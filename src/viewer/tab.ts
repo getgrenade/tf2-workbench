@@ -43,7 +43,7 @@ import type { WarPaintCompilerHost } from "../compiler/warPaintCompilerUi";
 import { askConfirm, modal } from "../dock/layoutDialogs";
 import { encodeWarpaintVtf, importWarpaintFiles, listWarpaints, readWarpaintFile, removeWarpaint, writeWarpaintFile, writeZipFile } from "../api";
 import { createWarPaintUi } from "./warPaintUi";
-import { removeCustomContent } from "../api";
+import { removeCustomContent, importFestivizer } from "../api";
 import type { AttachmentImporterHost } from "../compiler/attachmentImporterUi";
 import { maxHealth, addCustomContent, previewInGame, cleanUpInGame, type InGameItem, type InGameWeapon } from "../api";
 import { particleSystemFile } from "../api";
@@ -1973,9 +1973,9 @@ export function createViewTab(els: Els) {
         }).sort((a, b) => a.name.localeCompare(b.name));
       },
       async importFile() {
-        const picked = await open({ multiple: false, directory: false, filters: [{ name: "Festivizer replacement mod", extensions: ["vpk"] }] });
+        const picked = await open({ multiple: false, directory: false, filters: [{ name: "Festivizer replacement mod", extensions: ["vpk", "zip"] }] });
         if (typeof picked !== "string") return null;
-        const mounted = await addCustomContent(picked);
+        const mounted = await importFestivizer(picked);
         festiveTypeCache = null;
         const types = await festiveTypes();
         const found = mounted.find((m) => types.has(m.name));
@@ -2015,6 +2015,10 @@ export function createViewTab(els: Els) {
       heldType: () => { const e = selected, w = e?.held; return w && e!.festive?.has(w.id) ? e!.festiveTypes?.get(w.id) ?? null : null; },
       previewOn: holdForPreview,
       classIcon: (c) => { const mdl = CLASSES.find(([, , g]) => g === c)?.[1]; return (mdl && buttons.get(mdl)?.querySelector("img")?.src) || ""; },
+      inspect: (on) => {
+        if (on) { warPaintView(true); void viewmodelPlay("inspectHold"); }
+        else { void viewmodelPlay("inspectEnd"); warPaintView(false); }
+      },
     };
   }
 
