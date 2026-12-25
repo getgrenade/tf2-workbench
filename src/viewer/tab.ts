@@ -16479,7 +16479,7 @@ export function createViewTab(els: Els) {
       const own = v.sceneLight;
       map.setSceneLight(own.ambient, own.dir, own.color, v.rigCount);
       map.tick(performance.now());
-      sounds.update(camera, !voiceMuted());
+      sounds.update(camera, !voiceMuted() && mapSettings.ambientSounds);
       map.renderShadow(shadows ? v.shadowCasterBounds() : null, (c, t) => v.drawShadowCasters(c, t));
       const now = performance.now();
       if (now - lightAsked < 250 || !map.exposure || !v.mapLight) return;
