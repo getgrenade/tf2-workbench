@@ -220,9 +220,25 @@ impl AppState {
             return Ok(p.clone());
         }
         let vpk = self.vpk()?;
-        let db = source_formats::items::load(&vpk).map_err(|e| format!("items_game.txt: {e}"))?;
+        let mut db = source_formats::items::load(&vpk).map_err(|e| format!("items_game.txt: {e}"))?;
+        taunt_sequences_from_scenes(&mut db, &vpk);
         let bytes = Arc::new(crate::payload::encode_items(&db));
         *self.items.lock().unwrap() = Some(bytes.clone());
         Ok(bytes)
+    }
+}
+
+/// Each class's taunt sequence as its intro scene plays it (the scene's sequence event), where the scene's file name is not the
+/// sequence's (its first, not a `layer_` one laid over it): taunt_hi5_start.vcd plays taunt_highFiveStart, taunt_replay.vcd the class's <class>_taunt_replay (the Pyro's
+/// pyro_taunt_replay2), taunt_dosido_intro01.vcd taunt_dosido_intro. Kept as it is when the scene is not in scenes.image.
+pub fn taunt_sequences_from_scenes(db: &mut source_formats::items::ItemDb, vpk: &source_formats::vpk::VpkSet) {
+    use source_formats::choreo;
+    let Some(image) = vpk.read("scenes/scenes.image").ok().and_then(|b| choreo::SceneImage::parse(b).ok()) else { return };
+    for taunt in db.taunts.iter_mut().filter(|t| !t.workshop) {
+        for (class, path) in &taunt.taunt_scene_paths {
+            let Some(scene) = image.scene(path).ok().flatten() else { continue };
+            let Some(sequence) = scene.all_events().filter(|e| e.kind == choreo::SEQUENCE && !e.params.trim().to_ascii_lowercase().starts_with("layer_")).min_by(|a, b| a.start.total_cmp(&b.start)).map(|e| e.params.trim().to_string()) else { continue };
+            if !sequence.is_empty() { taunt.taunt_scenes.insert(class.clone(), sequence); }
+        }
     }
 }
