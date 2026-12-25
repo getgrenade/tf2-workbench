@@ -83,6 +83,8 @@ export interface SceneEntity {
   warPaint?: { kit: number; wear: number; seed: string };
   /** The weapons it has festivized (a Festivizer's lights on them). */
   festive?: number[];
+  /** The Festivizer replacement mod its festivized weapons show (a mounted content source's name); none: the game's lights. */
+  festiveType?: string;
   /** The weapons with a Strange counter on them (by item id: the count it shows). */
   statClock?: Record<string, number>;
   /** The Spirit of Giving's gifts given (the size of its heart). */
@@ -259,6 +261,7 @@ export function parseScene(text: string): SceneFile {
       ...(e.warPaints && typeof e.warPaints === "object" ? { warPaints: Object.fromEntries(Object.entries(e.warPaints).filter(([id]) => /^\d+$/.test(id)).flatMap(([id, p]) => (warPaintOf(p) ? [[id, warPaintOf(p)!]] : []))) } : {}),
       ...(e.heldByClass && typeof e.heldByClass === "object" ? { heldByClass: Object.fromEntries(Object.entries(e.heldByClass).filter(([, v]) => v === null || isNum(v))) as Record<string, number | null> } : {}),
       ...(Array.isArray(e.festive) && e.festive.every(isNum) && e.festive.length ? { festive: e.festive } : {}),
+      ...(typeof e.festiveType === "string" && e.festiveType ? { festiveType: e.festiveType } : {}),
       ...(isNum(e.giftsGiven) ? { giftsGiven: e.giftsGiven } : {}),
       ...(e.itemAttrs && typeof e.itemAttrs === "object" ? { itemAttrs: Object.fromEntries(Object.entries(e.itemAttrs).filter(([id, a]) => /^\d+$/.test(id) && a && typeof a === "object").map(([id, a]: [string, any]) => [id, { ...(isNum(a.jingle) ? { jingle: a.jingle } : {}), ...(isNum(a.footsteps) ? { footsteps: a.footsteps } : {}), ...(typeof a.canteen === "boolean" ? { canteen: a.canteen } : {}) }])) } : {}),
       ...(e.statClock && typeof e.statClock === "object" ? { statClock: Object.fromEntries(Object.entries(e.statClock).filter(([id, v]) => /^\d+$/.test(id) && isNum(v))) as Record<string, number> } : {}),
